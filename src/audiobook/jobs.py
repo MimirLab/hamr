@@ -13,7 +13,7 @@ from .source_bundle import capture, copy_snapshot, original_name
 from .installation import command
 from .backend import Engine,validate_pcm,validate_request
 from .cast import resolve_voice
-from . import cast_mix,continued_dialogue,full_cast,mastering,mastering_continuity,narration_retake,passage_audition,performance,quote_timing,speech_text
+from . import cast_mix,continued_dialogue,electronic_treatment,full_cast,mastering,mastering_continuity,narration_retake,passage_audition,performance,quote_timing,speech_text
 
 
 def rename_new(src,dst):
@@ -345,6 +345,8 @@ def clip_key(u,j):
               'seed':options['seed'],'split_chars':0,'max_new_tokens':1500,
               'cfg_scale':options.get('cfg_scale',1),'codec':'hoppou-s16le-24000',
               'receipt_revision':j.get('speech_contract',1)}
+    if treatment := electronic_treatment.identity(u):
+        identity['electronic_treatment'] = treatment
     if active:=performance.request_identity(u):identity['performance']=active
     if quote_timing.active(j,u):
         identity['quote_timing']=[u['quote_timing'],j['quote_timing_models']]
@@ -435,7 +437,8 @@ def speak_text(engine,job,text,voice,options):
 
 def speak(engine,unit,voice,job=None):
     text,options=planned_request(job or {},unit,voice)
-    return speak_text(engine,job or {},text,voice,options)
+    data,receipt = speak_text(engine,job or {},text,voice,options)
+    return electronic_treatment.apply(unit,data,receipt)
 
 MAX_CACHED_CLIP_RECEIPTS = 16_384
 
@@ -482,6 +485,8 @@ def valid_take(store,job,unit,clip,*,fresh=False):
     fingerprint = (key(full_cast.voice_identity(full_cast.effective_voice(job,unit)))
                    if 'cast' in unit else None)
     receipt = valid_clip(store,clip,voice_sha256=fingerprint,fresh=fresh)
+    if receipt and not electronic_treatment.matches(unit,receipt):
+        return None
     if receipt and (audition:=passage_audition.selected(job,unit)) and audition['key']==clip:
         if receipt!=audition['receipt']:
             return None
@@ -850,6 +855,7 @@ def generate_with_timing(store, job, selected, parallel, engine_session, *, reco
                         data,receipt = result
                     else:
                         data,receipt = quote_timing.render(store,job,unit,clip,synthesize)
+                    data,receipt = electronic_treatment.apply(unit,data,receipt)
                 except Error:
                     job['failed_take']={'utterance':unit['id'],'key':clip,'seed':unit.get('seed',42)}
                     raise
@@ -1382,6 +1388,10 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                           for unit,receipt in zip(units,receipts,strict=True) if receipt.get('narration_context')]
     auditions = [{'utterance':unit['id'],'clip_key':receipt['key'],**receipt['adopted_audition']}
                  for unit,receipt in zip(units,receipts,strict=True) if receipt.get('adopted_audition')]
+    treatments = [{'utterance':unit['id'],'clip_key':receipt['key'],'pcm_sha256':receipt['sha256'],
+                   'raw_pcm_sha256':receipt['raw_pcm_sha256'],**treatment}
+                  for unit,receipt in zip(units,receipts,strict=True)
+                  if (treatment := electronic_treatment.identity(unit))]
     eligible = {row['binding'] for row in j.get('continued_dialogue',{}).get('units',{}).values()}
     echoes = [{'utterance':unit['id'],**unit['fragment_echo']}
                for unit in units if unit.get('fragment_echo')]
@@ -1398,6 +1408,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                                      if eligible else {}),
                                   **({'narration_context_retakes':contextual_retakes} if contextual_retakes else {}),
                                   **({'adopted_auditions':auditions} if auditions else {}),
+                                  **({'electronic_treatments':treatments} if treatments else {}),
                                   **({'fragment_echoes':echoes} if echoes else {}),
                                   **quote_retakes})
     (stage/'chapters.ffmeta').unlink()
@@ -1603,9 +1614,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if voice: j['voice']=resolve_voice(store,voice)
         reading_changed = reimport or upgrade_rules or any(value is not None for value in (
             alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode))
-        cast_references = (full_cast.reference_changes(j,cast_policy)
-                           if not reading_changed and retake is None and _dossier_refresh_from is None else {})
-        reading_changed |= cast_policy is not None and not cast_references
+        cast_playback = (full_cast.playback_changes(j,cast_policy)
+                         if not reading_changed and retake is None and _dossier_refresh_from is None else {})
+        reading_changed |= cast_policy is not None and not cast_playback
         # Older cast plans need occurrence-scoped identities before one repeated request can change.
         seed_only = target is not None and legacy_target is None and restore_reaction is None and not reading_changed
         if target:
@@ -1712,7 +1723,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             selected_policy['document']=document_policy
             j['repairs'].append({'kind':'document_policy','policy_sha256':key(document_policy),'source_sha256':doc.source_sha256})
         if cast_policy is not None:
-            if not cast_references:
+            if not cast_playback:
                 selected_policy['full_cast'] = cast_policy
             if _dossier_refresh_from is None:
                 j['repairs'].append({'kind':'full_cast','policy_sha256':key(cast_policy),'source_sha256':doc.source_sha256})
@@ -1796,9 +1807,10 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if (newer := legacy_map.get(retake)) is None:
                         conflict()
                     takes[take_selection(newer)]=legacy_target.get('seed',42)+1
-        elif cast_references:
-            full_cast.change_references(store,j,cast_references)
-            continued_dialogue.bind(store,j)
+        elif cast_playback:
+            full_cast.change_playback(store,j,cast_playback)
+            if any('voice' in update for update in cast_playback.values()):
+                continued_dialogue.bind(store,j)
         if rebased_takes or rebased_automatic:
             from collections import Counter
             from .source_rebase import conflict
@@ -1813,7 +1825,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 if seed is None and 'reading_parts' in u.get('cast',{}):
                     seed=takes.get(take_selection(u,scoped=False))
                 if seed: u['seed']=seed
-        if replan or seed_only or cast_references:
+        if replan or seed_only or cast_playback:
             j['plan'].pop('plan_sha256',None)
             j['plan']['plan_sha256']=key(j['plan'])
         if blocked_reading and any(reading_identity(j,u)==blocked_reading for u in j['plan']['utterances']):
@@ -1849,7 +1861,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             # Position IDs may move after rechunking. Keep historical QA reports,
             # but expose no old-position repair commands or premature acceptances.
             j['audio_review']=[];j['audio_gate_approved_plan']=None;j['audio_gate_approved_takes']=None
-        if cast_references:
+        if cast_playback:
             j['clips'] = {u['id']:clip for u in j['plan']['utterances']
                           if (clip:=j['clips'].get(u['id'])) and clip==clip_key(u,j)}
         else:

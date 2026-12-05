@@ -168,6 +168,14 @@ For printed game notifications or status panels, add a role with an explicit `vo
 
 For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-interface wording. Review the examples and the counts of eligible and protected paragraphs. Export a proposed cast file with `hamr cast displays JOB --voice cast:hal-9000 > displays.json`. Add `--style STYLE` for each exact style you want to select yourself. Without a style selection, the recipe includes recurring display styles and individually formatted cues. Review the source spans before applying the recipe with `hamr repair JOB --cast-file displays.json --expect-revision REVISION`.
 
+For a reproducible electronic sound, set `electronic_effect` on the displayed speech role in the cast file. The ring frequency is in hertz, the delay is in milliseconds, and the two mixes must add up to at most one. This example uses ring modulation alone.
+
+```json
+{ "ring_hz": 38, "ring_mix": 0.16, "delay_ms": 0, "delay_mix": 0 }
+```
+
+Hamr applies the treatment after speech synthesis and uses that recording for previews, speech verification, and publication. An effect-only cast edit preserves the approved script and changes the take keys for the affected passages. The publication report records the recipe and the raw and treated recording hashes.
+
 Hamr reads numeric transitions such as `0->1` as “zero to one.” A supported ability rank such as `Ward I -> II` reads as “Ward one to two,” and `1 drop -> 2 drops` reads both counts and their units. Paired rarity changes speak both item names and both rarities. Source-bound game-interface passages also speak standalone labels such as `[Epic]` and `[Signature]` using normal speech punctuation. Each typed reading preserves the printed span in the source record.
 
 Source-bound game-interface readings also preserve `Mythic+`, letter grades, and Roman ranks attached to a rarity. A change within one bracketed label speaks both values in order.

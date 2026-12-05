@@ -7,7 +7,7 @@ import re
 from tempfile import TemporaryDirectory
 import wave
 
-from . import full_cast
+from . import electronic_treatment, full_cast
 from .backend import validate_pcm
 from .core import Error, RATE, atomic, check_revision, digest, key, loadjson, regular_file_stamp, syncdir, writejson
 
@@ -22,10 +22,12 @@ def scope(job, unit):
 
     cast = unit.get('cast',{})
     voice = full_cast.effective_voice(job,unit)
+    treatment = electronic_treatment.identity(unit)
     return {'source_sha256':job['document']['source_sha256'],'utterance':unit['id'],
             'source_blocks':unit['sources'],'reading_parts':cast.get('reading_parts',[]),
             'speaker':cast.get('speaker'),'take_selection_sha256':take_selection(unit),
-            'voice_sha256':key(full_cast.voice_identity(voice) if cast else voice)}
+            'voice_sha256':key(full_cast.voice_identity(voice) if cast else voice),
+            **({'electronic_treatment':treatment} if treatment else {})}
 
 
 def selected(job, unit):
@@ -170,6 +172,7 @@ def adopt(store, jid, manifest, name, *, expect_revision):
         target = scope(job,unit) if unit else None
         if (not target or not isinstance(binding,dict)
                 or any(k not in binding or value!=binding[k] for k,value in target.items())
+                or binding.get('electronic_treatment')!=target.get('electronic_treatment')
                 or report.get('expected_words')!=unit['text']):
             raise Error('audition_scope','The audition belongs to a different source passage, speaker or voice.')
         if any(row.get('reading_sha256')==qa.reading_identity(job,unit) and row['status']=='open'
@@ -177,6 +180,8 @@ def adopt(store, jid, manifest, name, *, expect_revision):
             raise Error('planned_reading_repair','Resolve the reported planned reading before applying a different recording.')
 
         raw = take['receipt']
+        if not electronic_treatment.matches(unit,raw):
+            raise Error('audition_effect','The saved audition does not use the passage’s electronic treatment.')
         producer = producer_for(report,take,manifest)
         fingerprint = isinstance(producer,dict) and (producer.get('backend_sha256') or producer.get('archive_receipt_sha256'))
         voice = full_cast.effective_voice(job,unit)

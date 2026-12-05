@@ -3,12 +3,14 @@
 import re
 from functools import cached_property
 
+from . import electronic_treatment
 from .core import Error, digest, key, loadjson
 from .source_projection import SpanProjection
 
 
 REVISION = 'full-cast-3'
 NARRATOR = 'narrator'
+PLAYBACK_FIELDS = {'voice', electronic_treatment.FIELD}
 
 
 def authored_ownership(source, locator):
@@ -158,7 +160,7 @@ def export_assignments(job):
         identifier = role['id']
         if identifier==NARRATOR:
             continue
-        fields = {field:role[field] for field in ('label','voice','brief') if field in role}
+        fields = {field:role[field] for field in ('label','voice','brief',electronic_treatment.FIELD) if field in role}
         if (requires_direct_selection(config,identifier,fields.get('voice'),job.get('cast_voices',{}).get(identifier))
                 or automatic(job,identifier) and (fields.get('voice')==NARRATOR or proposed(job,identifier)
                                            or identifier in job.get('actor_references',{}))):
@@ -174,8 +176,8 @@ def export_assignments(job):
     return result
 
 
-def reference_changes(job, proposed):
-    """Recognize an explicit reference-only edit of the saved or exported recipe."""
+def playback_changes(job, proposed):
+    """Recognize voice and treatment edits that leave the approved reading intact."""
     plan = job['plan']
     if not plan.get('full_cast') or not isinstance(proposed,dict):
         return {}
@@ -198,39 +200,69 @@ def reference_changes(job, proposed):
         changes = {}
         for role in before.keys()|after.keys():
             old,new = fields(before.get(role,{})),fields(after.get(role,{}))
-            if not isinstance(new,dict):
+            if not isinstance(old,dict) or not isinstance(new,dict):
                 break
             if old==new:
                 continue
-            if ({k:v for k,v in old.items() if k!='voice'}!={k:v for k,v in new.items() if k!='voice'}
-                    or role not in configured or not isinstance(voice:=new.get('voice'),str) or not voice.strip()):
+            if ({k:v for k,v in old.items() if k not in PLAYBACK_FIELDS}!={
+                    k:v for k,v in new.items() if k not in PLAYBACK_FIELDS} or role not in configured):
                 break
-            changes[role] = voice
+            update = {}
+            if old.get('voice')!=new.get('voice'):
+                voice = new.get('voice')
+                if not isinstance(voice,str) or not voice.strip():
+                    break
+                update['voice'] = voice
+            effect = electronic_treatment.FIELD
+            if effect in old or effect in new:
+                if 'displayed_spans' not in new:
+                    break
+                checked = electronic_treatment.checked_recipe(new[effect]) if effect in new else None
+                if old.get(effect)!=checked:
+                    update[effect] = checked
+            if update:
+                changes[role] = update
         else:
             complex_roles = {unit.get('cast',{}).get('speaker') for unit in plan['utterances']
                              if unit.get('performance') or unit.get('reaction')}
             complex_roles.update(row['unit']['cast']['speaker'] for row in job.get('reaction_omissions',())
                                  if not row.get('restored') and row.get('unit',{}).get('cast'))
-            if changes.keys().isdisjoint(complex_roles):
+            if not any('voice' in changes.get(role,{}) for role in complex_roles):
                 return changes
     return {}
 
 
-def change_references(store, job, changes):
-    """Keep the printed reading and install explicit choices on its existing roles."""
+def change_playback(store, job, changes):
+    """Apply playback changes to existing cast roles without rebuilding attribution."""
     cast = job['plan']['full_cast']
     policies = job['plan']['policy']
     if policies['full_cast'] is True:
         policies['full_cast'] = {}
     policy = policies['full_cast']
     selectors = policy.setdefault('roles',{})
+    effect = electronic_treatment.FIELD
+    effects = {}
     for role in cast['roles']:
         identifier = role['id']
-        if identifier in changes:
-            previous = selectors.get(identifier,{})
-            role['voice'] = changes[identifier]
-            selectors[identifier] = {**(previous if isinstance(previous,dict) else {}),'voice':role['voice']}
-    bind(store,job)
+        if not (update := changes.get(identifier)):
+            continue
+        previous = selectors.get(identifier,{})
+        settings = selectors[identifier] = {**(previous if isinstance(previous,dict) else {}),**update}
+        role.update(update)
+        if effect in update:
+            effects[identifier] = update[effect]
+            if update[effect] is None:
+                settings.pop(effect)
+                role.pop(effect)
+    for unit in job['plan']['utterances']:
+        planned = unit.get('cast',{})
+        if planned.get('speaker') in effects:
+            if recipe := effects[planned['speaker']]:
+                planned[effect] = recipe
+            else:
+                planned.pop(effect,None)
+    if any('voice' in update for update in changes.values()):
+        bind(store,job)
 
 
 class Analysis:
@@ -290,12 +322,18 @@ class Analysis:
                 settings = {'voice':settings}
             if not isinstance(identifier, str) or not identifier or not isinstance(settings, dict):
                 raise Error('cast_roles', 'Each role needs a nonempty ID and settings object.')
-            if settings.keys() - {'label','voice','brief','displayed_spans'}:
+            effect = electronic_treatment.FIELD
+            if settings.keys() - {'label','voice','brief','displayed_spans',effect}:
                 raise Error('cast_roles', f'Unknown role settings for {identifier}.')
             roster = self.displayed_roles if 'displayed_spans' in settings else self.roles
             role = roster.setdefault(identifier, {'id':identifier, 'label':identifier})
             for field, value in settings.items():
                 if field=='displayed_spans':
+                    continue
+                if field==effect:
+                    if 'displayed_spans' not in settings:
+                        raise Error('cast_electronic_effect', 'Electronic treatment requires a displayed speech role.')
+                    role[field] = electronic_treatment.checked_recipe(value)
                     continue
                 if not isinstance(value, str) or not value.strip():
                     raise Error('cast_roles', f'{identifier} needs nonempty text for {field}.')
@@ -718,6 +756,8 @@ class Analysis:
                 role = self.roles.get(speaker) or self.displayed_roles[speaker]
                 cast = {'speaker':speaker, 'label':run['presentation_label'] or role['label'],
                         'evidence':run['evidence'],'kind':run['kind']}
+                if recipe := role.get(electronic_treatment.FIELD):
+                    cast[electronic_treatment.FIELD] = recipe
                 a = run['start'] + len(raw) - len(raw.lstrip())
                 b = run['start'] + len(raw.rstrip())
                 actions = stops.get(b) if speaker==NARRATOR else None
