@@ -2069,6 +2069,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         pending.append(block)
     if pending:
         groups.append((scene,pending))
+    if identity_revision>=276:
+        from .dialogue_calls import apply_planned_call, planned_contacts
+
+        works_by_frame = {frame:index for index,frames in enumerate(work_frames) for frame in frames}
+        works_by_scene = {scene:works_by_frame[frame] for scene,frame in frames_by_scene.items()}
+        works_by_block = {block:works_by_scene[scene] for block,scene in block_scenes.items()}
+        contacts = planned_contacts(document.blocks,block_scenes,works_by_block,visible_source)
     for scene,blocks in groups:
         visible = {block.id:visible_source(block) for block in blocks}
         for block_id in visible.keys() & mail_quotes.keys():
@@ -2275,6 +2282,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                         profiled_exchanges=identity_revision>=270,
                                         ranked_exchanges=identity_revision>=274,
                                         adviser_exchanges=identity_revision>=275)
+        if identity_revision>=276 and contacts[0]:
+            direct = apply_planned_call(text,scan.quotations,direct,exchange_source,contacts,
+                                        source_positions,works_by_scene[scene])
         block_offsets = [start for _,start,_ in locations] if identity_revision>=19 else ()
         quote_ends = [quote.end for quote in scan.quotations if quote.depth==0] if block_offsets else ()
         open_quote = min((row['start'] for row in scan.unresolved),default=len(text))

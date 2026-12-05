@@ -9788,3 +9788,54 @@ def test_ranked_leader_and_adviser_follow_their_own_reported_actions(
             'intro','outcry','question','rebuke','apology','reply'}
     for phrase in ('slapped his chest','rubbing her wrist','took a sip'):
         assert any(take['cast']['speaker']=='narrator' and phrase in take['text'] for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('preparation','rank','closing_address','intervening','recovers'),[
+    ('Elen Marr','Fleet Rank #13','Commander',False,True),
+    ('Marr Elen','Fleet Rank #13','Commander',False,True),
+    ('Elen Marr','Fleet Rank #14','Commander',False,False),
+    ('Elen Marr','Harbor Rank #13','Commander',False,False),
+    ('Elen Marr','Fleet Rank #13','Captain',False,False),
+    ('Elen Marr','Fleet Rank #13','Commander',True,False),
+])
+def test_planned_contact_identifies_remote_voice_across_chapters(
+        preparation,rank,closing_address,intervening,recovers):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    earlier={'chapter_id':'before-call'}
+    later={'chapter_id':'during-call'}
+    opening=f'Elen Marr, {rank} and lookout of the harbor, was waiting as she activated her radio.'
+    doc=Document('The watch','text','planned-remote-contact',[
+        Block('device',f'One {preparation}, Fleet Rank #13, had a radio clutched tight in her palm.',earlier),
+        Block('thought','Elen thought she saw smoke by the gate.',earlier),
+        Block('intention','If it was true, her commander—the Fleet Rank #8 Daria Voss, '
+              'the Red Banner—would want to know.',earlier),
+        *([Block('earlier-call',opening,earlier),Block('earlier-break','***',earlier)] if intervening else []),
+        Block('break','***',later),
+        Block('opening',opening,later),
+        Block('signal','An angry voice crackled through. Nearby doors slammed.',later),
+        Block('incoming','“This must be urgent,” it said. Followed by a sigh. “I’m in the middle of something.” '
+              'Noise in the background. “Make it quick.”',later),
+        Block('outgoing','“It is urgent, Commander,” said Elen. “The gate is down.”',later),
+        Block('prompt','“Oh!” There was a loud rattling sound. Then a groan, like a bolt had snapped. “Go on.”',later),
+        Block('finish',f'“{closing_address}—the patrol sees smoke.”',later),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rev) for rev in ('faithful-391',RULES)]
+    previous,current=(p['full_cast']['quotation_fragments'] for p in (old,new))
+    assert [q['parts'] for q in previous]==[q['parts'] for q in current]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if not recovers:
+        assert current==previous
+        return
+    roles={role['id']:role['label'] for role in new['full_cast']['roles']}
+    assert [roles[row['speaker']] for row in current]==[
+        'Daria Voss','Daria Voss','Daria Voss','Elen Marr','Elen Marr','Daria Voss','Daria Voss','Elen Marr']
+    verified=[row for row in current if row.get('basis')=='verified_cast_report']
+    assert len(verified)==6
+    for row in verified:
+        assert {part['block'] for part in row['attribution_witness']['parts']}=={
+            'device','thought','intention','opening','signal','incoming','outgoing','prompt','finish'}
+    for phrase in ('Nearby doors slammed','Followed by a sigh','There was a loud rattling sound'):
+        assert any(take['cast']['speaker']=='narrator' and phrase in take['text'] for take in new['utterances'])
