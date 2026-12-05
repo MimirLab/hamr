@@ -9469,3 +9469,57 @@ def test_declared_epithet_identifies_an_addressed_question_and_resumed_action(
             'alias','lead','ask','reply','resume','answer'}
         assert [roles[row['speaker']] for row in cast['quotation_fragments'] if row['parts'][0]['block']=='answer']==[
             following_speaker]
+
+
+@pytest.mark.parametrize(('initials','expansion','spoken_name','asker','gesture','thanker','count'),[
+    ('SCA','Silver Coast Archive','Elias','Lucan','He','Lucan',3),
+    ('S.C.A.','Silver Coast Archive','Elias','Lucan','He','Lucan',3),
+    ('SCA','Silver Coast Bureau','Elias','Lucan','He','Lucan',0),
+    ('SCA','Silver Coast Archive','Emil','Lucan','He','Lucan',0),
+    ('SCA','Silver Coast Archive','Elias','Elias Brooks','He','Elias Brooks',0),
+    ('SCA','Silver Coast Archive','Elias','Lucan','She','Lucan',2),
+    ('SCA','Silver Coast Archive','Elias','Lucan','He','Ansel',2),
+])
+def test_profiled_greeter_explains_a_term_and_continues_after_a_short_self_introduction(
+        initials,expansion,spoken_name,asker,gesture,thanker,count):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc=Document('The station','text','profiled-greeter-exchange',[
+        Block('arrival','A thin, slick-haired man came out to greet them.',{}),
+        Block('name','Elias Calder',{}),Block('level','Essence Level 66',{}),
+        Block('class','Class: Wind Archmage',{}),Block('faction','Faction: Silver Coven.',{}),
+        Block('greeting',f'The man smiled brightly. "Are you here for {initials}?"',{}),
+        Block('echo',f'"{initials}?" said {asker}.',{}),
+        Block('definition',f'"That’s short for {expansion}."',{}),
+        Block('accepted','"We’re going there. Yes," said Rowan.',{}),
+        Block('introduction',f'"Great! I’m {spoken_name}. I can show the way. See that?”',{}),
+        Block('pointing',f'{gesture} pointed into the distance. This quiet beach stretched towards the cliffs.',{}),
+        Block('directions','"That’s the entrance. Take the path above the beach."',{}),
+        Block('thanks',f'"Thank you!" said {thanker}.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-385',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    cast=new['full_cast']
+    roles={role['id']:role['label'] for role in cast['roles']}
+    excerpts={row['parts'][0]['block']:row for row in cast['quotation_fragments']}
+    assert roles[excerpts['greeting']['speaker']]=='Elias Calder'
+    assert roles[excerpts['echo']['speaker']]==asker
+    assert roles[excerpts['accepted']['speaker']]=='Rowan'
+    assert roles[excerpts['thanks']['speaker']]==thanker
+    selected=[excerpts[name] for name in ('definition','introduction','directions')
+              if roles.get(excerpts[name]['speaker'])=='Elias Calder']
+    assert len(selected)==count
+    for fragment in selected:
+        assert fragment['basis']=='verified_cast_report'
+        evidence=fragment['attribution_witness']['parts']
+        assert {'arrival','name','greeting','echo','definition','accepted','introduction'} <= {
+            part['block'] for part in evidence}
+    if count==3:
+        assert {'pointing','directions','thanks'} <= {
+            part['block'] for part in excerpts['directions']['attribution_witness']['parts']}
+    if not count:
+        assert old['full_cast']['quotation_fragments']==cast['quotation_fragments']
+    assert any(take['cast']['speaker']=='narrator' and 'pointed into the distance' in take['text']
+               for take in new['utterances'])

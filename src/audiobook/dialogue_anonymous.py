@@ -412,6 +412,25 @@ PROFILE_SPEAKER_BEAT = re.compile(
     rf'[ \t]*(?:The|the)[ \t]+(?:old[ \t]+|young[ \t]+)?{PROFILE_ROLE}[ \t]+'
     r'(?:smiled|grinned|frowned|nodded)(?:[ \t]+[a-z]+ly)?\.[ \t]*')
 PROFILE_GENDER = {'man':'he','boy':'he','woman':'she','girl':'she'}
+PROFILE_INITIALISM = r'(?:[A-Z](?:\.?[A-Z]){1,7})'
+PROFILE_OPEN_QUESTION = re.compile(rf'(?<![\w.])(?P<term>{PROFILE_INITIALISM})\.?\?$')
+PROFILE_ABBREVIATION_QUESTION = re.compile(rf'(?P<term>{PROFILE_INITIALISM})\.?\?')
+PROFILE_DEFINITION = re.compile(
+    rf"(?i:That['’]s short for|That is short for|(?:That|It) stands for|Short for)[ \t]+"
+    rf'(?P<expansion>{PERSON_TOKEN}(?:(?:[ \t]+(?:of|the|and|for|in|on|to)){{0,2}}'
+    rf'[ \t]+{PERSON_TOKEN}){{1,7}})[.!]')
+PROFILE_ACCEPTANCE = re.compile(
+    r"(?i:Yes(?:[, ][^.!?]{1,70})?|We(?:['’]re| are|['’]ll| will) "
+    r"(?:going|headed|go) (?:there|that way)[.!?][ \t]+Yes)[,.!?]")
+PROFILE_AFFIRMATION = re.compile(r'(?i:Good|Great|Excellent|Wonderful|Perfect|Welcome|All right)[!.]')
+PROFILE_POINT = re.compile(
+    r'(?P<subject>He|She) (?:pointed|gestured) (?:ahead|(?:out )?into the distance|'
+    r'(?:at|towards?|across) the [a-z-]+(?: [a-z-]+){0,4})\.[ \t]*')
+PROFILE_PLACE = re.compile(
+    r'(?i:(?:(?:This|That|The|A) (?:[a-z-]+ ){0,2}(?:shore|beach|bay|room|gate|yard|street|city|'
+    r'campus|building|courtyard|hall|harbor|safe zone)\b|Beyond it\b|Across the\b))')
+PROFILE_GUIDE = re.compile(r"(?i:That(?:['’]s| is)|This is|It(?:['’]s| is)|Over there)[ \t]+")
+PROFILE_THANKS = re.compile(r'(?i:Thank you|Thanks)(?: very much| a lot)?[!.]')
 
 
 def profiled_new_speaker(text, quote, previous, following, reports, witness):
@@ -460,11 +479,96 @@ def profiled_new_speaker(text, quote, previous, following, reports, witness):
             and '\n' not in text[tag.end():following.start]
             and len(all_proof:=witness(arrival.start(),following.end))==6):
         reports[following] = {**report,'quote':following,'introduction_witness':all_proof}
+    return report,arrival.start(),role
+
+
+def named_profile_listener(text, quote, reports, following=None):
+    observed = reports.get(quote)
+    if not observed or observed['basis']!='explicit_reporting_clause':
+        return None
+    printed = NAMED_TURN_BOUNDARY.match(text,quote.end)
+    if not printed or (following and not NEXT_PARAGRAPH.fullmatch(text,printed.end(),following.start)):
+        return None
+    label = person_name(printed['name'] or printed['inverted'])
+    if label and normalize_name(label)==normalize_name(observed['actor']):
+        return label,printed.end()
+    return None
+
+
+def profiled_exchange(text, opening, following, reports, witness, profile):
+    """Follow a profiled greeter through a clarification and a spoken name."""
+    if len(following)<4:
+        return
+    anchor,arrival,role = profile
+    echoed,definition,accepted,identified = following[:4]
+    line = text[opening.start+1:opening.end-1]
+    question = PROFILE_OPEN_QUESTION.search(line)
+    echo = PROFILE_ABBREVIATION_QUESTION.fullmatch(text,echoed.start+1,echoed.end-1)
+    expansion = PROFILE_DEFINITION.fullmatch(text,definition.start+1,definition.end-1)
+    if not (question and echo and expansion):
+        return
+    term = question['term'].replace('.','')
+    initials = ''.join(word[0] for word in expansion['expansion'].split() if word[0].isupper())
+    if (echo['term'].replace('.','')!=term or initials!=term or definition in reports or identified in reports
+            or any(not plain_quote(quote) for quote in (echoed,definition,accepted))
+            or identified.continued_at or identified.missing_opening
+            or text[identified.start] not in '"“' or text[identified.end-1] not in '"”'
+            or not NEXT_PARAGRAPH.fullmatch(text,max(opening.end,anchor['reporting_end']),echoed.start)
+            or not NEXT_PARAGRAPH.fullmatch(text,definition.end,accepted.start)
+            or not PROFILE_ACCEPTANCE.fullmatch(text,accepted.start+1,accepted.end-1)):
+        return
+    first_listener = named_profile_listener(text,echoed,reports,definition)
+    second_listener = named_profile_listener(text,accepted,reports,identified)
+    owner = normalize_name(anchor['actor'])
+    if not (first_listener and second_listener) or any(
+            normalize_name(item[0]).split()[0]==owner.split()[0] for item in (first_listener,second_listener)):
+        return
+    identity = text[identified.start+1:identified.end-1]
+    spoken_name = NEWCOMER_INTRO.search(identity)
+    if (not spoken_name or normalize_name(spoken_name['name']) not in (owner,owner.split()[0])
+            or (prefix:=identity[:spoken_name.start()].strip()) and not PROFILE_AFFIRMATION.fullmatch(prefix)):
+        return
+    proof = witness(arrival,identified.end)
+    if len(proof)!=10:
+        return
+
+    def add(quote, evidence):
+        reports[quote] = {**anchor,'quote':quote,'reporting_start':quote.end,'reporting_end':quote.end,
+                          'introduction_witness':evidence}
+
+    add(definition,proof)
+    add(identified,proof)
+    if len(following)<6 or not re.search(r'(?i)\b(?:see|notice|look at) that\?$',identity):
+        return
+    directions,thanks = following[4:6]
+    if (directions in reports or not plain_quote(directions)
+            or not PROFILE_GUIDE.match(text,directions.start+1,directions.end-1)
+            or not NEXT_PARAGRAPH.fullmatch(text,directions.end,thanks.start)
+            or not PROFILE_THANKS.fullmatch(text,thanks.start+1,thanks.end-1)):
+        return
+    beat_start = NEXT_PARAGRAPH.match(text,identified.end,directions.start)
+    beat_end = text.rfind('\n\n',identified.end,directions.start)
+    if not beat_start or beat_end<beat_start.end() or text[beat_end:directions.start].strip():
+        return
+    beat = PROFILE_POINT.match(text,beat_start.end(),beat_end)
+    if not beat or beat['subject'].casefold()!=PROFILE_GENDER.get(role):
+        return
+    setting = text[beat.end():beat_end]
+    if setting and ('\n' in setting or not PROFILE_PLACE.match(setting)
+                    or NEW_VOICE_COMPETITION.search(setting) or VOICE_SCENE_BREAK.search(setting)):
+        return
+    last_listener = named_profile_listener(text,thanks,reports)
+    if not last_listener or normalize_name(last_listener[0]) not in {
+            normalize_name(item[0]) for item in (first_listener,second_listener)}:
+        return
+    guided_proof = witness(arrival,last_listener[1])
+    if len(guided_proof)==13:
+        add(directions,guided_proof)
 
 
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
-                 profiled_speakers=False):
+                 profiled_speakers=False, profiled_exchanges=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -476,7 +580,9 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
             earlier = outer[index-2] if returning_staff_reports and index>=2 else None
             indirect_staff_report(text,quote,previous,following,reports,witness,earlier=earlier)
         if profiled_speakers:
-            profiled_new_speaker(text,quote,previous,following,reports,witness)
+            profile = profiled_new_speaker(text,quote,previous,following,reports,witness)
+            if profile and profiled_exchanges:
+                profiled_exchange(text,quote,outer[index+1:index+7],reports,witness,profile)
         if quote in reports:
             continue
         if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):
