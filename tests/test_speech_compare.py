@@ -319,6 +319,26 @@ def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
         assert c(compare(source,observed))!=c(source)
 
 
+def test_marked_opening_hesitation_retains_the_sound_and_neighboring_words():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for source,observed in (
+        ('“…Uhh—wait—hold the door.”','Uh, wait, hold the door.'),
+        ("‘Err… it's stuck again,’ she said.","Er, it's stuck again, she said."),
+    ):
+        assert c(compare(source,observed))==c(source)
+    for source,observed in (
+        ('“Uhh—wait here.”','Um, wait here.'),
+        ('“Uhh—wait here.”','Wait here.'),
+        ('“Uhh—wait here.”','Uh, wait there.'),
+        ("‘Err… it's stuck again,’ she said.","Or it's stuck again, she said."),
+        ('Err… if you dare.','Er, if you dare.'),
+        ('They err when they rush.','They er when they rush.'),
+        ('“Uhh...!”','Uh!'),
+    ):
+        assert c(compare(source,observed))!=c(source)
+
+
 def test_bare_volt_needs_measurement_context():
     from audiobook.speech_compare import mathematical_markers
 

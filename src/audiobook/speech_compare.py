@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v117'
+POLICY='bounded-english-composed-scale-typed-v118'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -565,6 +565,10 @@ LEXICAL_HOMOPHONES = {left:right for pair in (
 ) for left,right in (pair,pair[::-1])}
 RANK_LETTER_SPELLINGS = {'C':{'sea','see'},'D':{'dee'}}
 HYPHENATED_RANKED = re.compile(r'[-‐‑](?i:ranked)\b')
+OPENING_HESITATION = re.compile(
+    r"^[ \t\"'“‘«…]*(?:\.{3}[ \t]*)?(?P<sound>(?i:uhh+|err+))(?=[ \t]*(?:…|\.{3}|[—–]))")
+HESITATION_CLAUSE_OPENERS = {"i","i'm","i've","he","he's","it","it's","she","she's","they",
+                             "they're","we","we're","you","you're","there","there's"}
 
 
 def standalone_word(text, match):
@@ -649,6 +653,11 @@ def source_spelling_observation(expected, observed, name_roles=None):
                   and not competing_name(name,other)}
     candidates.update(i for i,other,_ in masked_letter_spellings(expected)
                       if i<len(heard) and heard[i]==other)
+    if len(reference)>1 and heard and (pause:=OPENING_HESITATION.match(expected)):
+        sound = pause['sound'].lower()
+        if ((sound.startswith('uh') and heard[0]=='uh')
+                or (sound.startswith('er') and heard[0]=='er' and reference[1] in HESITATION_CLAUSE_OPENERS)):
+            candidates.add(0)
     if ('won' in reference or LEXICAL_HOMOPHONES.keys() & set(reference)
             or any(match[0] in RANK_LETTER_SPELLINGS for match in expected_words)):
         candidates.update(homophone_sites(expected,observed,expected_words,heard_words,reference,heard,roles))
