@@ -1277,3 +1277,27 @@ def test_joined_ranked_title_preserves_its_rarity_and_section():
     changed_parts = [{**part,'end':len(no_printed_rarity[part['block']])} for part in parts]
     changed = {**unit,'cast':{**cast,'evidence':changed_spans,'reading_parts':changed_parts}}
     assert status_observation(changed,joined,no_printed_rarity)==(joined,None)
+
+
+def test_asr_digit_format_retains_article_at_same_measurement():
+    from audiobook.speech_compare import comparison_tokens, mathematical_markers, notation_observation
+
+    for expected, heard in (
+        ('Stay within a hundred-foot radius.', 'Stay within a 100-foot radius.'),
+        ('We walked a thousand feet.', 'We walked a 1,000 feet.'),
+        ('Stay within a 100-foot radius.', 'Stay within a hundred-foot radius.'),
+    ):
+        reading = notation_observation(expected,heard)
+        assert comparison_tokens(reading)==comparison_tokens(expected)
+        assert mathematical_markers(reading)==mathematical_markers(expected)
+
+    expected = 'Stay within a hundred-foot radius.'
+    for heard in ('Stay within a 10-foot radius.', 'Stay within a 100-yard radius.',
+                  'Stay within a 1,00-foot radius.', 'Stay within the 100-foot radius.',
+                  'Stay outside a 100-foot radius.'):
+        assert notation_observation(expected,heard)==heard
+    repeated = 'Stay within a 100-foot radius and a 100-foot radius.'
+    assert comparison_tokens(notation_observation(expected,repeated)) != comparison_tokens(expected)
+    printed_digits = 'Stay within a 100-foot radius.'
+    missing_article = 'Stay within 100-foot radius.'
+    assert comparison_tokens(notation_observation(printed_digits,missing_article)) != comparison_tokens(printed_digits)

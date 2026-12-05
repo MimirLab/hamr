@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v128'
+POLICY='bounded-english-composed-scale-typed-v129'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -936,6 +936,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     observed=revision_id_observation(expected,observed)
     observed=codename_observation(expected,observed)
     observed=reference_range_observation(expected,observed)
+    observed=article_measurement_observation(expected,observed)
     observed=percentage_range_observation(expected,observed)
     observed=contextual_clock_observation(expected,observed)
     observed=reporting_adverb_observation(expected,observed)
@@ -1371,6 +1372,36 @@ def shared_adjacent_substitutions(first, second):
 
 UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?|pence'
 UNIT_WORD=re.compile(UNITS)
+ARTICLE_MEASUREMENT_SCALES = {'hundred':100,**SCALES}
+ARTICLE_MEASUREMENT = re.compile(
+    rf"(?<![\w./'’\-‐‑])a[ \t]+(?P<scale>{'|'.join(ARTICLE_MEASUREMENT_SCALES)}"
+    rf"|[1-9][0-9]{{0,2}}(?:,[0-9]{{3}}){{1,3}}|[1-9][0-9]{{0,9}})"
+    rf"(?:[ \t]+|[-‐‑])(?P<unit>{UNITS})(?![\w/'’\-‐‑]|[.,][0-9])",re.I)
+
+
+def article_measurement_observation(expected, observed):
+    """Match an article and the same measured value at the printed site."""
+    def sites(text):
+        for match in ARTICLE_MEASUREMENT.finditer(text):
+            scale = match['scale'].lower()
+            value = int(scale.replace(',','')) if scale[0].isdigit() else ARTICLE_MEASUREMENT_SCALES[scale]
+            identity = value,match['unit'].lower(),word_context(text,*match.span())
+            yield identity,match
+
+    planned = list(sites(expected))
+    if not planned:
+        return observed
+    received = list(sites(observed))
+    planned_counts = Counter(identity for identity,_ in planned)
+    received_counts = Counter(identity for identity,_ in received)
+    spellings = {identity:match['scale'] for identity,match in planned if planned_counts[identity]==1}
+    for identity,match in reversed(received):
+        source = spellings.get(identity)
+        if source and received_counts[identity]==1 and source[0].isdigit()!=match['scale'][0].isdigit():
+            start,end = match.span('scale')
+            observed = observed[:start]+source+observed[end:]
+    return observed
+
 ELECTRICAL_CONTEXT = {'charge','circuit','coulomb','coulombs','electric','electrical','electricity',
                       'joule','joules','millivolt','millivolts','potential','voltage','voltages',
                       'voltmeter','voltmeters','volts'}
