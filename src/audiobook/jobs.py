@@ -270,11 +270,29 @@ def quote_retake(job,unit,voice=None):
     return None
 
 
+def counted_beat_retake(job,unit,voice=None):
+    if (not unit.get('counted_beat_spans') or unit.get('performance')
+            or continued_dialogue.selection(job,unit) or quote_timing.active(job,unit)):
+        return None
+    for record in reversed(job.get('automatic_retakes',())):
+        if (record.get('seed')!=unit.get('seed',42) or not record.get(speech_text.COUNT_RETAKE_FIELD)
+                or record['identity']!=take_selection(unit)):
+            continue
+        voice = full_cast.effective_voice(job,unit) if voice is None else voice
+        if record[speech_text.COUNT_RETAKE_FIELD]==key(full_cast.voice_identity(voice)):
+            sites = record.get('counted_beat_spans') or record['word_disagreement']['counted_beat_spans']
+            if text:=speech_text.counted_beat_variant(unit,sites):
+                return sites,text
+    return None
+
+
 def planned_request(job,unit,voice):
     text,options = performance.request(unit)
     if text==unit['text']:
         if note:=speech_text.narrator_parenthesis(unit):
             text = note
+        elif counted:=counted_beat_retake(job,unit,voice):
+            _,text = counted
         elif attempt:=quote_retake(job,unit,voice):
             _,text = attempt
     return text,options
@@ -1543,6 +1561,17 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     if not any(row['identity']==identity and row.get(field) for row in history):
                         voice = full_cast.effective_voice(j,target)
                         retake_record[field] = key(full_cast.voice_identity(voice))
+                if (witness and len(set(witness.get('observer_sha256',())))==2
+                        and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
+                        and not target.get('performance') and not speech_text.narrator_parenthesis(target)):
+                    voice = full_cast.effective_voice(j,target)
+                    sites = witness.get('counted_beat_spans',()) if 'quantity' in automatic['reasons'] else ()
+                    if active:=counted_beat_retake(j,target,voice):
+                        earlier,_ = active
+                        sites = sorted({tuple(site) for site in (*earlier,*sites)})
+                    if speech_text.counted_beat_variant(target,sites):
+                        retake_record['counted_beat_spans'] = [list(site) for site in sites]
+                        retake_record[speech_text.COUNT_RETAKE_FIELD] = key(full_cast.voice_identity(voice))
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:

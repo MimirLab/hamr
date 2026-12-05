@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=371
+RULE_NUMBER=372
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -48,6 +48,7 @@ DISPLAY_AFFLICTION_RANK_READINGS=rules_since(371)
 DETAILED_DISPLAY_READINGS=rules_since(366)
 RANK_MODIFIER_READINGS=rules_since(367)
 DECORATIVE_FACE_READINGS=rules_since(368)
+COUNTED_BEAT_READINGS=rules_since(372)
 CONTINUED_SENTENCE_RULES=rules_since(163)
 CAST_FOCUS_RULES=rules_since(164)
 NATIVE_PDF_STYLE_RULES=rules_since(165)
@@ -600,6 +601,12 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if decorative_face and any('emoji_speech' in settings
                                        for _,settings in resolver.scoped_conventions(block_chapter,block_chapter_id,None)):
                 decorative_face = ()
+        counted_beats = ()
+        if (rule_revision in COUNTED_BEAT_READINGS and doc.format=='epub' and b.role=='body'
+                and b.id not in overrides and effective['mode']!='procedure'):
+            from .epub_semantics import counted_beat_readings
+
+            counted_beats = counted_beat_readings(b,[*occupied,*rank_modifiers,*decorative_face])
         reading_projection = {} if casting else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
@@ -768,6 +775,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if display_labels and action=='speak':decisions[-1]['source_display_labels']=display_labels
         if rank_modifiers and action=='speak':decisions[-1]['source_rank_modifiers']=rank_modifiers
         if decorative_face and action=='speak':decisions[-1]['source_decorative_face']=list(decorative_face)
+        if counted_beats and action=='speak':decisions[-1]['source_counted_beats']=counted_beats
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:
@@ -968,5 +976,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         result['intake'] = {**intake,'language':doc.language,'units':[
             {field:item[field] for field in source_fields if field in item}
             for item in doc.inventory if isinstance(item,dict)]}
+    if rule_revision in COUNTED_BEAT_READINGS:
+        from .speech_text import attach_counted_beats
+
+        attach_counted_beats(result['utterances'],decisions)
     result['plan_sha256']=key(result)
     return result

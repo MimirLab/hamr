@@ -1,5 +1,6 @@
 """Prepare the speech payload while retaining the source's typography."""
 from bisect import bisect_left
+from difflib import SequenceMatcher
 import re
 
 from .core import Error
@@ -7,6 +8,7 @@ from .core import Error
 
 REVISION = 3
 QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha256')
+COUNT_RETAKE_FIELD = 'counted_beat_voice_sha256'
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
@@ -16,6 +18,96 @@ def clean(job, text):
     if job.get('speech_text_revision') not in (1,2,3) or not any(mark in text for mark in WORD_JOINERS):
         return text
     return PUNCTUATION_LAYOUT.sub(lambda match: match[0].translate(DROP_JOINERS), text)
+
+
+def attach_counted_beats(units, decisions):
+    """Bind source-marked counts to ordinary narration without changing its first reading."""
+    owned = {row['block']: row for row in decisions if row.get('source_counted_beats')}
+    if not owned:
+        return
+    for unit in units:
+        cast = unit.get('cast')
+        if cast and (cast.get('speaker') != 'narrator' or cast.get('kind') != 'narration'):
+            continue
+        spans = {}
+        ambiguous = set()
+        text = unit['text']
+        for source in unit['sources']:
+            row = owned.get(source)
+            if row is None:
+                continue
+            reading = row.get('spoken_prefix', '') + row['spoken']
+            for span in row['source_counted_beats']:
+                printed = span['source']
+                if reading.count(printed) != 1 or text.count(printed) != 1:
+                    continue
+                if cast and not any(part['block'] == source
+                                    and printed in reading[part['start']:part['end']]
+                                    for part in cast.get('reading_parts', ())):
+                    continue
+                start = text.index(printed)
+                location = (start, start + len(printed))
+                if location in spans:
+                    ambiguous.add(location)
+                spans[location] = span['reading']
+        if selected := [[start, end, spans[start, end]] for start, end in sorted(spans.keys()-ambiguous)]:
+            unit['counted_beat_spans'] = selected
+
+
+def counted_beat_losses(unit, first, second):
+    """Find source count values that both readers missed at the same anchored position."""
+    from .speech_compare import comparison_tokens, notation_observation
+
+    spans = unit.get('counted_beat_spans')
+    if not spans or unit.get('performance'):
+        return []
+    text = unit['text']
+    expected = comparison_tokens(text)
+
+    def missing(observation):
+        heard = comparison_tokens(notation_observation(text, observation))
+        edits = SequenceMatcher(None, expected, heard, autojunk=False).get_opcodes()
+        positions = set()
+        for index, (operation, start, end, first, last) in enumerate(edits):
+            if operation not in ('replace', 'delete') or any(not token.startswith('#') for token in expected[start:end]):
+                continue
+            left = edits[index-1] if index else None
+            right = edits[index+1] if index+1 < len(edits) else None
+            before = left[2]-left[1] if left and left[0] == 'equal' else 0
+            after = right[2]-right[1] if right and right[0] == 'equal' else 0
+            if before+after < 2 or (start > 0 and not before) or (end < len(expected) and not after):
+                continue
+            positions.update(i for i in range(start, end) if expected[i] not in heard[first:last])
+        return positions
+
+    shared = missing(first) & missing(second)
+    if not shared:
+        return []
+    result = []
+    for start, end, _ in spans:
+        before = comparison_tokens(text[:start])
+        values = comparison_tokens(text[start:end])
+        after = comparison_tokens(text[end:])
+        if expected == before+values+after and shared.intersection(range(len(before),len(before)+len(values))):
+            result.append([start,end])
+    return result
+
+
+def counted_beat_variant(unit, sites):
+    """Spell out the count at each supported source span while preserving canonical words."""
+    from .speech_compare import comparison_tokens
+
+    readings = {(start,end): text for start,end,text in unit.get('counted_beat_spans',())}
+    if not sites or any(tuple(site) not in readings for site in sites):
+        return ''
+    original = text = unit['text']
+    right = len(original)
+    for start, end in sorted(sites,reverse=True):
+        if not 0 <= start < end <= right:
+            return ''
+        text = text[:start] + readings[start,end] + text[end:]
+        right = start
+    return text if text != original and comparison_tokens(text)==comparison_tokens(original) else ''
 
 
 def actor_quote(unit):

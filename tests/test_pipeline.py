@@ -120,6 +120,93 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         assert result['status']=='needs_review' and not saved['automatic_retakes']
 
 
+@pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','later_retry','uncertain_retry'])
+def test_epub_count_recovery_checks_the_same_value_and_both_new_readings(tmp_path,monkeypatch,case):
+    from audiobook import qa,qa_cache
+    from audiobook.core import Store,loadjson
+    from test_upstream_epub import book
+
+    source = tmp_path/'counts.epub'
+    text = '<p><i>5… 6… 7…</i> Her boat was already at the crossing.</p>'
+    source.write_bytes(book({'c':text},['c']))
+    output = tmp_path/'books'
+    output.mkdir()
+    store = Store(tmp_path/'state')
+    jid = jobs.create(store,source,voice='cast:james-burke',output=output)['job']
+    job = store.get(jid)
+    target, = (unit for unit in job['plan']['utterances'] if unit.get('counted_beat_spans'))
+    job['backend'] = {'fixture':'transport-only control'}
+    store.save(job)
+    requests = []
+    primary, secondary = Path('/fixture-one'), Path('/fixture-two')
+
+    def identity(_python,model,_worker):
+        return {'model_files':{'model.bin':model.name}}
+
+    def observe(store,current,units,python,model):
+        rows = []
+        for unit in units:
+            receipt = jobs.valid_take(store,current,unit,jobs.clip_key(unit,current))
+            heard = unit['text']
+            if unit['id']==target['id']:
+                if model==primary and unit.get('seed',42)==42:
+                    heard = 'Sev six seven. Her boat was already at the crossing.'
+                elif model==secondary and (case!='one_reader' and unit.get('seed',42)==42
+                                           or case=='bad_replacement' and unit.get('seed')==43):
+                    heard = 'Seven six seven. Her boat was already at the crossing.'
+                elif (unit.get('seed')==43 and
+                      (case=='later_retry' or case=='uncertain_retry' and model==primary)):
+                    heard = 'Five six seven. Her boat was already at the coast.'
+            rows.append({'utterance':unit['id'],'text':heard,'pcm_sha256':receipt['sha256'],
+                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
+                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+
+    def verify_subset(store,current,targets,python,model,_excluded,**options):
+        rows,checker,_ = observe(store,current,[unit for unit,_ in targets],python,model)
+        return checker,{row['utterance']:row for row in rows}
+
+    class Engine:
+        def __init__(self,*args): pass
+        def __enter__(self): return self
+        def __exit__(self,*args): pass
+        def speech(self,text,voice,seed=42):
+            requests.append((text,seed))
+            pcm = (10000*np.sin(np.arange(RATE)*2*np.pi*(220+seed)/RATE)).astype('<i2').tobytes()
+            return validate_pcm(pcm)
+
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',verify_subset)
+    retry = case in ('later_retry','uncertain_retry')
+    result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2 if retry else 1)
+    saved = store.get(jid)
+    assert next(unit['text'] for unit in saved['plan']['utterances'] if unit['id']==target['id'])==target['text']
+    assert (target['text'],42) in requests
+    if case=='one_reader':
+        assert result['status']=='needs_review' and not saved['automatic_retakes']
+        assert all(seed==42 for _,seed in requests)
+        return
+    retake = saved['automatic_retakes'][0]
+    assert retake['word_disagreement']['counted_beat_spans']
+    assert len(saved['automatic_retakes'])==(2 if retry else 1)
+    assert [text for text,seed in requests if seed==43]==['Five… six… seven… Her boat was already at the crossing.']
+    report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
+    row = next(row for row in report['rows'] if row['utterance']==target['id'])
+    if case=='confirmed' or retry:
+        assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
+        assert row['replacement_count_confirmation']['matches_reading']
+        if retry:
+            assert [
+                text for text,seed in requests if seed==44
+            ]==['Five… six… seven… Her boat was already at the crossing.']
+        if case=='uncertain_retry':
+            assert saved['automatic_retakes'][1]['reasons']==['count_replacement_unconfirmed']
+    else:
+        assert result['status']=='needs_review' and qa.RETAKEN_COUNT_REVIEW in row['flags']
+
+
 @pytest.mark.parametrize('max_new_takes',[None,0])
 def test_cached_pipeline_runs_required_qa_before_real_ffmpeg_publication(tmp_path,monkeypatch,max_new_takes):
     source=tmp_path/'book.md';source.write_text('First complete source sentence.\n\nLast complete source sentence.')

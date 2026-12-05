@@ -1,5 +1,6 @@
 # hamr development
 
+- Hamr keeps the first reading of a printed EPUB count. If two independent speech checks miss a value at the same position in an italic sequence, a bounded retake spells out the count. Hamr checks the full replacement with both readers before publication.
 - The series dossier exposes supported fantasy forms with exact source citations. Cast files can carry a confirmed form into an earlier volume, and new Full Cast plans name that form in the Breeze actor direction.
 - An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
 - A voice-only dossier refresh preserves verified voices when a different actor changes seed allocation for a shared casting direction.

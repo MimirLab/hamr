@@ -12,6 +12,8 @@ LETTER_SIGNOFF='letter_signoff'
 AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector',
              'abbreviation_label',HEADING_ORDINAL,LETTER_SIGNOFF}
 SIGNED=re.compile(r'''["“‘']?(\(signed\),?)(?=\s)''',re.I)
+COUNTED_BEAT = r'(?:0|[1-9][0-9]?)(?:…|\.{3})'
+COUNTED_BEATS = re.compile(rf'{COUNTED_BEAT}(?:[ \t]+{COUNTED_BEAT})+')
 HAN_NAMES=('CJK UNIFIED IDEOGRAPH','CJK COMPATIBILITY IDEOGRAPH')
 KANA_NAMES=('HIRAGANA LETTER','KATAKANA LETTER')
 KANA_MARKS={'KATAKANA-HIRAGANA PROLONGED SOUND MARK','HIRAGANA ITERATION MARK','HIRAGANA VOICED ITERATION MARK',
@@ -115,6 +117,35 @@ def signoff_reading(block):
                           'origin':span['origin']})
         return edits
     return ()
+
+
+def counted_beat_readings(block, occupied):
+    """Speak an explicitly styled sequential count while preserving its pauses."""
+    from .typed_readings import decimal
+
+    spans = block.locator.get('inline_semantics',())
+    blocked = [*occupied,*(span for span in spans if span['kind'] in MATH_SPANS or span['kind'] in (
+        'hidden','literal','note_reference','pronunciation_hint','ruby','layout_reading','typed_reading'))]
+    italics = sorted((span for span in spans if span['kind']=='font_style' and span.get('style')=='italic'),
+                     key=lambda span:(span['source_start'],-span['source_end']))
+    readings = []
+    for span in italics:
+        start,end,text = span['source_start'],span['source_end'],span['source']
+        if (block.source[start:end]!=text or not COUNTED_BEATS.fullmatch(text)
+                or any(other['source_start']<end and start<other['source_end'] for other in blocked)):
+            continue
+        values = [int(value) for value in re.findall(r'[0-9]+',text)]
+        steps = {right-left for left,right in zip(values,values[1:])}
+        if steps not in ({1},{-1}):
+            continue
+        reading = re.sub(r'[0-9]+',lambda match:decimal(match[0]),text)
+        if not (prefix:=block.source[:start].rstrip()) or prefix[-1] in '.!?':
+            reading = reading.capitalize()
+        edit = {'kind':'typed_reading','source_start':start,'source_end':end,'source':text,
+                'reading':reading,'values':values,'origin':'Printed italic count with ellipses'}
+        readings.append(edit)
+        blocked.append(edit)
+    return readings
 
 
 def noteref(node):

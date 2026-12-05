@@ -8982,7 +8982,7 @@ def test_affliction_notice_speaks_its_printed_rank_only_in_the_game_interface():
     assert changed['source']==' II'
     assert sources['affliction'][changed['source_start']:changed['source_end']]==changed['source']
     for identity in sources.keys()-{'affliction'}:
-        expected = {**before[identity],'rule':'faithful-371'}
+        expected = {**before[identity],'rule':current['rule_revision']}
         assert after[identity]==expected
     assert before['skill']['spoken']=='Skill Learned: Iron Ward two.'
     assert current['chapters']==prior['chapters']

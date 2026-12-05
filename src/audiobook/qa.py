@@ -2,7 +2,8 @@ from __future__ import annotations
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
-from .jobs import clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,quote_retake
+from .jobs import (clip_key,valid_take,summary,final_path,verify_publication,take_signature,take_selection,
+                   quote_retake,counted_beat_retake)
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
@@ -183,6 +184,7 @@ TAIL_REVIEW = 'ASR recovers a source prefix but misses its ending; inspect possi
 RETAKEN_ENDING_REVIEW = 'An independent speech check has yet to confirm the replacement ending.'
 OPENING_REVIEW = 'ASR misses the opening words of the planned reading; inspect possible missing speech.'
 RETAKEN_OPENING_REVIEW = 'An independent speech check has yet to confirm the replacement opening words.'
+RETAKEN_COUNT_REVIEW = 'An independent speech check has yet to confirm the replacement count.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
 
 
@@ -233,6 +235,8 @@ def retaken_boundary_checks(job):
 
 
 def boundary_confirmation(job, unit, attempts):
+    if counted_beat_retake(job,unit):
+        return 'replacement_count_confirmation', RETAKEN_COUNT_REVIEW
     attempt = attempts.get((take_selection(unit),unit.get('seed',42)))
     if not attempt and quote_retake(job,unit):
         return 'replacement_ending_confirmation', RETAKEN_ENDING_REVIEW
@@ -241,10 +245,10 @@ def boundary_confirmation(job, unit, attempts):
 
 def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,model,saved,recheck):
     from .qa_cache import model_fingerprint, observe_subset, reading
-    from .speech_text import QUOTE_RETAKE_FIELDS
+    from .speech_text import COUNT_RETAKE_FIELD, QUOTE_RETAKE_FIELDS
 
     attempts = retaken_boundary_checks(job)
-    if not attempts and not any(any(field in row for field in QUOTE_RETAKE_FIELDS)
+    if not attempts and not any(any(field in row for field in (*QUOTE_RETAKE_FIELDS,COUNT_RETAKE_FIELD))
                                 for row in job.get('automatic_retakes',())):
         return None
     candidates = []
@@ -298,7 +302,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
-            saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer'))
+            saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer')
+                                   or previous.get('replacement_count_observer'))
             saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
             saved_status_observer=previous.get('display_status_observer') or saved_word_observer
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
@@ -450,9 +455,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if body_observer is not None:
             report['body_spelling_observer'] = body_observer
         if retake_observer is not None:
-            for edge in ('ending','opening'):
-                if any(f'replacement_{edge}_confirmation' in row for row in rows):
-                    report[f'replacement_{edge}_observer'] = retake_observer
+            for portion in ('ending','opening','count'):
+                if any(f'replacement_{portion}_confirmation' in row for row in rows):
+                    report[f'replacement_{portion}_observer'] = retake_observer
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')

@@ -115,6 +115,43 @@ def test_epub_chapter_parts_require_a_matching_navigation_title_and_link():
     assert comparison_tokens(notation_observation(later,'The Northern Wall, Part XXI.'))==comparison_tokens(later)
 
 
+def test_epub_binds_styled_consecutive_counts_to_recovery_without_changing_the_first_reading():
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.speech_text import counted_beat_variant
+
+    fixture = ('<h1 id="title">The Crossing</h1>'
+               '<p><span style="font-style: italic">9… 10…</span> Then they came.</p>'
+               '<p>She counted <span style="font-style: italic">4... 3... 2...</span> before moving.</p>'
+               '<p>They saw 9… 10… at the gate.</p>'
+               '<p>There were <span style="font-style: italic">4… 7…</span> in the list.</p>'
+               '<p>Keep <span style="font-style: italic">09… 10…</span> as printed.</p>'
+               '<p>Use <code><span style="font-style: italic">3… 4…</span></code> literally.</p>'
+               '<p>Mara said, “Go now.”</p>')
+    source = epub(book({'chapter':fixture},['chapter'],'<a href="chapter.xhtml#title">The Crossing</a>'))
+    earlier = plan(source,{'full_cast':True},rule_revision='faithful-371')
+    revised = plan(source,{'full_cast':True})
+    assert for_rules(earlier['rule_revision'])==for_rules(revised['rule_revision'])
+    assert earlier['full_cast']['quotation_fragments']==revised['full_cast']['quotation_fragments']
+    before = {row['source']:row for row in earlier['decisions']}
+    after = {row['source']:row for row in revised['decisions']}
+    assert before.keys()==after.keys()
+    changed = {'9… 10… Then they came.':'Nine… ten… Then they came.',
+               'She counted 4... 3... 2... before moving.':'She counted four... three... two... before moving.'}
+    for printed,row in after.items():
+        assert row['spoken']==before[printed]['spoken']
+        if printed in changed:
+            edit, = row['source_counted_beats']
+            assert printed[edit['source_start']:edit['source_end']]==edit['source']
+            assert 'source_counted_beats' not in before[printed]
+            unit, = (unit for unit in revised['utterances'] if row['block'] in unit['sources'])
+            span, = unit['counted_beat_spans']
+            assert counted_beat_variant(unit,[span[:2]])==unit['text'].replace(printed,changed[printed])
+        else:
+            assert 'source_counted_beats' not in row
+    assert set(changed)<=after.keys()
+    assert speech(earlier)==speech(revised)
+
+
 def test_epub_title_spelling_preserves_other_speech_disagreements():
     from dataclasses import asdict
 

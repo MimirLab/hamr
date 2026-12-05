@@ -5,7 +5,7 @@ from difflib import SequenceMatcher
 from itertools import groupby
 import math,time
 from .core import Error,key,writejson,loadjson,filehash,fault
-from . import jobs,performance,qa,qa_cache,speech_text
+from . import continued_dialogue,jobs,performance,qa,qa_cache,quote_timing,speech_text
 from .asr_fluid import BOOK_RAM_HEADROOM, Recipe, memory_available
 from .speech_compare import (aligned_substitutions, comparison_tokens, extra_final_words, isolated_substitutions,
                              mathematical_markers, negations, notation_observation, quantities,
@@ -17,7 +17,8 @@ from .full_cast import effective_voice
 
 SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss','short_ending_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
-MEANING_CHANGES = {'quantity','count','negation','negation_scope','math_or_unit','reference_leakage'}
+MEANING_CHANGES = {'quantity','count','count_replacement_unconfirmed','negation','negation_scope',
+                   'math_or_unit','reference_leakage'}
 
 
 def retake_priority(reasons, *, reaction=False):
@@ -294,12 +295,15 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             alignment = aligned_substitutions(u['text'],first)
                         if final and not row.get('observation_warnings') and not u.get('fragment_echo'):
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
-                if mismatch or alignment or residual or extra_ending or short_opening:
+                count_retry = final and jobs.counted_beat_retake(j,u)
+                if mismatch or alignment or residual or extra_ending or short_opening or count_retry:
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
                     if short_opening:
                         mismatch.add('short_opening_loss')
                     if short_ending:
                         mismatch.add('short_ending_loss')
+                    if count_retry:
+                        mismatch.add('count_replacement_unconfirmed')
                     priorities[u['id']] = retake_priority(mismatch)
             confirmed=[]
             endings=[]
@@ -370,6 +374,17 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     shared=corroborated(u['text'],first,second,u.get('protected_counts'),(effective_voice(j,u) or {}).get('transcript'))
                     if u.get('performance'):
                         shared &= SOURCE_LOSSES
+                    counted_beats = []
+                    if not final and u.get('counted_beat_spans'):
+                        # Use the full timing check before retrying a printed count.
+                        shared.discard('quantity')
+                    if (final and u.get('counted_beat_spans') and not row.get('observation_warnings')
+                            and not continued_dialogue.selection(j,u) and not quote_timing.active(j,u)):
+                        counted_beats = speech_text.counted_beat_losses(u,first,second)
+                        if counted_beats and qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']:
+                            shared.add('quantity')
+                        else:
+                            counted_beats = []
                     sites = shared_residual_sites(u['text'],first,second) if residual else set()
                     if (sites and final and not row.get('observation_warnings')
                             and qa.missing_short_final_word(u['text'],first)
@@ -426,6 +441,15 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         if shared & {'terminal_word_insertion','terminal_insertion_site'}:
                             terminal_endings={'expected_token_index':len(expected),
                                               'primary':list(extra_ending),'secondary':list(suffix)}
+                    if (not shared and final and not row.get('observation_warnings')
+                            and jobs.counted_beat_retake(j,u)):
+                        # This is another attempt at the original corroborated
+                        # repair. Both readers still need to clear the new take.
+                        second_read = qa_cache.reading(u,row,other,{},confirming_observer)
+                        if second_read['timing_valid'] and (
+                                comparison_tokens(first)!=comparison_tokens(u['text'])
+                                or not second_read['matches_reading']):
+                            shared.add('count_replacement_unconfirmed')
                     if shared:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)]}
@@ -433,6 +457,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:
                             witness['terminal_endings']=terminal_endings
+                        if counted_beats:
+                            witness['counted_beat_spans'] = counted_beats
                         confirmed.append((u,shared,witness))
                         # Downgraded leads should not stop a search for higher-priority
                         # or earlier same-priority candidates.
