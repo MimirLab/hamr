@@ -299,6 +299,8 @@ def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
         ('She opened the C-grade chest.', 'She opened the sea grade chest.'),
         ('It reached tier C after dark.', 'It reached tier see after dark.'),
         ('The C plus ranked dungeon sealed.', 'The sea plus ranked dungeon sealed.'),
+        ('She entered a D-ranked dungeon.', 'She entered a de-ranked dungeon.'),
+        ('The D plus ranked tower sealed.', 'The dee plus ranked tower sealed.'),
     ):
         assert c(compare(source,observed))==c(source)
     for source,observed in (
@@ -308,6 +310,11 @@ def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
         ('They used C++ grade software.','They used sea grade software.'),
         ('Her grade was C.','Her grade was D.'),
         ('The kayak crossed a sea by night.','The kayak crossed a C by night.'),
+        ('She entered a D-ranked dungeon.', 'She entered a de-ranked tower.'),
+        ('She entered a D-ranked dungeon.', 'She entered a de ranked dungeon.'),
+        ('She entered a D plus ranked dungeon.', 'She entered a de-ranked dungeon.'),
+        ('She entered a D-graded dungeon.', 'She entered a de-graded dungeon.'),
+        ('The clerk de-ranked the dungeon.', 'The clerk D-ranked the dungeon.'),
     ):
         assert c(compare(source,observed))!=c(source)
 

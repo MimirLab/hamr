@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v116'
+POLICY='bounded-english-composed-scale-typed-v117'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -563,7 +563,8 @@ LEXICAL_HOMOPHONES = {left:right for pair in (
     # Bite and bight retain the same voiceless plural ending.
     ('bites','bights'),
 ) for left,right in (pair,pair[::-1])}
-RANK_LETTER_SPELLINGS = {'C':{'sea','see'}}
+RANK_LETTER_SPELLINGS = {'C':{'sea','see'},'D':{'dee'}}
+HYPHENATED_RANKED = re.compile(r'[-‐‑](?i:ranked)\b')
 
 
 def standalone_word(text, match):
@@ -577,7 +578,13 @@ def homophone_sites(expected, observed, expected_words, heard_words, reference, 
     protected = {word for name in roles for word in words(name)}
     for index,(printed,recognized) in enumerate(zip(reference,heard)):
         source,recovered = expected_words[index],heard_words[index]
-        rank = source.start() in rank_offsets and recognized in RANK_LETTER_SPELLINGS.get(source[0],())
+        # The /diː/ spelling "de-" can represent the printed D only when
+        # both readings join it to "ranked". De- is also a productive prefix.
+        joined_d_rank = (source[0]=='D' and recognized=='de'
+                         and HYPHENATED_RANKED.match(expected,source.end())
+                         and HYPHENATED_RANKED.match(observed,recovered.end()))
+        rank = source.start() in rank_offsets and (
+            recognized in RANK_LETTER_SPELLINGS.get(source[0],()) or joined_d_rank)
         # The past tense of win and written-out one share a pronunciation.
         # Keep name and currency contexts in the review.
         before = reference[index-1] if index else ''
