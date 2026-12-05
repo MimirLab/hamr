@@ -260,6 +260,19 @@ def test_letter_rank_homophones_keep_grade_words_modifiers_and_names():
         assert c(compare(source,observed))!=c(source)
 
 
+def test_bare_volt_needs_measurement_context():
+    from audiobook.speech_compare import mathematical_markers
+
+    for text in ('She used Volt Step.', 'He tried a Volt Step.', 'Three. Volt Step was next.',
+                 'Skills: Iron Wall one. Volt Surge two.', 'Skills: Iron Wall 1, Volt Surge 2.'):
+        assert 'unit:volt' not in mathematical_markers(text)
+    for text in ('The signal dropped by one volt.', 'It fell by a volt.',
+                 'The volt is the unit of electrical potential.', 'Use one volt per meter.',
+                 'The device outputs a volt at full load.', 'The meter showed five volts.'):
+        assert mathematical_markers(text)['unit:volt']==1
+    assert c('She used Volt Step.')!=c('She used Vault Step.')
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))

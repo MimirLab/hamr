@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v103'
+POLICY='bounded-english-composed-scale-typed-v104'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -1175,6 +1175,10 @@ def shared_adjacent_substitutions(first, second):
 
 UNITS=r'(?:centi|milli|kilo)?met(?:er|re)s?|milligrams?|kilograms?|grams?|pounds?|yards?|seconds?|degrees?|inch(?:es)?|feet|foot|cm|mm|mg|kg|lbs?|(?:milli|micro)?volts?|kilopascals?|megabytes?|megabits?|kilobytes?|kilobits?|cups?|teaspoons?|tablespoons?|lit(?:er|re)s?|millilit(?:er|re)s?|celsius|fahrenheit|kelvin|ounces?|hours?|minutes?|pence'
 UNIT_WORD=re.compile(UNITS)
+ELECTRICAL_CONTEXT = {'charge','circuit','coulomb','coulombs','electric','electrical','electricity',
+                      'joule','joules','millivolt','millivolts','potential','voltage','voltages',
+                      'voltmeter','voltmeters','volts'}
+VOLTAGE_MEASUREMENT_BOUNDARY = re.compile(r'[,;:\n](?=\s|$)')
 
 
 def unit_name(word):
@@ -1202,6 +1206,22 @@ def unit_sites(ref,hyp):
 
     return {(index,value,expected,observed) for (index,value,expected),(_,_,observed) in zip(readings(ref),readings(hyp))
             if expected!=observed}
+
+
+def singular_voltage_units(tokens):
+    """Count singular volt only with quantity or electrical context."""
+    count = 0
+    for index, word in enumerate(tokens):
+        if word != 'volt':
+            continue
+        before = tokens[index-1] if index else ''
+        after = tokens[index+1] if index+1<len(tokens) else ''
+        adjacent = tokens[max(0,index-3):index]+tokens[index+1:index+4]
+        electrical = ELECTRICAL_CONTEXT.intersection(adjacent)
+        if (electrical or before.startswith('#') or before=='per' or after=='per'
+                or before in ('a','the') and after in ('','is','was','equals','of','in','at')):
+            count += 1
+    return count
 
 
 def mathematical_markers(text):
@@ -1239,14 +1259,19 @@ def mathematical_markers(text):
     for name,pattern in [('divide',r'\bdivided by\b'),('sine',r'\bsine\b'),('cosine',r'\bcosine\b')]:
         markers += [name]*len(re.findall(pattern,text))
     units=re.findall(r'\b('+UNITS+r')\b',text)
-    markers += ['unit:'+unit_name(w) for w in units if w!='second']
-    if 'second' in units:
+    markers += ['unit:'+unit_name(w) for w in units if w not in ('second','volt')]
+    if 'second' in units or 'volt' in units:
         from .boundaries import sentence_parts
 
         # The number at the end of one sentence cannot own the ordinal
         # at the start of the next one.
-        seconds=sum(comparison_tokens(sentence).count('second') for sentence in sentence_parts(text))
-        markers += ['unit:second']*seconds
+        for sentence in sentence_parts(text):
+            if 'second' in units:
+                markers += ['unit:second']*comparison_tokens(sentence).count('second')
+            if 'volt' in units and re.search(r'\bvolt\b',sentence):
+                voltages = sum(singular_voltage_units(comparison_tokens(clause))
+                               for clause in VOLTAGE_MEASUREMENT_BOUNDARY.split(sentence))
+                markers += ['unit:volt']*voltages
     markers += ['denominator:'+unit_name(w) for w in re.findall(r'\bper\s+(?:square\s+|cubic\s+)?('+UNITS+r')\b',text)]
     rates={'percent':r'\b(?:percent|per cent)\b|%', 'per_mille':r'\bper\s+mille\b|‰', 'basis_point':r'\bbasis\s+points?\b'}
     for label,pattern in rates.items():markers += ['rate:'+label]*len(re.findall(pattern,text))
