@@ -9744,3 +9744,47 @@ def test_ranked_observer_keeps_their_replies_separate_from_the_subordinate(
     assert next(row for row in after if row['parts'][0]['block']=='deputy')['speaker']==next(
         row for row in before if row['parts'][0]['block']=='deputy')['speaker']
     assert any(take['cast']['speaker']=='narrator' and 'closed the gate' in take['text'] for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('short','address','named_adviser','reported_adviser','opening_voice','recovers'),[
+    ('Shaw','Captain','Vera','Vera','he',True),
+    ('Alden','Commander','Vera','Vera','he',True),
+    ('Ivor','Captain','Vera','Vera','he',False),
+    ('Shaw','friend','Vera','Vera','he',False),
+    ('Shaw','Captain','Vera','Nora','he',False),
+    ('Shaw','Captain','Nora','Nora','he',False),
+    ('Shaw','Captain','Vera','Vera','she',False),
+])
+def test_ranked_leader_and_adviser_follow_their_own_reported_actions(
+        short,address,named_adviser,reported_adviser,opening_voice,recovers):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc=Document('The watch','text','ranked-adviser-exchange',[
+        Block('intro','He watched the crew assemble. He was Fleet Rank #8, Alden Shaw. The Red Captain.',{}),
+        Block('outcry',f'“Splendid!” {opening_voice} boomed. He slapped his chest. “They’re both ready!”',{}),
+        Block('question',f'“Who do you think should go first, {address}?” It was his adviser, '
+              f'{named_adviser}—a young woman in a grey coat.',{}),
+        Block('rebuke',f'“What?” {short} frowned. He nudged a tray toward the desk; it rattled against '
+              'Vera’s cup. “You always ask about the schedule!”',{}),
+        Block('apology',f'“Sorry…” winced {reported_adviser}, rubbing her wrist.',{}),
+        Block('reply',f'{short} rubbed his chin, and sighed. “I’ll decide tomorrow.” Smiling, he took a sip. '
+              '“They trained well!” He let out a hearty laugh.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=revision) for revision in ('faithful-390',RULES)]
+    before,after=(plan['full_cast']['quotation_fragments'] for plan in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    if not recovers:
+        assert after==before
+        return
+    labels={row['id']:row['label'] for row in new['full_cast']['roles']}
+    assert [labels[row['speaker']] for row in after]==[
+        'Alden Shaw','Alden Shaw','Vera','Alden Shaw','Alden Shaw','Vera','Alden Shaw','Alden Shaw']
+    for row in after:
+        assert row['basis']=='verified_cast_report'
+        assert {part['block'] for part in row['attribution_witness']['parts']}=={
+            'intro','outcry','question','rebuke','apology','reply'}
+    for phrase in ('slapped his chest','rubbing her wrist','took a sip'):
+        assert any(take['cast']['speaker']=='narrator' and phrase in take['text'] for take in new['utterances'])

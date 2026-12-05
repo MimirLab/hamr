@@ -449,6 +449,31 @@ OBSERVER_REPORT = re.compile(
 OBSERVER_GROUP_RESPONSE = re.compile(
     rf'[ \t]*\n\n[ \t]*(?:They(?: all)?|The others) (?:nodded|agreed)\.[ \t]+'
     rf'(?:And |Then )?(?P<name>{PERSON_TOKEN}) (?:turned|looked) back(?: too)?\.')
+RANKED_LEADER_REVEAL = re.compile(
+    rf'\b(?P<subject>He|She) was (?:[A-Z][a-z]+ )?Rank #?\d+,[ \t]+'
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{1,2}})\.'
+    r'(?:[ \t]+The [A-Z][A-Za-z -]{3,60}\.)?[ \t]*$')
+LEADER_OUTCRY = re.compile(
+    r'(?P<report>[ \t]+(?P<subject>he|she) (?P<verb>boomed|bellowed|cried)\.)[ \t]+'
+    r'(?P<reaction>He|She) (?:slapped|patted|clutched) (?:his|her) (?:belly|chest|knee|thigh)\.[ \t]*')
+ADVISER_QUESTION = re.compile(r'\b(?:you|your)\b[^,.!?]{1,120},[ \t]+(?:Master|Captain|Commander)\?',re.I)
+ADVISER_REVEAL = re.compile(
+    rf'[ \t]+It was (?P<possessive>his|her) (?:advis(?:er|or)|deputy|lieutenant),[ \t]+'
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]*[—–][^.!?;:“”"\n]{{3,90}}\.[ \t]*\n\n[ \t]*')
+LEADER_REACTION = re.compile(
+    rf'[ \t]+(?P<name>{PERSON_TOKEN}) (?:scrunched (?:his|her) face|frowned|scowled)\.[ \t]+'
+    rf'(?P<subject>He|She) [^.!?;:“”"\n]{{2,115}}?;[ \t]+[^.!?;:“”"\n]{{1,90}}'
+    rf'\b(?P<adviser>{PERSON_TOKEN})[’\x27]s [a-z -]{{3,40}}\.[ \t]*')
+ADVISER_APOLOGY = re.compile(
+    rf'(?P<report>[ \t]+(?P<verb>winced|mumbled|murmured) (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})),[ \t]+'
+    r'(?:rubbing|touching|feeling)[^.!?;:“”"\n]{3,58}\.[ \t]*\n\n[ \t]*')
+LEADER_CONSIDERS = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}) (?:tongued (?:his|her) cheek|rubbed (?:his|her) chin|'
+    r'scratched (?:his|her) head)(?:,[ \t]+and (?:frowned|sighed|smiled))?\.[ \t]*')
+LEADER_DRINKS = re.compile(
+    r'[ \t]+Smiling,[ \t]+(?P<subject>he|she) took (?:another|a) (?:swig|sip|drink)\.[ \t]*')
+LEADER_LAUGHS = re.compile(
+    r'[ \t]+(?P<subject>He|She) let out (?:another|a) (?:booming|roaring|hearty) laugh[.!]')
 
 
 def profiled_new_speaker(text, quote, previous, following, reports, witness):
@@ -639,14 +664,83 @@ def ranked_observer_exchange(text, quotes, reports, witness):
         reports[quote] = {**anchor,'quote':quote,'verb':verb,'reporting_start':quote.end,'reporting_end':end}
 
 
+def named_adviser_exchange(text, quotes, reports, witness):
+    """Recognize the local short name of a ranked leader and identify their adviser."""
+    if len(quotes)<8:
+        return
+    outcry,praise,question,reaction,rebuke,apology,reply,last = quotes[:8]
+    if any(not plain_quote(quote) or quote.missing_opening or text[quote.start] not in '"“'
+           for quote in quotes[:8]):
+        return
+    introduction_end = text.rfind('\n\n',0,outcry.start)
+    if introduction_end<0 or text[introduction_end+2:outcry.start].strip():
+        return
+    seam = text.rfind('\n\n',0,introduction_end)
+    leader = RANKED_LEADER_REVEAL.search(text,seam+2 if seam>=0 else 0,introduction_end)
+    opening = LEADER_OUTCRY.fullmatch(text,outcry.end,praise.start)
+    adviser = ADVISER_REVEAL.fullmatch(text,question.end,reaction.start)
+    rebukes = LEADER_REACTION.fullmatch(text,reaction.end,rebuke.start)
+    apologizes = ADVISER_APOLOGY.match(text,apology.end,reply.start)
+    pauses = LEADER_DRINKS.fullmatch(text,reply.end,last.start)
+    closure = LEADER_LAUGHS.match(text,last.end)
+    if not all((leader,opening,adviser,rebukes,apologizes,pauses,closure)):
+        return
+    considers = LEADER_CONSIDERS.fullmatch(text,apologizes.end(),reply.start)
+    if (not considers or not NEXT_PARAGRAPH.fullmatch(text,praise.end,question.start)
+            or not NEXT_PARAGRAPH.fullmatch(text,rebuke.end,apology.start)
+            or not ADVISER_QUESTION.search(text,question.start+1,question.end-1)):
+        return
+    leader_name = person_name(leader['name'])
+    adviser_name = person_name(adviser['name'])
+    if not leader_name or not adviser_name:
+        return
+    names = normalize_name(leader_name).split()
+    short = normalize_name(rebukes['name'])
+    associate = normalize_name(adviser_name)
+    if (short not in (names[0],names[-1]) or normalize_name(considers['name'])!=short
+            or associate in names or normalize_name(rebukes['adviser'])!=associate
+            or normalize_name(apologizes['name'])!=associate):
+        return
+    subject = leader['subject'].casefold()
+    if (any(cue.casefold()!=subject for cue in (opening['subject'],opening['reaction'],rebukes['subject'],
+                                               pauses['subject'],closure['subject']))
+            or adviser['possessive']!=('his' if subject=='he' else 'her')):
+        return
+    assignments = ((outcry,leader,leader_name,opening['verb'],opening.end('report')),
+                   (praise,leader,leader_name,'said',praise.end),
+                   (question,adviser,adviser_name,'asked',question.end),
+                   (reaction,leader,leader_name,'said',reaction.end),
+                   (rebuke,leader,leader_name,'said',rebuke.end),
+                   (apology,adviser,adviser_name,apologizes['verb'],apologizes.end('report')),
+                   (reply,leader,leader_name,'said',reply.end),
+                   (last,leader,leader_name,'said',last.end))
+    for quote,_,name,_,_ in assignments:
+        if old:=reports.get(quote):
+            allowed = {normalize_name(name)}
+            if name==leader_name:
+                allowed.add(subject if quote==outcry else short)
+            if normalize_name(old['actor']) not in allowed:
+                return
+    proof = witness(leader.start(),closure.end())
+    if len(proof)!=6:
+        return
+    for quote,mention,name,verb,end in assignments:
+        reports[quote] = {'quote':quote,'actor':name,'mention_start':mention.start('name'),
+                          'mention_end':mention.end('name'),'verb':verb,'reporting_start':quote.end,
+                          'reporting_end':end,'basis':'verified_cast_report','introduction_witness':proof}
+
+
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
-                 profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False):
+                 profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
+                 adviser_exchanges=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
     if ranked_exchanges:
         ranked_observer_exchange(text,outer,reports,witness)
+    if adviser_exchanges:
+        named_adviser_exchange(text,outer,reports,witness)
     introduced = {}
     for index,quote in enumerate(outer):
         previous = outer[index-1] if index else None

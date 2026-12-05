@@ -61,6 +61,8 @@ A named companion’s reaction can identify the line that immediately follows it
 
 A printed name and rank can identify an observer when their whispered reaction leads into a subordinate’s address. Hamr checks the observer’s named response and closing action before assigning their replies. The subordinate’s words keep a separate assignment.
 
+A ranked introduction can also establish the leader of a conversation. Hamr can keep their short-name replies with the same actor when the surrounding action and the adviser’s separately named reply agree. The narrator reads the intervening actions.
+
 When the printed check-in action introduces a concierge or clerk and leads into an addressed courtesy, Hamr can cast the clerk for that line. The role is local to the scene, and the narrator reads the check-in action.
 
 In a negotiation, a named seller can keep the next concession when the buyer's silent reaction, the lower amount, and the account of the settled price support the same exchange.
