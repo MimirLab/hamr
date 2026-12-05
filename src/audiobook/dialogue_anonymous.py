@@ -37,13 +37,20 @@ CONDITIONAL_CHECK_IN = re.compile(r'(?:^|[.!?;])[ \t]*(?:if|unless|suppose|imagi
 PRINTED_COURTESY = re.compile(
     r'[ \t]+(?:read|said) (?:the|a) (?:card|sign|note|placard)\b|'
     r'[ \t]+(?:was|were) (?:printed|written|engraved)\b',re.I)
+STAFF_TITLE = r'(?:attendant|concierge|receptionist|(?:front )?desk clerk)'
 INDIRECT_STAFF_REPORT = re.compile(
-    r',[ \t]+(?P<actor>the (?:attendant|concierge|receptionist|(?:front )?desk clerk)) '
+    rf',[ \t]+(?P<actor>the {STAFF_TITLE}) '
     r'(?P<verb>said|explained|added)(?: [a-z]+ly)?\.[ \t]*\Z',re.I)
 STAFF_PRONOUN_REPORT = re.compile(
     r'[ \t]+(?P<subject>she|he) (?:said|explained|added)(?: [a-z]+ly)?\.[ \t]*',re.I)
 STAFF_CONTINUATION_BEAT = re.compile(
     r"(?P<subject>She|He) (?:nodded|shrugged|smiled|sighed|wrung (?:her|his) hands)\.[ \t]*")
+
+STAFF_APOLOGY_LEAD = re.compile(
+    rf'\b(?P<actor>the {STAFF_TITLE})[ \t]+was[ \t]+(?:(?:quite|very|visibly|rather)[ \t]+)?'
+    r'apologetic[ \t]*[–—][ \t]*\Z',re.I)
+RETURNED_TO_STAFF = re.compile(r'[.!?]?[ \t]*\n\n[ \t]*(?:He|She|They) (?:came back|returned)\b')
+OTHER_STAFF = re.compile(rf'\b(?:another|(?:a|the) (?:other|new|different)) {STAFF_TITLE}\b',re.I)
 
 ONE_REPORT = re.compile(r'[ \t]+(?P<verb>said|asked|answered|cried|choked|murmured|whispered) (?P<actor>one)\.[ \t]*')
 CONTINUING_DESCRIPTION = re.compile(
@@ -338,7 +345,31 @@ def service_courtesy(text, quote, previous, witness):
                 'introduction_witness':proof}
 
 
-def indirect_staff_report(text, quote, previous, following, reports, witness):
+def earlier_staff_report(text, earlier, reply, lead, report, reports, witness):
+    """Carry a staff role back to the preceding service exchange after a printed return."""
+    answer = reports.get(reply)
+    if (earlier in reports or not plain_quote(earlier) or not plain_quote(reply)
+            or not answer or answer['basis']!='explicit_reporting_clause' or not person_name(answer['actor'])
+            or not NEXT_PARAGRAPH.fullmatch(text,earlier.end,reply.start)):
+        return
+    start = max(0,earlier.start-100)
+    paragraph = text.rfind('\n\n',start,earlier.start)
+    if paragraph>=0:
+        start = paragraph+2
+    opening = STAFF_APOLOGY_LEAD.search(text,start,earlier.start)
+    bridge_start = answer['reporting_end']
+    if (not opening or opening['actor'].casefold()!=report['actor'].casefold()
+            or not 0<lead.start()-bridge_start<=240
+            or not RETURNED_TO_STAFF.match(text,bridge_start,lead.start())
+            or OTHER_STAFF.search(text,bridge_start,lead.start())):
+        return
+    proof = witness(opening.start(),report['reporting_end'])
+    if len(proof)==3:
+        reports[earlier] = {**report,'quote':earlier,'reporting_start':opening.start(),
+                            'reporting_end':opening.end(),'introduction_witness':proof}
+
+
+def indirect_staff_report(text, quote, previous, following, reports, witness, *, earlier=None):
     """Tie a pronoun's direct quote to the staff member in the attached indirect report."""
     if not plain_quote(quote) or text[quote.end-2]!=',':
         return
@@ -356,6 +387,8 @@ def indirect_staff_report(text, quote, previous, following, reports, witness):
     report = {**report_from_match(quote,lead),'reporting_start':tag.start(),'reporting_end':tag.end(),
               'basis':'verified_cast_report','source_scoped_role':True,'introduction_witness':proof}
     reports[quote] = report
+    if earlier:
+        earlier_staff_report(text,earlier,previous,lead,report,reports,witness)
     if following and following not in reports and plain_quote(following):
         beat = STAFF_CONTINUATION_BEAT.fullmatch(text,tag.end(),following.start)
         if beat and beat['subject'].casefold()==tag['subject'].casefold():
@@ -366,7 +399,7 @@ def indirect_staff_report(text, quote, previous, following, reports, witness):
 
 
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
-                 first_anonymous_reply=False, indirect_staff_reports=False):
+                 first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -375,7 +408,8 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
         previous = outer[index-1] if index else None
         following = outer[index+1] if index+1<len(outer) else None
         if indirect_staff_reports:
-            indirect_staff_report(text,quote,previous,following,reports,witness)
+            earlier = outer[index-2] if returning_staff_reports and index>=2 else None
+            indirect_staff_report(text,quote,previous,following,reports,witness,earlier=earlier)
         if quote in reports:
             continue
         if service_exchanges and (report:=service_courtesy(text,quote,previous,witness)):

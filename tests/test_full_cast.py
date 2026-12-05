@@ -9056,3 +9056,39 @@ def test_indirect_staff_report_anchors_pronoun_quote_and_same_actor_beat(before,
             assert any(part in unit['text'] for unit in planned['utterances'] if unit['cast']['speaker']=='narrator')
     else:
         assert new==old
+
+
+@pytest.mark.parametrize(('lead','reply','return_visit','linked'),[
+    ('The receptionist was quite apologetic —', '“That’s fine,” said Mara.',
+     'She came back later that evening.', True),
+    ('The concierge was quite apologetic —', '“That’s fine,” said Mara.',
+     'She came back later that evening.', False),
+    ('The receptionist was quite apologetic —', '“That’s fine,” said Mara.',
+     'A long time passed.', False),
+    ('The receptionist was quite apologetic —', '“That’s fine,” said Mara.',
+     'She came back later that evening and met a different receptionist.', False),
+    ('The receptionist was quite apologetic —', '“That’s fine,” I said.',
+     'She came back later that evening.', False),
+])
+def test_return_to_staff_links_the_earlier_apology_to_the_same_role(lead,reply,return_visit,linked):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    doc=Document('The appointment','text','staff-return',[
+        Block('apology',lead+'“The room is booked, ma’am.”',{}),
+        Block('reply',reply,{}),
+        Block('return',return_visit+' All week, the receptionist said softly. “They never moved it,” she said.',{}),
+    ])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-375',RULES)]
+    before,after=(item['full_cast']['quotation_fragments'] for item in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    assert [row['speaker'] for row in before[1:]]==[row['speaker'] for row in after[1:]]
+    if linked:
+        opening,_,later=after
+        assert opening['speaker'] and opening['speaker']==later['speaker']
+        assert opening['basis']=='verified_cast_report'
+        assert [part['block'] for part in opening['attribution_witness']['parts']]==['apology','reply','return']
+    else:
+        assert after==before
