@@ -47,6 +47,8 @@ When someone introduces themselves by name, Hamr can connect the introduction to
 
 When a scene opens by naming a character in full, a direct address, a short spoken introduction, and a following named speech tag can link the name forms. The cast report cites the printed cues. The spoken greeting and introduction use the same actor.
 
+A printed “also known as” can connect a full name to a speaking character’s title. A nearby action and a named listener’s reply can establish who asked the question. If the same titled character resumes that action and addresses the listener again, Hamr can keep the resumed line with that actor. The cast report cites the exchange.
+
 Hamr can also follow a named character's outcry through their own startled movements into a directed question. When one character addresses a listener and then explicitly repeats an answer, the listener's intervening clarification can have its own voice. The cast report cites the printed action or exchange that establishes the speaker.
 
 A silent beat can fall inside an exchange. When the printed action and resumed greeting establish the same speaker on each side of that beat, Hamr keeps those lines together. A short answer from the listener still needs its own speaker evidence.

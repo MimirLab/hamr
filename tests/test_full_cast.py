@@ -9409,3 +9409,63 @@ def test_scene_opening_full_name_and_short_self_introduction_match_the_named_rep
     assert [part['block'] for part in link['evidence']]==[
         'opening','question','introduction','introduction','followup']
     assert any(tag in take['text'] and take['cast']['speaker']=='narrator' for take in new['utterances'])
+
+
+@pytest.mark.parametrize(('declaration','earlier_action','resumed_action','following_speaker','resolved'),[
+    ('Rowan Vale, World Rank #5, A.K.A. the Ash Keeper, had arrived late.',
+     'The Ash Keeper lifted his cup and started drinking. Then he looked at his opponent.',
+     'The Keeper took another swig. Then he pointed at Lucan.',
+     'Lucan',3),
+    ('Rowan Vale, also known as the Ash Keeper, came in smiling.',
+     'The Ash Keeper took a sip from his cup. He gave his companion a sharp look.',
+     'The Ash Keeper drank again. Then he wagged a finger at Lucan Moss.',
+     'Lucan Moss',3),
+    ('“Rowan Vale, also known as the Ash Keeper,” someone muttered.',
+     'The Ash Keeper took a sip from his cup. He gave his companion a sharp look.',
+     'The Keeper drank again. Then he pointed at Lucan.',
+     'Lucan',0),
+    ('Rowan Vale, also known as the Ash Keeper, came in. Cal Rowan, also known as the Ash Keeper, followed.',
+     'The Ash Keeper took a sip from his cup. He gave his companion a sharp look.',
+     'The Keeper drank again. Then he pointed at Lucan.',
+     'Lucan',0),
+    ('Rowan Vale, also known as the Ash Keeper, came in smiling.',
+     'The Ash Keeper lowered his cup. Then she looked at her companion.',
+     'The Keeper drank again. Then he pointed at Lucan.',
+     'Lucan',0),
+    ('Rowan Vale, also known as the Ash Keeper, came in smiling.',
+     'The Ash Keeper lifted an empty cup. Then he looked at his companion.',
+     'The Keeper took another swig. Then he pointed at Lucan.',
+     'Lucan',1),
+    ('Rowan Vale, also known as the Ash Keeper, came in smiling.',
+     'The Ash Keeper lifted his cup and started drinking. Then he looked at his opponent.',
+     'The Keeper took another swig. Then he pointed at Lucan.',
+     'Ansel',1),
+])
+def test_declared_epithet_identifies_an_addressed_question_and_resumed_action(
+        declaration,earlier_action,resumed_action,following_speaker,resolved):
+    from audiobook.planner import RULES
+    from audiobook.pronunciation import words
+
+    question='“Did you notice the missing glass?” he sighed.'
+    bridge=f'“Oh!” {resumed_action} “You should have told me.”'
+    doc=Document('At the table','text','declared-epithet',[
+        Block('alias',declaration,{}),Block('lead',earlier_action,{}),Block('ask',question,{}),
+        Block('reply','“Yes,” said Lucan Moss, looking away. “I saw it.”',{}),
+        Block('resume',bridge,{}),Block('answer',f'“I did tell you,” said {following_speaker}.',{})])
+    old,new=[plan(doc,{'full_cast':True},rule_revision=r) for r in ('faithful-384',RULES)]
+    assert [word for take in old['utterances'] for word in words(take['text'])]==[
+        word for take in new['utterances'] for word in words(take['text'])]
+    cast=new['full_cast']
+    roles={r['id']:r['label'] for r in cast['roles']}
+    relevant=[row for row in cast['quotation_fragments'] if row['parts'][0]['block'] in ('ask','resume')]
+    assert [roles.get(row['speaker']) for row in relevant].count('Rowan Vale')==resolved
+    if resolved:
+        found,=[row for row in cast['identity_links'] if row['basis']=='declared_epithet']
+        assert found['forms']==['Rowan Vale','the Ash Keeper']
+        assert {b['block'] for b in relevant[0]['attribution_witness']['parts']}=={'alias','lead','ask','reply'}
+        assert any(take['cast']['speaker']=='narrator' and 'he sighed' in take['text'] for take in new['utterances'])
+    if resolved==3:
+        assert {b['block'] for b in relevant[-1]['attribution_witness']['parts']}=={
+            'alias','lead','ask','reply','resume','answer'}
+        assert [roles[row['speaker']] for row in cast['quotation_fragments'] if row['parts'][0]['block']=='answer']==[
+            following_speaker]

@@ -2484,6 +2484,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             names.setdefault((label.casefold(),None),label)
             for turn in greetings:
                 introductions.setdefault(turn,(names[short,None],report,{'kind':'spoken_self_name','source':source}))
+    epithet_exchanges = ()
+    if identity_revision>=269:
+        from .dialogue_titles import declared_epithet_exchanges
+
+        epithet_exchanges = tuple(declared_epithet_exchanges(scenes,identity_reports,source_positions))
+        for label,*_ in epithet_exchanges:
+            names.setdefault((label.casefold(),None),label)
     bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
                                            keep_printed_scopes=identity_revision>=77 and source_bound_roles)
@@ -3202,6 +3209,36 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             evidence['kind'] in ('local_reporting_subject','speaking_action')
                             for evidence in winner['evidence'])):
                         attribute(fragment,winner['speaker'],'contextual_speaker',reports[turn])
+    for label,epithet,question,report,proof,listener,resumed in epithet_exchanges:
+        specified = bindings.get((label.casefold(),None))
+        owner = redirected.get(specified,(specified,None))[0]
+        if (not owner or listener['speaker']==owner or 'attribution_witness' in question
+                or question.get('shared_dialogue') or question['speaker'] not in (None,owner)
+                and question.get('basis')!='contextual_speaker'):
+            continue
+        if question['speaker']:
+            remove_owned_span(question,reports.get(question['id']))
+        question.pop('candidates',None)
+        reports[question['id']] = report
+        attribute(question,owner,'verified_cast_report',report)
+        witnesses = [{**part,'visible_sha256':part['sha256']} for part in proof]
+        question['attribution_witness'] = {'kind':'exchange','parts':witnesses}
+        antecedents.add(question['id'])
+        approved.append({'kind':'alias','role':owner,'forms':[roles[owner]['label'],epithet],
+                         'basis':'declared_epithet','scene':question['scene'],'evidence':[proof[0]]})
+        if resumed:
+            utterances,tail = resumed
+            if any('attribution_witness' in fragment or fragment.get('shared_dialogue')
+                   or fragment['speaker'] not in (None,owner) and fragment.get('basis')!='contextual_speaker'
+                   for fragment in utterances):
+                continue
+            evidence = [*witnesses,*({**part,'visible_sha256':part['sha256']} for part in tail)]
+            for fragment in utterances:
+                if fragment['speaker']:
+                    remove_owned_span(fragment)
+                fragment.pop('candidates',None)
+                attribute(fragment,owner,'verified_cast_report')
+                fragment['attribution_witness'] = {'kind':'exchange','parts':evidence}
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(

@@ -1,10 +1,11 @@
 """Follow printed titles without treating an office as a book-wide name."""
 from bisect import bisect_left, bisect_right
 from collections import defaultdict
+from itertools import pairwise
 import re
 
 from .core import digest
-from .dialogue_identity import NON_NAMES, address, normalize_name, source_at
+from .dialogue_identity import NON_NAMES, PERSON_TOKEN, address, normalize_name, person_name, source_at
 
 
 TITLES = {
@@ -28,6 +29,151 @@ JURISDICTION = re.compile(r'\s+(?:of|from|for)\s+',re.I)
 REPLY_VERBS = {'answered','replied','responded'}
 NAME_RELATION = re.compile(
     r"\b(?:father|mother|son|daughter|brother|sister|wife|husband|junior|senior|namesake)\b",re.I)
+
+DECLARED_EPITHET = re.compile(
+    rf"(?<![\w'’\-])(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}}),[ \t]+"
+    r'(?:(?:World )?Rank[ \t]+#?[0-9]+,[ \t]+)?'
+    r'(?i:a\.?k\.?a\.?|also known as)[ \t]+'
+    rf'(?P<epithet>(?i:the)[ \t]+{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,3}})'
+    r'(?=[ \t]*[,.;—!?:])')
+EPITHET_NARRATION = re.compile(
+    r"[ \t]+[a-z][^.!?;:\n“”\"]{1,300}\."
+    r"(?:(?:[ \t]+(?:[Hh]e|[Ss]he|[Tt]hey|Then[ \t]+(?:he|she|they))\b)"
+    r"[^.!?;:\n“”\"]{1,180}\.){0,3}[ \t]*")
+EPITHET_ENGAGEMENT = re.compile(
+    r'\b(?:(?P<gave>gave)|looked (?:at|towards?)) (?P<possessive>his|her|their) '
+    r'(?:opponent|companion|guest|visitor|friend|partner)'
+    r'(?(gave) a (?:[a-z-]+ )?look)\.[ \t]*\Z',re.I)
+EPITHET_SUBJECT = re.compile(r'(?:^|[.!?][ \t]+)(?:Then[ \t]+)?(?P<actor>he|she|they)\b',re.I)
+EPITHET_PRONOUN_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she|they)[ \t]+(?P<verb>said|asked|sighed|murmured|replied)\.[ \t]*')
+DRINKING = re.compile(r'\b(?:(?:started|began|kept) (?:drinking|sipping)|drank|took (?:a|one) (?:sip|swig))\b',re.I)
+RESUMED_DRINKING = re.compile(
+    rf"(?i:[ \t]+the[ \t]+)(?P<title>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,3}})[ \t]+"
+    r'(?:took another (?:sip|swig)|drank again|resumed drinking)\.[ \t]+'
+    r'(?:Then[ \t]+)?(?P<actor>[Hh]e|[Ss]he|[Tt]hey)[ \t]+'
+    r'(?:(?:wagged|raised|shook) (?:a|his|her|their) finger|pointed|gestured|looked)[ \t]+'
+    rf'(?:at|to|towards?)[ \t]+(?P<listener>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+    r'(?:,[ \t]+eyes (?:narrowed|brightening|wide))?\.[ \t]+')
+SPOKEN_ADDRESS = re.compile(r"\b(?:I|me|my|you|your|yours|yourself)\b",re.I)
+
+
+def declared_epithet_exchanges(scenes, reports, block_order):
+    """Use a spelled-out alias to resolve a titled speaker in a witnessed exchange."""
+    from .character_review import witness
+    from .dialogue_context import SUBJECT_CHANGE, protected_ownership
+    from .dialogue_visits import narrative
+
+    for _,text,quotes,locations in scenes:
+        if not DECLARED_EPITHET.search(text):
+            continue
+        prose = narrative(text,quotes,0,len(text))
+        declarations = defaultdict(dict)
+        offsets = [start for _,start,_ in locations]
+        blocks = {block.id:block for block,_,_ in locations}
+        for declaration in DECLARED_EPITHET.finditer(prose):
+            if (label:=person_name(declaration['name'])):
+                epithet = normalize_name(declaration['epithet'])
+                declarations[epithet].setdefault(label,declaration)
+        if not declarations:
+            continue
+
+        def exact(start,end):
+            part = witness(locations,offsets,text,start,end)
+            if part and not protected_ownership(blocks[part['block']],part):
+                original = blocks[part['block']].source[part['start']:part['end']]
+                if original==text[start:end]:
+                    return part
+            return None
+
+        by_block = defaultdict(list)
+        for row in quotes:
+            fragment = row['fragment']
+            if len(fragment['parts'])==1:
+                by_block[fragment['parts'][0]['block']].append(row)
+        for index,(block,start,end) in enumerate(locations[1:-1],1):
+            rows = by_block[block.id]
+            if len(rows)!=1 or rows[0]['start']!=start or text[rows[0]['end']-2]!='?':
+                continue
+            question, = rows
+            first = question['fragment']
+            tag = EPITHET_PRONOUN_TAG.fullmatch(text,question['end'],end)
+            if not tag or any(first.get(field) for field in ('continued','spoken_form','narrative_use')):
+                continue
+            if (existing:=reports.get(first['id'])) and existing['actor'].casefold()!=tag['actor']:
+                continue
+            anchor,lead,stop = locations[index-1]
+            answer,reply_start,_ = locations[index+1]
+            if (block_order[anchor.id]+1!=block_order[block.id] or
+                    block_order[block.id]+1!=block_order[answer.id] or not by_block[answer.id]):
+                continue
+            named_answer = by_block[answer.id][0]
+            response = reports.get(named_answer['fragment']['id'])
+            listener = person_name(response['actor']) if response and response['basis']=='explicit_reporting_clause' else None
+            if not listener or named_answer['start']!=reply_start or response['reporting_start']<named_answer['end']:
+                continue
+            for epithet,versions in declarations.items():
+                if len(versions)!=1:
+                    continue
+                (label,declaration), = versions.items()
+                lead_text = prose[lead:stop]
+                if (declaration.end()>lead or normalize_name(listener) in (normalize_name(label),epithet)
+                        or lead_text!=text[lead:stop]
+                        or not (named:=re.match(re.escape(epithet)+r'(?=[ \t])',lead_text,re.I))
+                        or not EPITHET_NARRATION.fullmatch(lead_text,named.end())
+                        or not (engagement:=EPITHET_ENGAGEMENT.search(lead_text))
+                        or engagement['possessive'].casefold()!={'he':'his','she':'her','they':'their'}[tag['actor']]
+                        or any(match['actor'].casefold()!=tag['actor'] for match in EPITHET_SUBJECT.finditer(lead_text))
+                        or any(match[0].split()[-1].casefold()!=tag['actor'] for match in SUBJECT_CHANGE.finditer(lead_text))):
+                    continue
+                parts = [exact(*declaration.span()),exact(lead,stop),exact(start,end),
+                         exact(named_answer['start'],response['reporting_end'])]
+                if not all(parts):
+                    continue
+                mention = exact(*tag.span('actor'))
+                reporting = exact(question['end'],tag.end())
+                if not mention or not reporting:
+                    continue
+                report = {'actor':tag['actor'],'verb':tag['verb'],'scene':first['scene'],'block':block.id,
+                          'mention_start':mention['start'],'mention_end':mention['end'],
+                          'reporting_parts':[reporting],'reporting_start':tag.start('actor'),'reporting_end':tag.end()}
+                resumed = resumed_epithet_speech(text,locations[index+1:index+4],by_block,reports,block_order,
+                                               epithet,tag['actor'],normalize_name(listener),lead_text,exact)
+                yield label,declaration['epithet'],first,report,parts,named_answer['fragment'],resumed
+
+
+def resumed_epithet_speech(text, locations, by_block, reports, block_order, epithet, pronoun, listener, lead, exact):
+    """Continue a titled speaker through a repeated action and a named addressee."""
+    if len(locations)!=3 or not DRINKING.search(lead):
+        return None
+    _,body,following = locations
+    if any(block_order[left[0].id]+1!=block_order[right[0].id] for left,right in pairwise(locations)):
+        return None
+    speech = by_block[body[0].id]
+    if len(speech)!=2 or not by_block[following[0].id]:
+        return None
+    first,last = speech
+    fragments = [row['fragment'] for row in speech]
+    if (first['start']!=body[1] or last['end']!=body[2] or text[first['end']-2]!='!'
+            or any(f['id'] in reports or any(f.get(field) for field in ('continued','spoken_form','narrative_use'))
+                   for f in fragments)):
+        return None
+    bridge = RESUMED_DRINKING.fullmatch(text,first['end'],last['start'])
+    if (not bridge or normalize_name(bridge['title']) not in (epithet.removeprefix('the '),epithet.split()[-1])
+            or bridge['actor'].casefold()!=pronoun):
+        return None
+    addressed = normalize_name(bridge['listener'])
+    if addressed not in (listener,listener.split()[0]) or not SPOKEN_ADDRESS.search(text,last['start']+1,last['end']-1):
+        return None
+    reply = by_block[following[0].id][0]
+    response = reports.get(reply['fragment']['id'])
+    if (reply['start']!=following[1] or not response or response['basis']!='explicit_reporting_clause'
+            or response['reporting_start']<reply['end']
+            or normalize_name(response['actor']) not in (listener,addressed)):
+        return None
+    parts = [exact(first['start'],last['end']),exact(reply['start'],response['reporting_end'])]
+    if all(parts):
+        return fragments,parts
 
 
 def styled(form, *, elder_title=False):
