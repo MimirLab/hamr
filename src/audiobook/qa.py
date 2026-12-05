@@ -305,6 +305,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         saved_status_observer=None
         saved_body_observer=None
         saved_rank_observer=None
+        saved_word_timing = {}
         if recheck:
             previous=previous_report(store,j)
             saved_name_observer=previous.get('cast_name_observer')
@@ -315,6 +316,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             saved_status_observer=previous.get('display_status_observer') or saved_word_observer
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
             saved_rank_observer=previous.get('roman_rank_observer') or saved_word_observer
+            saved_word_timing = previous.get('word_timing_observers') or {}
             observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
@@ -438,11 +440,21 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                   saved_retake_observer,recheck) if require_review else None
         word_observer = None
         rank_observer = None
+        timing_observers = {}
         if require_review:
+            from . import qa_word_timing
             from .qa_word_corroboration import check_roman_ranks, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
                                         saved=saved_word_observer,recheck=recheck)
+            timing_observers = qa_word_timing.check_words(
+                store,j,disputes,roles,observer,python,second_model,word_observer or saved_word_observer,
+                saved=saved_word_timing,recheck=recheck)
+            for _,row in disputes:
+                if 'word_timing_resolution' in row:
+                    errors -= row['word_errors']
+                    row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
+                    row.pop('residual_word_edits',None)
             rank_targets = [(u,row) for u,row in zip(utterances,rows,strict=True)
                             if row.get('roman_rank_observation') and not row['flags']]
             rank_observer = check_roman_ranks(store,j,rank_targets,roles,observer,python,second_model,
@@ -455,6 +467,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if word_observer is not None:
             report['word_site_observer'] = word_observer
             report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
+        if timing_observers:
+            report['word_timing_observers'] = timing_observers
+            report['word_timing_resolved_passages'] = sum('word_timing_resolution' in row for row in rows)
         if rank_observer is not None:
             report['roman_rank_observer'] = rank_observer
         if status_observer is not None:

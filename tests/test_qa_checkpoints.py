@@ -960,3 +960,70 @@ def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,
     monkeypatch.setattr(cache,'recognize',unavailable)
     assert qa(case,recheck=True)['flagged_passages']==int(other_result!='matches')
     assert loadjson(store.path(job)/'qa-r1.json')['rows']==report['rows']
+
+
+
+@pytest.mark.parametrize('condition', ['matches','different_word','outside_audio','same_model','listening_finding'])
+def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatch,condition):
+    from audiobook import checks_setup
+
+    store,jid,primary,_,_,add_clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'Go now.'
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    add_clips()
+    current = valid_clip(store,clip_key(unit,job))
+    second = Path('/ordinary-second')
+    extra = store.root/'timing-model'
+    extra.mkdir()
+    (extra/'model.bin').touch()
+    coarse = {'model_files':{'model.bin':'second weights'}}
+    first_timed = {**coarse,'word_timing_worker':True}
+    other = {'model_files':{'model.bin':'second weights' if condition=='same_model' else 'third weights'},
+             'word_timing_worker':True}
+    def identity(_, model, worker):
+        if model==extra:
+            return other
+        if model==second:
+            return first_timed if worker.name=='qa_timed_worker.py' else coarse
+        return primary
+    monkeypatch.setattr(cache,'observer_identity',identity)
+    monkeypatch.setattr(checks_setup,'configured',lambda store:{'word_timing_model':str(extra)})
+    def raw(words, end):
+        segments = [{'start':0,'end':end,'text':words,'avg_logprob':-.1}]
+        return {'text':words,'segments':segments,'seconds':1}
+    cache.write_observation(store,current['key'],current,primary,raw('Now.',1))
+    cache.write_observation(store,current['key'],current,coarse,raw('Go now.',5))
+    aligned = {'text':'Go now.','segments':[
+        {'start':0,'end':.4,'text':'Go','avg_logprob':-.1},
+        {'start':.4,'end':.6,'text':'now.','avg_logprob':-.1}],'seconds':1}
+    cache.write_observation(store,current['key'],current,first_timed,aligned)
+    last = raw('Go out.',.6) if condition=='different_word' else raw('Go now.',5) if condition=='outside_audio' else aligned
+    cache.write_observation(store,current['key'],current,other,last)
+    if condition=='listening_finding':
+        job['listening_findings'] = [{'status':'open','source_sha256':job['document']['source_sha256'],
+                                      'clip_key':current['key'],'pcm_sha256':current['sha256'],'reason':'listener hold'}]
+        store.save(job)
+
+    result = qa(case,require_review=True,second_model=second)
+    snapshot = loadjson(Path(result['report']))
+    row = snapshot['rows'][0]
+    assert bool(row['flags'])==(condition!='matches')
+    if condition=='matches':
+        assert row['word_timing_resolution']['pcm_sha256']==current['sha256']
+        assert row['comparison_text']==unit['text']
+        assert row['word_errors']==0
+        assert snapshot['word_timing_resolved_passages']==1
+    else:
+        assert 'word_timing_resolution' not in row
+    assert not store.get(jid).get('audio_acceptances')
+
+    def unavailable(*args, **kwargs):
+        pytest.fail('A timing recheck must use the exact saved evidence')
+    monkeypatch.setattr(cache,'observer_identity',unavailable)
+    monkeypatch.setattr(cache,'recognize',unavailable)
+    recheck=qa(case,recheck=True)
+    assert recheck['flagged_passages']==result['flagged_passages']
+    assert loadjson(Path(recheck['report']))['rows'][0]==row

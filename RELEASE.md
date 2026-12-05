@@ -1,5 +1,6 @@
 # hamr development
 
+- An optional third local speech checker can help verify recordings when coarse timestamps extend past the clip. Both word-timed readers must recover the complete source wording on the same audio.
 - Speech review recognizes the attested spellings “treeline,” “tree line” and “tree-line” at the same place in a recording.
 - Speech review can verify multiple divided spellings in the same passage when EPUB chapter titles and the exact printed occurrences support each word.
 - Speech review recognizes contracted “is” before a comparison such as “the size of.” It still checks what was measured and preserves possessive forms.

@@ -134,13 +134,13 @@ def write_verification_progress(store, job, phase, *, supplemental=None):
 
 
 def observe_subset(store, job, targets, python, model, existing, *, label, saved=None, recheck=False,
-                   stage=None):
+                   stage=None, worker=None):
     """Observe selected current takes with a distinct checker and cache each complete batch."""
     if not targets or (model is None and saved is None):
         return None, {}
     try:
         identity = saved if saved is not None else observer_identity(
-            python, model, Path(__file__).with_name('qa_worker.py'))
+            python, model, worker or Path(__file__).with_name('qa_worker.py'))
     except (Error, OSError, ValueError):
         return None, {}
     if not isinstance(identity, dict):
@@ -174,11 +174,15 @@ def observe_subset(store, job, targets, python, model, existing, *, label, saved
 
     checkpoint()
     try:
-        for offset in range(0, len(work), BATCH_SIZE):
-            batch = work[offset:offset+BATCH_SIZE]
+        batch_size = 4 if worker else BATCH_SIZE
+        for offset in range(0,len(work),batch_size):
+            batch = work[offset:offset+batch_size]
             try:
-                recognized = recognize(python, model, [clip for _,(clip,_,_) in batch])
-            except Error:
+                inputs = [clip for _,(clip,_,_) in batch]
+                recognized = recognize(python,model,inputs,worker=worker) if worker else recognize(python,model,inputs)
+            except Error as error:
+                if worker:
+                    print(f'{label}: {error}',file=sys.stderr,flush=True)
                 break
             for (k, (_, receipt, unit)), raw in zip(batch, recognized, strict=True):
                 latest = valid_take(store, job, unit, k)
@@ -223,7 +227,7 @@ def write_observation(store,k,receipt,identity,row,provenance='fresh unprompted 
     writejson(p,{'schema_version':1,'observer_sha256':key(identity),'pcm_sha256':receipt['sha256'],
                  'observation':raw,'observation_sha256':key(raw),'provenance':provenance,'recorded':time.time()})
 
-def recognize(python, model, clips):
+def recognize(python, model, clips, *, worker=None):
     """Decode supplied PCM without sending the worker the expected words."""
     if isinstance(model,Recipe):
         requests=[]
@@ -232,11 +236,13 @@ def recognize(python, model, clips):
             receipt=clip.get('receipt') or {'samples':path.stat().st_size//2,'sha256':filehash(path)}
             requests.append({'pcm':str(path),'samples':receipt['samples'],'pcm_sha256':receipt['sha256']})
         return [raw_observation({**row,'segments':[]}) for row in observe_many(model,requests)]
-    worker=Path(__file__).with_name('qa_worker.py')
+    # Word alignment and a larger optional model both add CPU work.
+    timeout = 120+len(clips)*60 if worker else max(120,len(clips)*30)
+    worker=worker or Path(__file__).with_name('qa_worker.py')
     request={'model':str(Path(model).absolute()),'clips':clips}
     try:
         result=subprocess.run([str(python),str(worker)],input=json.dumps(request).encode(),
-                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=max(120,len(clips)*30))
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=timeout)
         observed=json.loads(result.stdout)
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         raise Error('asr_failed','Isolated CPU ASR failed; completed observation checkpoints are retained.',
