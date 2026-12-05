@@ -480,7 +480,7 @@ The checker compares alternate spellings of acknowledgments at the same spoken s
 
 For a source-verified Game Interface upgrade, the speech checker can read a dash between the exact ranks as transition notation. It can also match a transcript’s “2” to the spoken “to” in a verified rarity transition. Both endpoints and all surrounding words have to agree. The report keeps the original transcript and the source evidence.
 
-In a Game Interface status panel, the checker can match a joined transcription of a printed two-word skill name. An independent reading must confirm the complete panel, including the skill’s printed rank. The report identifies the source field used for the comparison.
+In a Game Interface status panel, the checker can match a joined transcription of a printed two-word title or skill name. An independent reading must confirm the complete panel, including any printed rank and rarity. The report identifies the source fields used for the comparison.
 
 During independent speech checks, `hamr status JOB` shows the last saved stage and how many takes that stage has checked. The JSON output also retains the primary observation counts. The saved checkpoint can be inspected after an interruption.
 

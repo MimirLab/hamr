@@ -4,7 +4,7 @@ import re
 
 from .cast_displays import LABEL_PROTECTED, ROLE
 from .core import digest, key
-from .interface_readings import EMPTY_FIELD, EMPTY_LABEL, detailed_progression, progression
+from .interface_readings import EMPTY_FIELD, EMPTY_LABEL, RARITY, detailed_progression, progression
 from .spoken_forms import roman
 from .speech_compare import comparison_tokens, mathematical_markers, notation_observation
 from .typed_readings import PROGRESSION_KINDS, ROMAN_VALUE, expand
@@ -13,8 +13,9 @@ from .typed_readings import PROGRESSION_KINDS, ROMAN_VALUE, expand
 RANK_DASH = re.compile(r'(?<=[0-9])[ \t]*[-–—][ \t]*(?=[0-9])')
 PANEL_HEADING = re.compile(r'[A-Z][a-z]+(?:[ \t]+[A-Z][a-z]+){1,3}')
 PANEL_FIRST_FIELD = re.compile(r'(?:Class|Race|Type|Signature Title):|Essence Level[ \t]+(?=[0-9])',re.I)
-PANEL_RANKED_SKILL = re.compile(
-    rf"(?P<name>[A-Z][\w'’\-]*(?:[ \t]+[A-Z][\w'’\-]*){{0,7}})[ \t]+(?P<rank>{ROMAN_VALUE})")
+PANEL_RANKED_LABEL = re.compile(
+    rf"(?P<name>[A-Z][\w'’\-]*(?:[ \t]+[A-Z][\w'’\-]*){{0,7}})[ \t]+(?P<rank>{ROMAN_VALUE})"
+    rf"(?:[ \t]+\((?P<rarity>{RARITY})\))?")
 PLANNED_EMPTY = re.compile(rf"(?<![\w'’])(?P<label>{EMPTY_LABEL}):[ \t]*N(?:/|[ \t]+)A(?![\w'’])",re.I)
 OBSERVED_EMPTY = re.compile(rf"(?<![\w'’])(?P<label>(?i:{EMPTY_LABEL}))[ \t:.,]+(?P<value>N\.A\.?|NA)(?![\w'’])")
 
@@ -88,24 +89,25 @@ def transition_observation(unit, observed, sources):
                          'kind':kind,'transcribed_form':form}
 
 
-def ranked_skill_labels(rows, spans, expected):
-    """Locate unambiguous skill labels followed by their printed rank."""
-    if rows.count('Skills:') != 1:
-        return
-    start = rows.index('Skills:') + 1
-    for row, span in zip(rows[start:], spans[start:], strict=True):
-        match = PANEL_RANKED_SKILL.fullmatch(row)
-        if match is None:
-            break
-        rank = roman(match['rank'])
-        if rank is None:
-            break
-        name = match['name']
-        if len(name.split()) != 2:
+def ranked_panel_labels(rows, spans, expected):
+    """Locate unambiguous labels beside their printed rank and rarity."""
+    for heading, kind in (('Titles:', 'panel_ranked_title'), ('Skills:', 'panel_ranked_skill')):
+        if rows.count(heading) != 1:
             continue
-        tokens = comparison_tokens(f'{name} {rank}')
-        if sum(expected[i:i+len(tokens)] == tokens for i in range(len(expected)-len(tokens)+1)) == 1:
-            yield name, span
+        start = rows.index(heading) + 1
+        for row, span in zip(rows[start:], spans[start:], strict=True):
+            match = PANEL_RANKED_LABEL.fullmatch(row)
+            if match is None or bool(match['rarity']) != (heading == 'Titles:'):
+                break
+            rank = roman(match['rank'])
+            if rank is None:
+                break
+            name = match['name']
+            if len(name.split()) != 2:
+                continue
+            tokens = comparison_tokens(f"{name} {rank} {match['rarity'] or ''}")
+            if sum(expected[i:i+len(tokens)] == tokens for i in range(len(expected)-len(tokens)+1)) == 1:
+                yield name, span, kind
 
 
 def status_observation(unit, observed, sources):
@@ -147,15 +149,15 @@ def status_observation(unit, observed, sources):
             revised = header+revised[match.end():]
             edits.insert(0,{'kind':'panel_heading','block':spans[0]['block'],'source_sha256':spans[0]['sha256'],
                             'observed':match[0].strip()})
-        for name, span in ranked_skill_labels(rows, spans, expected):
+        for name, span, kind in ranked_panel_labels(rows, spans, expected):
             compact = ''.join(name.split())
             token = rf"(?<![\w'’]){re.escape(compact)}(?![\w'’])"
             matches = list(re.finditer(token, revised, re.I))
             if len(matches) == 1:
                 match, = matches
                 revised = revised[:match.start()] + name + revised[match.end():]
-                edits.append({'kind':'panel_ranked_skill','block':span['block'],
-                              'source_sha256':span['sha256'],'observed':match[0]})
+                edits.append({'kind':kind,'block':span['block'],'source_sha256':span['sha256'],
+                              'observed':match[0]})
     if (edits and comparison_tokens(revised)==expected
             and mathematical_markers(revised)==mathematical_markers(text)):
         return revised,edits

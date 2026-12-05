@@ -1213,3 +1213,32 @@ def test_joined_ranked_skill_is_resolved_only_inside_an_exact_status_panel(monke
         monkeypatch.setattr(qa_cache,'observe_subset',observe)
         check_statuses(None,{},[(unit,row)],sources,first,None,None)
         assert ('display_status_resolution' in row)==confirmed
+
+
+def test_joined_ranked_title_preserves_its_rarity_and_section():
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+    from audiobook.display_speech_qa import status_observation
+
+    sources = {'name':'Mara Reed','level':'Essence Level 7','titles':'Titles:',
+               'title':'Dragon Slayer I (Common)','signature':'Bold Heart (Signature)',
+               'skills':'Skills:','skill':'Soul Bind II'}
+    parts = [{'block':block,'start':0,'end':len(text)} for block,text in sources.items()]
+    spans = [{**part,'sha256':digest(sources[part['block']].encode())} for part in parts]
+    reading = 'Mara Reed Essence Level 7 Titles: Dragon Slayer one, Common. Bold Heart (Signature) Skills: Soul Bind two.'
+    cast = {'speaker':ROLE,'reading_parts':parts,'evidence':spans}
+    unit = {'id':'panel','text':reading,'cast':cast}
+    joined = reading.replace('Dragon Slayer','Dragonslayer').replace('Soul Bind','Soulbind')
+    revised, edits = status_observation(unit,joined,sources)
+    assert c(revised)==c(reading)
+    assert [(item['kind'],item['block']) for item in edits]==[
+        ('panel_ranked_title','title'),('panel_ranked_skill','skill')]
+    for wrong in (joined.replace('Common','Rare'),joined.replace('Dragonslayer one','Dragonslayer two'),
+                  joined.replace('Bold Heart','Boldheart'),joined.replace('Soulbind two','Soulbind')):
+        assert status_observation(unit,wrong,sources)==(wrong,None)
+    no_printed_rarity = {**sources,'title':'Dragon Slayer I'}
+    changed_spans = [{**span,'end':len(no_printed_rarity[span['block']]),
+        'sha256':digest(no_printed_rarity[span['block']].encode())} for span in spans]
+    changed_parts = [{**part,'end':len(no_printed_rarity[part['block']])} for part in parts]
+    changed = {**unit,'cast':{**cast,'evidence':changed_spans,'reading_parts':changed_parts}}
+    assert status_observation(changed,joined,no_printed_rarity)==(joined,None)
