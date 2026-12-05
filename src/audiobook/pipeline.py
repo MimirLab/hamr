@@ -18,7 +18,7 @@ from .full_cast import effective_voice
 SOURCE_LOSSES = {'tail','internal_gap','measurement_instruction','opening_loss','short_opening_loss','short_ending_loss'}
 EARLY_RETAKES = SOURCE_LOSSES | {'negation','negation_scope','reference_leakage'}
 MEANING_CHANGES = {'quantity','count','count_replacement_unconfirmed','negation','negation_scope',
-                   'math_or_unit','reference_leakage'}
+                   'math_or_unit','reference_leakage','interface_rarity_loss','interface_rarity_unconfirmed'}
 
 
 def retake_priority(reasons, *, reaction=False):
@@ -297,6 +297,11 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             extra_ending = extra_final_words(comparison_tokens(u['text']),comparison_tokens(first))
                 count_retry = final and jobs.counted_beat_retake(j,u)
                 copula_retry = final and jobs.copula_retake(j,u)
+                if final and not row.get('observation_warnings'):
+                    if speech_text.interface_rarity_recovery(j,u,first):
+                        mismatch.add('interface_rarity_loss')
+                    elif jobs.interface_rarity_retake(j,u):
+                        mismatch.add('interface_rarity_unconfirmed')
                 if mismatch or alignment or residual or extra_ending or short_opening or count_retry or copula_retry:
                     candidates.append((row,alignment,residual,extra_ending,short_opening))
                     if short_opening:
@@ -397,6 +402,13 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     else:
                         sites.clear()
                     copulas = []
+                    interface_rarity = None
+                    if final and not row.get('observation_warnings'):
+                        first_rarity = speech_text.interface_rarity_recovery(j,u,first)
+                        if first_rarity and first_rarity==speech_text.interface_rarity_recovery(j,u,second):
+                            if qa_cache.reading(u,row,other,{},confirming_observer)['timing_valid']:
+                                interface_rarity = first_rarity[0]
+                                shared.add('interface_rarity_loss')
                     if ('residual_word_disagreement' in shared and final and not row.get('observation_warnings')
                             and not continued_dialogue.selection(j,u) and not quote_timing.active(j,u)):
                         copulas = speech_text.copula_losses(u,sites)
@@ -454,6 +466,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             replacement = 'count_replacement_unconfirmed'
                         elif jobs.copula_retake(j,u):
                             replacement = 'copula_replacement_unconfirmed'
+                        elif jobs.interface_rarity_retake(j,u):
+                            replacement = 'interface_rarity_unconfirmed'
                     if replacement:
                         # This is another attempt at the original corroborated
                         # repair. Both readers still need to clear the new take.
@@ -473,6 +487,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                             witness['counted_beat_spans'] = counted_beats
                         if copulas:
                             witness['copula_spans'] = copulas
+                        if interface_rarity:
+                            witness['interface_rarity'] = interface_rarity
                         confirmed.append((u,shared,witness))
                         # Downgraded leads should not stop a search for higher-priority
                         # or earlier same-priority candidates.

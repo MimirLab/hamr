@@ -49,6 +49,8 @@ EVOLUTION_REQUIREMENTS = re.compile(r'Skill evolution requirements met!',re.I)
 TITLE = re.compile(r"[^\W\d_][\w’'() \t-]{0,119}")
 TITLE_WORD = r"[A-Z][\w’'\-]*"
 TITLE_NAME = rf"{TITLE_WORD}(?:[ \t]+(?:of|the|and|for|in|to|{TITLE_WORD})){{0,8}}"
+ABILITY_RARITY_HEADING = re.compile(
+    rf'(?P<title>{TITLE_NAME})[ \t]+\((?P<mode>Active|Passive)\)[ \t]+\[(?P<rarity>{RARITY})\]')
 TITLE_PREFIX = r'(?:(?:Soul Weapon|Class Skill|Skill Learned|(?P<affliction>You have been afflicted by)):[ \t]+)?'
 RANK_TITLE = re.compile(
     rf'^[ \t]*{TITLE_PREFIX}{TITLE_NAME}(?:,?[ \t]+(?P<volume>Vol\.?))?(?P<rank_gap>[ \t]+)(?P<rank>[IVXL]{{1,8}})'

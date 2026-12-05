@@ -10,6 +10,7 @@ REVISION = 3
 QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha256')
 COUNT_RETAKE_FIELD = 'counted_beat_voice_sha256'
 COPULA_RETAKE_FIELD = 'predicative_copula_voice_sha256'
+INTERFACE_RARITY_RETAKE_FIELD = 'interface_rarity_voice_sha256'
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
@@ -142,6 +143,50 @@ def copula_variant(unit, spans):
     for start,end in sorted(sites,reverse=True):
         text = text[:start]+planned[start,end]+text[end:]
     return text if comparison_tokens(text)==comparison_tokens(original) else ''
+
+
+def interface_rarity_recovery(job, unit, observed=None):
+    """Separate a typed ability's status and rarity when a reader misses only the rarity."""
+    from .cast_displays import LABEL_PROTECTED, ROLE
+    from .display_speech_qa import full_source
+    from .interface_readings import ABILITY_RARITY_HEADING, label_words
+    from .speech_compare import comparison_tokens, notation_observation
+
+    cast = unit.get('cast',{})
+    if (cast.get('speaker')!=ROLE or not cast.get('reading_parts') or not cast.get('evidence')
+            or any(unit.get(flag) for flag in ('performance','reaction','fragment_echo','quote_timing'))):
+        return None
+    part = cast['reading_parts'][0]
+    span = cast['evidence'][0]
+    if part['start'] or span['block']!=part['block']:
+        return None
+    text = unit['text']
+    heading = text[:part['end']]
+    if not heading or text[len(heading):len(heading)+1] not in ('',' '):
+        return None
+    block = next((row for row in job['document']['blocks'] if row['id']==part['block']),None)
+    if (not block or block['role']!='body' or block.get('issue') or any(
+            row['kind'] in LABEL_PROTECTED for row in block['locator'].get('inline_semantics',()))):
+        return None
+    printed = full_source(span,{block['id']:block['source']})
+    if not printed or not (match:=ABILITY_RARITY_HEADING.fullmatch(printed)):
+        return None
+    title, mode, rarity = (match[name] for name in ('title','mode','rarity'))
+    rarity = label_words(rarity)
+    if heading not in (printed,f'{title} ({mode}), {rarity}.'):
+        return None
+    tail = text[len(heading):]
+    before = comparison_tokens(f'{title} {mode}')
+    field = comparison_tokens(rarity)
+    after = comparison_tokens(tail)
+    alternate = f'{title}, {mode}. {rarity}.'+tail
+    if (after[:len(field)]==field or comparison_tokens(text)!=before+field+after
+            or comparison_tokens(alternate)!=before+field+after):
+        return None
+    if observed is not None and comparison_tokens(notation_observation(text,observed))!=before+after:
+        return None
+    return {'block':span['block'],'source_sha256':span['sha256'],
+            'token_range':[len(before),len(before)+len(field)]},alternate
 
 
 def actor_quote(unit):

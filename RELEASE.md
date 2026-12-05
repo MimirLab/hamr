@@ -1,5 +1,6 @@
 # hamr development
 
+- If two speech checkers miss the rarity in a printed Game Interface ability heading, Hamr can retry the same voice with a pause between the status and rarity. The replacement needs a complete reading from both checkers.
 - Speech review recognizes “y’know,” “kinda,” and supported uses of “gonna” when they preserve the same reading. The rest of the sentence still needs to match.
 - Narration reads a compact source percentage range as two values joined by “to.” Speech review verifies both endpoints and the percent unit when the recognizer writes the range with a dash.
 - Speech review recognizes a supported past-perfect contraction when the following participle requires “had.” It still checks the auxiliary and the rest of the sentence.
