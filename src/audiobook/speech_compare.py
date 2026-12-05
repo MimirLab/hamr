@@ -16,7 +16,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v108'
+POLICY='bounded-english-composed-scale-typed-v109'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -90,6 +90,17 @@ FIRST_PERSON_DUNNO = re.compile(r"(?<![\w./'’\-‐‑])([Ii])[ \t]+dunno(?![\w
 COME_ON_REDUCTION = re.compile(r"(?<![\w./'’\-‐‑])c['’]mon(?![\w/'’\-‐‑]|\.\w)",re.I)
 OBJECT_PRONOUN_REDUCTION = re.compile(
     r"(?<![\w./'’\-‐‑])((?i:among|for|in|of|to|with|without)[ \t]+)['‘’]em(?![\w/'’\-‐‑]|\.\w)")
+TAKE_OBJECT_REDUCTION = re.compile(
+    r"(?<![\w./'’\-‐‑])((?i:take|takes|taken|taking|took)[ \t]+)['‘’]em"
+    r"(?=[ \t]+(?i:away|back|down|in|off|out|up)\b)")
+PREDICATIVE_COPULA = re.compile(
+    r"(?<![\w./'’\-‐‑])([^\W\d_]+)['’]s"
+    r"(?=[ \t]+(?i:(?:not[ \t]+)?(?:afraid|alive|asleep|awake|aware|ready|sorry))"
+    r"(?:[ \t]+(?i:about|for|he|I|it|of|she|that|they|to|we|you)\b|[ \t]*(?:[!?;]|\.(?!\w)|$)))")
+OBLIGATION_REDUCTION = re.compile(
+    r"(?<![\w./'’\-‐‑])((?:I|you|we|they)(?:['’]ve|[ \t]+have)[ \t]+)gotta"
+    r"(?=[ \t]+(?:ask|call|find|get|give|help|leave|let|show|take|tell|warn)"
+    r"[ \t]+(?:her|him|it|me|them|us|you)\b)",re.I)
 COLLOQUIAL_WHOOPING = re.compile(
     r"(?<![\w./'’\-‐‑])(ass(?:[ \t]+|[-‐‑]))whoopin['’](?![\w/'’\-‐‑]|\.\w)",re.I)
 HAVE_CONTRACTIONS = {word+"'ve":(word,'have') for word in
@@ -1077,6 +1088,9 @@ def comparison_tokens(text):
     text=FIRST_PERSON_DUNNO.sub(r'\1 do not know',text)
     text=COME_ON_REDUCTION.sub('come on',text)
     text=OBJECT_PRONOUN_REDUCTION.sub(r'\1them',text)
+    text=TAKE_OBJECT_REDUCTION.sub(r'\1them',text)
+    text=PREDICATIVE_COPULA.sub(r'\1 is',text)
+    text=OBLIGATION_REDUCTION.sub(r'\1got to',text)
     text=COLLOQUIAL_WHOOPING.sub(r'\1whooping',text)
     text=text.lower().replace('’',"'").replace('±',' plus or minus ')
     ts=[];end=0

@@ -334,6 +334,37 @@ def test_dialogue_reductions_preserve_the_object_and_the_rest_of_the_line():
     assert c("Open c'mon.txt.")!=c('Open come on.txt.')
 
 
+def test_marked_object_pronoun_with_a_particle_keeps_object_and_direction():
+    assert c("They were taking 'em out first.")==c('They were taking them out first.')
+    assert c("They took ’em back.")==c('They took them back.')
+    assert c("They took ’em off.")!=c('They took them out.')
+    assert c("They took ’em off.")!=c('They took him off.')
+    assert c("They took ‘Em’ out first.")!=c('They took them out first.')
+
+
+def test_copula_reduction_only_applies_to_a_predicate():
+    assert c("The captain’s sorry she arrived late.")==c('The captain is sorry she arrived late.')
+    assert c("The captain's ready to leave.")==c('The captain is ready to leave.')
+    assert c("The captain's not ready to leave.")==c('The captain is not ready to leave.')
+    assert c("The captain's not ready to leave.")!=c('The captain is ready to leave.')
+    assert c("The captain's ready room.")!=c('The captain is ready room.')
+    assert c("The captain's sorry mistake.")!=c('The captain is sorry mistake.')
+    assert c("The captain's finished the letter.")!=c('The captain is finished the letter.')
+    assert c("The captain's sorry she arrived.")!=c('The captain was sorry she arrived.')
+
+
+def test_obligation_reduction_needs_an_auxiliary_and_a_verbal_object():
+    assert c("You've gotta give me time.")==c('You have got to give me time.')
+    assert c("We have gotta tell her.")==c('We have got to tell her.')
+    assert c("You've gotta give me time.")!=c('You have got to give us time.')
+    assert c("You've gotta give me time.")!=c('You have got to give me no time.')
+    assert c("You've gotta friend.")!=c('You have got to friend.')
+    assert c("You've gotta idea.")!=c('You have got to idea.')
+    assert c("You've gotta place to go.")!=c('You have got to place to go.')
+    assert c('Gotta is written down.')!=c('Got to is written down.')
+
+
+
 def test_book_identifier_formatting_preserves_each_digit_and_distinct_counts():
     assert c('ISBN: 9781122334455')==c('ISBN 978-1122-334455')
     assert quantities(c('ISBN: 9781122334455'))!=quantities(c('ISBN 978-1122-3344550'))

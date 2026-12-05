@@ -417,6 +417,8 @@ Speech QA also compares a limited set of dictionary-confirmed same-sound words, 
 
 When an ability display gives a title, Roman numeral, and explicit tier label, speech QA recognizes the equivalent spoken number while checking the title and rarity separately. Marked colloquial spellings of known phrases can also match their printed spelling while preserving the surrounding words for review.
 
+Speech QA can match contracted and expanded wording in direct dialogue. It checks the phrase after a contracted copula to establish the predicate, and requires a clear verbal construction before comparing `gotta` with `got to`. The planned reading and both raw transcripts remain available. [Cambridge on contractions](https://dictionary.cambridge.org/grammar/british-grammar/contraction) · [Oxford on gotta](https://www.oxfordlearnersdictionaries.com/us/definition/english/gotta)
+
 The default planner keeps complete paragraphs and sentences together within its input budget. It separates an unfinished tail from preceding complete sentences and holds unfinished sentences at known source gaps. A single complete sentence can use up to 160 words and 1,000 UTF-8 bytes. A 136-word control passed speech and playback checks. Longer inputs use recorded clause or forced boundaries. Saved plans retain their rules until explicitly upgraded. Verified document policies can defer a photograph caption until its interrupted paragraph finishes, with a spoken “Illustration caption” cue, or give a synopsis a standalone boundary.
 
 ## Audio mastering
