@@ -13332,3 +13332,40 @@ def test_the_illusion_keeps_the_person_who_visibly_takes_its_form(changes,expect
     else:
         assert former==latter
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'skin grew' in unit['text'])
+
+
+@pytest.mark.parametrize('named,extends_responses',[('Arun Mills',True),('Ned',False)])
+def test_interrupted_replies_belong_to_the_identified_duelist(named,extends_responses):
+    lines = [
+        '“It’s my turn!” cried Arun Mills. He took a breath. “My name is Arun Mills.”',
+        'Arun Mills scrambled up to his feet, tears in his eyes. “That’s it!” He sniveled. “Now you’re in for it—take this!”',
+        'Dale ducked as the light passed above him. Then he slapped the other man.',
+        '“You will regret that—”',
+        'Slap.',
+        '“You will hear from—”',
+        'Slap.',
+        '“I—”',
+        'Slap.',
+        f'“Once Dad hears,” slobbered {named}. “You’ll be sorry!”',
+        'Dale glanced toward the gate.',
+        '“I’m sorry!” sobbed Arun Mills. “I yield!”',
+        '“I’ve arrived,” said Ned.',
+    ]
+    doc = Document('The courtyard','epub','identified-duelist',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{
+        'arun':{'label':'Arun Mills'},
+        'dale':{'label':'Dale'},
+        'ned':{'label':'Ned'},
+    }}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-463','faithful-464')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    for block in ('1','3','5','7','9','11'):
+        current = [row for row in after if row['parts'][0]['block']==block]
+        if not extends_responses and block in ('3','5','7','9'):
+            assert current==[row for row in before if row['parts'][0]['block']==block]
+        else:
+            assert current and all(row['speaker']=='arun' for row in current)
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if unit['text']=='Slap.')
