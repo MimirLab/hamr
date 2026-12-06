@@ -16595,3 +16595,55 @@ def test_intended_action_requires_the_same_actor_before_and_after_the_question(p
         assert assignments == [(quotes[1], 'tomas')]
         assert [part['block'] for part in evidence] == ['0', '1', '2']
     assert not results
+
+
+@pytest.mark.parametrize('joint_arrival', ['Lina and Ivo', 'Lina and Iris'])
+def test_celebrating_companions_keep_the_exclamations_after_their_separate_gestures(joint_arrival):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_companion_celebrations
+
+    lines = [
+        f'{joint_arrival} paddled over looking relieved. Lina gave him a hearty slap on the back. “Nice!”',
+        'Ivo tackled him in a hug. “We did it!”',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Iris', 'Lina')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    results = list(witnessed_companion_celebrations(sequence))
+    if joint_arrival == 'Lina and Ivo':
+        assigned, proof, _ = results.pop()
+        assert assigned == [(fragments[0], 'lina'), (fragments[1], 'ivo')]
+        assert [part['block'] for part in proof] == ['0', '1']
+    assert not results
+
+
+def test_the_surprised_companion_and_the_whistling_companion_keep_their_respective_reactions():
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_companion_celebrations
+
+    lines = [
+        'Iris came over, saw he was unhurt, and looked faintly stunned. '
+        'Ivo was even more stunned. He was staring wide-eyed at everything. “Woah!”',
+        'Lina whistled, hands on her hips, and inspected his work. “Nice.”',
+        'Pavel turned back to the lair.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Iris', 'Lina', 'Pavel')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    (assigned, proof, _), = witnessed_companion_celebrations(sequence)
+    assert assigned == [(fragments[0], 'ivo'), (fragments[1], 'lina')]
+    assert [part['block'] for part in proof] == ['0', '1', '2']

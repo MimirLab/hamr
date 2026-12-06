@@ -811,3 +811,91 @@ def witnessed_training_feedback(sequence):
                 and compatible(sequence.roles[partner], response['actor'].casefold())
                 and (proof := sequence.proof(pos - 2, pos + 5, scene, {coach, partner}, narrated_transitions=True))):
             yield [*assignments(coach, command, prompt), *assignments(partner, reply)], proof, ()
+
+
+NAMED_MORE_SURPRISED = re.compile(
+    rf'(?:^|[.!?][ \t]+)(?P<name>{REPORT_NAME}) was even more stunned\.[ \t]+'
+    r'(?P<actor>He|She) was staring wide-eyed at everything\.[ \t]*$')
+WHISTLES_IN_APPROVAL = re.compile(
+    rf'(?P<name>{REPORT_NAME}) whistled, hands on (?:his|her) hips, and inspected (?:his|her) work\.[ \t]*')
+OTHER_LOOKS_STUNNED = re.compile(
+    rf'(?P<name>{REPORT_NAME}) came over,[^.!?]{{6,115}}\blooked (?:faintly )?stunned\.[ \t]*')
+ASSESSMENT_WOW = re.compile(r'(?:woah|whoa|wow)!', re.I)
+ASSESSMENT_PRAISE = re.compile(r'Nice[.!]', re.I)
+RETURNS_TO_THE_BOSS = re.compile(rf'(?P<name>{REPORT_NAME}) turned back to the (?:lair|den)\.')
+COMPANIONS_RETURN_RELIEVED = re.compile(
+    rf'(?P<first>{REPORT_NAME}) and (?P<second>{REPORT_NAME}) (?:paddled|hurried|came) over looking relieved\.[ \t]*')
+SLAPS_THE_BACK = re.compile(
+    rf'(?P<name>{REPORT_NAME}) gave (?:him|her) a hearty slap on the back\.[ \t]*')
+HUGS_TO_CELEBRATE = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:tackled|caught|pulled) (?:him|her) in a hug\.[ \t]*')
+CELEBRATES_TOGETHER = re.compile(r'We did it!', re.I)
+HAILS_A_COMPANION = re.compile(rf'(?P<name>{REPORT_NAME})\?')
+TAKES_RESPONSIBILITY = re.compile(r"I(?:['’]ll| will) handle it,", re.I)
+FOCUSES_ON_THE_OPPONENT = re.compile(
+    r'[ \t]+(?P<actor>he|she) said\.[ \t]+(?:He|She) didn[’\x27]t look back\.[ \t]+'
+    r'(?:He|She) only had eyes for the (?:beast|monster|opponent)\.')
+MEANS_THE_COMMITMENT = re.compile(r'(?:He|She) meant it\.')
+READIES_TO_SHIELD = re.compile(r'(?:He|She) clenched (?:his|her) fists\.')
+
+
+def companion_reacts_to_the_test_run(sequence, pos, scene, surprise):
+    if surprise.after.strip() or not ASSESSMENT_WOW.fullmatch(surprise.words()):
+        return
+    watching = NAMED_MORE_SURPRISED.search(surprise.before)
+    other = OTHER_LOOKS_STUNNED.match(surprise.before)
+    praise = sequence.row(pos + 1, scene, 1)
+    if not watching or not other or not praise or praise.after.strip() or not ASSESSMENT_PRAISE.fullmatch(praise.words()):
+        return
+    surprised = person(sequence, scene, watching)
+    witness = person(sequence, scene, other)
+    pleased = person(sequence, scene, WHISTLES_IN_APPROVAL.fullmatch(praise.before))
+    leader = person(sequence, scene, RETURNS_TO_THE_BOSS.match(sequence.text(pos + 2) or ''))
+    people = {surprised, witness, pleased, leader}
+    if (None not in people and len(people) == 4 and compatible(sequence.roles[surprised], watching['actor'].casefold())
+            and (proof := sequence.proof(pos, pos + 2, scene, people, narrated_transitions=True))):
+        yield [*assignments(surprised, surprise), *assignments(pleased, praise)], proof, set()
+
+
+def companions_celebrate_together(sequence, pos, scene, praise):
+    if praise.after.strip() or not ASSESSMENT_PRAISE.fullmatch(praise.words()):
+        return
+    approach = COMPANIONS_RETURN_RELIEVED.match(praise.before)
+    slap = SLAPS_THE_BACK.fullmatch(praise.before, approach.end()) if approach else None
+    cheers = sequence.row(pos + 1, scene, 1)
+    if not slap or not cheers or cheers.after.strip() or not CELEBRATES_TOGETHER.fullmatch(cheers.words()):
+        return
+    first = person(sequence, scene, slap)
+    second = person(sequence, scene, HUGS_TO_CELEBRATE.fullmatch(cheers.before))
+    if not first or not second or first == second:
+        return
+    names = sequence.names(scene)
+    if {frozenset(addressed_owners(approach[key], names)) for key in ('first', 'second')} != {
+            frozenset((first,)), frozenset((second,))}:
+        return
+    if proof := sequence.proof(pos, pos + 1, scene, {first, second}, narrated_transitions=True):
+        yield [*assignments(first, praise), *assignments(second, cheers)], proof, set()
+
+
+def accepts_the_challenge_at_an_address(sequence, pos, scene, response):
+    if response.before.strip() or not TAKES_RESPONSIBILITY.fullmatch(response.words()):
+        return
+    address = sequence.row(pos - 1, scene, 1)
+    speaker = explicit_owner(address)
+    committed = FOCUSES_ON_THE_OPPONENT.match(response.after)
+    if (not speaker or not committed or not MEANS_THE_COMMITMENT.match(sequence.text(pos + 1) or '')
+            or not READIES_TO_SHIELD.fullmatch(sequence.text(pos + 2) or '')):
+        return
+    owner = person(sequence, scene, HAILS_A_COMPANION.fullmatch(address.words()))
+    if (owner and owner != speaker and compatible(sequence.roles[owner], committed['actor'])
+            and (proof := sequence.proof(pos - 1, pos + 2, scene, {owner, speaker}, narrated_transitions=True))):
+        yield assignments(owner, response), proof, set()
+
+
+def witnessed_companion_celebrations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)):
+            yield from companion_reacts_to_the_test_run(sequence, pos, scene, row)
+            yield from companions_celebrate_together(sequence, pos, scene, row)
+            yield from accepts_the_challenge_at_an_address(sequence, pos, scene, row)
