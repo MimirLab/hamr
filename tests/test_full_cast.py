@@ -17239,3 +17239,21 @@ def test_narrated_back_clap_carries_the_reported_speakers_congratulations(report
         assert [part['block'] for part in proof] == ['cheers']
     else:
         assert not found
+
+
+@pytest.mark.parametrize(('actor', 'given', 'matched'), [
+    ('Mira', 'Mira', True),
+    ('Mira', 'Clara', False),
+    ('Someone', 'Mira', False),
+])
+def test_prepared_self_introduction_uses_its_already_named_speaker(actor, given, matched):
+    source = f'{actor} cleared her throat. “I am {given} Hale. We are expected here.”'
+    document = Document('Arrival', 'text', 'named-self-introduction', [Block('lead', source, {})])
+    policy = {'full_cast': {'roles': {'mira': {'label': 'Mira'}, 'other': {'label': 'Mira Hale'}}}}
+    old, new = [plan(document, policy, rule_revision=rule) for rule in ('faithful-532', 'faithful-533')]
+    before, = old['full_cast']['quotation_fragments']
+    after, = new['full_cast']['quotation_fragments']
+    assert before['parts'] == after['parts']
+    assert after['speaker'] == ('mira' if matched else before['speaker'])
+    assert all(unit['cast']['speaker'] != 'mira' for unit in new['utterances']
+               if any(part['start'] == 0 for part in unit['cast']['reading_parts']))

@@ -694,9 +694,13 @@ COMPLETE_NAMED_RESTART = re.compile(
     rf'[ \t]+(?:said|asked|replied|answered)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
     r'\.[ \t]*(?=\n\n|\Z)')
 VOCAL_OPENING = re.compile(r'(?P<subject>He|She|They) (?:chuckled|laughed|gasped|started to speak)\.[ \t]*')
-NAMED_VOCAL_PREPARATION = re.compile(
+NAMED_THROAT_CLEAR = (
     rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>cleared) '
-    r'(?:his|her|their) throat[—–][ \t]*')
+    r'(?:his|her|their) throat')
+NAMED_VOCAL_PREPARATION = re.compile(NAMED_THROAT_CLEAR+r'[—–][ \t]*')
+NAMED_INTRODUCTION_PREPARATION = re.compile(NAMED_THROAT_CLEAR+r'\.[ \t]*')
+PREPARED_SELF_INTRODUCTION = re.compile(
+    rf"(?:I am|I[’\x27]m) (?P<given>{PERSON_TOKEN}) (?P<surname>{PERSON_TOKEN}(?: {PERSON_TOKEN})?)[.!]")
 VOCAL_CUTOFF = re.compile(r'[ \t]*\n\n[ \t]*(?:(?:Then|But) )?(?P<subject>he|she|they) '
                           r'(?:choked|broke off|stopped short|fell silent)\.[ \t]*(?=\n\n|\Z)',re.I)
 RESTART_PROSE = re.compile(
@@ -1495,7 +1499,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
                     named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
-                    direct_vocal_witnesses=False, final_adjunct_reports=False):
+                    direct_vocal_witnesses=False, final_adjunct_reports=False, prepared_self_introductions=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1709,6 +1713,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 suffix += '  '+continuation
         prefix_match = before.search(prefix) or (repeated_words and repeated_words.search(prefix))
         prefix_match = prefix_match or before_inverted.search(prefix) or before_relative.search(prefix)
+        if (prefix_match is None and prepared_self_introductions and not (quote.continued_at or quote.missing_opening)
+                and (lead:=NAMED_INTRODUCTION_PREPARATION.fullmatch(prefix))
+                and (name:=PREPARED_SELF_INTRODUCTION.match(text,quote.content_start,quote.end-1))
+                and lead['actor'] in (name['given'],f"{name['given']} {name['surname']}")):
+            prefix_match = lead
         if (prefix_match is None and results_announcements and not (quote.continued_at or quote.missing_opening)
                 and REPORT_TIME.fullmatch(text[quote.content_start:quote.end-1].strip())):
             prefix_match = ANNOUNCER_AT_ARRAY.fullmatch(prefix)
@@ -2704,7 +2713,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
                                  adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334,
                                  direct_vocal_witnesses=identity_revision>=339,
-                                 final_adjunct_reports=identity_revision>=408)
+                                 final_adjunct_reports=identity_revision>=408,
+                                 prepared_self_introductions=identity_revision>=416)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
