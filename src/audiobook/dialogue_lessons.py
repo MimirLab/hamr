@@ -6,6 +6,7 @@ from .cast_sequence import ACKNOWLEDGMENT, assignments, bare, tagged
 from .dialogue_context import compatible
 from .dialogue_identity import PERSON_TOKEN
 from .dialogue_reactions import gap
+from .dialogue_role_exchanges import person
 
 
 NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
@@ -377,3 +378,70 @@ def study_conversations(sequence):
                 yield from echoes_subject(sequence,pos,scene,row)
             elif ASKS_HOW.fullmatch(row.words()):
                 yield from confirms_and_asks(sequence,pos,scene,row)
+
+
+
+RESTRAINS_PUPIL = re.compile(rf'(?P<name>{NAME}) grabbed (?P<pupil>{NAME}) by the (?:ear|shoulder|arm)\.[ \t]*')
+STOPS_PUPIL = re.compile(r'(?:nope|stop|wait)[.!]',re.I)
+BLINKS_CONFUSED = re.compile(rf'(?P<name>{NAME}) blinked (?:confused|in confusion|in surprise)\.[ \t]*')
+SIGHS_AT_PUPIL = re.compile(rf'(?P<name>{NAME}) sighed\.[ \t]*')
+PUZZLED_QUESTION = re.compile(r'(?:heh|huh|what)\?',re.I)
+REVIEWS_RULE = re.compile(r"\bwhat(?:[’\x27]s| is) rule (?:number )?one\?",re.I)
+RECOGNIZES_THREAT = re.compile(
+    rf'(?P<name>{NAME}) (?:blinked|stared|frowned|looked) at [^.!?]{{2,32}}\.[ \t]+'
+    r'(?:Frowned at it a bit\.[ \t]+)?Then gasped\.')
+RECOGNITION = re.compile(r"\bthere(?:[’\x27]s| is) (?:a |an )?[^.!?]{2,34} behind it\b",re.I)
+PRAISES_PROGRESS = re.compile(r'(?:very good|well done)[,.!].*\byou(?:[’\x27]re| are) improving\b',re.I)
+GREETS_PRAISE = re.compile(
+    rf'(?P<name>{NAME}) beamed\.[ \t]+(?:He|She) turned to (?P<listener>{NAME})\.[ \t]*')
+OWN_PROGRESS = re.compile(r'I(?:[’\x27]m| am) improving[.!]',re.I)
+LIGHT_REQUEST = re.compile(r'(?:now[ \t]+)?(?:throw|shine|cast) some light on it\b',re.I)
+RAISES_LIGHT = re.compile(r'(?:He|She) raised (?:his|her) (?:sword|staff|hand)\b[^.!?]*\b(?:light|sunlight)\b')
+
+
+def stops_a_distracted_pupil(sequence,pos,scene,row):
+    gesture = RESTRAINS_PUPIL.fullmatch(row.before)
+    teacher = person(sequence,scene,gesture)
+    response,tease,echo = (sequence.row(pos+i,scene,1) for i in range(1,4))
+    if (not teacher or not response or not tease or not bare(echo)
+            or not PUZZLED_QUESTION.fullmatch(response.words()) or echo.words()!=response.words()):
+        return
+    pupil = person(sequence,scene,BLINKS_CONFUSED.fullmatch(response.before))
+    names = sequence.names(scene)
+    if (pupil and pupil!=teacher and names.get(gesture['pupil'])==pupil
+            and teacher==person(sequence,scene,SIGHS_AT_PUPIL.fullmatch(tease.before))
+            and tease.words().endswith('?')
+            and (proof:=sequence.proof(pos,pos+3,scene,{teacher,pupil}))):
+        yield assignments(teacher,row)+assignments(pupil,response,echo),proof,()
+
+
+def applies_a_safety_lesson(sequence,pos,scene,row):
+    teacher = explicit_owner(row)
+    notices,approval,progress = (sequence.row(pos+i,scene,1) for i in (2,3,4))
+    learner = person(sequence,scene,RECOGNIZES_THREAT.fullmatch(sequence.text(pos+1) or ''))
+    if (not teacher or not learner or teacher==learner or not bare(notices) or not approval or not progress
+            or not RECOGNITION.search(notices.words()) or not PRAISES_PROGRESS.match(approval.words())
+            or not OWN_PROGRESS.fullmatch(progress.words()) or not (gesture:=GREETS_PRAISE.fullmatch(progress.before))
+            or person(sequence,scene,gesture)!=learner):
+        return
+    listener = sequence.names(scene).get(gesture['listener'])
+    if not listener or listener in (teacher,learner):
+        return
+    people = {teacher,learner,listener}
+    if proof:=sequence.proof(pos,pos+4,scene,people):
+        yield assignments(learner,notices,progress),proof,()
+        command,accepts = (sequence.row(pos+i,scene,1) for i in (6,7))
+        if (explicit_owner(command)==teacher and LIGHT_REQUEST.match(command.words()) and bare(accepts)
+                and re.fullmatch(r'(?:um[,!.][ \t]*)?okay[.!]',accepts.words(),re.I)
+                and RAISES_LIGHT.match(sequence.text(pos+8) or '')
+                and (tail:=sequence.proof(pos+4,pos+8,scene,people))):
+            yield assignments(learner,accepts),proof+tail,()
+
+
+def witnessed_safety_lessons(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if len(quotes)==1 and (row:=sequence.row(pos,scene,1)) and STOPS_PUPIL.fullmatch(row.words()):
+            yield from stops_a_distracted_pupil(sequence,pos,scene,row)
+        if len(quotes)==2 and (row:=sequence.row(pos,scene,2)) and REVIEWS_RULE.search(row.words()):
+            yield from applies_a_safety_lesson(sequence,pos,scene,row)

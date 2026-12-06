@@ -13494,3 +13494,67 @@ def test_field_snapshot_uses_the_reporter_with_the_printed_live_introduction(bea
                     assert digest(source.encode())==part['visible_sha256']
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
                if 'She pointed' in unit['text'] or 'He gestured' in unit['text'])
+
+
+@pytest.mark.parametrize('healed,expected',[('She was still healing him.', True),('Ned was still healing him.', False)])
+def test_support_exchange_needs_the_named_patients_healer(healed,expected):
+    lines = [
+        'Still, Dale told Lina he would be careful. He could try a different route.',
+        f'“That makes it harder for us to support you,” she said. {healed}',
+        '“We can’t get close. I can’t heal you from the far side of the bridge.”',
+        '“Let us back you up,” she said earnestly. “We can cross if we work together.”',
+        '“Sure,” he said.',
+        '***',
+        'The bridge shook. Lina, as always, had a few theories. The first was that the supports were loose.',
+        'The second—“The arch may be too heavy,” she said, holding up a finger. “Each block weighs a ton.”',
+    ]
+    doc = Document('The bridge','epub','supporting-a-companion',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{name.lower():{'label':name} for name in ('Dale','Lina','Ned')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-467','faithful-468')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if expected:
+        assert [row['speaker'] for row in after[:5]]==['lina','lina','lina','lina','dale']
+    else:
+        assert before[:5]==after[:5]
+    assert [row['speaker'] for row in after[5:]]==['lina','lina']
+    assert any(unit['cast']['speaker']=='narrator' and 'holding up a finger' in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('echo,expected',[('“Huh?”',True),('Ned laughed. “Huh?”',False)])
+def test_safety_lesson_follows_the_named_pupils_reactions(echo,expected):
+    lines = [
+        'Lina grabbed Milo by the shoulder. “Stop!”',
+        'Milo blinked in confusion. “Huh?”',
+        'Lina sighed. “Weren’t you watching for danger?”',
+        echo,
+        'Milo turned to face the glow.',
+        '“That’s fine,” said Lina. She looked at his face. “What’s rule one?”',
+        'Milo stared at the lantern. Then gasped.',
+        '“There’s a person behind it, isn’t there?”',
+        'Lina gave him a pat on the back. “Well done! You’re improving.”',
+        'Milo beamed. He turned to Ned. “I’m improving!”',
+        'Ned smiled at him.',
+        '“Now shine some light on it,” said Lina.',
+        '“Um. Okay!”',
+        'He raised his staff, and the light filled the room.',
+    ]
+    doc = Document('The tunnel','epub','recognizing-a-danger',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{name.lower():{'label':name} for name in ('Lina','Milo','Ned')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-467','faithful-468')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    for block,speaker in (('0','lina'),('1','milo'),('3','milo'),('7','milo'),('9','milo'),('12','milo')):
+        new_row, = [row for row in after if row['parts'][0]['block']==block]
+        if not expected and block in ('0','1','3'):
+            old_row, = [row for row in before if row['parts'][0]['block']==block]
+            assert old_row==new_row
+        else:
+            assert new_row['speaker']==speaker
+            for part in new_row['attribution_witness']['parts']:
+                source = lines[int(part['block'])][part['start']:part['end']]
+                assert digest(source.encode())==part['visible_sha256']

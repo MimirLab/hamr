@@ -7,7 +7,7 @@ from .cast_conversation import (ASKS_FOR_DETAILS, _decline_after, _opening_befor
 from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REACTS_TO_PERSON,
                             RISING_QUESTION, assignments, bare, tagged, warning_sequence)
 from .dialogue_actions import REPORT_NAME
-from .dialogue_context import compatible, vocative
+from .dialogue_context import addressed_owners, compatible, vocative
 from .dialogue_explanations import FIRST_PERSON
 from .dialogue_exchange import SECOND_PERSON
 from .dialogue_role_exchanges import person
@@ -154,3 +154,63 @@ def witnessed_companions(sequence):
                 yield from continues_challenge(sequence,pos,scene,line)
         elif (line:=sequence.row(pos,scene,3)):
             yield from continues_challenge(sequence,pos,scene,line)
+
+
+
+PROMISES_CAUTION = re.compile(
+    rf'(?:Still,[ \t]+)?(?P<name>{REPORT_NAME}) told (?P<partner>{REPORT_NAME}) (?:he|she) would be careful\.')
+SUPPORT_DIFFICULTY = re.compile(r'\bmakes it harder for us to (?:support|heal|help) you\b',re.I)
+CONTINUES_HEALING = re.compile(
+    r'[ \t]+she said\.[ \t]+She was still (?:holding him and )?(?:healing|treating) him\.')
+DISTANCE_PROBLEM = re.compile(r"we (?:can[’\x27]t|cannot) get close\b.*\b(?:heal|treat|help) you\b",re.I)
+OFFERS_BACKUP = re.compile(r'let us (?:back you up|help you)[,.!]',re.I)
+WORK_TOGETHER = re.compile(r'\bwe work (?:closer )?together\b',re.I)
+EARNEST_REPORT = re.compile(r'[ \t]+she said(?: earnestly)?\.[ \t]*')
+ACCEPTS_HELP = re.compile(r'(?:sure|okay|all right)[,.!]',re.I)
+ACCEPTANCE_REPORT = re.compile(r'[ \t]+he said\.[ \t]*')
+THEORIST = re.compile(rf'(?P<name>{REPORT_NAME})(?:,[ \t]+as always,)? had (?:a few |some |two )?theories\.')
+FIRST_THEORY = re.compile(r'\bThe first was that\b')
+SECOND_THEORY = re.compile(r'The second[—–:][ \t]*')
+COUNTS_THEORIES = re.compile(r'[ \t]+she said, holding up (?:a|another|two) fingers?\.[ \t]*')
+
+
+def asks_to_work_together(sequence,pos,scene,row):
+    promise = PROMISES_CAUTION.match(sequence.text(pos-1) or '')
+    listener = person(sequence,scene,promise)
+    if not listener or not CONTINUES_HEALING.match(row.after):
+        return
+    helpers = addressed_owners(promise['partner'],sequence.names(scene))
+    if len(helpers)!=1 or listener in helpers:
+        return
+    helper, = helpers
+    reason,offer,accepts = (sequence.row(pos+i,scene,count) for i,count in ((1,1),(2,2),(3,1)))
+    if (not bare(reason) or not offer or not accepts or offer.before.strip() or offer.after.strip()
+            or not DISTANCE_PROBLEM.match(reason.words()) or not OFFERS_BACKUP.fullmatch(offer.words(0))
+            or not WORK_TOGETHER.search(offer.words()) or not ACCEPTS_HELP.fullmatch(accepts.words())
+            or accepts.before.strip() or not ACCEPTANCE_REPORT.fullmatch(accepts.after)):
+        return
+    first,second = offer.parts
+    if EARNEST_REPORT.fullmatch(offer.text,first['end'],second['start']):
+        if proof:=sequence.proof(pos-1,pos+3,scene,{helper,listener}):
+            yield assignments(helper,row,reason,offer)+assignments(listener,accepts),proof,()
+
+
+def gives_second_theory(sequence,pos,scene,row):
+    previous = sequence.text(pos-1) or ''
+    theory = THEORIST.search(previous)
+    thinker = person(sequence,scene,theory)
+    first,second = row.parts
+    if (thinker and FIRST_THEORY.search(previous,theory.end())
+            and COUNTS_THEORIES.fullmatch(row.text,first['end'],second['start'])
+            and not row.after.strip()
+            and (proof:=sequence.proof(pos-1,pos,scene,{thinker}))):
+        yield assignments(thinker,row),proof,()
+
+
+def witnessed_companion_explanations(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if len(quotes)==1 and (row:=sequence.row(pos,scene,1)) and SUPPORT_DIFFICULTY.search(row.words()):
+            yield from asks_to_work_together(sequence,pos,scene,row)
+        if len(quotes)==2 and (row:=sequence.row(pos,scene,2)) and SECOND_THEORY.fullmatch(row.before):
+            yield from gives_second_theory(sequence,pos,scene,row)
