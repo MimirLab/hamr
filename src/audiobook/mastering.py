@@ -21,6 +21,7 @@ FLOAT_INPUT = ('-f', 'f32le', *PCM_INPUT[2:])
 BOOK = {'target_lufs': -19, 'max_boost_db': 6, 'input_ceiling_dbtp': -2.5, 'export_ceiling_dbtp': -2}
 GALLERY = {**BOOK, 'target_lufs': -22, 'max_boost_db': 12}
 METER = 'ffmpeg-loudnorm-input-v1'
+LOUDNESS_FILTER = 'I=-19:TP=-2.5:LRA=11:dual_mono=false:print_format=json'
 OVERSAMPLED_DECODE_METER = 'ffmpeg-ebur128-oversampled-peak-v1'
 DECODE_PEAK_CONFIRMATION_DB = .10
 PROGRAMME_SCAN_MIN_SAMPLES = 300*RATE
@@ -80,19 +81,50 @@ def meter(source=None, *, chunks=None, pcm_input=PCM_INPUT):
     inputs = pcm_input if source is None else ('-i', str(source))
     log = run_audio(['ffmpeg', '-hide_banner', '-nostdin', '-xerror', '-nostats', '-v', 'info',
                      *inputs, '-map', '0:a:0', '-af',
-                     'loudnorm=I=-19:TP=-2.5:LRA=11:dual_mono=false:print_format=json',
+                     f'loudnorm={LOUDNESS_FILTER}',
                      '-f', 'null', '-'], chunks, error_code='mastering_measure_failed',
                     message='FFmpeg could not measure the complete audio stream.')
     matches = re.findall(r'\{\s*"input_i"\s*:[^{}]+\}', log)
     try:
-        data = json.loads(matches[-1])
-        loudness, peak = (float(data[field]) for field in ('input_i', 'input_tp'))
-        if any(not math.isfinite(number) and number != -math.inf for number in (loudness, peak)):
-            raise ValueError
+        return _meter_reading(matches[-1])
     except (IndexError, ValueError, KeyError, TypeError) as exc:
         raise Error('mastering_measure_failed', 'FFmpeg did not return a valid loudness and true peak reading.') from exc
+
+
+def _meter_reading(raw):
+    data = json.loads(raw)
+    loudness, peak = (float(data[field]) for field in ('input_i', 'input_tp'))
+    if any(not math.isfinite(number) and number != -math.inf for number in (loudness, peak)):
+        raise ValueError
     return {'integrated_lufs': loudness if math.isfinite(loudness) else None,
             'true_peak_dbtp': peak if math.isfinite(peak) else None}
+
+
+def meter_speech_regions(counts, chunks):
+    """Measure independent regions in one FFmpeg process with a filter per region."""
+    size = len(counts)
+    split = '[0:a]asplit=' + str(size) + ''.join(f'[region{i}]' for i in range(size))
+    filters = [split]
+    output = []
+    start = 0
+    for index, samples in enumerate(counts):
+        end = start + samples
+        filters.append(f'[region{index}]atrim=start_sample={start}:end_sample={end},'
+                       f'asetpts=PTS-STARTPTS,loudnorm@take_{index}={LOUDNESS_FILTER}[out{index}]')
+        output.extend(('-map', f'[out{index}]'))
+        start = end
+    log = run_audio(['ffmpeg', '-hide_banner', '-nostdin', '-xerror', '-nostats', '-v', 'info',
+                     *PCM_INPUT, '-filter_complex_threads', '1', '-filter_complex', ';'.join(filters),
+                     *output, '-f', 'null', '-'], chunks, error_code='mastering_measure_failed',
+                    message='FFmpeg could not measure the group of speech regions.')
+    matches = re.findall(r'\[loudnorm@take_(\d+) @ [^\]]+\]\s*(\{\s*"input_i"\s*:[^{}]+\})', log)
+    try:
+        readings = {int(index): _meter_reading(raw) for index, raw in matches}
+        if len(matches) != size or readings.keys() != set(range(size)):
+            raise ValueError
+    except (ValueError, KeyError, TypeError) as exc:
+        raise Error('mastering_measure_failed', 'FFmpeg did not report one reading for each speech region.') from exc
+    return [readings[index] for index in range(size)]
 
 
 def initial_gain(reading, recipe, *, gain_reference_lufs=None):

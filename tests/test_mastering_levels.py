@@ -262,6 +262,21 @@ def test_short_speech_estimate_matches_a_longer_level_control_and_never_amplifie
     assert control.observe_region(path,0,RATE//10)['integrated_lufs'] is None
 
 
+def test_batched_meter_matches_independent_regions_in_order(tmp_path):
+    voice = tmp_path/'voice.pcm'
+    quiet = tmp_path/'quiet.pcm'
+    silent = tmp_path/'silent.pcm'
+    t = np.arange(RATE*2) / RATE
+    voice.write_bytes((8000*np.sin(t*2*np.pi*277)).astype('<i2').tobytes())
+    quiet.write_bytes((1000*np.sin(t*2*np.pi*320)).astype('<i2').tobytes())
+    silent.write_bytes(bytes(RATE*2))
+    regions = [(voice,173,RATE+61), (quiet,37,RATE//8+17), (silent,51,RATE//3), (voice,203,2*RATE)]
+    expected = [control.observe_region(*region) for region in regions]
+    assert control.observe_regions(regions) == expected
+    assert expected[0]['integrated_lufs'] > expected[1]['integrated_lufs']
+    assert expected[2] == {'integrated_lufs':None,'true_peak_dbtp':None}
+
+
 def test_interrupted_metering_reuses_checkpointed_observations(tmp_path,monkeypatch):
     job,takes,receipts,levels,_=fixture(tmp_path,[('narrator',-20,None)]*34)
     calls=[];saved=[]
@@ -271,12 +286,30 @@ def test_interrupted_metering_reuses_checkpointed_observations(tmp_path,monkeypa
             raise KeyboardInterrupt
         return {'integrated_lufs':-20,'true_peak_dbtp':-10}
     monkeypatch.setattr(control,'observe_region',observe)
+    monkeypatch.setattr(control,'observe_regions',lambda regions:[observe(*region) for region in regions])
     with pytest.raises(KeyboardInterrupt):
         control.plan(job,takes,receipts,levels,{}, {},checkpoint=lambda value:saved.append(deepcopy(value)))
     assert len(saved[-1]['speech_loudness'])==32
     calls.clear()
     control.plan(job,takes,receipts,levels,{},saved[-1])
     assert len(calls)==2
+
+
+def test_unsupported_batched_meter_falls_back_and_stops_retrying(tmp_path,monkeypatch):
+    job,takes,receipts,levels,_=fixture(tmp_path,[('narrator',-20,None)]*35)
+    batch_calls = []
+    single_calls = []
+    def batch(regions):
+        batch_calls.append(regions)
+        raise control.Error('mastering_measure_failed','unsupported filter label')
+    def single(*region):
+        single_calls.append(region)
+        return {'integrated_lufs':-20,'true_peak_dbtp':-10}
+    monkeypatch.setattr(control,'observe_regions',batch)
+    monkeypatch.setattr(control,'observe_region',single)
+    _,_,observations = control.plan(job,takes,receipts,levels,{}, {})
+    assert len(batch_calls)==1
+    assert len(single_calls)==len(takes)==len(observations['speech_loudness'])
 
 
 @pytest.mark.parametrize('region_gain',[-8,4])

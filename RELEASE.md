@@ -1,5 +1,7 @@
 # hamr development
 
+- Natural mastering measures groups of speech regions in one FFmpeg process while keeping each region’s loudness and peak reading independent. Resumed jobs reuse their saved measurements.
+
 - Full Cast follows the named participants through recollections, calls for cover, recorded replies, and survivor exchanges. Established source witnesses keep the speaker consistent throughout each exchange.
 
 - Full Cast uses independently witnessed viewpoint cues to assign direct decisions embedded in narration, while preserving surrounding prose and existing quotation boundaries.

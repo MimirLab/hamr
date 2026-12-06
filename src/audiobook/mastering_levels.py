@@ -5,13 +5,17 @@ from statistics import median
 import math
 import re
 
-from .core import RATE, digest, filehash, key, loadjson
+from .core import RATE, Error, digest, filehash, key, loadjson
 from .full_cast import effective_voice, voice_identity
 from .performance import QUOTATION
 
 
 POLICY_FILE = Path(__file__).with_suffix('.json')
 SPEECH_METER = 'bs1770-bounded-speech-short-pad-1'
+SPEECH_WINDOW = RATE * 2 // 5
+MEASUREMENT_CHECKPOINT_INTERVAL = 32
+REGION_BATCH_COUNT = 8
+REGION_BATCH_SAMPLES = RATE * 90
 
 
 def pcm_region(path, first, last):
@@ -26,13 +30,21 @@ def pcm_region(path, first, last):
             remaining -= len(data)
 
 
+def _valid_reading(result):
+    return (isinstance(result,dict) and set(result)=={'integrated_lufs','true_peak_dbtp'}
+            and all(v is None or type(v) in (int,float) and math.isfinite(v) for v in result.values()))
+
+
 def _reading(cache, identity, measure):
-    result = cache.get(identity)
-    if not (isinstance(result,dict) and set(result)=={'integrated_lufs','true_peak_dbtp'}
-            and all(v is None or type(v) in (int,float) and math.isfinite(v) for v in result.values())):
-        result = measure()
-        cache[identity] = result
-    return result
+    if not _valid_reading(cache.get(identity)):
+        cache[identity] = measure()
+    return cache[identity]
+
+
+def _short_level(reading, samples):
+    if samples<SPEECH_WINDOW and reading['integrated_lufs'] is not None:
+        return {**reading,'integrated_lufs':round(reading['integrated_lufs']+10*math.log10(SPEECH_WINDOW/samples),3)}
+    return reading
 
 
 def observe_chunks(source, samples, *, floating=False):
@@ -43,19 +55,79 @@ def observe_chunks(source, samples, *, floating=False):
     This is a labeled short-region estimate, not programme integrated loudness.
     """
     from .mastering import FLOAT_INPUT, PCM_INPUT, meter
-    window = RATE * 2 // 5
     def chunks():
         yield from source
-        if samples<window:
-            yield bytes((window-samples)*(4 if floating else 2))
+        if samples<SPEECH_WINDOW:
+            yield bytes((SPEECH_WINDOW-samples)*(4 if floating else 2))
     reading = meter(chunks=chunks(),pcm_input=FLOAT_INPUT if floating else PCM_INPUT)
-    if samples<window and reading['integrated_lufs'] is not None:
-        reading = {**reading,'integrated_lufs':round(reading['integrated_lufs']+10*math.log10(window/samples),3)}
-    return reading
+    return _short_level(reading,samples)
 
 
 def observe_region(path, first, last):
     return observe_chunks(pcm_region(path,first,last),last-first)
+
+
+def observe_regions(regions):
+    from .mastering import meter_speech_regions
+
+    counts = [max(SPEECH_WINDOW, last-first) for _, first, last in regions]
+
+    def chunks():
+        for (path, first, last), samples in zip(regions, counts, strict=True):
+            yield from pcm_region(path,first,last)
+            if samples > last-first:
+                yield bytes(2*(samples-(last-first)))
+
+    return [_short_level(reading,last-first) for reading,(_,first,last) in
+            zip(meter_speech_regions(counts,chunks()),regions,strict=True)]
+
+
+def _plain_identity(receipt, start, end):
+    return [SPEECH_METER,receipt['sha256'],start,end,RATE]
+
+
+def _region_batches(regions):
+    batch = []
+    samples = 0
+    for identity, (path, first, last) in regions.items():
+        count = max(SPEECH_WINDOW,last-first)
+        if batch and (len(batch)==REGION_BATCH_COUNT or samples+count>REGION_BATCH_SAMPLES):
+            yield batch
+            batch = []
+            samples = 0
+        if count <= REGION_BATCH_SAMPLES:
+            batch.append((identity,(path,first,last)))
+            samples += count
+    if batch:
+        yield batch
+
+
+def _prime_plain_regions(units, takes, receipts, edits, observations):
+    from .mastering_continuity import sample_bounds
+
+    missing = {}
+    for unit,(path,_),receipt in zip(units,takes,receipts,strict=True):
+        edit = edits.get(unit['id'],{})
+        if edit.get('burst_restoration'):
+            continue
+        first,last = sample_bounds(receipt['samples'],edit)
+        if first >= last:
+            continue
+        identity = key(_plain_identity(receipt,first,last))
+        if not _valid_reading(observations.get(identity)):
+            missing.setdefault(identity,(path,first,last))
+    for batch in _region_batches(missing):
+        if len(batch)<2:
+            continue
+        identities,regions = zip(*batch,strict=True)
+        try:
+            measured = observe_regions(regions)
+        except Error as exc:
+            if exc.code != 'mastering_measure_failed':
+                raise
+            return False  # The individual meter will report any unreadable source region.
+        observations.update(zip(identities,measured,strict=True))
+    return True
 
 
 def _edges(unit, receipt):
@@ -196,7 +268,12 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
     by_voice = {}
     unresolved = []
     narrator_actor = None
-    for index,(unit,(path,_),receipt,level) in enumerate(zip(job['plan']['utterances'],takes,receipts,levels,strict=True)):
+    units = job['plan']['utterances']
+    batches = True
+    for index,(unit,(path,_),receipt,level) in enumerate(zip(units,takes,receipts,levels,strict=True)):
+        if batches and index%MEASUREMENT_CHECKPOINT_INTERVAL==0:
+            end = index+MEASUREMENT_CHECKPOINT_INTERVAL
+            batches = _prime_plain_regions(units[index:end],takes[index:end],receipts[index:end],edits,observations)
         voice = effective_voice(job,unit)
         actor = key(voice_identity(voice) if voice.get('reference_sha256') and voice.get('transcript') else voice)
         by_voice[actor] = voice
@@ -205,7 +282,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         edit = edits.get(unit['id'],{})
         first,last = sample_bounds(receipt['samples'],edit)
         def measure(start,end):
-            factors = [SPEECH_METER,receipt['sha256'],start,end,RATE]
+            factors = _plain_identity(receipt,start,end)
             repair = edit.get('burst_restoration')
             if repair and any(lo<end and hi>start for lo,hi in repair['regions']):
                 region = {'trim_leading_samples':start,'trim_trailing_samples':receipt['samples']-end,
@@ -235,9 +312,8 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         row = {**level,'actor':actor,**reading,'first':first,'last':last,
                'band':band,'scopes':scopes,'local':local}
         rows.append(row)
-        if checkpoint and (index+1)%32==0:
+        if checkpoint and (index+1)%MEASUREMENT_CHECKPOINT_INTERVAL==0:
             checkpoint({'speech_loudness':observations,'reference_loudness':references})
-    units = job['plan']['utterances']
     continued = _continued_levels(units,takes,receipts,rows,edits,observations)
     for index,(unit,receipt,row) in enumerate(zip(units,receipts,rows,strict=True)):
         group = continued.get(index)
