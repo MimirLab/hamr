@@ -1017,3 +1017,25 @@ def witnessed_companion_planning_and_care(sequence):
             yield from praises_and_soothes_the_wounded_companion(sequence, pos, scene, row)
         elif ASKS_TO_COME_CLOSER.fullmatch(words):
             yield from calls_the_companion_closer(sequence, pos, scene, row)
+
+
+OBSERVERS_REACT_TOGETHER = re.compile(
+    r'They both (?:perked up|looked up|sat up) at the same time\.[ \t]*')
+GRINS_IN_APPROVAL = re.compile(rf'(?P<name>{REPORT_NAME}) grinned\.[ \t]*')
+GASPS_AND_BEAMS = re.compile(rf'(?P<name>{REPORT_NAME}) gasped\.[ \t]+Then beamed\.[ \t]*')
+CHEERS_FOR_ANOTHER = re.compile(r'(?:He|She|They) did it!', re.I)
+
+
+def witnessed_shared_success_reactions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        cheer = sequence.row(pos, scene, 1)
+        if not cheer or cheer.after.strip() or not CHEERS_FOR_ANOTHER.fullmatch(cheer.words()):
+            continue
+        speaker = person(sequence, scene, GASPS_AND_BEAMS.fullmatch(cheer.before))
+        opening = sequence.row(pos - 1, scene, 1)
+        companion = person(sequence, scene, GRINS_IN_APPROVAL.fullmatch(opening.before)) if opening else None
+        if (speaker and companion and companion != speaker
+                and OBSERVERS_REACT_TOGETHER.fullmatch(sequence.text(pos - 2) or '')
+                and (proof := sequence.proof(pos - 2, pos, scene, {speaker, companion}, narrated_transitions=True))):
+            yield assignments(speaker, cheer), proof, ()

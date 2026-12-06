@@ -645,3 +645,44 @@ def source_continuity(fragments, roles, blocks, order, scenes, visitors):
             yield from interrupted_travel_question(sequence,pos,scene,visitors[scene-1][0])
         if scene in visitors:
             yield from visitor_recognizes_subject(sequence,pos,scene,*visitors[scene])
+
+
+OUTLINES_THE_LESSON = re.compile(
+    r'\b(?:was|is) divided into (?:[a-z-]+|[0-9]+) (?:parts|layers|stages),$', re.I)
+LESSON_OUTLINE_TAG = re.compile(
+    rf'[ \t]+said (?P<full>the {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}} (?P<title>{PERSON_TOKEN}))'
+    r'(?: in a [a-z -]{2,40} voice)?\.[ \t]*')
+FIRST_LESSON_PART = re.compile(r'The first (?:layer|part|stage),', re.I)
+FIRST_LESSON_ITEM = re.compile(rf'Is (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,3}})[.!]')
+SHORTENED_INSTRUCTOR_TAG = re.compile(
+    rf'[ \t]+said (?P<short>the (?P<title>{PERSON_TOKEN})),[ \t]+saying the words like '
+    r'a (?:drill instructor|teacher|lecturer)\.[ \t]*')
+
+
+def witnessed_shortened_lesson_titles(sequence):
+    """Carry the full printed title through the first step of the same lesson."""
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        first_step = sequence.row(pos, scene, 2)
+        if not first_step or first_step.before.strip() or first_step.after.strip():
+            continue
+        if not FIRST_LESSON_PART.fullmatch(first_step.words(0)):
+            continue
+        outline = sequence.row(pos - 1, scene, 2)
+        item = FIRST_LESSON_ITEM.fullmatch(first_step.words(1))
+        if (not outline or not item or not OUTLINES_THE_LESSON.search(outline.words(0))
+                or not outline.words(1).startswith(item['name'] + '.')):
+            continue
+        start, following = outline.parts
+        full = LESSON_OUTLINE_TAG.fullmatch(outline.text, start['end'], following['start'])
+        start, following = first_step.parts
+        short = SHORTENED_INSTRUCTOR_TAG.fullmatch(first_step.text, start['end'], following['start'])
+        fragment = first_step.quotes[0]
+        owner = sequence.speaker(outline.quotes[0])
+        incumbent = sequence.speaker(fragment)
+        if (full and short and full['title'] == short['title'] and owner and incumbent and owner != incumbent
+                and sequence.roles[owner]['label'].casefold() == full['full'].casefold()
+                and sequence.roles[incumbent]['label'].casefold() == short['short'].casefold()
+                and outline.quotes[0].get('basis') == 'explicit_reporting_clause'
+                and (proof := sequence.proof(pos - 1, pos, scene, {owner, incumbent}, narrated_transitions=True))):
+            yield [(part, owner) for part in first_step.quotes], proof, {fragment['id']}

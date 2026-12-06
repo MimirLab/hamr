@@ -6,7 +6,7 @@ from .cast_sequence import REPORT, assignments, bare
 from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, addressed_role, compatible
-from .dialogue_identity import address, normalize_name
+from .dialogue_identity import PERSON_TOKEN, address, normalize_name
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -896,3 +896,36 @@ def witnessed_initiated_actions(sequence):
                 yield from accepts_responsibility_when_addressed(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 2)) and KEEP_YOUR_DISTANCE.fullmatch(row.words(0)):
             yield from warns_others_before_using_the_plan(sequence, pos, scene, row)
+
+
+INTRODUCES_TEAM_LEADER = re.compile(
+    rf"It(?:[’\x27]ll| will) be led by (?P<given>{PERSON_TOKEN}) {PERSON_TOKEN}(?: {PERSON_TOKEN})?"
+    r" of the [A-Z][^.!?]{2,72}!")
+GESTURES_TO_INTRODUCED_LEADER = re.compile(
+    r'(?P<actor>He|She) gestured to (?:his|her) (?:left|right), (?:grinning|smiling)\.[ \t]*')
+DESCRIBES_AND_ACKNOWLEDGES_INTRODUCTION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) was the only (?:guy|man|woman|person|one)\b[^"“”\r\n]{{6,230}}'
+    r'(?:[.;][ \t]+)(?P<actor>he|she) (?:yawned and waved|waved|nodded)\.[ \t]*', re.I)
+LEADERS_BRIEF_GREETING = re.compile(r'(?:yo|hey|hi|hello)[.!]', re.I)
+
+
+def witnessed_introduced_leader_greetings(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        greeting = sequence.row(pos, scene, 1)
+        if not greeting or greeting.after.strip() or not LEADERS_BRIEF_GREETING.fullmatch(greeting.words()):
+            continue
+        introduction, address = sequence.row(pos - 1, scene, 1), sequence.row(pos - 2, scene, 2)
+        presenter = explicit_owner(address)
+        if not presenter or not introduction or introduction.after.strip():
+            continue
+        named = INTRODUCES_TEAM_LEADER.fullmatch(introduction.words())
+        gesture = GESTURES_TO_INTRODUCED_LEADER.fullmatch(introduction.before)
+        acknowledgment = DESCRIBES_AND_ACKNOWLEDGES_INTRODUCTION.fullmatch(greeting.before)
+        introduced = person(sequence, scene, acknowledgment)
+        if (named and gesture and introduced and introduced != presenter
+                and normalize_name(acknowledgment['name']) == normalize_name(named['given'])
+                and compatible(sequence.roles[presenter], gesture['actor'].casefold())
+                and compatible(sequence.roles[introduced], acknowledgment['actor'].casefold())
+                and (proof := sequence.proof(pos - 2, pos, scene, {presenter, introduced}, narrated_transitions=True))):
+            yield assignments(introduced, greeting), proof, ()

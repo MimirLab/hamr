@@ -16808,3 +16808,60 @@ def test_choked_off_interjection_retains_the_named_speaker():
     (assigned, proof, _), = witnessed_dialogue_followthrough(sequence)
     assert assigned == [(fragments[-1], 'mira')]
     assert [part['block'] for part in proof] == ['0', '1']
+
+
+@pytest.mark.parametrize('matching', [False, True])
+def test_introductions_reactions_and_lesson_titles_need_exact_source_witnesses(matching):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_arrivals import witnessed_introduced_leader_greetings
+    from audiobook.dialogue_companion_turns import witnessed_shared_success_reactions
+    from audiobook.dialogue_continuity import witnessed_shortened_lesson_titles
+
+    introduced = 'Nils' if matching else 'Otto'
+    two_observers = 'They both perked up at the same time.' if matching else 'The crowd looked around.'
+    first_item = 'Steady Hands' if matching else 'Quick Feet'
+    fixtures = [
+        (witnessed_introduced_leader_greetings, [
+            '“Friends,” said Hana. “Our teams are ready!”',
+            f'He gestured to his left, smiling. “It will be led by {introduced} Larsson of the North Club!”',
+            'Nils was the only person in riding clothes; he waved. “Hi!”',
+        ], [('2', 'nils')]),
+        (witnessed_shared_success_reactions, [
+            two_observers,
+            'Hana grinned. “Wonderful!”',
+            'Nils gasped. Then beamed. “She did it!”',
+        ], [('2', 'nils')]),
+        (witnessed_shortened_lesson_titles, [
+            '“The manual was divided into two parts,” said the Mountain Sage in a dry voice. '
+            '“Steady Hands. Quick Feet.”',
+            f'“The first part,” said the Sage, saying the words like a teacher. “Is {first_item}!”',
+        ], [('1', 'mountain'), ('1', 'mountain')]),
+    ]
+    for check, lines, expected in fixtures:
+        blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+        roles = {'hana': {'label': 'Hana'}, 'nils': {'label': 'Nils'},
+                 'mountain': {'label': 'the Mountain Sage'}, 'sage': {'label': 'the Sage'}}
+        fragments = []
+        for pos, line in enumerate(lines):
+            for part, match in enumerate(re.finditer('“[^”]+”', line)):
+                owner = None
+                if part == 0:
+                    if 'said Hana' in line:
+                        owner = 'hana'
+                    elif 'said the Mountain Sage' in line:
+                        owner = 'mountain'
+                    elif 'said the Sage' in line:
+                        owner = 'sage'
+                fragments.append({'scene': 0, 'continued': False, 'speaker': owner,
+                                  'basis': 'explicit_reporting_clause' if owner else None, 'id': f'{pos}/{part}',
+                                  'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]})
+        sequence = SourceSequence(
+            blocks, {block.id: pos for pos, block in enumerate(blocks)},
+            {block.id: 0 for block in blocks}, roles, fragments)
+        result = list(check(sequence))
+        if matching:
+            (owners, proof, _), = result
+            assert [(fragment['parts'][0]['block'], role) for fragment, role in owners] == expected
+            assert [part['block'] for part in proof] == list(map(str, range(len(lines))))
+        else:
+            assert result == []
