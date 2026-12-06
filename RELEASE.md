@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can use a printed auction catalogue handoff, a stated purchase preference, or a recognized bidder followed by a named bid to resolve the relevant quotes.
+
 - Full Cast uses printed introductions and direct address to resolve reassurance and hesitant replies. The surrounding reactions keep their narration.
 
 - Full Cast can identify a bidder from a reported voice, verify an auction host across a presentation pause, and keep a purchaser’s replies with the speaker established by the surrounding exchange.
