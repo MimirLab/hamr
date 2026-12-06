@@ -86,6 +86,41 @@ REFLECTED_SPEECH = re.compile(
     r'It sounded (?:[a-z-]+ ){1,6}(?:when|once|after) it came out of (?P<possessive>his|her) mouth\.')
 SPEECH_PREFACE = re.compile(r'(?P<actor>He|She) (?:(?:just|finally) )?said what (?P=actor) meant\.[ \t]*$',re.I)
 THOUGHT_PRONOUNS = {'he':'he','she':'she','him':'he','her':'she','his':'he'}
+RECURRING_THOUGHT = re.compile(
+    rf'(?P<actor>{ACTOR}) had (?:seen|watched|noticed|heard) (?P<other>him|her)\b[^.!?"“”]{{3,100}}\.'
+    r'[ \t]+(?:A lot\.[ \t]+)?'
+    r'(?P<subject>He|She)[’\x27]d had a (?:certain|particular|specific) thought\b[^.!?"“”]{6,140}\.[ \t]+'
+    r'(?P=subject) was struck with it now\.[ \t]*')
+RECALLED_JUDGMENT = re.compile(r'^[A-Z][\w’\x27-]+(?: [a-z][\w’\x27-]+){0,3} (?:really|truly|surely) '
+                               r'(?:was|were|seemed|felt)\b')
+SUDDEN_THOUGHT = re.compile(
+    r'(?P<actor>He|She) (?:was (?:just )?about to|had (?:just )?started to) [^.!?"“”]{6,105} '
+    r'when (?i:(?P=actor)) had a (?:sudden|new) thought\.')
+WONDERED_THOUGHT = re.compile(
+    r'(?P<actor>He|She) wondered[ \t]+(?:how|what|who|where|when|why|whether|if)\b[^.!?"“”\n]{3,130}\.[ \t]+')
+DIRECT_PROPOSAL = re.compile(r'(?:(?:…|\.{3})[ \t]*)?(?:let me|I(?:[’\x27]ll| will)) [^.!?"“”]{3,90}[.!?]',re.I)
+OPPOSING_SINGULAR_PRONOUN = {'he':re.compile(r'\b(?:she|herself)\b',re.I), 'she':re.compile(r'\b(?:he|himself)\b',re.I)}
+ENDED_CONVERSATION = re.compile(r'(?:They|The two of them) left\.[ \t]+(?P<actor>'+ACTOR+r') kept (?:going|walking)\b')
+SAW_MARKER = re.compile(
+    r"\b(?P<possessive>his|her) mini[ -]?map\b[^\r\n]{1,300}"
+    r"\b(?P<actor>he|she) (?:hadn[’\x27]t|didn[’\x27]t) expect(?:ed)? to see\b",re.I)
+QUOTED_MARKER = re.compile(r"[‘\x27][A-Z][’\x27](?: on it)?\.[ \t]*$")
+MARKER_QUESTION = re.compile(rf'An? (?P<status>{ACTOR})\?')
+SAME_PERSON = re.compile(r'(?:were|are|could) they (?:be )?the same (?:person|one)\?',re.I)
+LOOKS_BACK_ON_THOUGHTS = re.compile(r'These thoughts (?:drifted|passed|ran)\b[^.!?]{3,60}\bas (?P<actor>he|she)\b',re.I)
+REPEATS_SELF_COMMAND = re.compile(
+    r"[,.][ \t]*[^.!?\r\n]{2,65}\.[ \t]+A [^.!?\r\n]{3,75}[—–](?P<thought>don[’\x27]t [^.!?\r\n]{3,50}!)$",re.I)
+FIRST_PERSONAL_THOUGHT = re.compile(r'\b(?P<actor>His|Her) (?:first|immediate) thought was,[ \t]*$')
+PERSONAL_WELCOME = re.compile(rf'Welcome, (?P<name>{ACTOR})!')
+ENTERS_AREA = re.compile(r'You have entered: (?:Dungeon|Safe Zone|Area):[ \t]+\S',re.I)
+VISUAL_NOTICES = re.compile(r'\b(?:notification|pop[ -]?up) boxes\b',re.I)
+COMPARATIVE_PERSON = re.compile(r"\b(?:was|felt|seemed) like an? (?:normal|ordinary|average) person[’\x27]s\b",re.I)
+MARKED_HESITATION = re.compile(r'(?P<actor>He|She) thought[—–][ \t]*(?P<mark>(?P<thought>wait)[.!])',re.I)
+MOVING_AWAY = re.compile(r'\b(?:dot|marker)\b[^.!?]{2,65}\b(?:mini[ -]?map|map)\b',re.I)
+REQUESTS_TURN = re.compile(r'(?i)turn around, close your eyes, and count to (?:ten|\d+)[.!]')
+ASKS_REASON = re.compile(r'\b(?P<actor>he|she) said,[ \t]*["“](?:What is it|What for)\?["”]')
+SEES_PARTNER_TURN = re.compile(r'(?P<actor>He|She) froze\.[ \t]+Then (?:slowly )?turned to look (?:up )?at (?P<target>him|her)\.')
+COUNTS_THEN_LOOKS = re.compile(r'\b(?P<actor>He|She) finished counting and opened (?:his|her) eyes\.')
 LEARNED_RARE_SKILL = re.compile(rf'(?P<title>{TITLE_NAME}) \[{RARITY}\]')
 MARKED_SKILL_NAME = re.compile(rf'{TITLE_NAME}!')
 CHAIN_PLACEMENT = re.compile(
@@ -351,6 +386,124 @@ def introduced_pronoun_thought(blocks, index, scenes, occupied):
                 rf'(?:If only )?{actor}\b',text,re.I):
             return None
         return actor
+
+
+def continuing_thought_subject(blocks,index,scene,scenes,names,roles,occupied,pronoun,limit):
+    """Carry a locally named perspective only through uninterrupted narration."""
+    for start in range(index-1,max(-1,index-limit-1),-1):
+        block = blocks[start]
+        if not usable(block) or scenes[block.id]!=scene or block.id in occupied:
+            break
+        source = visible_source(block)
+        if (QUOTE_MARK.search(source) or MEDIATED_WORDS.search(source) or OTHER_PERSON.search(source)
+                or SKILL_BREAK.search(source) or OPPOSING_SINGULAR_PRONOUN[pronoun].search(source)):
+            break
+        mentions = {owner for _,_,owner in narration_index(source,(),names,protect_titles=True)}
+        if not mentions:
+            continue
+        if len(mentions)==1:
+            for sentence in reversed(list(sentence_spans(source))):
+                if (subject:=named_subject(sentence['text'],names)) and compatible(roles[subject[2]],pronoun):
+                    return subject[2],[part(prior,0,len(prior.source)) for prior in blocks[start:index]]
+        break
+
+
+def witnessed_marker_reflection(blocks,index,text,scenes,occupied):
+    """Tie a question about an observed marker to the ensuing explicitly recalled thoughts."""
+    if MARKER_QUESTION.fullmatch(text):
+        question,closing = index,index+3
+    elif SAME_PERSON.fullmatch(text):
+        question,closing = index-3,index
+    else:
+        return None
+    if question<2 or closing+1>=len(blocks):
+        return None
+    scope = blocks[question-2:closing+2]
+    scene = scenes[blocks[index].id]
+    if any(scenes[b.id]!=scene or not usable(b) for b in scope):
+        return None
+    exit_beat,inspection,first,reference,other,last,summary = map(visible_source,scope)
+    if any(block.id in occupied for block in [scope[0],*scope[2:]]):
+        return None
+    if scope[1].id in occupied:
+        mark = QUOTED_MARKER.search(inspection)
+        if not mark or QUOTE_MARK.search(inspection,0,mark.start()):
+            return None
+    if ((departed:=ENDED_CONVERSATION.match(exit_beat)) and (marker:=SAW_MARKER.search(inspection))
+            and MARKER_QUESTION.fullmatch(first) and SAME_PERSON.fullmatch(last)
+            and DIRECT_QUESTION.match(reference) and DIRECT_QUESTION.fullmatch(other)
+            and (observer:=LOOKS_BACK_ON_THOUGHTS.match(summary))
+            and marker['actor'].casefold() == observer['actor'].casefold()
+            == THOUGHT_PRONOUNS[marker['possessive'].casefold()]):
+        return departed['actor'],(0,len(text)),[part(block,0,len(block.source)) for block in scope]
+
+
+def thought_after_identification(blocks,index,scene,scenes,names,roles,prior_quotes,pronoun):
+    """The interface names the person whose immediate experience the prose follows."""
+    for start in range(index-1,max(0,index-25),-1):
+        block = blocks[start]
+        if not usable(block) or scenes[block.id]!=scene:
+            break
+        source = visible_source(block)
+        if (welcome:=PERSONAL_WELCOME.fullmatch(source)):
+            previous,entered = blocks[start-1],blocks[start+1]
+            owners = addressed_owners(welcome['name'],names)
+            owner = next(iter(owners)) if len(owners)==1 else ranked_invocation_owner(
+                welcome['name'],welcome['name'].split()[0],names)
+            if (owner and scenes[previous.id]==scene and usable(previous)
+                    and VISUAL_NOTICES.search(visible_source(previous)) and ENTERS_AREA.match(visible_source(entered))):
+                if compatible(roles[owner],pronoun) and all(
+                        quote['speaker'] in (None,owner) for prior in blocks[start+1:index]
+                        for quote in prior_quotes.get(prior.id,())):
+                    return owner,[part(prior,0,len(prior.source)) for prior in blocks[start-1:index]]
+            break
+        if (OPPOSING_SINGULAR_PRONOUN[pronoun].search(source) or OTHER_PERSON.search(COMPARATIVE_PERSON.sub('',source))
+                or SKILL_BREAK.search(source) or any(narration_index(source,(),names,protect_titles=True))):
+            break
+
+
+def thought_after_other_person_leaves(blocks,index,text,scene,scenes,occupied,prior_quotes,styles):
+    """Link a realization to the person who follows a named exchange's request."""
+    if (pause:=MARKED_HESITATION.search(text)) and pause.end()==len(text):
+        if pause.span('thought') not in styles and pause.span('mark') not in styles:
+            return None
+        start,span = index,pause.span('mark')
+    elif DIRECT_QUESTION.fullmatch(text) and index:
+        previous = visible_source(blocks[index-1])
+        pause = MARKED_HESITATION.search(previous)
+        if not pause or pause.end()!=len(previous):
+            return None
+        first,last = pause.span('thought')
+        if not any(inline.get('style') in ('italic','oblique') and inline['source_start']==first
+                   and inline['source_end'] in (last,pause.end()) for inline in blocks[index-1].locator.get('inline_semantics',())):
+            return None
+        start,span = index-1,(0,len(text))
+    else:
+        return None
+    if start<5:
+        return None
+    pronoun = pause['actor'].casefold()
+    asks,direction,action,counts,leaves = map(visible_source,blocks[start-5:start])
+    if (not (report:=ASKS_REASON.search(asks)) or report['actor'].casefold()!=pronoun
+            or not REQUESTS_TURN.search(direction) or action.casefold()!=pronoun+' did.'
+            or not (counted:=COUNTS_THEN_LOOKS.search(counts)) or counted['actor'].casefold()!=pronoun
+            or not MOVING_AWAY.search(leaves)):
+        return None
+    for anchor in range(start-6,max(-1,start-16),-1):
+        window = blocks[anchor:index+1]
+        if any(not usable(row) or scenes[row.id]!=scene for row in window):
+            return None
+        parts = prior_quotes.get(window[0].id,())
+        if not parts or parts[0].get('basis')!='explicit_reporting_clause':
+            continue
+        response = SEES_PARTNER_TURN.fullmatch(visible_source(window[1]))
+        if (not response or window[1].id in occupied or THOUGHT_PRONOUNS[response['target'].casefold()]!=pronoun
+                or response['actor'].casefold()==pronoun):
+            return None
+        owner = parts[0]['speaker']
+        if owner:
+            return owner,span,[part(row,0,len(row.source)) for row in window]
+        return None
 
 
 def reflected_thought_subject(blocks, index, scenes, names, roles, preceding_quotes, report):
@@ -839,7 +992,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
-                         unmarked_skill_releases=False,skill_after_companion_instruction=False):
+                         unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -850,7 +1003,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
-    if pronoun_thought_introductions or mixed_thoughts:
+    if pronoun_thought_introductions or mixed_thoughts or witnessed_thoughts:
         for fragment in fragments:
             if len(fragment['parts'])==1 and fragment.get('quoted',True) and not fragment.get('spoken_form'):
                 prior_quotes[fragment['parts'][0]['block']].append(fragment)
@@ -909,6 +1062,31 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         styles = italic_ranges(block)
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
+        recurring = sudden = wondered = marker = personal = departed = None
+        if witnessed_thoughts:
+            if index:
+                prior = blocks[index-1]
+                if prior.id not in occupied and usable(prior) and scenes[prior.id]==scenes[block.id]:
+                    if thought_start==0 and DIRECT_PROPOSAL.fullmatch(text):
+                        sudden = SUDDEN_THOUGHT.fullmatch(visible_source(prior))
+                    if (len(text)<=140 and RECALLED_JUDGMENT.match(text) and not QUOTE_MARK.search(text)
+                            and (remembered:=RECURRING_THOUGHT.fullmatch(visible_source(prior)))
+                            and THOUGHT_PRONOUNS[remembered['other']] != remembered['subject'].casefold()
+                            and len(list(sentence_spans(text)))==1):
+                        recurring = remembered
+            if lead:=WONDERED_THOUGHT.match(text):
+                if question:=DIRECT_QUESTION.match(text,lead.end()):
+                    wondered = lead,question
+            marker = witnessed_marker_reflection(blocks,index,text,scenes,occupied)
+            if recurring:
+                introduced = (recurring['actor'],(0,len(text)),[part(prior,0,len(prior.source)),part(block,0,len(text))])
+            if marker:
+                introduced = marker
+            if thought_start is not None:
+                personal = FIRST_PERSONAL_THOUGHT.search(text,0,thought_start)
+            if MARKED_HESITATION.search(text) or index and text.endswith('?'):
+                departed = thought_after_other_person_leaves(
+                    blocks,index,text,scenes[block.id],scenes,occupied,prior_quotes,styles)
         action_start = None
         if action_invocations and text.endswith('!'):
             for start in sorted({0}|{a for a,b in styles if b in (len(text),len(text)-1)},reverse=True):
@@ -928,7 +1106,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         if unmarked_release:
             skill_use = (0,len(text))
         outcry = unquoted_vocal_reports and UNQUOTED_OUTCRY.fullmatch(text)
-        if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use,outcry))
+        if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use,outcry,sudden,wondered,departed))
                 and thought_start is None and action_start is None):
             continue
         scene = scenes[block.id]
@@ -949,6 +1127,29 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         elif introduced and len(owners:=addressed_owners(introduced[0],names))==1:
             actor, = owners
             _,span,proof = introduced
+            parts = [part(block,*span)]
+            observed = None
+        elif sudden and (owner:=continuing_thought_subject(
+                blocks,index-1,scene,scenes,names,roles,occupied,sudden['actor'].casefold(),20)):
+            actor,prior_parts = owner
+            parts = [part(block,0,len(text))]
+            prior = blocks[index-1]
+            proof = [*prior_parts,part(prior,0,len(prior.source)),*parts]
+            observed = None
+        elif wondered and (owner:=continuing_thought_subject(
+                blocks,index,scene,scenes,names,roles,occupied,wondered[0]['actor'].casefold(),10)):
+            actor,prior_parts = owner
+            parts = [part(block,*wondered[1].span('thought'))]
+            proof = [*prior_parts,part(block,0,parts[0]['end'])]
+            observed = None
+        elif personal and (owner:=thought_after_identification(
+                blocks,index,scene,scenes,names,roles,prior_quotes,THOUGHT_PRONOUNS[personal['actor'].casefold()])):
+            actor,prior_parts = owner
+            parts = [part(block,thought_start,len(text))]
+            proof = [*prior_parts,part(block,0,len(text))]
+            observed = None
+        elif departed:
+            actor,span,proof = departed
             parts = [part(block,*span)]
             observed = None
         elif pronoun_tag and (owner:=pronoun_thought_subject(
@@ -1049,3 +1250,10 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         else:
             continue
         yield scene,actor,parts,observed,witnesses(proof)
+        if (witnessed_thoughts and pronoun_tag and pronoun_tag.re is SEPARATE_REMINDER
+                and parts==[part(block,*pronoun_tag.span('thought'))]
+                and (repeat:=REPEATS_SELF_COMMAND.fullmatch(text,pronoun_tag.end()))
+                and repeat.span('thought') in styles):
+            repeated = [part(block,*repeat.span('thought'))]
+            witness = [*proof[:-1],part(block,0,len(text))]
+            yield scene,actor,repeated,None,witnesses(witness)

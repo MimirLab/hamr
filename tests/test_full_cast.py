@@ -15599,3 +15599,45 @@ def test_array_assessment_follows_the_named_speaker_across_an_objection(listener
     assert len(assessment) == 4 and all(q['speaker'] == 'galen' for q in assessment)
     assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in assessment)
     assert [q for q in new if q['parts'][0]['block'] == '5'] == [q for q in old if q['parts'][0]['block'] == '5']
+
+
+@pytest.mark.parametrize('observer,following,owner', [
+    ('She','The light really was too bright.','mara'),
+    ('He','The light really was too bright.','narrator'),
+    ('She','The door swung open.','narrator'),
+])
+def test_recalled_thought_requires_a_grounded_judgment(observer, following, owner):
+    cue = ('Mara had noticed him waiting by the door. '
+           f'{observer}’d had a particular thought when the door opened. '
+           f'{observer} was struck with it now.')
+    document = Document('The hallway', 'text', 'recalled-thought', [
+        Block('cue', cue, {}),
+        Block('line', following, {}),
+        Block('after', 'Mara stepped through the door.', {}),
+    ])
+    policy = {'full_cast': {'roles': {'mara': {'label': 'Mara'}}}}
+    result = plan(document, policy, rule_revision='faithful-509')
+    actual, = [unit['cast']['speaker'] for unit in result['utterances'] if unit['text'] == following]
+    assert actual == owner
+    assert all(unit['cast']['speaker'] == 'narrator' for unit in result['utterances']
+               if 'struck with it now' in unit['text'])
+
+
+@pytest.mark.parametrize('observer,owner', [('she','mara'), ('he','narrator')])
+def test_questions_about_a_marker_share_the_explicitly_retained_viewpoint(observer, owner):
+    passages = [
+        'They left. Mara kept walking toward the lake.',
+        'She checked her mini-map. She hadn’t expected to see a marker labeled ‘R’.',
+        'An Officer?',
+        'What had Eli said? He had warned them of a storm.',
+        'Could the other guard have followed?',
+        'Were they the same person?',
+        f'These thoughts drifted idly by as {observer} walked.',
+    ]
+    document = Document('The trail', 'text', 'marked-reflection', [
+        Block(str(index), text, {}) for index, text in enumerate(passages)
+    ])
+    policy = {'full_cast': {'roles': {'mara': {'label': 'Mara'}, 'eli': {'label': 'Eli'}}}}
+    result = plan(document, policy, rule_revision='faithful-509')
+    questions = {'An Officer?', 'Were they the same person?'}
+    assert [unit['cast']['speaker'] for unit in result['utterances'] if unit['text'] in questions] == [owner, owner]
