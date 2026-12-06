@@ -14065,3 +14065,20 @@ def test_news_question_is_answered_by_the_addressed_speaker_after_an_interruptio
                 and any(p['block'] == 'interrupts' for p in q.get('attribution_witness', {}).get('parts', ()))]
     assert observed == ([('question','Rion'),('news','Edda'),('news','Edda'),('continues','Edda')]
                         if addressed == 'Edda' else [])
+
+
+@pytest.mark.parametrize('realizes', ['Kian', 'Mal'])
+def test_the_named_reactor_owns_his_grunt_when_the_narration_confirms_it(realizes):
+    book = Document('The other field', 'epub', 'grounded-reaction-noise', [
+        Block('first', '“What happened?” said Kian.', {}),
+        Block('second', '“Look at the field,” said Mal.', {}),
+        Block('reacts', 'Then Kian’s face changed. “HRNGG!”', {}),
+        Block('cause', 'Because Mal gave up trying to move him.', {}),
+        Block('later', f'{realizes} found out that his magic could not reach his soul.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-483')['full_cast']
+    quote, = (q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'reacts')
+    proof = quote.get('attribution_witness', {}).get('parts', ())
+    assert any(part['block'] == 'later' for part in proof) == (realizes == 'Kian')
+    if realizes == 'Kian':
+        assert next(r['label'] for r in cast['roles'] if r['id'] == quote['speaker']) == 'Kian'

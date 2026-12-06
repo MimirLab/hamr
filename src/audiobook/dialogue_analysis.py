@@ -4499,6 +4499,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_reunions import witnessed_healer_reunion
 
             handoffs = chain(witnessed_healer_reunion(sequence),handoffs)
+        if identity_revision>=366:
+            from .dialogue_astral_duel import witnessed_astral_duel
+
+            handoffs = chain(witnessed_astral_duel(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
