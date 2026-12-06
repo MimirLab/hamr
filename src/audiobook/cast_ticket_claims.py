@@ -96,9 +96,9 @@ def verify_and_record(store,path,ids,owner,*,source_only=False):
     return result
 
 
-def verify_and_claim(store,path,ids,owner,*,reopen=False):
+def verify_and_claim(store,path,ids,owner,*,reopen=False,source_only=False):
     """Publish the preflight, then reserve only reproducible defects."""
-    result = verify_and_record(store,path,ids,owner)
+    result = verify_and_record(store,path,ids,owner,source_only=source_only)
     remaining = [check['ticket'] for check in result['checks'] if check['status']=='still_wrong']
     result['claim'] = claim(store,path,remaining,owner,reopen=reopen) if remaining else None
     return result

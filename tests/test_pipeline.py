@@ -334,14 +334,20 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
 
 
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
-def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(tmp_path,monkeypatch,case):
+@pytest.mark.parametrize(('printed','expected','alternate','omitted','different'),[
+    ('Glacier Bite (Active) [Epic]', 'Glacier Bite (Active), Epic.', 'Glacier Bite, Active. Epic.',
+     'Glacier Bite, Active.', 'Glacier Bite, Passive.'),
+    ('Yui Urabe (S)', 'Yui Urabe (S)', 'Yui Urabe. S.', 'Yui Urabe.', 'Yui Uribe.'),
+])
+def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
+        tmp_path,monkeypatch,case,printed,expected,alternate,omitted,different):
     from audiobook import qa,qa_cache,speech_text
     from audiobook.cast_displays import ROLE
     from audiobook.core import Store,digest,loadjson
     from audiobook.intake import inspect_source
 
     source = tmp_path/'ability.txt'
-    source.write_text('Glacier Bite (Active) [Epic]',encoding='utf-8')
+    source.write_text(printed,encoding='utf-8')
     doc = inspect_source(source)
     block, = doc.blocks
     store = Store(tmp_path/'state')
@@ -356,11 +362,9 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(tmp_
     job['backend'] = {'fixture':'transport-only control'}
     store.save(job)
     unit, = (candidate for candidate in job['plan']['utterances'] if candidate['cast']['speaker']==ROLE)
-    expected = 'Glacier Bite (Active), Epic.'
-    alternate = 'Glacier Bite, Active. Epic.'
-    omitted = 'Glacier Bite, Active.'
     assert unit['text']==expected
-    assert not speech_text.interface_rarity_recovery(job,unit,'Glacier Bite, Passive.')
+    assert not speech_text.interface_rarity_recovery(job,unit,different)
+    assert not speech_text.interface_rarity_recovery(job,unit,expected)
     assert not speech_text.interface_rarity_recovery(job,{**unit,'cast':{**unit['cast'],'speaker':'narrator'}},omitted)
     primary,secondary = Path('/fixture-one'),Path('/fixture-two')
     requests = []
@@ -423,6 +427,28 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(tmp_
     else:
         assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
         assert row['replacement_interface_rarity_confirmation']['matches_reading']
+
+
+def test_older_game_ranking_repairs_bind_the_printed_block():
+    from audiobook.speech_text import interface_rarity_recovery
+    from audiobook.cast_displays import ROLE
+    from audiobook.core import digest
+
+    source = '6. Yui Urabe (S)'
+    text = 'Number six, Yui Urabe (S)'
+    block = {'id':'rank', 'source':source, 'role':'body', 'locator':{}}
+    unit = {'text':text, 'sources':['rank'], 'cast':{
+        'speaker':ROLE, 'kind':'displayed_speech',
+        'reading_parts':[{'block':'rank','start':0,'end':len(text)}]}}
+    job = {'document':{'blocks':[block]}}
+    proof, alternate = interface_rarity_recovery(job,unit,'Number six, Yui Urabe.')
+    assert proof['source_sha256']==digest(source.encode())
+    assert alternate=='Number six, Yui Urabe. S.'
+    assert interface_rarity_recovery(job,unit,'Number six, Yui Uribe.') is None
+    assert interface_rarity_recovery(job,unit,'Number six, Yui Urabe. A.') is None
+    assert interface_rarity_recovery(job,{**unit,'sources':['elsewhere']},'Number six, Yui Urabe.') is None
+    block['source'] = '7. Yui Urabe (S)'
+    assert interface_rarity_recovery(job,unit,'Number six, Yui Urabe.') is None
 
 
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','later_retry','uncertain_retry'])
