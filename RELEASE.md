@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can confirm a speaker’s scene-local identity from a printed identification panel. Ticket verification follows the exact retired role ID after an evidenced alias, and attached reporting clauses keep continued dialogue with the same speaker.
+
 - Full Cast keeps companions’ voices through witnessed planning, instruction, and replies. Printed actions and repeated addresses identify the speaker during interruptions and changes of listener.
 
 - Full Cast uses credited presenters and known interview partners to assign broadcast remarks. Exact printed thoughts use the character’s voice when nearby source evidence establishes the same viewpoint.
