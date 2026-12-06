@@ -12640,3 +12640,28 @@ def test_styled_skill_use_owns_only_the_call_between_combat_actions(lead,result,
         source, = [block.source for block in doc.blocks if block.id==part['block']]
         assert digest(source[part['start']:part['end']].encode())==part['visible_sha256']
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'She leaped aside' in unit['text'])
+
+
+@pytest.mark.parametrize('source,owner',[
+    ('Cleo peered over at him. Which meant she had to lean over and look at him upside down. “Will you wait?” she said.',
+     'cleo'),
+    ('Cleo peered over at her. Which meant she had to lean over and look at her upside down. “Will you wait?” she said.',
+     None),
+    ('Dale and Cleo exchanged a glance. Cleo started looking around—“Who is watching us?” she said.', 'cleo'),
+    ('And suddenly Dale was worried. “Wait!” He cried. “I did not mean that.”', 'dale'),
+    ('Dale stiffened. “This is important,” he said coldly.', 'dale'),
+])
+def test_attached_pronoun_report_can_use_the_named_reaction_in_its_paragraph(source,owner):
+    doc = Document('The waiting room','epub','adjacent-character-action',[Block('a',source,{})])
+    recipe = {'roles':{'cleo':{'label':'Cleo'},'dale':{'label':'Dale'}}}
+    old,new = (plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-445','faithful-446'))
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [quote['parts'] for quote in before] == [quote['parts'] for quote in after]
+    assert all(quote['speaker'] == owner for quote in after)
+    if owner:
+        assert all(quote['basis'] == 'cast_exchange' for quote in after)
+        for quote in after:
+            for part in quote['attribution_witness']['parts']:
+                assert digest(source[part['start']:part['end']].encode()) == part['visible_sha256']
+    else:
+        assert before == after

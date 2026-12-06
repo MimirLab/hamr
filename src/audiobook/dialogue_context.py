@@ -95,6 +95,15 @@ PERSONAL_WELLBEING = re.compile(
     r"[^,.!?;:“”\"]{0,50}\?\s*",re.I)
 THANKS_FOR_ASKING = re.compile(r"\bthank(?:s|\s+you)\s+for\s+asking\b",re.I)
 SUBJECT_CHANGE = re.compile(r'\b(?:and|but|while|when|then)\s+(?:[A-Z][\w’-]*|he|she|they|I)\b')
+REACTION_NARRATION_LEAD = re.compile(r'[ \t]*(?:(?:And )?[Ss]uddenly )?')
+ATTACHED_STIFFENING = re.compile(r'[ \t]+stiffened\.[ \t]*')
+ATTACHED_WORRY = re.compile(r'[ \t]+(?:was|looked) (?:worried|alarmed|startled)\.[ \t]*')
+ATTACHED_LOOK_AROUND = re.compile(r'[ \t]+(?:began|started) (?:looking|glancing) (?:around|round)[—–][ \t]*')
+DIRECTED_LOOK_AT_LISTENER = re.compile(
+    r'[ \t]+(?:peered|leaned|glanced|looked)(?: (?:over|down|back))? at (?P<listener>him|her)\.[ \t]*')
+RESULTING_LOOK = re.compile(
+    r'[ \t]*Which meant (?P<speaker>he|she) (?:had|needed) to [^.!?;:—–]{3,95}'
+    r'\b(?:look|looked|peer|peered|glance|glanced) at (?P<listener>him|her)\b[^.!?;:—–]{0,45}\.[ \t]*')
 REPORTING_HANDOFF = re.compile(r'\b(?:said|asked|answered|replied|shouted|whispered|interrupted)\b',re.I)
 PERSON_OBJECT = re.compile(r'\b(?:at|to|with|before|towards?|about|behind|beside)\s*$',re.I)
 PARENT_ADDRESS = re.compile(r'\s*(?:oh,\s*)?my (father|mother)!\s*',re.I)
@@ -818,10 +827,37 @@ def reported_account_subjects(text, quotes, locations, roles, reports, block_ord
             yield fourth,owner,after,parts
 
 
+def attached_reaction_subject(prose, sentences, names, pronoun, verb, quoted):
+    """Recover the named subject of an action immediately attached to a pronoun tag."""
+    sentence = sentences[-1]
+    lead = REACTION_NARRATION_LEAD.match(prose, sentence['start'], sentence['end'])
+    name = names.match(prose, lead.end(), sentence['end'])
+    if name:
+        tail = prose[name.end():]
+        if ((verb=='said' and ATTACHED_STIFFENING.fullmatch(tail))
+                or (verb=='cried' and quoted.endswith('!') and ATTACHED_WORRY.fullmatch(tail))
+                or (verb in ('said','asked') and quoted.endswith('?') and ATTACHED_LOOK_AROUND.fullmatch(tail))):
+            return name, sentence['start']
+    if len(sentences)!=2 or verb not in ('said','asked'):
+        return None
+    earlier, latter = sentences
+    name = names.match(prose, earlier['start'], earlier['end'])
+    if not name:
+        return None
+    first = DIRECTED_LOOK_AT_LISTENER.fullmatch(prose, name.end(), earlier['end'])
+    result = RESULTING_LOOK.fullmatch(prose, latter['start'], len(prose))
+    listener = {'he':'her','she':'him'}[pronoun]
+    if (first and result and first['listener']==result['listener']==listener
+            and result['speaker']==pronoun and not names.search(prose, name.end())
+            and not SUBJECT_CHANGE.search(prose, result.start())
+            and not REPORTING_HANDOFF.search(prose, result.start())):
+        return name, earlier['start']
+
+
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
                                 neuter_reactions=False, neuter_self_actions=False, reflected_subject=False,
-                                observed_reactions=False,named_laughter=False):
+                                observed_reactions=False,named_laughter=False,attached_reactions=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -876,7 +912,9 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                        and report['reporting_end']<=block_end and len(fragment['parts'])==1
                        and report['verb'] in QUIET_REACTION_VERBS and prose.rstrip().endswith(('…','...')))
         finished = prose.rstrip().endswith('.')
-        if not observation and not finished:
+        attached = (attached_reactions and end==first and pronoun in ('he','she')
+                    and len(fragment['parts'])==1 and report['reporting_end']<=block_end)
+        if not observation and not finished and not attached:
             continue
         if pronoun=='it':
             anchor = NEUTER_REFUSAL.search(prose)
@@ -919,6 +957,9 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         sentence = sentences[-1]
         supported = continued_speech and continued_speech_subject(prose,sentences,names,pronoun)
+        if not supported and attached:
+            supported = attached_reaction_subject(
+                prose,sentences,names,pronoun,report['verb'],text[first+1:last-1].rstrip())
         if (not supported and named_laughter and end==first and len(fragment['parts'])==1
                 and report['reporting_end']<=block_end
                 and (laugh:=LAUGH_BEFORE_SPEECH.fullmatch(prose))
