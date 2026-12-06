@@ -62,6 +62,33 @@ PUPIL_REJOICES = re.compile(
     rf'(?P<name>{NAME}) gasped\.[ \t]+Then (?:his|her) eyes started shining\.[ \t]+'
     r'(?:All )?(?:his|her) sadness washed away; suddenly (?:he|she) was [a-z ]{6,60}\.[ \t]*')
 AFFIRMS_MENTORSHIP = re.compile(r"That[’\x27]s right![^\r\n]{8,130}\bI[’\x27]ll be your [a-z ]*mentor\b",re.I)
+ASKS_FOR_RULE = re.compile(r"What(?:[’\x27]s| is) rule (?:number )?(?:one|1)\?",re.I)
+HANDS_ON_HIPS = re.compile(r"(?P<subject>He|She) put (?:his|her) hands on (?:his|her) hips\.[ \t]*")
+HOLDS_BACK_PUPIL = re.compile(rf"\b(?P<teacher>{NAME}) (?:grabbed|caught|held) (?:him|her) by\b")
+BEAMS = re.compile(rf"(?P<pupil>{NAME}) (?:beamed|grinned|smiled)\.")
+TEACHER_CORRECTS_EXCITEMENT = re.compile(r"don[’\x27]t get too (?:happy|excited) yet\b",re.I)
+POINTS_TO_SUBJECT = re.compile(r"[ \t]*(?P<subject>He|She) pointed (?:to|at) the [a-z ]{3,32}\.[ \t]*")
+FROWNS_AT_PUPIL = re.compile(rf"[ \t]*(?P<teacher>{NAME}) frowned at (?:him|her)\.[ \t]*")
+ASKS_FOR_HINT = re.compile(r"(?:…|\.{3})?[ \t]*(?:can|could|may) I have a hint\?",re.I)
+DIRECTS_ATTENTION = re.compile(
+    r"(?:okay|all right)[, ]+(?:fine|then)[.!][ \t]+look (?:at|around|near) the (?P<item>[a-z ]{3,32})[.!]",re.I)
+ASKS_TO_TRY_ITEM = re.compile(r"(?:can|could|may) I (?:maybe )?(?:eat|try|take) the (?P<item>[a-z ]{3,32}) first\?",re.I)
+HOPEFUL_TAG = re.compile(r"[ \t]*(?P<subject>he|she) (?:said|asked)(?: all)? hopeful(?:ly)?\.[ \t]*",re.I)
+HELPS_WITH_LESSON = re.compile(r"it(?:[’\x27]ll| will) help me (?:think|concentrate|guess)[.!]",re.I)
+TEACHER_DECLINES = re.compile(r"(?:no|nope)[.!]",re.I)
+PUPIL_DISAPPOINTED = re.compile(r"aww+(?:…|\.{3}|[.!])",re.I)
+PUPIL_WORKS = re.compile(
+    rf"(?:A few (?:more )?(?:seconds|moments) passed\.[ \t]+)?(?P<pupil>{NAME}) "
+    r"was (?:working|trying|thinking) as hard as (?:he|she) could\.[ \t]+Then[—–][ \t]*")
+PUPIL_GASPS = re.compile(r"[ \t]*(?P<subject>he|she) (?:gasped|exclaimed)\.[ \t]*")
+REALIZES = re.compile(r"(?:oh+h*|ah+h*)[.!]",re.I)
+PUPIL_LOOKS_FOR_GRADE = re.compile(rf"\blooked at (?P<teacher>{NAME}) hopefully(?: again)?\.")
+REWARDS_THE_PUPIL = re.compile(
+    rf"[ \t]*said {NAME}\.[ \t]+(?:She|He) rewarded (?:him|her) with [^.!?]{{5,55}}\.[ \t]+"
+    rf"(?P<pupil>{NAME}) was (?:beaming|smiling|grinning) again\.")
+PROUD_LEARNER = re.compile(
+    rf"[ \t]*(?P<subject>he|she) said to (?P<listener>{NAME})\.[ \t]+"
+    r"(?:He|She) was (?:very |so )?proud of (?:himself|herself)\.")
 APPROVES_PERFORMANCE = re.compile(r'\bI must congratulate you\b',re.I)
 BUSY = re.compile(r'are you busy(?:, by chance)?\?',re.I)
 INVITES_TO_SIT = re.compile(r'shall we sit\b',re.I)
@@ -237,6 +264,96 @@ def confirms_the_mentorship(sequence,pos,scene):
     pupil = sequence.names(scene).get(excited['name'])
     if pupil and pupil!=teacher and (proof:=sequence.proof(pos,pos+2,scene,{teacher,pupil})):
         yield assignments(pupil,learner)+assignments(teacher,pledge),proof,()
+
+
+def checks_a_rule(sequence, pos, scene):
+    question = sequence.row(pos,scene,1)
+    if (not question or question.after.strip() or not ASKS_FOR_RULE.fullmatch(question.words())
+            or not (stance:=HANDS_ON_HIPS.fullmatch(question.before))):
+        return
+    surprise,grade = (sequence.row(pos+i,scene,1) for i in (-1,3))
+    pupil,teacher = explicit_owner(surprise),explicit_owner(grade)
+    restraint = sequence.row(pos-2,scene,2)
+    entrance = restraint and HOLDS_BACK_PUPIL.search(restraint.before)
+    names = sequence.names(scene)
+    if (not teacher or not pupil or teacher==pupil or not entrance or names.get(entrance['teacher'])!=teacher
+            or not CONFIRMS_REASON.fullmatch(grade.words())
+            or not compatible(sequence.roles[teacher],stance['subject'].casefold())):
+        return
+    if proof:=sequence.proof(pos-2,pos+3,scene,{teacher,pupil}):
+        yield assignments(teacher,question),proof,()
+    beaming = BEAMS.fullmatch(sequence.text(pos+4) or '')
+    instructions = sequence.row(pos+5,scene,2)
+    if (not beaming or names.get(beaming['pupil'])!=pupil or not bare(instructions)
+            or not TEACHER_CORRECTS_EXCITEMENT.match(instructions.words(0))
+            or not (gesture:=POINTS_TO_SUBJECT.fullmatch(gap(instructions)))
+            or not compatible(sequence.roles[teacher],gesture['subject'].casefold())
+            or explicit_owner(sequence.row(pos+6,scene,1))!=pupil):
+        return
+    if proof:=sequence.proof(pos+3,pos+6,scene,{teacher,pupil}):
+        yield assignments(teacher,instructions),proof,()
+
+
+def guides_a_pupils_search(sequence, pos, scene):
+    feedback,request = (sequence.row(pos+i,scene,2) for i in (0,1))
+    if (not bare(feedback) or not (frown:=FROWNS_AT_PUPIL.fullmatch(gap(feedback)))
+            or not request or not ASKS_FOR_HINT.fullmatch(request.words())):
+        return
+    names = sequence.names(scene)
+    teacher,pupil = names.get(frown['teacher']),explicit_owner(request)
+    hint,plea,refusal,complaint = (sequence.row(pos+i,scene,n) for i,n in ((2,1),(3,2),(4,1),(5,1)))
+    if (not teacher or not pupil or teacher==pupil
+            or not bare(hint) or not (direction:=DIRECTS_ATTENTION.fullmatch(hint.words()))
+            or not bare(plea) or not (food:=ASKS_TO_TRY_ITEM.fullmatch(plea.words(0)))
+            or not (report:=HOPEFUL_TAG.fullmatch(gap(plea)))
+            or not compatible(sequence.roles[pupil],report['subject'].casefold())
+            or direction['item'].casefold()!=food['item'].casefold()
+            or not HELPS_WITH_LESSON.fullmatch(plea.words())
+            or not bare(refusal) or not TEACHER_DECLINES.fullmatch(refusal.words())
+            or not bare(complaint) or not PUPIL_DISAPPOINTED.fullmatch(complaint.words())):
+        return
+    if proof:=sequence.proof(pos,pos+5,scene,{teacher,pupil}):
+        yield ([(feedback.quotes[0],teacher),(plea.quotes[1],pupil)]
+               + assignments(teacher,hint,refusal)+assignments(pupil,complaint)),proof,()
+    discovery = sequence.row(pos+6,scene,2)
+    grade = sequence.row(pos+8,scene,1)
+    looked = not sequence.turns.get(pos+7) and PUPIL_LOOKS_FOR_GRADE.search(sequence.text(pos+7) or '')
+    if (not discovery or discovery.after.strip() or not (effort:=PUPIL_WORKS.fullmatch(discovery.before))
+            or names.get(effort['pupil'])!=pupil or not REALIZES.fullmatch(discovery.words(0))
+            or not (gasp:=PUPIL_GASPS.fullmatch(gap(discovery)))
+            or not compatible(sequence.roles[pupil],gasp['subject'].casefold())
+            or not looked or names.get(looked['teacher'])!=teacher or explicit_owner(grade)!=teacher
+            or not CONFIRMS_REASON.fullmatch(grade.words())):
+        return
+    if proof:=sequence.proof(pos+5,pos+8,scene,{teacher,pupil}):
+        yield assignments(pupil,discovery),proof,()
+
+
+def reports_learning_to_an_observer(sequence, pos, scene):
+    boast = sequence.row(pos,scene,1)
+    if (not boast or boast.before.strip() or not re.fullmatch(r"I[’\x27]m learning!",boast.words(),re.I)
+            or not (reported:=PROUD_LEARNER.fullmatch(boast.after))):
+        return
+    grade = sequence.row(pos-1,scene,1)
+    if (not (teacher:=explicit_owner(grade)) or not CONFIRMS_REASON.fullmatch(grade.words())
+            or not (reward:=REWARDS_THE_PUPIL.fullmatch(grade.after))):
+        return
+    names = sequence.names(scene)
+    pupil,listener = names.get(reward['pupil']),names.get(reported['listener'])
+    if (pupil and listener and len({teacher,pupil,listener})==3
+            and compatible(sequence.roles[pupil],reported['subject'].casefold())
+            and (proof:=sequence.proof(pos-1,pos,scene,{teacher,pupil,listener}))):
+        yield assignments(pupil,boast),proof,()
+
+
+def practical_lessons(sequence):
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group)==1:
+            yield from checks_a_rule(sequence,pos,scene)
+            yield from reports_learning_to_an_observer(sequence,pos,scene)
+        elif len(group)==2:
+            yield from guides_a_pupils_search(sequence,pos,scene)
 
 
 def lessons(sequence):

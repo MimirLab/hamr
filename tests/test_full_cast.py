@@ -16930,3 +16930,143 @@ def test_split_italic_reaction_is_joined_only_when_the_menu_lists_the_term(term_
         assert [item['block'] for item in proof] == list(map(str, range(len(lines))))
     else:
         assert not found
+@pytest.mark.parametrize('last_listener', ['Dane','Ivo'])
+def test_repeated_questions_stay_with_the_witnessed_listener_after_a_third_voice(last_listener):
+    texts = [
+        'He tried to explain. “I’ll believe it when I see it,” Lina told him.',
+        '“Really,” he said.',
+        '“Hmm,” said Lina. “Maybe we should try it together.”',
+        'Dane blinked. “Because… teamwork?”',
+        '“Because if you go down, we’d be in danger,” she said. “You always help us.”',
+        '“…What?”',
+        '“You do it all the time,” said Lina. “You do it for all of us.”',
+        'Nolan nodded. “Yup!”',
+        '“…What?”',
+        '“You would just refuse to lose,” She nodded sagely.',
+        '“That doesn’t make sense.”',
+        '“I don’t get it either, honestly.”',
+        f'“…” {last_listener} sighed.',
+    ]
+    doc = Document('The path','text','three-companions-witnessed-replies',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Dane','Lina','Nolan','Ivo')}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-528','faithful-529')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if last_listener == 'Dane':
+        found = {q['parts'][0]['block']:q['speaker'] for q in new}
+        assert [found[str(i)] for i in (1,3,5,7,8,9,11)] == ['dane','dane','dane','nolan','dane','lina','lina']
+    else:
+        assert new == old
+
+
+@pytest.mark.parametrize('requested_item',['apple','plum'])
+def test_a_pupils_hint_and_plea_refer_to_the_same_item(requested_item):
+    passages = {
+        'restraint':'Leo gasped. He ran to take it when Mara caught him by the sleeve. “Wait!” she said. “Stay there.”',
+        'surprise':'“What?” said Leo.',
+        'question':'She put her hands on her hips. “What is rule number one?”',
+        'answer':'“Ummmm.” He frowned. “Look for a trap,” said Leo. “Always check.”',
+        'watching':'He watched her closely.',
+        'grade':'“Correct!” said Mara, nodding.',
+        'reaction':'Leo beamed.',
+        'instruction':'“Don’t get too excited yet. There is more.” She pointed to the apple. “So.”',
+        'hesitation':'“Ummmm,” said Leo.',
+        'checking':'He studied the shape in front of them.',
+        'focus':'He thought quietly.',
+        'confused':'After a while—“I cannot see it.” he said quietly.',
+        'feedback':'“Hmm.” Mara frowned at him. “Does the light look strange?”',
+        'request':'“…Ummmm,” said Leo. After a while—“…can I have a hint?”',
+        'hint':'“Okay then. Look around the apple.”',
+        'plea':f'“Can I eat the {requested_item} first?” he said hopefully. “It will help me think!”',
+        'refusal':'“Nope.”',
+        'complaint':'“Aww…”',
+        'discovery':'A few moments passed. Leo was trying as hard as he could. Then—“Ohhhh!” he gasped. “It has a shadow!”',
+        'checks':'He pointed at the shadow and looked at Mara hopefully.',
+        'reward':'“Correct!” said Mara. She rewarded him with a smile. Leo was beaming again.',
+        'learning':'“I’m learning!” he said to Eli. He was very proud of himself.',
+    }
+    document = Document('The orchard','text','witnessed-item-lesson',
+                        [Block(key,source,{}) for key,source in passages.items()])
+    roles = {name.casefold():{'label':name} for name in ('Mara','Leo','Eli')}
+    saved = plan(document,{'full_cast':{'roles':roles}})
+    quotes = {}
+    for fragment in saved['full_cast']['quotation_fragments']:
+        quotes.setdefault(fragment['parts'][0]['block'],[]).append(fragment)
+    assert [quote['speaker'] for quote in quotes['instruction']]==['mara','mara']
+    assert quotes['question'][0]['speaker']=='mara'
+    assert quotes['learning'][0]['speaker']=='leo'
+    for prose in ('she pointed','he said hopefully','he was very proud'):
+        narration, = [line for line in saved['utterances'] if prose in line['text'].casefold()]
+        assert narration['cast']['speaker']=='narrator'
+    if requested_item=='plum':
+        assert not quotes['hint'][0].get('attribution_witness')
+        return
+    for block, index, owner in (('feedback',0,'mara'),('hint',0,'mara'),('plea',1,'leo'),
+                                ('refusal',0,'mara'),('complaint',0,'leo'),('discovery',1,'leo')):
+        assert quotes[block][index]['speaker']==owner
+        assert quotes[block][index]['attribution_witness']['kind']=='exchange'
+
+
+
+
+@pytest.mark.parametrize('listener', ['Ivo', 'Nils'])
+def test_sure_belongs_to_the_other_person_when_they_are_left_alone(listener):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reassurance import witnessed_companion_and_crew_replies
+
+    lines = [
+        'Which left just the two of them standing there.',
+        f'Nils turned to {listener} beaming. “I’m a good boy!”',
+        '“... Sure.”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Nils', 'Ivo')}
+    quotations = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {'0': 0, '1': 1, '2': 2}, {'0': 0, '1': 0, '2': 0}, roles, quotations)
+    found = list(witnessed_companion_and_crew_replies(sequence))
+    if listener == 'Ivo':
+        (assigned, proof, _), = found
+        assert assigned == [(quotations[-1], 'ivo')]
+        assert [part['block'] for part in proof] == ['0', '1', '2']
+    else:
+        assert not found
+
+
+@pytest.mark.parametrize('same_listener', [True, False])
+def test_repeated_shirt_tug_links_both_questions_only_to_the_identified_companion(same_listener):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_companion_questions
+
+    listener = 'Ivo' if same_listener else 'Nolan'
+    lines = [
+        'After a while, he felt a little tug on the back of his shirt.',
+        '“Um Ivo? Do you think we’re past the clouds?”',
+        'He nodded.',
+        'They kept climbing.',
+        'The cold set in.',
+        'They were getting close.',
+        f'He felt another little tug on the back of his shirt. “Um {listener}?” It was Mira again, feeling nervous. '
+        'Even more than usual. “Do you think that’s the Final Boss?”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Mira', 'Nolan')}
+    quotations = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(index), 'start': m.start(), 'end': m.end()}]}
+        for index, line in enumerate(lines) for m in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, quotations)
+    witnessed = list(witnessed_companion_questions(sequence))
+    if same_listener:
+        (assigned, proof, _), = witnessed
+        assert assigned == [(quote, 'mira') for quote in quotations]
+        assert [item['block'] for item in proof] == [str(index) for index in range(len(lines))]
+    else:
+        assert witnessed == []

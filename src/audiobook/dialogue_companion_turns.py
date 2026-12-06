@@ -1039,3 +1039,106 @@ def witnessed_shared_success_reactions(sequence):
                 and OBSERVERS_REACT_TOGETHER.fullmatch(sequence.text(pos - 2) or '')
                 and (proof := sequence.proof(pos - 2, pos, scene, {speaker, companion}, narrated_transitions=True))):
             yield assignments(speaker, cheer), proof, ()
+
+
+COMPANION_NOTICES_LOOK = re.compile(rf'(?P<name>{REPORT_NAME}) noticed (?:him|her) looking, glanced over curiously\.')
+HESITATES_OVER_WORDING = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) wasn[’\x27]t even sure how to phrase it\.[ \t]*')
+ASKS_ABOUT_FEELING = re.compile(r'Why are you so(?:…|\.{3}|[—–])', re.I)
+ASKS_IF_HAPPY = re.compile(r'Happy\?', re.I)
+POINTS_TO_SKY = re.compile(
+    r'The (?:boy|girl) didn[’\x27]t seem to understand\.[ \t]+(?:He|She) just pointed at the sky, all excited\.[ \t]*')
+SEES_SOMETHING_PRETTY = re.compile(r'Isn[’\x27]t it pretty\?', re.I)
+ASKS_ABOUT_SHOUTED_SKILL = re.compile(r'Why did you shout your skill\?', re.I)
+CONSIDERS_THE_COMPANION = re.compile(r'(?P<name>[A-Z][\w’-]*) usually felt a little uncomfortable about this\b')
+BLINKS_IN_CONFUSION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) blinked\.[ \t]+(?:He|She) looked confused\.[ \t]*')
+JUST_FELT_RIGHT = re.compile(r'\bI guess it just felt right\?', re.I)
+OFFERS_EMPTY_VIALS = re.compile(
+    rf'[ \t]*stammered (?P<name>{REPORT_NAME}), (?:thrusting|holding out) (?:some )?empty vials at (?:him|her)\.[ \t]*')
+ASKS_ABOUT_VIALS = re.compile(r'Why do you have empty vials\?', re.I)
+IS_A_SCOUT = re.compile(r'(?:I )?was a (?:[Bb]-)?[Bb]oy [Ss]cout[,.!]', re.I)
+IS_PREPARED = re.compile(r'Always (?:p-)?prepared[.!]', re.I)
+FEELS_SHIRT_TUG = re.compile(r'(?:[Aa]fter a while, )?(?:[Hh]e|[Ss]he) felt a little tug on the back of (?:his|her) shirt\.')
+FEELS_REPEATED_SHIRT_TUG = re.compile(
+    r'(?:He|She) felt (?P<description>another little) tug on the back of (?:his|her) shirt\.[ \t]*$')
+HESITANT_ADDRESS = re.compile(rf'Um[ \t]+(?P<name>{REPORT_NAME})\?')
+ASKS_IF_PAST_CLOUDS = re.compile(
+    rf'Um[ \t]+(?P<name>{REPORT_NAME})\?[ \t]+Do you think we[’\x27]re past the clouds\?')
+ASKS_ABOUT_BOSS = re.compile(r'Do you think that[’\x27]s the (?:Final )?Boss\?', re.I)
+SAME_COMPANION_NERVOUS = re.compile(
+    rf'[ \t]*It was (?P<name>{REPORT_NAME}) again, feeling nervous\.[ \t]+Even more than usual\.[ \t]*')
+
+
+def describes_the_pretty_sky(sequence, pos, scene, row):
+    if not POINTS_TO_SKY.fullmatch(row.before) or row.after.strip() or not SEES_SOMETHING_PRETTY.fullmatch(row.words()):
+        return
+    question = sequence.row(pos - 1, scene, 2)
+    speaker = person(sequence, scene, COMPANION_NOTICES_LOOK.fullmatch(sequence.text(pos - 2) or ''))
+    if not speaker or not question:
+        return
+    asker = person(sequence, scene, HESITATES_OVER_WORDING.fullmatch(gap(question)))
+    if (asker and asker != speaker and ASKS_ABOUT_FEELING.fullmatch(question.words(0))
+            and ASKS_IF_HAPPY.fullmatch(question.words())
+            and (proof := sequence.proof(pos - 2, pos, scene, {speaker, asker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def asks_why_the_skill_was_shouted(sequence, pos, scene, row):
+    if not bare(row) or not ASKS_ABOUT_SHOUTED_SKILL.fullmatch(row.words()):
+        return
+    praise = sequence.row(pos - 2, scene, 2)
+    reply = sequence.row(pos + 1, scene, 1)
+    asker = explicit_owner(praise)
+    if not asker or not reply or not JUST_FELT_RIGHT.search(reply.words()):
+        return
+    responder = person(sequence, scene, BLINKS_IN_CONFUSION.fullmatch(reply.before))
+    last = praise.quotes[-1]
+    if (responder and responder != asker and last.get('basis') == 'explicit_reporting_clause'
+            and last['speaker'] == responder
+            and asker == person(sequence, scene, CONSIDERS_THE_COMPANION.match(sequence.text(pos - 1) or ''))
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {asker, responder}))):
+        yield assignments(asker, row), proof, ()
+
+
+def offers_supplies_to_a_companion(sequence, pos, scene, row):
+    gesture = OFFERS_EMPTY_VIALS.fullmatch(row.after)
+    if row.before.strip() or not gesture or row.words() not in ('Here!', 'Here.'):
+        return
+    question = sequence.row(pos + 1, scene, 1)
+    explanation = sequence.row(pos + 2, scene, 2)
+    giver = explicit_owner(explanation)
+    if not giver or giver != person(sequence, scene, gesture) or not question:
+        return
+    recipient = person(sequence, scene, re.fullmatch(rf'(?P<name>{REPORT_NAME}) blinked\.[ \t]*', question.before))
+    if (recipient and recipient != giver and ASKS_ABOUT_VIALS.fullmatch(question.words())
+            and IS_A_SCOUT.fullmatch(explanation.words(0)) and IS_PREPARED.fullmatch(explanation.words())
+            and (proof := sequence.proof(pos, pos + 2, scene, {giver, recipient}))):
+        yield assignments(giver, row), proof, ()
+
+
+def repeats_the_shirt_tug(sequence, pos, scene, row):
+    tug = FEELS_REPEATED_SHIRT_TUG.search(row.before)
+    if not tug or row.after.strip() or not ASKS_ABOUT_BOSS.fullmatch(row.words()):
+        return
+    previous = sequence.row(pos - 5, scene, 1)
+    if not bare(previous) or not FEELS_SHIRT_TUG.fullmatch(sequence.text(pos - 6) or ''):
+        return
+    speaker = person(sequence, scene, SAME_COMPANION_NERVOUS.fullmatch(gap(row)))
+    listener = person(sequence, scene, HESITANT_ADDRESS.fullmatch(row.words(0)))
+    if (speaker and listener and speaker != listener
+            and listener == person(sequence, scene, ASKS_IF_PAST_CLOUDS.fullmatch(previous.words()))
+            and (proof := sequence.proof(pos - 6, pos, scene, {speaker, listener},
+                                         nonparticipants=(tug['description'].casefold(),)))):
+        yield assignments(speaker, previous, row), proof, ()
+
+
+def witnessed_companion_questions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from describes_the_pretty_sky(sequence, pos, scene, row)
+            yield from asks_why_the_skill_was_shouted(sequence, pos, scene, row)
+            yield from offers_supplies_to_a_companion(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 2):
+            yield from repeats_the_shirt_tug(sequence, pos, scene, row)

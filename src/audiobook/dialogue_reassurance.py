@@ -425,3 +425,147 @@ def witnessed_party_reassurance(sequence):
             yield from checks_after_taking_the_blast(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 2)):
             yield from leader_reassures_the_group(sequence, pos, scene, row)
+
+
+REMAIN_TWO = re.compile(r'Which left just the two of them standing there\.')
+BEAMING_ADDRESS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) turned to (?P<listener>{REPORT_NAME}) beaming\.[ \t]*')
+PROUD_SELF_DESCRIPTION = re.compile(r"I(?:[’\x27]m| am) a good (?:boy|girl)[!.]", re.I)
+HESITANT_AGREEMENT = re.compile(r'(?:…|\.{3})[ \t]*Sure[.]', re.I)
+INTERRUPTED_PROPOSAL = re.compile(r'\bproposed an? [\w-]+ team, but(?:…|\.{3}|[—–])$', re.I)
+EXPECTED_THE_NEWS = re.compile(
+    rf'Somehow (?P<name>{REPORT_NAME}) knew what (?:he|she)[’\x27]d say before (?:he|she) said it\.')
+FAMILY_MEMBER_VETOED_PROPOSAL = re.compile(
+    rf'(?:{REPORT_NAME})[—–]your (?:brother|sister)[—–](?:he|she) vetoed it[.!]', re.I)
+GRUNTS_AT_NEWS = re.compile(rf'(?P<name>{REPORT_NAME}) grunted\.')
+RETELLS_THE_WORDS = re.compile(r'\b(?:he|she) said (?:he|she)[’\x27]d see you at the top[.!]', re.I)
+RETURNS_TO_HOTEL = re.compile(rf'It took (?P<name>{REPORT_NAME}) a while to extricate (?:himself|herself)\..+\bback in the hotel\.')
+FINDS_SURPRISE_VISITOR = re.compile(r'(?:He|She) found a surprise visitor waiting for (?:him|her) in (?:his|her) room\.')
+VISITOR_IS_NAMED = re.compile(rf'It was (?P<name>{REPORT_NAME})\. (?:He|She) was feeling a lot of intense things\.')
+INTERRUPTED_GREETING = re.compile(r'(?:Oh|Ah)\.[ \t]+(?:Hey|Hi)[—–]', re.I)
+GREETING_CUT_SHORT = re.compile(
+    r'[ \t]+was all (?P<actor>he|she) got out\.[ \t]+Then (?P<visitor>he|she) was all over (?:him|her)\.')
+HOW_WAS_I = re.compile(r'How was I\?', re.I)
+CLEAR_APPROVAL = re.compile(r'Perfect[,.!]', re.I)
+APPROVAL_TO_PARTNER = re.compile(
+    r'[ \t]+(?P<actor>he|she) told (?P<listener>him|her) honestly\.[ \t]+(?:He|She) blinked, then blushed\b')
+FIGHTER_AVOIDS_HITS = re.compile(
+    rf'It was almost never the case that (?P<name>{REPORT_NAME}) could go through a fight without getting hit once\.')
+STANDS_IN_SNOW = re.compile(r'By the end of it, (?:he|she) stood in a little sheet of fake snow\.')
+SPEAKS_WHILE_WAKING = re.compile(rf'[ \t]*breathed (?P<name>{REPORT_NAME})\.[ \t]+(?:He|She) was still sleepy\b')
+ASSURES_OF_WELLBEING = re.compile(r'Fine[,.!]', re.I)
+YAWNS_AND_STRETCHES = re.compile(
+    r'(?P<actor>He|She) yawned, did a full-body stretch like a cat, smiled at (?:him|her)\.[ \t]*')
+SUGGESTS_BREAKFAST = re.compile(r'We should get breakfast[.!]', re.I)
+NODS_AT_SUGGESTION = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
+SINGLE_FIGHTER_REMAINS = re.compile(rf'Then it was just (?P<name>{REPORT_NAME}) there, panting\b')
+CLIMBS_ABOARD = re.compile(
+    r'(?:He|She) swam back to the ship, leaped up, and landed in a crouch on the deck still dripping wet\.')
+SIGNALS_THE_CREW = re.compile(
+    r'(?:He|She) nodded to the captain and the crew, who were still busy gaping at (?:him|her)\.[ \t]*')
+ORDERS_DEPARTURE = re.compile(r"Let[’\x27]s go[.!]", re.I)
+CREW_OBEYS = re.compile(r'Y-yes, (?:[A-Z][\w’-]+[ \t]+){1,4}(?:sir|ma[’\x27]am)!')
+
+
+def acknowledges_a_companion_alone(sequence, pos, scene, row):
+    if not bare(row) or not HESITANT_AGREEMENT.fullmatch(row.words()):
+        return
+    boast = sequence.row(pos - 1, scene, 1)
+    if not boast or not PROUD_SELF_DESCRIPTION.fullmatch(boast.words()) or not REMAIN_TWO.fullmatch(sequence.text(pos - 2) or ''):
+        return
+    turning = BEAMING_ADDRESS.fullmatch(boast.before)
+    speaker = person(sequence, scene, turning)
+    listeners = addressed_owners(turning['listener'], sequence.names(scene)) if turning else set()
+    if speaker and len(listeners) == 1 and speaker not in listeners:
+        if proof := sequence.proof(pos - 2, pos, scene, {speaker, *listeners}):
+            yield assignments(next(iter(listeners)), row), proof, ()
+
+
+def reports_a_family_members_veto(sequence, pos, scene, row):
+    if not bare(row) or not FAMILY_MEMBER_VETOED_PROPOSAL.fullmatch(row.words()):
+        return
+    earlier = sequence.row(pos - 2, scene, 1)
+    closing = sequence.row(pos + 2, scene, 2)
+    speaker = explicit_owner(closing)
+    if (not earlier or not speaker or not INTERRUPTED_PROPOSAL.search(earlier.words())
+            or not RETELLS_THE_WORDS.search(closing.words())):
+        return
+    listener = person(sequence, scene, EXPECTED_THE_NEWS.fullmatch(sequence.text(pos - 1) or ''))
+    if (listener and speaker != listener
+            and listener == person(sequence, scene, GRUNTS_AT_NEWS.fullmatch(sequence.text(pos + 1) or ''))
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, listener}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def starts_greeting_the_surprise_visitor(sequence, pos, scene, row):
+    if row.before.strip() or not INTERRUPTED_GREETING.fullmatch(row.words()):
+        return
+    finish = GREETING_CUT_SHORT.fullmatch(row.after)
+    if not finish or finish['actor'] == finish['visitor'] or not FINDS_SURPRISE_VISITOR.fullmatch(sequence.text(pos - 2) or ''):
+        return
+    speaker = person(sequence, scene, RETURNS_TO_HOTEL.fullmatch(sequence.text(pos - 3) or ''))
+    visitor = person(sequence, scene, VISITOR_IS_NAMED.fullmatch(sequence.text(pos - 1) or ''))
+    if (speaker and visitor and speaker != visitor and compatible(sequence.roles[speaker], finish['actor'])
+            and compatible(sequence.roles[visitor], finish['visitor'])
+            and (proof := sequence.proof(pos - 3, pos, scene, {speaker, visitor}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def approves_of_a_training_partner(sequence, pos, scene, row):
+    report = APPROVAL_TO_PARTNER.match(row.after)
+    if row.before.strip() or not report or not CLEAR_APPROVAL.fullmatch(row.words()):
+        return
+    question = sequence.row(pos - 1, scene, 1)
+    partner = explicit_owner(question)
+    if (not partner or not HOW_WAS_I.fullmatch(question.words())
+            or not STANDS_IN_SNOW.fullmatch(sequence.text(pos - 2) or '')):
+        return
+    for offset in range(4, 11):
+        speaker = person(sequence, scene, FIGHTER_AVOIDS_HITS.match(sequence.text(pos - offset) or ''))
+        if (speaker and speaker != partner and compatible(sequence.roles[speaker], report['actor'])
+                and (proof := sequence.proof(pos - offset, pos, scene, {speaker, partner}))):
+            yield assignments(speaker, row), proof, ()
+            return
+
+
+def suggests_breakfast_after_waking(sequence, pos, scene, row):
+    stretch = YAWNS_AND_STRETCHES.fullmatch(row.before)
+    if not stretch or row.after.strip() or not SUGGESTS_BREAKFAST.fullmatch(row.words()):
+        return
+    earlier = sequence.row(pos - 2, scene, 2)
+    assurance = sequence.row(pos - 1, scene, 1)
+    if not earlier or not assurance or not ASSURES_OF_WELLBEING.fullmatch(assurance.words()):
+        return
+    speaker = person(sequence, scene, SPEAKS_WHILE_WAKING.match(gap(earlier)))
+    companion = explicit_owner(assurance)
+    if (speaker and companion and speaker != companion and sequence.speaker(earlier.quotes[0]) == speaker
+            and compatible(sequence.roles[speaker], stretch['actor'].casefold())
+            and companion == person(sequence, scene, NODS_AT_SUGGESTION.fullmatch(sequence.text(pos + 1) or ''))
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {speaker, companion}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def gives_the_crew_the_order_to_depart(sequence, pos, scene, row):
+    if (row.after.strip() or not ORDERS_DEPARTURE.fullmatch(row.words()) or not SIGNALS_THE_CREW.fullmatch(row.before)
+            or not CLIMBS_ABOARD.match(sequence.text(pos - 1) or '')):
+        return
+    assent = sequence.row(pos + 1, scene, 1)
+    if not assent or not CREW_OBEYS.fullmatch(assent.words()):
+        return
+    for offset in range(3, 9):
+        speaker = person(sequence, scene, SINGLE_FIGHTER_REMAINS.match(sequence.text(pos - offset) or ''))
+        if speaker and (proof := sequence.proof(pos - offset, pos + 1, scene, {speaker})):
+            yield assignments(speaker, row), proof, ()
+            return
+
+
+def witnessed_companion_and_crew_replies(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from acknowledges_a_companion_alone(sequence, pos, scene, row)
+            yield from reports_a_family_members_veto(sequence, pos, scene, row)
+            yield from starts_greeting_the_surprise_visitor(sequence, pos, scene, row)
+            yield from approves_of_a_training_partner(sequence, pos, scene, row)
+            yield from suggests_breakfast_after_waking(sequence, pos, scene, row)
+            yield from gives_the_crew_the_order_to_depart(sequence, pos, scene, row)
