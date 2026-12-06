@@ -375,7 +375,9 @@ class Engine:
         runtime_dir=self.store.root/'runtime'
         env=os.environ.copy()
         adapter=cfg.get('adapter')
+        startup_seconds=self.STARTUP_SECONDS
         if adapter==cuda_speech.ADAPTER:
+            startup_seconds=max(startup_seconds,cuda_speech.STARTUP_SECONDS)
             args,env=cuda_speech.launch(cfg,self.port,runtime_dir,env)
         elif adapter is None:
             if filehash(Path(cfg['binary']))!=cfg['binary_sha256'] or filehash(Path(cfg['model']))!=cfg['model_sha256']:
@@ -398,11 +400,11 @@ class Engine:
                                                         stdout=self.log,stderr=self.log,env=env)
             self.client=httpx.Client(base_url=f'http://127.0.0.1:{self.port}',timeout=httpx.Timeout(300,connect=2),trust_env=False)
             start=time.monotonic()
-            with wall_budget(self.STARTUP_SECONDS,self._stop_backend,'backend_timeout','Breeze exceeded its startup wall-clock budget.'):
-                while time.monotonic()-start<self.STARTUP_SECONDS:
+            with wall_budget(startup_seconds,self._stop_backend,'backend_timeout','Breeze exceeded its startup wall-clock budget.'):
+                while time.monotonic()-start<startup_seconds:
                     if self.process.poll() is not None: raise Error('backend_start_failed','Breeze worker exited during startup.','Check device memory and pinned runtime compatibility; run doctor.')
                     try:
-                        r=self.client.get('/health',timeout=min(2,self.STARTUP_SECONDS)); r.raise_for_status(); self.health=r.json()
+                        r=self.client.get('/health',timeout=min(2,startup_seconds)); r.raise_for_status(); self.health=r.json()
                         if self.health.get('sample_rate')!=RATE: raise Error('pcm_format','Unexpected backend sample rate.')
                         # The pinned server may buffer this line until it writes
                         # speech output. A model load alone cannot prove placement.

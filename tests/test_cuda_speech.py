@@ -1,5 +1,6 @@
 from contextlib import closing
 import json
+import subprocess
 from types import SimpleNamespace
 
 import numpy as np
@@ -115,6 +116,32 @@ def test_cuda_take_receipt_must_confirm_the_request_and_complete_audio(broken):
             cuda_speech.verify_take(headers, fields, pcm, reference)
     else:
         assert cuda_speech.verify_take(headers, fields, pcm, reference) == 91
+
+
+@pytest.mark.parametrize(('cause','error_code'),[
+    (subprocess.TimeoutExpired(['python','-Im','pip','freeze'],120),'backend_validation_timeout'),
+    (ValueError('package inventory differs'),'backend_changed'),
+])
+def test_cuda_launch_distinguishes_a_validation_timeout_from_changed_assets(tmp_path,monkeypatch,cause,error_code):
+    def reject(_):
+        raise cause
+
+    monkeypatch.setattr(cuda_speech,'validate',reject)
+    with pytest.raises(Error) as stopped:
+        cuda_speech.launch({},1,tmp_path,{})
+    assert stopped.value.code==error_code and stopped.value.__cause__ is cause
+
+
+def test_cuda_environment_inventory_preserves_the_exact_package_digest(monkeypatch,tmp_path):
+    python = tmp_path/'python'
+
+    def freeze(command, *, text, timeout):
+        assert command==[str(python),'-Im','pip','freeze']
+        assert text and timeout==120
+        return 'torch==1\ntransformers==2\n'
+
+    monkeypatch.setattr(cuda_speech.subprocess,'check_output',freeze)
+    assert cuda_speech.environment_digest(python)==key(['torch==1','transformers==2'])
 
 
 def test_cuda_health_binds_the_exact_recipe():
