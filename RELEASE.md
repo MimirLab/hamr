@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can follow corroborated speakers through a greeting, a departure order, or a nickname exchange. It also keeps a character’s replies distinct from an adjacent game prompt.
+
 - Full Cast can keep a marked direct thought adjacent to dialogue in the established character's voice. It can also attribute an unmarked skill call when a printed skill notice, the release, and its immediate effect agree.
 
 - Full Cast can follow a shy greeting through a confirmed self-introduction and resolve speakers in a witnessed assessment, family update, or timed session.
