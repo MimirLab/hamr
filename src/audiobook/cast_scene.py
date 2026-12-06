@@ -1,5 +1,6 @@
 """Interpret source-bound changes in delivery, leaving speaker identity and words fixed."""
 from collections import defaultdict
+from itertools import pairwise
 import json
 import re
 
@@ -38,6 +39,11 @@ CHANGES = {
     'quiet_projection':('projection','Keep the projection low and the words audible.'),
     'forceful_projection':('projection','Give the words stronger projection.'),
 }
+LABORED_BREATH = (
+    'Speak as if still catching your breath. Use a tight start and short, urgent breaths at natural phrase breaks. '
+    'Keep the same voice and every word clear.'
+)
+SOURCE_DIRECTIONS = {**CHANGES, 'labored_breath':('breath',LABORED_BREATH)}
 REPORT_CHANGES = {'hoarsely':'hoarse_voice','huskily':'husky_voice','tremulously':'trembling_voice',
                   'breathlessly':'short_breath','faintly':'quiet_projection'}
 AXES = tuple(dict.fromkeys(axis for axis,_ in CHANGES.values()))
@@ -69,6 +75,7 @@ PLEA = re.compile(r'\b(?:help (?:me|us)|save (?:me|us)|please|mercy)\b',re.I)
 TERROR_PLEA = 'Plead in terror. Let the first word break on a sharp, shaky breath. Keep every word intelligible.'
 TERROR_PLEA_REVISION = 257
 OUTCRY_REPORT_REVISION = 425
+BREATHLESS_REPORT_REVISION = 426
 REPORT_PRONOUNS = {'he','she','they','i','we'}
 EXACT_REPORT_BASES = {'explicit_reporting_clause','direct_attribution','verified_cast_report','manual'}
 PAIRED_REPORT_BASES = EXACT_REPORT_BASES|{'enhanced_cast'}
@@ -381,17 +388,76 @@ def witnessed_outcry(analysis, text, fragment, part):
     return None
 
 
+def witnessed_breathlessness(analysis, role, block, scene, prior, text, part, quote_start):
+    from .dialogue_analysis import visible_source
+    from .dialogue_challenges import BREATHLESS_TAG, CATCHES_BREATH
+    from .dialogue_context import compatible
+
+    if not prior or analysis.discovery['block_scenes'].get(prior) != scene or text[:part['start']].strip():
+        return ()
+    tag = BREATHLESS_TAG.fullmatch(text, part['end'], quote_start)
+    if not tag or not compatible(role, tag['subject']):
+        return ()
+    previous = analysis.blocks[prior]
+    if previous.role != 'body':
+        return ()
+    source = visible_source(previous)
+    narrated = CATCHES_BREATH.search(source)
+    names = {name.casefold() for name in (role['label'], *role.get('aliases', ()))}
+    if not narrated or narrated['name'].casefold() not in names:
+        return ()
+    start, end = narrated.start('name'), narrated.end()
+    breath = anchor(analysis, {'block':prior,'start':start,'end':end,'text':source[start:end]})
+    report = anchor(analysis, {'block':block,'start':tag.start('subject'),'end':tag.end()})
+    return (breath,report) if breath and report else ()
+
+
+def breathless_quote_pairs(analysis, fragments, bases):
+    from .dialogue_analysis import visible_source
+
+    prior_blocks = {current:prior for prior,current in pairwise(analysis.blocks)}
+    eligible_bases = bases | {'contextual_speaker'}
+    visible = {}
+    for first,following in pairwise(fragments):
+        pair = first,following
+        if any(len(row['parts']) != 1 or row.get('speakers') or row.get('narrative_use') for row in pair):
+            continue
+        first_part, second_part = (row['parts'][0] for row in pair)
+        block = first_part['block']
+        if (second_part['block'] != block or first['scene'] != following['scene']
+                or first_part['end'] >= second_part['start']):
+            continue
+        owners = {row['speaker'] for row in pair if row.get('speaker')}
+        if len(owners) != 1:
+            continue
+        owner, = owners
+        if owner not in analysis.roles or owner == 'narrator':
+            continue
+        if block not in visible:
+            visible[block] = visible_source(analysis.blocks[block])
+        witnesses = witnessed_breathlessness(analysis, analysis.roles[owner], block, first['scene'],
+                                              prior_blocks.get(block), visible[block],
+                                              first_part, second_part['start'])
+        if witnesses:
+            for row, part in zip(pair, (first_part,second_part), strict=True):
+                if (row['speaker'] == owner and row['kind'] == 'dialogue' and row.get('turn')
+                        and row.get('basis') in eligible_bases):
+                    locator = owner,row['turn'],block,part['start'],part['end']
+                    yield locator, (row['scene'], witnesses, 'labored_breath', None)
+
+
 def exact_report_directions(analysis, utterances, counts):
     """Apply an attached vocal manner to the quoted range that it describes."""
     from .dialogue_analysis import visible_source
 
-    quotes = {}
     visible = {}
     fragments = analysis.discovery['quotation_fragments']
     paired_reports = analysis.discovery['identity_revision']>=255
     terror_pleas = analysis.discovery['identity_revision']>=TERROR_PLEA_REVISION
     outcry_reports = analysis.discovery['identity_revision']>=OUTCRY_REPORT_REVISION
+    breathless_reports = analysis.discovery['identity_revision']>=BREATHLESS_REPORT_REVISION
     bases = PAIRED_REPORT_BASES if paired_reports else EXACT_REPORT_BASES
+    quotes = dict(breathless_quote_pairs(analysis, fragments, bases)) if breathless_reports else {}
     for index,fragment in enumerate(fragments):
         role = fragment.get('speaker')
         if (role not in analysis.roles or role=='narrator' or fragment['kind']!='dialogue'
@@ -408,7 +474,7 @@ def exact_report_directions(analysis, utterances, counts):
             continue
         if outcry_reports and (witness := witnessed_outcry(analysis, text, fragment, part)):
             locator = role, fragment['turn'], block, part['start'], end
-            quotes[locator] = (fragment['scene'], witness, 'forceful_projection', None)
+            quotes[locator] = (fragment['scene'], (witness,), 'forceful_projection', None)
             continue
         targets = (fragment,)
         change = 'gruff_voice'
@@ -441,7 +507,7 @@ def exact_report_directions(analysis, utterances, counts):
             for target in targets:
                 target_part, = target['parts']
                 locator = role,target['turn'],block,target_part['start'],target_part['end']
-                quotes[locator] = (target['scene'],witness,change,terror)
+                quotes[locator] = (target['scene'],(witness,),change,terror)
 
     applied = set()
     for unit in utterances:
@@ -454,18 +520,18 @@ def exact_report_directions(analysis, utterances, counts):
         locator = role,turn,evidence['block'],evidence['start'],evidence['end']
         if locator not in quotes:
             continue
-        scene,witness,change,terror = quotes[locator]
-        event = key([role,turn,witness,change,*([terror] if terror else [])])[:24]
+        scene,witnesses,change,terror = quotes[locator]
+        event = key([role,turn,*witnesses,change,*([terror] if terror else [])])[:24]
         previous = cast.get('scene_score')
         score = ({**previous} if previous else
                  {'role':role,'scene':scene,'turn':[turn],'action':'none','changes':{},'claims':[],'events':[]})
         score.pop('id',None)
         changes = dict(score['changes'])
-        axis = CHANGES[change][0]
+        axis = SOURCE_DIRECTIONS[change][0]
         changes.pop(axis,None)
         score['changes'] = dict(list({axis:change,**changes}.items())[:3])
         score['events'] = [*score['events'],event]
-        score['source_reports'] = [*score.get('source_reports',()),witness]
+        score['source_reports'] = [*score.get('source_reports',()),*witnesses]
         if terror:
             score['source_terror'] = terror
         cast['scene_score'] = {**score,'id':key(score)[:24]}
@@ -721,7 +787,7 @@ def compose(plan,document,registry,disabled):
             restricted=restricted|{'initiation','breath'}
         if score.get('source_terror'):
             restricted=restricted|{'texture','pace','projection'}
-        added=[CHANGES[change][1] for axis,change in score['changes'].items() if axis not in restricted]
+        added=[SOURCE_DIRECTIONS[change][1] for axis,change in score['changes'].items() if axis not in restricted]
         if score.get('source_terror'):
             added.insert(0,TERROR_PLEA)
         elif not prior and score['action']!='none':

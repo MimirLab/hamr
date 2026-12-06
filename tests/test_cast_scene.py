@@ -246,6 +246,40 @@ def test_narrated_shriek_by_another_actor_does_not_direct_the_quote(tmp_path):
     assert all('scene_score' not in unit['cast'] for unit in current['utterances'])
 
 
+@pytest.mark.parametrize('condition', ['Mira was still hyperventilating.', 'Nora was still hyperventilating.'])
+def test_named_breathlessness_activates_only_matching_gasped_quotes(tmp_path, condition):
+    story = ('“We can leave soon,” Mira said.\n\n'
+             '“I heard you,” Nora said.\n\n'
+             f'{condition}\n\n'
+             '“Okay,” she gasped, “calm down, everyone!” said Mira.\n\n'
+             '“We have time,” Mira said.')
+    doc, analysis, current, mira = setup_scene(tmp_path, story)
+    previous = plan(doc, {'full_cast':{}}, rule_revision='faithful-542')
+    assert current['full_cast']['quotation_fragments'] == previous['full_cast']['quotation_fragments']
+    assert [(u['text'],u['cast']['speaker'],u['cast']['reading_parts']) for u in current['utterances']] == [
+        (u['text'],u['cast']['speaker'],u['cast']['reading_parts']) for u in previous['utterances']]
+    directed = [u for u in current['utterances'] if
+                u['cast'].get('scene_score',{}).get('changes',{}).get('breath') == 'labored_breath']
+    if condition.startswith('Nora'):
+        assert not directed
+        return
+    assert [u['text'] for u in directed] == ['“Okay,”', '“calm down, everyone!”']
+    for unit in directed:
+        witnesses = unit['cast']['scene_score']['source_reports']
+        assert [analysis.blocks[w['block']].source[w['start']:w['end']].strip() for w in witnesses] == [
+            condition, 'she gasped,']
+    runtime, package = cuda_speech.official_package()
+    backend = {'profile':cuda_speech.PROFILE,'adapter':cuda_speech.ADAPTER,
+               'runtime_revision':runtime['revision'],'model_sha256':key(package),
+               'settings':{'device':'cuda','parallel':1}}
+    voice = {'reference_sha256':'a'*64,'transcript':'A pinned voice reference.'}
+    assert performance.bind(current, backend, voice, voices={mira:voice})
+    for unit in directed:
+        speech, options = performance.request(unit)
+        assert speech == unit['text']
+        assert cast_scene.LABORED_BREATH in options['instruction']
+
+
 @pytest.mark.parametrize(('report','sob','second','expected'),[
     ('All Mira felt from him was sheer terror. She could see it on his face.','He sobbed.','Ben',True),
     ('All Mira sensed from Ben was raw panic.','Ben sobbed.','Ben',True),
