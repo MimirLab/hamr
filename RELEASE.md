@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses credited presenters and known interview partners to assign broadcast remarks. Exact printed thoughts use the character’s voice when nearby source evidence establishes the same viewpoint.
+
 - Full Cast uses printed introductions and named reactions to identify short greetings and celebrations. A lesson’s outline and reported first step link a shortened title to the instructor’s established voice.
 
 - Full Cast follows a named speaker through a witnessed reaction, departure, or interrupted greeting. Changes of person in the surrounding prose keep those assignments from carrying across turns.
