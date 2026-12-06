@@ -5386,3 +5386,82 @@ def test_physical_portrayal_needs_an_exact_speech_witness(statement, source, fac
     evidence = {'witness':{'source':{'text':before+source},'speech':marks}}
     claim = {'role':'nora','facet':facet,'statement':statement}
     assert missing_speech_witness(claim,[{'evidence':'witness','start':start,'end':end}],evidence) == rejected
+
+
+@pytest.mark.parametrize('source,viewpoint,only_last,quoted,rejected',[
+    ('Across from him stood Nora. She looked tired. Probably as tired as Milo looked.',None,False,False,True),
+    ('Milo saw Nora looking tired.',None,False,False,True),
+    ('Nora saw the door open, and Milo looked exhausted.',None,False,False,True),
+    ('Nora saw Milo looking tired.',None,False,False,False),
+    ('Nora saw Milo shout “Stop!”',None,False,True,False),
+    ('At last, Nora could see Milo swaying.',None,False,False,False),
+    ('Nora stopped. She noticed Milo swaying.',None,False,False,False),
+    ('Nora stopped. She noticed Milo swaying.',None,True,False,True),
+    ('Milo called to Nora. She noticed Milo swaying.',None,False,False,True),
+    ('I saw Milo swaying.', 'nora',False,False,False),
+    ('I saw Milo swaying.', 'ruth',False,False,True),
+    ('“Nora saw Milo looking tired,” said Ruth.',None,False,True,True),
+])
+def test_narrated_visual_observation_requires_the_named_observer(source, viewpoint, only_last, quoted, rejected):
+    import re
+
+    from audiobook.boundaries import sentence_spans
+    from audiobook.cast_claims import missing_observer_witness
+
+    labels = {'nora':'Nora','milo':'Milo','ruth':'Ruth'}
+    names = [{'role':role,'start':m.start(),'end':m.end()}
+             for role,label in labels.items() for m in re.finditer(r'\b'+label+r'\b',source)]
+    speech = ([{'speaker':'ruth','basis':'explicit_reporting_clause',
+                'start':source.index('“'),'end':source.index('”')+1}] if quoted else [])
+    row = {'id':'p','source':{'text':source},'mentions':names,'speech':speech}
+    if viewpoint:
+        row['viewpoint'] = {'speaker':viewpoint}
+    sentences = list(sentence_spans(source))
+    if only_last:
+        sentences = sentences[-1:]
+    proof = [{'evidence':'p','start':s['start'],'end':s['end']} for s in sentences]
+    claim = {'role':'nora','related_role':'milo','facet':'relationships','basis':'narrator_assertion',
+             'stance':'asserted','statement':'Nora observes Milo looking tired.'}
+    assert missing_observer_witness(claim,proof,{'p':row},labels) == rejected
+    for statement,basis in (('Nora views Milo as a rival.','narrator_assertion'),
+                            ('Nora observes Milo looking tired.','self_report')):
+        assert not missing_observer_witness({**claim,'statement':statement,'basis':basis},proof,{'p':row},labels)
+
+
+def test_review_and_saved_dossier_require_a_witnessed_observer():
+    import re
+
+    from audiobook import cast_claims
+
+    labels = {'nora':'Nora','milo':'Milo'}
+    evidence = []
+    claims = []
+    for identifier,text in (
+        ('looking','Nora appeared exhausted. Probably as tired as Milo looked.'),
+        ('seeing','Nora saw Milo looking exhausted.'),
+    ):
+        names = [{'role':role,'start':match.start(),'end':match.end()} for role,label in labels.items()
+                 for match in re.finditer(r'\b'+label+r'\b',text)]
+        evidence.append({'id':identifier,'source':{'text':text},'chapter':'One','scene':1,
+                         'mentions':names,'speech':[]})
+        claim = {'role':'nora','related_role':'milo','facet':'relationships','scope':'event',
+                 'basis':'narrator_assertion','stance':'asserted','support':[identifier],
+                 'statement':'Nora saw Milo looking exhausted.'}
+        claims.append({**claim,'id':key(claim)[:24]})
+    packet = {'id':'observers','role':'nora','labels':labels,'evidence':evidence,'check_observer_witness':True}
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            return {slot:{'verdict':'supported','scope':'event',
+                          'witnesses':fields['properties']['witnesses']['items']['enum']}
+                    for slot,fields in schema['properties'].items()},{}
+
+    verdicts,validity,proof,_ = cast_claims.review(Reviewer,packet,evidence,claims)
+    wrong,right = [claim['id'] for claim in claims]
+    assert verdicts == {wrong:'ambiguous',right:'supported'}
+    window = {'evidence':['looking','seeing'],'claims':claims,'validity':validity,'witnesses':proof,
+              'verdicts':dict.fromkeys(verdicts,'supported')}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'observers':{'windows':{'all':window}}}}
+    result = cast_claims.accepted([packet],ledger)['nora']
+    assert set(result['claims']) == {right}
+    assert {row['claim']['id'] for row in result['unresolved']} == {wrong}

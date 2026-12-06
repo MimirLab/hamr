@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 44
+ROLE_EVIDENCE_REVISION = 45
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1176,4 +1176,6 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                        **({'check_reply_content':True} if role_evidence_revision>=43 else {}),
                        **({'check_speech_witness':True} if role_evidence_revision>=44
                            and 'speech_behavior' in wanted else {}),
+                       **({'check_observer_witness':True} if role_evidence_revision>=45
+                           and 'relationships' in wanted else {}),
                        **({'described_actions':observed} if observed else {})}

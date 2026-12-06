@@ -40,6 +40,11 @@ VIEWPOINT_TRAIT = re.compile(
     r'^\s*I\s+(?:am|was|have|had|looked|sounded|spoke|speak)\b|'
     r'\bmy\s+(?:(?:[a-z]+[- ]+){0,2})(?:hands?|skin|flesh|bones?|torso|'
     r'face|body|arms?|legs?|voice|throat|accent|lisp|stammer|hair|teeth|eyes|chest|feet)\b',re.I)
+VISUAL_OBSERVATION = re.compile(
+    r'\s+(?:(?:can|could|has|had|have|just|also|clearly)\s+){0,3}'
+    r'(?:sees?|saw|seen|notic(?:e[sd]?)|observ(?:e[sd]?)|perceiv(?:e[sd]?)|'
+    r'spot(?:s|ted)?|watch(?:es|ed)?|look(?:s|ed)? (?:at|over)|took in)\b',re.I)
+OBSERVING_PRONOUN = re.compile(r'(?:I|he|she|they)\b',re.I)
 REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
 REPORT_CONTINUATION = re.compile(r'(?:,\s+(?:and|but|while|whereas)\s+|;\s+(?:(?:and|but)\s+)?)',re.I)
 COMPARISON_RELATIVE = re.compile(
@@ -1139,6 +1144,56 @@ def unanchored_prose_roles(proof, evidence, role):
     return cards-named_subject_witnesses(proof,evidence,role)
 
 
+def missing_observer_witness(claim, proof, evidence, labels):
+    """A visible comparison does not establish who observed it."""
+    role,other = claim['role'],claim.get('related_role')
+    if (claim['facet']!='relationships' or claim['stance']!='asserted' or other not in labels or other==role
+            or claim['basis'] not in ('narrator_assertion','observed_behavior')):
+        return False
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    labels_by_name = {name:actor for actor,name in labels.items()}
+    subject,offset = printed_subject(statement,labels_by_name)
+    if subject!=role or not VISUAL_OBSERVATION.match(statement,offset):
+        return False
+
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        source = row['source']['text']
+        for sentence in sentence_spans(source[start:end]):
+            first,right = start+sentence['start'],start+sentence['end']
+            lead = EPISODE_TIME_LEAD.match(source[first:right])
+            left = first+(lead.end() if lead else 0)
+            text = source[left:right]
+            names = {source[mark['start']:mark['end']]:mark['role'] for mark in row['mentions']
+                     if left<=mark['start']<mark['end']<=right}
+            observer,offset = printed_subject(text,names)
+            if observer is None:
+                offset = NAME_LEAD.match(text).end()
+                if pronoun:=OBSERVING_PRONOUN.match(text,offset):
+                    if pronoun[0].lower()=='i':
+                        observer = row.get('viewpoint',{}).get('speaker')
+                    elif anchor:=pronoun_anchor(row,first,pronoun[0].lower(),labels):
+                        actor,witness = anchor
+                        if (witness in proof
+                                and printed_subject(source[witness['start']:witness['end']],labels_by_name)[0]==actor):
+                            observer = actor
+                    offset = pronoun.end()
+            if observer!=role or not (observation:=VISUAL_OBSERVATION.match(text,offset)):
+                continue
+            after = left+observation.end()
+            boundary = REPORT_CONTINUATION.search(source[after:right])
+            limit = after+boundary.start() if boundary else right
+            for mark in row['mentions']:
+                if mark['role']==other and after<=mark['start']<mark['end']<=limit:
+                    object_end = mark['end']
+                    if (not crosses_unverified_evidence(row,left,object_end)
+                            and not any(span['start']<object_end and left<span['end']
+                                        for span in (*row['speech'],*row.get('reporting',())))):
+                        return False
+    return True
+
+
 def another_characters_motive(claim, packet, *, reason_clause=True):
     """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
     if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
@@ -1622,6 +1677,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_speech_witness')
                     and missing_speech_witness(row,witnesses[row['id']],by_id)):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_observer_witness')
+                    and missing_observer_witness(row,witnesses[row['id']],by_id,labels)):
+                verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
             verdicts[row['id']] = verdict
@@ -2008,6 +2066,9 @@ def accepted(packets, ledger):
                 if verdict=='supported' and missing_intention_witness(claim,proof,evidence,packet):
                     verdict = 'ambiguous'
                 if verdict=='supported' and missing_addressee_witness(claim,proof,evidence,packet):
+                    verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_observer_witness')
+                        and missing_observer_witness(claim,proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
