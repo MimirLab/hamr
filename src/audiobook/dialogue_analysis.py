@@ -480,7 +480,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
                silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
                printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
-               postposed_delivery=False):
+               postposed_delivery=False, spluttered_questions=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -509,7 +509,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                            scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
                            discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
-                           postposed_delivery=postposed_delivery)
+                           postposed_delivery=postposed_delivery,spluttered_questions=spluttered_questions)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -547,7 +547,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                                 scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
                                 discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
-                                postposed_delivery=postposed_delivery)
+                                postposed_delivery=postposed_delivery,spluttered_questions=spluttered_questions)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -853,7 +853,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
                     vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
                     printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
-                    postposed_delivery=False):
+                    postposed_delivery=False, spluttered_questions=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -866,9 +866,13 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
     if quiz_replies:
         from .dialogue_lessons import closes_quiz_reason
 
+    if spluttered_questions:
+        from .dialogue_scouting import SPLUTTERED_QUESTION
+
     result = QuoteScan()
     stack = []
     sibling_ends = {}
+    bare_question_ends = {}
     if news_replies:
         from .dialogue_news import mixed_news_closers
 
@@ -887,6 +891,17 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             continue
         before = text[position-1] if position else ''
         after = text[position+1] if position+1 < len(text) else ''
+        if (spluttered_questions and character=='”' and before in '!?'
+                and len(stack)==1 and stack[0]['opening']=='"' and not stack[0]['continued_at']
+                and '\n' not in text[stack[0]['start']:position]
+                and (pickup:=SPLUTTERED_QUESTION.match(text,position+1))
+                and person_name(pickup['name'])):
+            result.quotations.append(Quotation(stack.pop()['start'],position+1,0,None,mixed_delimiters=True))
+            bare_question_ends[pickup.end('quote')-1] = pickup.start('quote')
+            continue
+        if not stack and position in bare_question_ends:
+            result.quotations.append(Quotation(bare_question_ends[position],position+1,0,None,missing_opening=True))
+            continue
         if (quiz_replies and character=='”' and before in '.!?' and stack and stack[0]['opening']=='"'
                 and (len(stack)==1 or len(stack)==2 and stack[1]['start']==stack[0]['start']+1
                      and stack[1]['opening'] in ("'",'‘'))
@@ -2547,7 +2562,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           printed_quote_boundaries=identity_revision>=309,
                           discussion_restarts=identity_revision>=313,
                           quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
-                          postposed_delivery=identity_revision>=320)
+                          postposed_delivery=identity_revision>=320,
+                          spluttered_questions=identity_revision>=349)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -3052,6 +3068,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in introduced_host_aliases(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=349:
+        from .dialogue_scouting import scouting_partner_aliases
+
+        for pair,proof in scouting_partner_aliases(scenes,bindings):
+            source_aliases.setdefault(pair,proof)
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -3340,7 +3361,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
-                    if basis in ('self_identified_full_name','guest_identified_host'):
+                    if basis in ('self_identified_full_name','guest_identified_host','narrated_scouting_partner'):
                         receipt_aliases.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias
@@ -4395,6 +4416,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_interviews import witnessed_camera_handoffs
 
             handoffs = chain(witnessed_camera_handoffs(sequence),handoffs)
+        if identity_revision>=349:
+            from .dialogue_scouting import witnessed_scouting
+
+            handoffs = chain(witnessed_scouting(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

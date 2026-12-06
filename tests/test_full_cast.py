@@ -13409,3 +13409,47 @@ def test_a_witnessed_microphone_transfer_keeps_the_addressed_viewer_silent(retur
         assert before==after
     assert after[-1]['speaker']=='ned'
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'June remained silent' in unit['text'])
+
+
+@pytest.mark.parametrize('verb,recovered', [('spluttered', True), ('watched', False)])
+def test_mixed_report_recovers_bare_question_without_the_narration(verb, recovered):
+    source = f'"Can his boat weather a storm?!” {verb} Scout Arden. At this hour—against that wind?!"'
+    result = plan(Document('The harbor', 'epub', 'mixed-bare-question', [
+        Block('lead', '“Their boat is listing,” said Scout Arden.', {}),
+        Block('questions', source, {}),
+        Block('answer', '“The crew knows,” said Jules.', {}),
+    ]), {'full_cast': True}, rule_revision='faithful-466')
+    cast = result['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'questions']
+
+    if not recovered:
+        assert all(not q.get('missing_opening') for q in quotes)
+        return
+    assert [roles[q['speaker']] for q in quotes] == ['Scout Arden', 'Scout Arden']
+    assert [(p['start'], p['end']) for q in quotes for p in q['parts']] == [
+        (0, source.index('”') + 1), (source.index('At this'), len(source))]
+    assert quotes[1]['missing_opening']
+
+
+def test_scouts_share_a_game_but_keep_their_own_replies():
+    result = plan(Document('The harbor', 'epub', 'scouts-and-game', [
+        Block('setup', '“There is fog,” said Scout Arden.', {}),
+        Block('lead', 'She sat playing stones with Scout Arden—another old veteran.', {}),
+        Block('opening', 'Jules smiled as she played a move. “Two large ships this year!”', {}),
+        Block('reply', 'Scout Arden set down a stone. “Wait for fog,” he grunted. “We may see only one.”', {}),
+        Block('look', 'Jules gave him a look. “You never expect much.”', {}),
+        Block('retort', '“I’m being careful.”', {}),
+        Block('echo', '“Still. Two ships! When’s the last time we saw that?!”', {}),
+        Block('pause', 'Arden paused. “A few years ago,” he admitted. “The spring was good for trade.”', {}),
+        Block('question', '“Nothing impresses you,” sighed Jules. “Why do you come here?”', {}),
+        Block('finish', '“Pays well.” Arden shrugged. Then he peered over the railing. “Looks like they’re here.”', {}),
+        Block('observation', '“I see the flagship,” said Arden.', {}),
+    ]), {'full_cast': True}, rule_revision='faithful-466')
+    cast = result['full_cast']
+    scout, = [row for row in cast['roles'] if 'Scout Arden' in {row['label'], *row.get('aliases', ())}]
+    assert {'Arden', 'Scout Arden'} <= {scout['label'], *scout['aliases']}
+    labels = {row['id']: row['label'] for row in cast['roles']}
+    reading = [(q['parts'][0]['block'], labels.get(q['speaker'])) for q in cast['quotation_fragments']]
+    assert [role for block, role in reading if block in {'reply','retort','pause','finish'}] == [scout['label']] * 7
+    assert [role for block, role in reading if block == 'echo'] == ['Jules']
