@@ -460,6 +460,8 @@ Hamr also reduces short, unusually loud high-frequency bursts during export. It 
 
 When a book is exported again, Hamr can reuse the burst scan for recordings with the same verified PCM and detection recipe. The speech check still uses the planned text and the exact treatment.
 
+For short dialogue and reporting clauses with a detached end noise, Hamr asks two independent speech checkers to read the exact retained audio. It groups prefixes so each checker can load once per batch and saves verified trims as it goes. A trim requires both checkers to recover every planned word.
+
 When a character's continuing thought comes from one checked performance, Hamr measures the actor's slices together and applies one gain to them. A change in emphasis carries across the restored narrator or other speaker. Their own performances keep their own levels.
 
 Repeated use of one recording counts once when estimating a voice's ordinary level. When a voice has no standalone ordinary take, Hamr can use verified reporting speech around dialogue. Each verified region gets its own peak headroom. The report records any gain that peak or safety limits prevented.

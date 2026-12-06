@@ -18,8 +18,7 @@ MIN_QUIET = 350 // 5
 QUIET_PEAK = 24
 
 
-def separated_tail(path, samples, *, terminal=False):
-    """Locate a brief burst following a long quiet gap at the end of a take."""
+def _read_tail(path, samples):
     width = min(samples, LOOKBACK)
     width -= width % FRAME
     if width < MIN_QUIET * FRAME:
@@ -30,6 +29,17 @@ def separated_tail(path, samples, *, terminal=False):
         tail = np.frombuffer(audio.read(width * 2), dtype='<i2').astype(np.int32)
     if len(tail) != width:
         return None
+    return tail, offset
+
+
+def separated_tail(path, samples, *, terminal=False):
+    """Locate a brief burst following a long quiet gap at the end of a take."""
+    if signal := _read_tail(path, samples):
+        return _separated_tail(*signal, terminal=terminal)
+    return None
+
+
+def _separated_tail(tail, offset, *, terminal):
     peaks = np.max(np.abs(tail.reshape(-1, FRAME)), axis=1)
     active = np.flatnonzero(peaks >= 225)
     splits = np.flatnonzero(np.diff(active) > MIN_QUIET)
@@ -72,19 +82,68 @@ def eligible(unit):
                                                        'quote_timing','simultaneous_group')))
 
 
-def prepare(store, job, takes, receipts, cache):
+def _prefix_readings(python, model, requests):
     from . import qa_cache
     from .speech_compare import comparison_tokens
 
-    edits, observations, pair = {}, {}, None
+    try:
+        observed = qa_cache.recognize(python, model, requests)
+        return {request['utterance']:comparison_tokens(result['text'])
+                for request, result in zip(requests, observed, strict=True)}
+    except (Error, OSError, ValueError, subprocess.SubprocessError):
+        # A failed batch must not disqualify the other exact prefixes.
+        if len(requests) == 1:
+            return {}
+        readings = {}
+        for request in requests:
+            readings.update(_prefix_readings(python, model, [request]))
+        return readings
+
+
+def prepare(store, job, takes, receipts, cache, *, checkpoint=None):
+    from . import qa_cache
+    from .speech_compare import comparison_tokens
+
+    edits, observations, pending = {}, {}, []
+    pair = None
+    scratch = store.path(job) / 'scratch'
+
+    def verify(batch, pair):
+        python, models, fingerprints = pair
+        with TemporaryDirectory(prefix='tail-check-', dir=scratch if scratch.is_dir() else None) as folder:
+            requests = []
+            for index, (uid, _, path, _, proof) in enumerate(batch):
+                prefix = Path(folder) / f'{index}.pcm'
+                with path.open('rb') as audio:
+                    data = audio.read(proof['trim_at'] * 2)
+                if len(data) != proof['trim_at'] * 2:
+                    continue
+                prefix.write_bytes(data)
+                requests.append({'utterance':uid, 'path':str(prefix)})
+            if not requests:
+                return
+            first, second = (_prefix_readings(python, model, requests) for model in models)
+        verified = False
+        for uid, identity, _, expected, proof in batch:
+            if first.get(uid) == second.get(uid) == expected:
+                proof = {**proof, 'observers':fingerprints}
+                observations[identity] = proof
+                edits[uid] = proof
+                verified = True
+        if checkpoint and verified:
+            checkpoint(observations)
+
     for unit, (path, _), receipt in zip(job['plan']['utterances'], takes, receipts, strict=True):
         if not eligible(unit) or receipt['samples'] > 8 * RATE:
             continue
+        signal = _read_tail(path, receipt['samples'])
+        if signal is None:
+            continue
         terminal = unit['cast']['kind']=='dialogue'
-        target = separated_tail(path, receipt['samples'], terminal=terminal)
+        target = _separated_tail(*signal, terminal=terminal)
         recipe = TERMINAL_RECIPE if terminal else RECIPE
         if terminal and target is None:
-            target = separated_tail(path, receipt['samples'])
+            target = _separated_tail(*signal, terminal=False)
             recipe = PADDED_DIALOGUE_RECIPE
         if target is None:
             continue
@@ -95,27 +154,18 @@ def prepare(store, job, takes, receipts, cache):
         saved = cache.get(identity) if isinstance(cache, dict) else None
         if isinstance(saved, dict) and saved.get('pcm_sha256') == receipt['sha256'] \
                 and saved.get('trim_at') == target['trim_at'] and len(saved.get('observers', ())) == 2:
-            proof = saved
-        else:
-            if pair is None:
-                pair = qa_cache.independent_pair(store)
-                if not pair:
-                    break
-            python, models, fingerprints = pair
-            scratch = store.path(job) / 'scratch'
-            with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:
-                prefix = Path(folder) / 'speech.pcm'
-                with path.open('rb') as audio:
-                    prefix.write_bytes(audio.read(target['trim_at'] * 2))
-                request = [{'utterance': unit['id'], 'path': str(prefix)}]
-                try:
-                    matches = [comparison_tokens(qa_cache.recognize(python, model, request)[0]['text'])
-                               for model in models]
-                except (Error, OSError, ValueError, subprocess.SubprocessError):
-                    continue
-            if any(words != expected for words in matches):
-                continue
-            proof = {**target, 'recipe': recipe, 'pcm_sha256': receipt['sha256'], 'observers': fingerprints}
-        observations[identity] = proof
-        edits[unit['id']] = proof
+            observations[identity] = saved
+            edits[unit['id']] = saved
+            continue
+        if pair is None:
+            pair = qa_cache.independent_pair(store)
+            if not pair:
+                break
+        proof = {**target, 'recipe':recipe, 'pcm_sha256':receipt['sha256']}
+        pending.append((unit['id'], identity, path, expected, proof))
+        if len(pending) == qa_cache.BATCH_SIZE:
+            verify(pending, pair)
+            pending.clear()
+    if pending:
+        verify(pending, pair)
     return edits, observations

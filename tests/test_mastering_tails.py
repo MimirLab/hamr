@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from audiobook import checks_setup, mastering_continuity, mastering_tails, qa_cache
-from audiobook.core import RATE, Store, filehash
+from audiobook.core import Error, RATE, Store, filehash
 
 
 def pcm(path, burst_ms=30, trailing_ms=30):
@@ -92,3 +92,54 @@ def test_verified_terminal_burst_bypasses_ordinary_silence_trim_minimum(tmp_path
     assert filehash(take)==receipt['sha256']
     unit['simultaneous_group'] = 'u2'
     assert not mastering_tails.eligible(unit)
+
+
+def test_tail_checks_batch_and_retain_verified_prefixes_after_a_failed_request(tmp_path, monkeypatch):
+    store = Store(tmp_path/'state')
+    audio = tmp_path/'recording.pcm'
+    receipt, speech_end = pcm(audio)
+    utterances = [
+        {'id':f'u{index}', 'text':f'Line {index}.',
+         'cast':{'speaker':'mira', 'kind':'dialogue'}}
+        for index in range(4)
+    ]
+    job = {'id':'0123456789abcdef', 'plan':{'utterances':utterances}}
+    text = {unit['id']:unit['text'] for unit in utterances}
+    requests, checkpoints = [], []
+    prefix = audio.read_bytes()[:(speech_end + mastering_continuity.CAST_EDGE_GUARD) * 2]
+
+    def recognize(_python, model, rows):
+        ids = tuple(row['utterance'] for row in rows)
+        requests.append((model, ids))
+        assert all(Path(row['path']).read_bytes() == prefix for row in rows)
+        if model == 'primary' and 'u1' in ids:
+            raise Error('asr_failed', 'Reader rejected this prefix.')
+        return [{'text':text[uid] if uid != 'u2' or model == 'primary' else 'A different reading.'}
+                for uid in ids]
+
+    monkeypatch.setattr(qa_cache, 'BATCH_SIZE', 3)
+    monkeypatch.setattr(qa_cache, 'independent_pair',
+                        lambda _:('python', ('primary', 'secondary'), ['a', 'b']))
+    monkeypatch.setattr(qa_cache, 'recognize', recognize)
+    scan = mastering_tails._read_tail
+    reads = []
+
+    def read_tail(path, samples):
+        reads.append(path)
+        return scan(path, samples)
+
+    monkeypatch.setattr(mastering_tails, '_read_tail', read_tail)
+    takes, receipts = [(audio, 0)] * 4, [receipt] * 4
+    edits, checks = mastering_tails.prepare(store, job, takes, receipts, {},
+                                           checkpoint=lambda rows:checkpoints.append(dict(rows)))
+    assert set(edits) == {'u0', 'u3'}
+    assert checks == checkpoints[-1] and [len(rows) for rows in checkpoints] == [1, 2]
+    assert reads == [audio] * 4
+    assert requests == [('primary', ('u0','u1','u2')), ('primary', ('u0',)),
+                        ('primary', ('u1',)), ('primary', ('u2',)),
+                        ('secondary', ('u0','u1','u2')), ('primary', ('u3',)), ('secondary', ('u3',))]
+
+    requests.clear()
+    repeated = mastering_tails.prepare(store, job, takes, receipts, checks)
+    assert repeated == (edits, checks)
+    assert all('u0' not in batch and 'u3' not in batch for _, batch in requests)

@@ -327,8 +327,13 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
         tail_repairs = None
         if calibrated and cast_edges is not None and store is not None:
             from .mastering_tails import prepare
+            old_tail_checks = cache.get('reporting_tail_checks')
+            if not isinstance(old_tail_checks, dict):
+                old_tail_checks = {}
             tail_repairs, updated['reporting_tail_checks'] = prepare(
-                store, job, takes, receipts, cache.get('reporting_tail_checks'))
+                store, job, takes, receipts, old_tail_checks,
+                checkpoint=lambda rows:writejson(cache_path,{**cache,**updated,
+                    'reporting_tail_checks':{**old_tail_checks,**rows}}))
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                 calibrated=calibrated, tail_repairs=tail_repairs)
         restoration = {}
