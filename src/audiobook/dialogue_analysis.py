@@ -3579,7 +3579,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=230:
                 from .dialogue_descriptive_speakers import named_descriptive_speakers
 
-                aliases.extend(named_descriptive_speakers(sequence, identification_panels=identity_revision>=413))
+                aliases.extend(named_descriptive_speakers(sequence, identification_panels=identity_revision>=413,
+                                                        continued_threats=identity_revision>=420))
             for earlier,later,scope,proof,basis in aliases:
                 if earlier in fixed or earlier not in roles or later not in roles:
                     continue
@@ -4194,17 +4195,28 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     if identity_revision>=216:
         from .cast_analysis import combined_source_proof
-        from .dialogue_callbacks import recorded_quote_links
+        from .dialogue_callbacks import recorded_quote_links, uncredited_recorded_reply_owner
+
+        recording_source = None
 
         for origin,playback,original,proof in recorded_quote_links(
                 list(turns.values()),document.blocks,block_order,block_scenes):
             speaker = attributed_name(origin)
+            origin_evidence = origin.get('attribution_witness', {}).get('parts', ())
+            if not speaker and identity_revision>=420 and playback['speaker'] is None:
+                if recording_source is None:
+                    from .cast_sequence import SourceSequence
+
+                    recording_source = SourceSequence(document.blocks, block_order, block_scenes, roles,
+                                                      list(turns.values()))
+                if named := uncredited_recorded_reply_owner(origin, recording_source):
+                    speaker, origin_evidence = named
             if (speaker and playback['speaker'] is None and playback['id'] not in reports
                     and speaker not in playback.get('excluded_speakers',())):
                 attribute(playback,speaker,'verified_cast_report')
                 playback.pop('candidates',None)
-                evidence = origin.get('attribution_witness',{}).get('parts',())
-                playback['attribution_witness'] = combined_source_proof(block_order,evidence,(original,),proof)
+                playback['attribution_witness'] = combined_source_proof(
+                    block_order,origin_evidence,(original,),proof)
     if identity_revision>=217:
         from .dialogue_exchange import elaboration_questions
 
@@ -4758,6 +4770,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             handoffs = chain(witnessed_cavern_and_training_dialogue(sequence), witnessed_companion_check_ins(sequence),
                              witnessed_confrontation_with_onlookers(sequence),
                              witnessed_threats_and_safety_appeals(sequence), handoffs)
+        if identity_revision>=420:
+            from .dialogue_confrontation import witnessed_named_confrontation_continuations
+            from .dialogue_hospitality import witnessed_hospitality
+            from .dialogue_identified_exchanges import witnessed_survivor_and_winter_replies
+            from .dialogue_reassurance import witnessed_escape_plans, witnessed_rescuer_and_companion_replies
+
+            handoffs = chain(witnessed_named_confrontation_continuations(sequence),
+                             witnessed_hospitality(sequence), witnessed_survivor_and_winter_replies(sequence),
+                             witnessed_escape_plans(sequence), witnessed_rescuer_and_companion_replies(sequence),
+                             handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

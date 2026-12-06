@@ -943,3 +943,57 @@ def witnessed_threats_and_safety_appeals(sequence):
         elif row := sequence.row(pos, scene, 1):
             yield from reiterates_a_threat_after_sarcastic_thanks(sequence, pos, scene, row)
             yield from laughs_at_the_lone_challenger(sequence, pos, scene, row)
+
+
+
+FLARES_NOSTRILS_AT_THREAT = re.compile(rf"(?P<name>{REPORT_NAME})[’\x27]s nostrils flared\.[ \t]*")
+WARNS_AGAINST_COMING_ALONE = re.compile(r'It was not wise to come here alone\b', re.I)
+CLAIMS_FACTION_LACKS_STRENGTH = re.compile(r"\bWithout you, your Faction is nothing", re.I)
+RECOILS_AT_THE_THREAT = re.compile(rf"(?P<name>{REPORT_NAME}) didn[’\x27]t like how (?:he|she) said that last word\.")
+ACCUSES_OF_ARMING_RIVAL = re.compile(r'You were the one who gave [^?]{6,110} that suit of armor, weren[’\x27]t you\?', re.I)
+ACCUSED_GUEST_CHUCKLES = re.compile(rf'(?P<name>{REPORT_NAME}) blinked, then chuckled\.[ \t]*')
+GUEST_RESPONDS_TO_ACCUSATION = re.compile(r'\bthat[’\x27]s quite an accusation\.', re.I)
+RECOGNIZES_HOST = re.compile(rf"You must be (?P<name>{REPORT_NAME})![ \t]+It[’\x27]s an honor\.")
+RECOGNIZES_GUEST = re.compile(r"I[’\x27]ve heard a lot about you\.", re.I)
+
+
+def finishes_warning_the_faction_leader(sequence, pos, scene, row):
+    if row.after.strip() or not WARNS_AGAINST_COMING_ALONE.match(row.words()):
+        return
+    speaker = person(sequence, scene, FLARES_NOSTRILS_AT_THREAT.fullmatch(row.before))
+    earlier = sequence.row(pos - 8, scene, 2)
+    review = sequence.row(pos - 1, scene, 1)
+    recoil = person(sequence, scene, RECOILS_AT_THE_THREAT.match(sequence.text(pos - 2) or ''))
+    if (speaker and speaker == explicit_owner(earlier) and recoil and speaker != recoil and bare(review)
+            and CLAIMS_FACTION_LACKS_STRENGTH.search(review.words())
+            and (proof := sequence.proof(pos - 2, pos, scene, {speaker, recoil}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def answers_the_host_after_an_accusation(sequence, pos, scene, row):
+    if row.after.strip() or not GUEST_RESPONDS_TO_ACCUSATION.search(row.words()):
+        return
+    guest = person(sequence, scene, ACCUSED_GUEST_CHUCKLES.fullmatch(row.before))
+    arrival, introduction, welcome, accusation = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-4, 2), (-3, 2), (-2, 1), (-1, 1)))
+    host = explicit_owner(introduction)
+    if (not guest or not host or guest == host or explicit_owner(arrival) != guest
+            or not bare(welcome) or not bare(accusation) or not RECOGNIZES_GUEST.fullmatch(introduction.words(1))
+            or not ACCUSES_OF_ARMING_RIVAL.fullmatch(accusation.words())
+            or not (receiver := RECOGNIZES_HOST.fullmatch(welcome.words()))):
+        return
+    looks_up = addressed_owners(receiver['name'], sequence.names(scene))
+    if not looks_up:
+        first, _, surname = receiver['name'].partition(' ')
+        if surname and re.search(rf'\b(?:Mr|Ms|Miss|Sir|Lady)\.?[ \t]+{re.escape(surname)}\?', row.words()):
+            looks_up = addressed_owners(first, sequence.names(scene))
+    if looks_up == {host} and (proof := sequence.proof(pos - 4, pos, scene, {guest, host})):
+        yield assignments(guest, welcome, row), proof, ()
+
+
+def witnessed_named_confrontation_continuations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from finishes_warning_the_faction_leader(sequence, pos, scene, row)
+            yield from answers_the_host_after_an_accusation(sequence, pos, scene, row)

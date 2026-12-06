@@ -4,10 +4,13 @@ import re
 
 from .cast_sequence import ACKNOWLEDGMENT, REPORT, assignments, bare
 from .dialogue_continuity import NUMBERED_SECTION, verified_parts
+from .dialogue_context import addressed_owners
 from .dialogue_exchange import SECOND_PERSON
 from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import PERSON_TOKEN, heading, in_scene, normalize_name, person_name, scene_scope
+from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import INTERJECTION, THANKS, gap
+from .dialogue_role_exchanges import person
 from .dialogue_witnessed_turns import AFFIRMS, reported_name
 
 
@@ -498,3 +501,154 @@ def witnessed_warehouse_dialogue(sequence):
         elif row := sequence.row(pos, scene, 2):
             yield from aggrieved_speaker_protests(sequence, pos, scene, row)
             yield from makes_a_plan_after_regrouping(sequence, pos, scene, row)
+
+
+
+GIRL_WARNED_BY_COMBAT = re.compile(r'\b(?P<form>blonde girl), gasped,\s*$', re.I)
+NAMED_SURVIVOR_TENDS_TO_INJURED = re.compile(rf'(?P<name>{NAME}) knelt by {NAME}[’\x27]s side, tears in (?:her|his) eyes\.[ \t]*')
+SURVIVOR_TELLS_SOMEONE_TO_RUN = re.compile(rf'[ \t]*(?P<name>{NAME}) cried\.[ \t]+But there was nowhere to go\b')
+GIRL_THANKS_RESCUER = re.compile(
+    r'[ \t]*said the (?:pretty )?blonde girl\.[ \t]+She seemed near tears\.[ \t]*', re.I)
+GIRL_PLEADS_FOR_RESCUE = re.compile(r'\bmy boyfriend, [A-Z][a-z]+, he tried standing up to him\b', re.I)
+GIRL_INTRODUCES_DANGER = re.compile(r'[ \t]*said the blonde girl\.[ \t]+She looked weepy\.[ \t]*')
+GIRL_ALARMED_BY_TURRETS = re.compile(r'\bthere[’\x27]s turrets there\b.+\bhuge cannon\b', re.I)
+EXEMPTS_BLONDE_GIRL_FROM_NODS = re.compile(
+    r'They all nodded nervously[—–]except for the blonde girl, who bit her lip\.[ \t]*', re.I)
+CAUTIONS_THE_CROWD_TO_WAIT = re.compile(r"Don[’\x27]t follow me until the screaming stops\.", re.I)
+RUNS_FROM_THE_RESCUER = re.compile(r'The cultists all ran, screaming, bolting through the trees\b')
+
+IN_QUESTION_SERVES_TEA = re.compile(
+    r'The door flaps opened, and in came the boy in question, juggling a tray of hot tea\.[ \t]+')
+BOY_ASKS_FOR_SPAR = re.compile(r'\bCould we have a spar\?', re.I)
+BOY_WAITS_AWKWARDLY = re.compile(r'Then the boy just stood there awkwardly\.')
+INTERRUPTS_BOY_BY_NAME = re.compile(rf'Later, (?P<name>{NAME})!')
+NAMES_THE_BOY_AS_WITNESS = re.compile(rf'(?P<name>{NAME}) tells me you took care of our\b')
+APOLOGIZES_THEN_SCURRIES_OFF = re.compile(r'[ \t]*The boy scurried off\.')
+APOLOGIZES_BRIEFLY = re.compile(r'Right, right, sorry!', re.I)
+REACTS_WHEN_BOY_LEAVES = re.compile(rf'(?P<name>{NAME}) shook (?:his|her) head and sighed\.[ \t]*')
+
+OLD_MAN_SHRUGS = re.compile(r'The old man shrugged\.[ \t]*')
+RECOUNTS_ESCAPING_THE_DUNGEON = re.compile(r'\bescape portals on them\b.*\bwhole teams got wiped\.', re.I)
+DOUBTS_THE_REPORT = re.compile(r'Who knows\?[ \t]+Could be they just saved their own hides\.', re.I)
+ASKS_HOW_MANY_TEAMS = re.compile(r'How many teams went in\?', re.I)
+ASKER_SIPS_TEA = re.compile(rf'(?P<name>{NAME}) took a sip of the tea\.[ \t]*')
+COUNTS_THE_TEAMS = re.compile(r'At least[.… ]+say[.… ]+(?:[a-z]+|\d+)\?', re.I)
+OLD_MAN_ENTERS_QUALIFIER = re.compile(r'[ \t]*said the old man\.[ \t]*')
+OFFERS_QUALIFIER = re.compile(r"I[’\x27]ll say this,", re.I)
+OLD_MAN_SHRUGS_MID_SPEECH = re.compile(r'[ \t]*(?:he|she) shrugged\.[ \t]*')
+DISCUSSES_OPEN_RESCUE_QUESTS = re.compile(r'\bRescue Quests floating around that dungeon\b', re.I)
+ASKS_WHETHER_TO_HELP = re.compile(r'You thinking of taking them up on it\?', re.I)
+LIMITS_ADVICE = re.compile(r"That[’\x27]s all I know, though\.[ \t]+You decide if it[’\x27]s worth it\.", re.I)
+
+
+def named_survivor_warns_against_the_guns(sequence, pos, scene, row):
+    if (row.after.strip() or not EXEMPTS_BLONDE_GIRL_FROM_NODS.fullmatch(row.before)
+            or not GIRL_ALARMED_BY_TURRETS.search(row.words())):
+        return
+    rescuer = explicit_owner(sequence.row(pos - 1, scene, 2))
+    strong_warning = sequence.row(pos - 1, scene, 2)
+    if not rescuer or not CAUTIONS_THE_CROWD_TO_WAIT.fullmatch(strong_warning.words(1)):
+        return
+    for offset in range(pos - 12, max(0, pos - 29), -1):
+        plea = sequence.row(offset, scene, 2)
+        if (not bare(plea) or not GIRL_PLEADS_FOR_RESCUE.match(plea.words(0))
+                or not GIRL_INTRODUCES_DANGER.match(gap(plea))):
+            continue
+        yield from identify_blonde_survivor(sequence, pos, scene, row, rescuer, offset)
+        return
+
+
+def identify_blonde_survivor(sequence, pos, scene, row, rescuer, plea):
+    for heading_pos in range(max(5, pos - 60), plea):
+        title = sequence.blocks[heading_pos]
+        if not NUMBERED_SECTION.fullmatch(title.source) or sequence.scenes[title.id] != scene:
+            continue
+        thanks = sequence.row(heading_pos + 3, scene, 2)
+        if (not bare(thanks) or not GIRL_THANKS_RESCUER.match(gap(thanks))
+                or not RUNS_FROM_THE_RESCUER.match(sequence.text(heading_pos + 2) or '')):
+            continue
+        for cue_pos in range(heading_pos - 24, heading_pos - 5):
+            if cue_pos < 3:
+                continue
+            prior_scene = sequence.scenes[sequence.blocks[cue_pos].id]
+            guard = sequence.row(cue_pos, prior_scene, 1)
+            if (not guard or guard.before.strip() or guard.words() != 'Run!'
+                    or not (cry := SURVIVOR_TELLS_SOMEONE_TO_RUN.match(guard.after))):
+                continue
+            speaker = person(sequence, prior_scene, cry)
+            care = sequence.row(cue_pos - 6, prior_scene, 1)
+            if (not care or not speaker or speaker == rescuer
+                    or person(sequence, prior_scene, NAMED_SURVIVOR_TENDS_TO_INJURED.fullmatch(care.before)) != speaker):
+                continue
+            outcry_pos = cue_pos - 9
+            prior = sequence.row(outcry_pos, sequence.scenes[sequence.blocks[outcry_pos].id], 1)
+            if (not prior or prior.words() != 'No!' or not GIRL_WARNED_BY_COMBAT.search(prior.before)):
+                continue
+            points = (outcry_pos, cue_pos - 6, cue_pos, heading_pos + 2, heading_pos + 3, plea, pos - 1, pos)
+            if proof := verified_parts([sequence.blocks[index] for index in points]):
+                yield assignments(speaker, row), proof, ()
+            return
+
+
+def excused_boy_apologizes_after_being_named(sequence, pos, scene, row):
+    if (row.before.strip() or not APOLOGIZES_BRIEFLY.fullmatch(row.words())
+            or not APOLOGIZES_THEN_SCURRIES_OFF.fullmatch(row.after)):
+        return
+    first, tea, request, interruption, aside = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-5, 2), (-4, 1), (-2, 3), (-1, 2), (1, 1)))
+    speaker = explicit_owner(interruption)
+    if (not speaker or speaker != explicit_owner(first) or not tea or not request or not aside
+            or not IN_QUESTION_SERVES_TEA.match(tea.before) or not BOY_WAITS_AWKWARDLY.match(request.before)
+            or not BOY_ASKS_FOR_SPAR.search(request.words(2))
+            or speaker != person(sequence, scene, REACTS_WHEN_BOY_LEAVES.fullmatch(aside.before))):
+        return
+    named = NAMES_THE_BOY_AS_WITNESS.match(first.words(1))
+    addressed = INTERRUPTS_BOY_BY_NAME.fullmatch(interruption.words(0))
+    if not named or not addressed or named['name'] != addressed['name']:
+        return
+    boy = person(sequence, scene, addressed)
+    if (boy and boy != speaker and (proof := verified_parts(sequence.blocks[pos - 5:pos + 2]))):
+        yield assignments(boy, row), proof, ()
+
+
+def doubts_the_claim_about_escape_portals(sequence, pos, scene, row):
+    if row.after.strip() or not OLD_MAN_SHRUGS.fullmatch(row.before) or not DOUBTS_THE_REPORT.match(row.words()):
+        return
+    report, question, answer = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-1, 2), (1, 1), (2, 2)))
+    speaker = explicit_owner(report)
+    asker = person(sequence, scene, ASKER_SIPS_TEA.fullmatch(question.before)) if question else None
+    if (speaker and asker and speaker != asker and speaker == explicit_owner(answer)
+            and RECOUNTS_ESCAPING_THE_DUNGEON.search(report.words(1))
+            and ASKS_HOW_MANY_TEAMS.fullmatch(question.words()) and COUNTS_THE_TEAMS.fullmatch(answer.words(0))
+            and (proof := sequence.proof(pos - 1, pos + 2, scene, {speaker, asker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def completes_the_dungeon_advice(sequence, pos, scene, row):
+    if not bare(row) or not OFFERS_QUALIFIER.fullmatch(row.words(0)) or not LIMITS_ADVICE.fullmatch(row.words(2)):
+        return
+    first, second, third = row.parts
+    if (not OLD_MAN_ENTERS_QUALIFIER.fullmatch(row.text, first['end'], second['start'])
+            or not OLD_MAN_SHRUGS_MID_SPEECH.fullmatch(row.text, second['end'], third['start'])):
+        return
+    story, reaction, question = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-4, 2), (-3, 1), (-2, 1)))
+    speaker, asker = explicit_owner(story), explicit_owner(reaction)
+    if not speaker or not asker or speaker == asker or not bare(question):
+        return
+    description = addressed_owners('the old man', sequence.names(scene))
+    if (DISCUSSES_OPEN_RESCUE_QUESTS.search(story.words(1)) and ASKS_WHETHER_TO_HELP.fullmatch(question.words())
+            and (proof := sequence.proof(pos - 4, pos, scene, {speaker, asker, *description}))):
+        yield [(row.quotes[2], speaker)], proof, ()
+
+
+def witnessed_survivor_and_winter_replies(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from named_survivor_warns_against_the_guns(sequence, pos, scene, row)
+            yield from excused_boy_apologizes_after_being_named(sequence, pos, scene, row)
+            yield from doubts_the_claim_about_escape_portals(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 3):
+            yield from completes_the_dungeon_advice(sequence, pos, scene, row)

@@ -558,3 +558,40 @@ def recorded_quote_links(fragments, blocks, order, block_scenes, manual=None):
             original = {'block':origin_block.id,'start':0,'end':len(source),
                         'visible_sha256':digest(source.encode())}
             yield origin,fragment,original,proof
+
+
+
+PURSUES_FLEEING_COMBATANT = re.compile(
+    rf'(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) chucked (?:his|her) (?:Axes|Blades) right after\.')
+FINISHES_OPPONENT = re.compile(
+    rf'Then (?:his|her) (?:Axes|Blades) caught up, and finished off (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) for good\b')
+HEARS_COMPANIONS_WARNING = re.compile(r'\bnow they[’\x27]ll really start coming for you\.', re.I)
+ALLOWS_THE_OPPONENT_TO_COME = re.compile(r'Let them[,.!]', re.I)
+PREPARES_TO_CONTINUE_REPLY = re.compile(
+    r'[ \t]*(?P<actor>he|she) said\.[ \t]+(?:He|She) licked (?:his|her) lips\.[ \t]*')
+
+
+def uncredited_recorded_reply_owner(origin, sequence):
+    """Recover the original speaker through the action that playback recounts."""
+    from .cast_sequence import REPORT, bare
+    from .dialogue_reactions import gap
+    from .dialogue_role_exchanges import person
+
+    pos = sequence.order[origin['parts'][0]['block']]
+    scene = origin['scene']
+    response = sequence.row(pos, scene, 2)
+    warning = sequence.row(pos - 1, scene, 2)
+    if (not bare(response) or response.quotes[1] is not origin or not warning or warning.after.strip()
+            or not HEARS_COMPANIONS_WARNING.search(warning.words(1))
+            or not ALLOWS_THE_OPPONENT_TO_COME.fullmatch(response.words(0))):
+        return None
+    reply = PREPARES_TO_CONTINUE_REPLY.fullmatch(gap(response))
+    report = REPORT.fullmatch(gap(warning))
+    if not reply or not report or reply['actor'] == report['actor'].casefold():
+        return None
+    speaker = person(sequence, scene, PURSUES_FLEEING_COMBATANT.match(sequence.text(pos - 5) or ''))
+    defeated = person(sequence, scene, FINISHES_OPPONENT.match(sequence.text(pos - 3) or ''))
+    companions = {actor for _, _, actor in sequence.subjects(pos - 2, scene)} - {speaker, defeated}
+    if (speaker and defeated and speaker != defeated and len(companions) == 1
+            and (proof := sequence.proof(pos - 5, pos, scene, {speaker, defeated, *companions}))):
+        return speaker, proof

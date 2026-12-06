@@ -167,11 +167,54 @@ def descriptor_named_by_identification_panel(sequence, pos, scene):
         yield descriptor, named, scene, proof, 'identified_speaking_combatant'
 
 
-def named_descriptive_speakers(sequence, *, identification_panels=False):
+
+CONTINUES_DESCRIPTIVE_WARNING = re.compile(
+    r'[ \t]*(?P<label>the man) continued\.[ \t]+There was a pause\.[ \t]+'
+    r'(?:His|Her) lips curved into a sneer\.[ \t]*')
+LEADER_IS_SOLE_POWER = re.compile(r'You are the sole true power in\b', re.I)
+LEADER_IS_FAR_FROM_HOME = re.compile(r'And yet[.… ]+you are here\.[ \t]+Far from home[.… ]+Alone\.', re.I)
+ASSESSES_FACTION_LEADER = re.compile(r'You are the leader of the\b', re.I)
+CRITICIZES_VISIT_ALONE = re.compile(r'It was not wise to come here alone\b', re.I)
+NAMED_SPEAKER_FLARES_NOSTRILS = re.compile(rf"(?P<name>{NAME})[’\x27]s nostrils flared\.[ \t]*")
+
+
+def descriptor_continues_the_named_threat(sequence, pos, scene):
+    continued = sequence.row(pos, scene, 2)
+    if not continued or continued.before.strip() or continued.after.strip():
+        return
+    first, second = continued.parts
+    report = CONTINUES_DESCRIPTIVE_WARNING.fullmatch(continued.text, first['end'], second['start'])
+    if (not report or not LEADER_IS_SOLE_POWER.match(continued.words(0))
+            or not LEADER_IS_FAR_FROM_HOME.fullmatch(continued.words(1))):
+        return
+    opening, rejoinder, review, warning = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-5, 2), (-3, 1), (-2, 1), (3, 1)))
+    if (not opening or not rejoinder or not review or not warning or warning.after.strip()
+            or not ASSESSES_FACTION_LEADER.match(review.words()) or not CRITICIZES_VISIT_ALONE.match(warning.words())):
+        return
+    named = sequence.speaker(opening.quotes[0])
+    other = sequence.speaker(rejoinder.quotes[0])
+    again = NAMED_SPEAKER_FLARES_NOSTRILS.fullmatch(warning.before)
+    descriptor = scoped_role(sequence, scene, report['label'])
+    if (not named or not other or not descriptor or len({named, other, descriptor}) != 3
+            or again is None or sequence.names(scene).get(again['name']) != named
+            or scene_scope(sequence.roles[named]) is not None
+            or opening.quotes[0].get('basis') != 'explicit_reporting_clause'
+            or rejoinder.quotes[0].get('basis') != 'explicit_reporting_clause'
+            or continued.quotes[0].get('basis') != 'explicit_reporting_clause'
+            or sequence.speaker(continued.quotes[0]) != descriptor
+            or competing_description(sequence, scene, report['label'])):
+        return
+    if proof := sequence.proof(pos - 5, pos + 3, scene, {descriptor, named, other}):
+        yield descriptor, named, scene, proof, 'continued_named_threat'
+
+def named_descriptive_speakers(sequence, *, identification_panels=False,continued_threats=False):
     matches = defaultdict(list)
     witnesses = [addressed_returning_speakers, described_conversation_speakers]
     if identification_panels:
         witnesses.append(descriptor_named_by_identification_panel)
+    if continued_threats:
+        witnesses.append(descriptor_continues_the_named_threat)
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
         for identify in witnesses:

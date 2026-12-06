@@ -17409,3 +17409,167 @@ def test_unquoted_question_uses_the_named_character_only_in_the_witnessed_weapon
     result = plan(document, {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}, rule_revision='faithful-536')
     spoken = [line for line in result['utterances'] if line['cast']['speaker'] == 'ivo']
     assert [line['text'] for line in spoken] == ([thought] if witnessed_weapon else [])
+
+
+@pytest.mark.parametrize('addressed',['Hugo','Owen'])
+def test_a_returning_helper_is_confirmed_by_the_hosts_address(addressed):
+    lines = [
+        '“Well,” said Owen, “Hugo tells me you helped at the gate.”',
+        'The door opened, and in came the boy in question, carrying a tray of hot tea. '
+        'He set it down. “For you, sir—fresh off the stove!”',
+        '“Thank you,” said Dane.',
+        'Then the boy just stood there awkwardly. “Sir,” he said again, '
+        '“Actually, this is kind of embarrassing.” He flushed. “Could we have a spar?”',
+        f'“Later, {addressed}!” snapped Owen. “We’re in the middle of something.”',
+    ]
+    document = Document('The visit','text','witnessed-helper',
+                        [Block(str(i),text,{}) for i,text in enumerate(lines)])
+    roles = {name.casefold():{'label':name} for name in ('Hugo','Owen','Dane')}
+    reading = plan(document,{'full_cast':{'roles':roles}})
+    helper = [row for row in reading['full_cast']['quotation_fragments']
+              if row['parts'][0]['block'] in ('1','3')]
+    assert len(helper)==4
+    if addressed=='Hugo':
+        assert all(row['speaker']=='hugo' and row['attribution_witness']['kind']=='exchange' for row in helper)
+    else:
+        assert all(not row.get('attribution_witness') for row in helper)
+    thanks, = [row for row in reading['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='2']
+    assert thanks['speaker']=='dane'
+
+
+@pytest.mark.parametrize('interrupts', [False, True])
+def test_companion_buys_time_for_the_named_runner(interrupts):
+    lines = [
+        'Dale felt his injured leg buckle under him.',
+        'The opening was nearly in reach.',
+        'The stones shifted underfoot.',
+        'He tried to keep moving.',
+        'He stumbled into the passage.',
+        'The two of them stopped against the wall.',
+        'Cleo staggered out from him.',
+        '“Are you hurt?” he asked.',
+        'She nodded.',
+        '“We can’t keep running,” said Cleo, shivering.',
+        '“We will.”',
+        '“No, I mean—we should stay and stand our ground.”',
+        'He considered it.',
+        'New lights swept across the hillside.' if not interrupts else 'Ned stepped in behind them.',
+        '“There’s no time,” he said. “I need time to set up first.”',
+        '“I’ll give you time!” she insisted. “I’ll hold them.”',
+        '“How?”',
+        '“Through that archway!” She pointed toward the door. “I’ll hold them here while you work.”',
+        'She could see the doubt in his face.',
+        '“Trust me!” she said, so fiercely he was taken aback. “We have to try.”',
+        'He hesitated. Then nodded. “I trust you.”',
+        '“How long do you need?”',
+        '“Fifteen seconds.” Fifteen was cutting it close, but he could make it work.',
+        'The archway loomed ahead, and Cleo nodded to him. “Go!”',
+    ]
+    doc = Document('The passage','epub','companion-buys-time',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{name.lower():{'label':name} for name in ('Dale','Cleo','Ned')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-536','faithful-537')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    expected = {'10':['dale'],'11':['cleo'],'14':['dale','dale'],'16':['dale'],'20':['dale'],'22':['dale']}
+    for key,owners in expected.items():
+        current = [row for row in after if row['parts'][0]['block']==key]
+        if interrupts and int(key)>=14:
+            assert current==[row for row in before if row['parts'][0]['block']==key]
+        else:
+            assert [row['speaker'] for row in current]==owners
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'He hesitated' in unit['text'])
+
+
+@pytest.mark.parametrize('alternates_actors', [True, False])
+def test_uncredited_recording_uses_the_named_actor_in_the_original_exchange(alternates_actors):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_callbacks import uncredited_recorded_reply_owner
+
+    warning_actor = 'she' if alternates_actors else 'he'
+    lines = [
+        'Ivo chucked his Axes right after. The shadow fell.',
+        'The scene grew quiet.',
+        'Then his Axes caught up, and finished off Nolan for good.',
+        'He looked to Mara, who gave him a sheepish grin.',
+        f'“Well,” {warning_actor} said, “Now they’ll really start coming for you.”',
+        '“Let them,” he said. He licked his lips. “I’ll be ready for them next time.”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Mara', 'Nolan')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    result = uncredited_recorded_reply_owner(fragments[-1], sequence)
+    if alternates_actors:
+        owner, proof = result
+        assert owner == 'ivo'
+        assert [part['block'] for part in proof] == [str(index) for index in range(len(lines))]
+    else:
+        assert result is None
+
+
+@pytest.mark.parametrize('scheduling_speaker', ['Nolan', 'Mara'])
+def test_request_for_a_proposal_stays_with_the_other_participant(scheduling_speaker):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reassurance import witnessed_rescuer_and_companion_replies
+
+    lines = [
+        '“Listen,” said Mara. “I have heard the story.” She waited a moment. “I’ll need to see it for myself.”',
+        '“What, then?”',
+        '“A duel,” she said. “Friendly duel. We can use practice swords.”',
+        'Nolan thought about it. He supposed it was reasonable. “At dawn?”',
+        f'“At dawn,” said {scheduling_speaker}. They shook firmly on it.',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Mara', 'Nolan')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': {0: 'mara', 4: scheduling_speaker.casefold()}.get(index),
+         'basis': 'explicit_reporting_clause' if index in (0, 4) else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_rescuer_and_companion_replies(sequence))
+    if scheduling_speaker == 'Mara':
+        (assigned, proof, _), = witnessed
+        assert assigned == [(fragments[3], 'nolan')]
+        assert [part['block'] for part in proof] == [str(index) for index in range(len(lines))]
+    else:
+        assert witnessed == []
+
+
+@pytest.mark.parametrize('response_name', ['Nolan', 'Ivo'])
+def test_old_mans_followup_belongs_to_the_named_reporter(response_name):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_identified_exchanges import witnessed_survivor_and_winter_replies
+
+    lines = [
+        '“All we know,” said Nolan, “is that they had escape portals on them. Their whole teams got wiped.”',
+        'The old man shrugged. “Who knows? Could be they just saved their own hides. The rest might be alive.”',
+        'Ivo took a sip of the tea. “How many teams went in?”',
+        f'“At least… say… fifteen?” said {response_name}. “More might come.”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Nolan')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': {0: 'nolan', 3: response_name.casefold()}.get(index),
+         'basis': 'explicit_reporting_clause' if index in (0, 3) else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_survivor_and_winter_replies(sequence))
+    if response_name == 'Nolan':
+        (assigned, proof, _), = witnessed
+        assert assigned == [(fragments[2], 'nolan')]
+        assert [part['block'] for part in proof] == [str(index) for index in range(len(lines))]
+    else:
+        assert witnessed == []
