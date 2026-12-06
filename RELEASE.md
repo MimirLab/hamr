@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses printed introductions and direct address to resolve reassurance and hesitant replies. The surrounding reactions keep their narration.
+
 - Full Cast can identify a bidder from a reported voice, verify an auction host across a presentation pause, and keep a purchaser’s replies with the speaker established by the surrounding exchange.
 
 - Full Cast can follow corroborated speakers through a greeting, a departure order, or a nickname exchange. It also keeps a character’s replies distinct from an adjacent game prompt.
