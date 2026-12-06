@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses independently witnessed viewpoint cues to assign direct decisions embedded in narration, while preserving surrounding prose and existing quotation boundaries.
+
 - Full Cast checks the words a character actually speaks before using a self-report as a lasting characterization. A quoted line beside narration no longer gives that narrator observation the authority of a self-report.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
