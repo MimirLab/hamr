@@ -14916,3 +14916,77 @@ def test_reported_message_reactions_follow_the_witnessed_listener(recipient):
                    for unit in after['utterances'])
     else:
         assert new == old
+
+
+
+@pytest.mark.parametrize('surname', ['Frost', 'Holt'])
+def test_defender_returns_after_rescue_under_the_name_used_by_the_commander(surname):
+    lines = [
+        '“Fire!” croaked a tired mustached warrior by the door. He was Daren Frost, the Captain of the defense.',
+        '“Where are they?” cried an archer.',
+        '“Help will be here soon,” said Daren through gritted teeth. “Hold your ground!”',
+        '***',
+        'Pavel blocked the next blow.',
+        'A tired, mustached man in steel armor strode up to them.',
+        '“Thank heavens you came, sir!” he croaked. He was stammering a little. “We nearly lost the gate!”',
+        'The man gave a trembling smile. “I’m glad to see you here.”',
+        'Pavel scratched his head.',
+        f'“Thank you for your work, Captain {surname},” said Lina, nodding. “We’ll take it from here.”',
+        '“Yes, Commander!” gasped the man. He gave a salute and shuffled away.',
+    ]
+    doc = Document('The gate', 'epub', 'named-defender-after-rescue', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        name.casefold(): {'label': name} for name in ('Daren', 'Lina', 'Pavel')
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-496', 'faithful-501')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    warning, = [q for q in new if q['parts'][0]['block'] == '0']
+    assert warning['speaker'] == 'daren'
+    restored = [q for q in new if q['parts'][0]['block'] in {'6', '7', '10'}]
+    if surname == 'Frost':
+        assert [q['speaker'] for q in restored] == ['daren'] * 4
+        assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in restored)
+    else:
+        assert restored == [q for q in old if q['parts'][0]['block'] in {'6', '7', '10'}]
+
+
+
+@pytest.mark.parametrize('actor', ['He adjusted his', 'She adjusted her'])
+def test_styled_skill_after_a_witnessed_instruction_requires_the_same_attacker(actor):
+    from audiobook.dialogue_self_report import printed_self_reports
+
+    thought = 'My turn.'
+    invocation = 'Gale Strike!'
+    warning = '“Hold on tight,”'
+
+    def italic(printed):
+        return {'inline_semantics': [{'kind': 'font_style', 'style': 'italic',
+                                      'source_start': 0, 'source_end': len(printed), 'source': printed}]}
+
+    book = Document('A clash', 'epub', 'style-and-witnessed-attack', [
+        Block('notice', 'Class Skill Learned!', {}),
+        Block('title', 'Gale Strike (Active) [Rare]', {}),
+        Block('warning', f'{thought} {warning} he told Mira.', italic(thought)),
+        Block('invocation', invocation, italic(invocation)),
+        Block('attack', f'{actor} blades to a wider arc, then spun.', {}),
+    ])
+    roles = {'ivo': {'label': 'Ivo'}, 'mira': {'label': 'Mira'}}
+    scenes = {block.id: 0 for block in book.blocks}
+    dialogue = [{'speaker': 'ivo', 'basis': 'explicit_reporting_clause',
+                 'parts': [{'block': 'warning', 'start': len(thought) + 1,
+                            'end': len(thought) + 1 + len(warning)}]}]
+    reports = list(printed_self_reports(
+        book, roles, scenes, dialogue, ability_invocations=True, witnessed_skill_invocations=True,
+        mixed_thoughts=True, skill_after_companion_instruction=True))
+    restored = [(speaker, parts, proof) for _, speaker, parts, _, proof in reports
+                if parts[0]['block'] == 'invocation']
+    if actor.startswith('He'):
+        speaker, parts, proof = restored.pop()
+        assert speaker == 'ivo'
+        assert parts == [{'block': 'invocation', 'start': 0, 'end': len(invocation)}]
+        assert {part['block'] for part in proof} == {'notice', 'title', 'warning', 'invocation', 'attack'}
+    assert restored == []

@@ -716,7 +716,7 @@ def witnessed_unquoted_outcry(blocks,index,scene,scenes,names,roles,occupied):
 
 TURNS_TO_ACT = re.compile(r'My turn\.', re.I)
 STEADIES_COMPANION = re.compile(r'hold on(?: tight)?[,.!]', re.I)
-TELLS_COMPANION = re.compile(rf'[ \t]*(?:he|she) told {ACTOR}\.[ \t]*')
+TELLS_COMPANION = re.compile(rf'[ \t]*(?P<speaker>he|she) told {ACTOR}\.[ \t]*')
 QUESTIONS_COMPARISON = re.compile(r"I(?:['’]m| am) like a what now\?", re.I)
 COMPARES_PARTNER = re.compile(r"\byou(?:['’]re| are) like (?:a|an)\b", re.I)
 DECLINES_HELP = re.compile(r"I (?:do not|don['’]t) need your help[.!]", re.I)
@@ -798,12 +798,48 @@ def marked_thought_before_dialogue(blocks,index,scenes,quotes,names,roles,occupi
     return None
 
 
+ADJUSTS_WEAPON_AND_ATTACKS = re.compile(
+    r'(?P<speaker>He|She) (?:set|adjusted|shortened|lengthened|gripped) (?P<possessive>his|her) '
+    r'(?:chains?|axes?|blades?|staff|weapon)\b[^.!?]{3,130}\b(?:spun|swung|struck|lunged|threw)\b',
+    re.I)
+
+
+def skill_after_steadying_companion(blocks,index,span,scenes,quotes,names,roles,occupied,notice):
+    block = blocks[index]
+    if not notice or span != (0,len(block.source)) or not 0<index<len(blocks)-1:
+        return None
+    previous, after = blocks[index-1], blocks[index+1]
+    scene = scenes[block.id]
+    if (not all(usable(row) and scenes[row.id]==scene for row in (previous,after))
+            or not quotes.get(previous.id) or after.id in occupied
+            or nearby_mediated_words(blocks,index,visible_source(block),0,scene,scenes)):
+        return None
+    previous_report = marked_thought_before_dialogue(
+        blocks,index-1,scenes,quotes,names,roles,occupied)
+    if not previous_report:
+        return None
+    actor, thought, proof = previous_report
+    previous_text = visible_source(previous)
+    if not TURNS_TO_ACT.fullmatch(previous_text[thought['start']:thought['end']]):
+        return None
+    printed, = quotes[previous.id][0]['parts']
+    tag = TELLS_COMPANION.fullmatch(previous_text,printed['end'])
+    follow = visible_source(after)
+    action = ADJUSTS_WEAPON_AND_ATTACKS.match(follow)
+    if (not tag or not action or action['speaker'].casefold()!=tag['speaker']
+            or THOUGHT_PRONOUNS[action['possessive'].casefold()]!=tag['speaker']
+            or QUOTE_MARK.search(follow) or SKILL_BREAK.search(follow) or MEDIATED_WORDS.search(follow)
+            or any(owner!=actor for _,_,owner in narration_index(follow,(),names,protect_titles=True))):
+        return None
+    return actor,[*notice,*proof,part(block,*span),part(after,0,len(after.source))]
+
+
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
-                         unmarked_skill_releases=False):
+                         unmarked_skill_releases=False,skill_after_companion_instruction=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1003,7 +1039,10 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = None
         elif skill_use and (invocation:=witnessed_skill_use(
                 blocks,index,skill_use,scenes,names,roles,occupied,
-                skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])),unmarked_release=unmarked_release)):
+                skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])),unmarked_release=unmarked_release)
+                or skill_after_companion_instruction and not unmarked_release and skill_after_steadying_companion(
+                    blocks,index,skill_use,scenes,prior_quotes,names,roles,occupied,
+                    skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])))):
             actor,proof = invocation
             parts = [part(block,*skill_use)]
             observed = None

@@ -500,3 +500,110 @@ def witnessed_launch_and_visit(sequence):
                 yield from greets_remembered_deckhand(sequence, pos, scene, row)
             elif WAIT_HERE.fullmatch(row.words(0)) and WILL_RETURN.fullmatch(row.words()):
                 yield from repeats_titled_departure_order(sequence, pos, scene, row)
+
+
+CAPTAIN_IN_ALARM = re.compile(
+    rf'[ \t]*(?:croaked|cried|shouted) (?P<description>(?:a|an) [^.!?]{{3,65}}\bmustached\b[^.!?]{{3,70}})\.[ \t]+'
+    rf'(?:He|She) was (?P<name>{REPORT_NAME}), the (?:Captain|captain) of the (?:defense|guard|watch)\b')
+CAPTAIN_REPORTS = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME})(?: through gritted teeth)?\.[ \t]*')
+ARRIVAL_ACKNOWLEDGMENT = re.compile(r'(?:thank heavens you came|thank goodness you came|you made it), sir[.!]', re.I)
+RETURNS_TO_THANKS = re.compile(
+    r'[ \t]*(?:he|she) (?:croaked|said|gasped)\.[ \t]+(?:He|She) was stammering(?: a little)?\.[ \t]*')
+DEFENDER_APPROACHES = re.compile(
+    r'A [^.!?]{2,80}\bmustached (?:man|woman)\b[^.!?]{3,110}'
+    r'\b(?:strode|walked|stepped|hurried) up to them\.')
+RELIEVED_SMILE = re.compile(r'The (?:man|woman) gave a (?:trembling|shaky|relieved) smile\.[ \t]*')
+THANKS_NAMED_CAPTAIN = re.compile(rf'Thank you for your work, (?:Captain|captain) (?P<name>{REPORT_NAME})[,.!]')
+NAMES_SPEAKER_OF_THANKS = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME})(?:, nodding)?\.[ \t]*')
+CONFIRMS_SUPERIOR = re.compile(r'Yes, (?:Vice Leader|Commander|Chief|General)[.!]', re.I)
+SALUTES_AND_LEAVES = re.compile(
+    r'[ \t]*(?:gasped|said|answered) (?:the man|the woman)\.[ \t]+(?:He|She) '
+    r'gave a salute and (?:shuffled|walked|hurried|strode) (?:off|away)\.[ \t]*')
+RESCUER_REACTS_TO_DEFENDERS = re.compile(rf'\b(?P<name>{REPORT_NAME}) (?:scratched (?:his|her) head|looked around)\.$')
+
+
+def witnessed_defense_identity(sequence, pos, scene, alarm, introduction):
+    """Ground the printed full name in a separate report using the short name."""
+    first, space, _ = introduction['name'].partition(' ')
+    report = sequence.row(pos + 2, scene, 2)
+    if not space or not report:
+        return None
+    captain = person(sequence, scene, {'name': first})
+    if (not captain or person(sequence, scene, CAPTAIN_REPORTS.fullmatch(gap(report))) != captain
+            or report.quotes[0].get('basis') != 'explicit_reporting_clause'):
+        return None
+    target, = alarm.quotes
+    current = sequence.roles.get(target['speaker'], {})
+    label = current.get('label', '').casefold()
+    description = introduction['description'].casefold()
+    actors = {captain}
+    replaceable = ()
+    if (label.startswith(('a ', 'an ')) and (label == description or description.startswith(label + ' '))
+            and current.get('scope_scene') == scene):
+        actors.add(target['speaker'])
+        replaceable = {target['id']}
+    proof = sequence.proof(pos, pos, scene, actors)
+    named_report = sequence.proof(pos + 2, pos + 2, scene, {captain})
+    if proof and named_report:
+        return captain, proof + named_report, replaceable
+    return None
+
+
+def defense_captain_after_rescue(sequence, pos, scene, arrival):
+    relief = sequence.row(pos + 1, scene, 1)
+    thanks, salute = (sequence.row(pos + offset, scene, count) for offset, count in ((3, 2), (4, 1)))
+    if (not DEFENDER_APPROACHES.fullmatch(sequence.text(pos - 1) or '') or arrival.before.strip()
+            or arrival.after.strip() or not RETURNS_TO_THANKS.fullmatch(gap(arrival))
+            or not relief or relief.after.strip() or not RELIEVED_SMILE.fullmatch(relief.before)
+            or not thanks or not (address := THANKS_NAMED_CAPTAIN.fullmatch(thanks.words(0)))
+            or not salute or salute.before.strip() or not CONFIRMS_SUPERIOR.fullmatch(salute.words())
+            or not SALUTES_AND_LEAVES.fullmatch(salute.after)):
+        return
+    leader = person(sequence, scene, NAMES_SPEAKER_OF_THANKS.fullmatch(gap(thanks)))
+    rescuer = person(sequence, scene, RESCUER_REACTS_TO_DEFENDERS.search(sequence.text(pos + 2) or ''))
+    if not leader or not rescuer:
+        return
+    possible = []
+    chapter = arrival.block.chapter
+    suffix = address['name'].casefold()
+    for earlier in range(pos - 2, max(-1, pos - 41), -1):
+        block = sequence.blocks[earlier]
+        if block.chapter != chapter:
+            break
+        earlier_scene = sequence.scenes.get(block.id)
+        alarm = sequence.row(earlier, earlier_scene, 1)
+        intro = CAPTAIN_IN_ALARM.match(alarm.after) if alarm else None
+        if intro and intro['name'].split()[-1].casefold() == suffix:
+            if evidence := witnessed_defense_identity(sequence, earlier, earlier_scene, alarm, intro):
+                possible.append(evidence)
+    if len(possible) != 1:
+        return
+    captain, prior_proof, _ = possible[0]
+    if captain in (rescuer, leader):
+        return
+    fragment, = salute.quotes
+    current = sequence.roles.get(fragment['speaker'], {})
+    actors = {captain, rescuer, leader}
+    replaceable = ()
+    if current.get('label', '').casefold() in {'the man', 'the woman'} and current.get('scope_scene') == scene:
+        actors.add(fragment['speaker'])
+        replaceable = {fragment['id']}
+    if proof := sequence.proof(pos - 1, pos + 4, scene, actors):
+        yield assignments(captain, arrival, relief, salute), prior_proof + proof, replaceable
+
+
+def witnessed_defense_captains(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 1:
+            alarm = sequence.row(pos, scene, 1)
+            if alarm and (intro := CAPTAIN_IN_ALARM.match(alarm.after)):
+                if evidence := witnessed_defense_identity(sequence, pos, scene, alarm, intro):
+                    captain, proof, replaceable = evidence
+                    yield assignments(captain, alarm), proof, replaceable
+        elif len(group) == 2:
+            arrival = sequence.row(pos, scene, 2)
+            if arrival and ARRIVAL_ACKNOWLEDGMENT.fullmatch(arrival.words(0)):
+                yield from defense_captain_after_rescue(sequence, pos, scene, arrival)
