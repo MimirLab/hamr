@@ -140,6 +140,8 @@ Run `cast claim --verify` from the current build before editing. It replans each
 
 When the same character has two entries, choose **Merge role** on the entry you want to absorb and select the role whose voice you want to keep. Preview the change before applying it. The printed dialogue and reporting words stay with their source passages. The combined dossier can use the speech from both entries. Hamr asks you to correct the source assignment first if the two roles share a line as distinct speakers.
 
+A named speech tag can also establish which character a shorter surname refers to. In the same exchange, an exact follow-up about what that named speaker just did can connect the surname to that actor. Hamr records both passages in the identity link and uses one actor for the shared name.
+
 ### Carry a voice into another book
 
 Prepare the actor in the first book, then open cast review for the second. On the matching role, choose **Link series actor**, pick the saved book and actor, and preview the affected passages. Apply the link to reuse the exact voice reference and transcript. The current book keeps its own role name, source evidence, and scene direction. Hamr stores the locked reference in the local state so it can still render after the source job is removed. To remove a link, edit the role and choose **Use automatic casting** or select a different voice.

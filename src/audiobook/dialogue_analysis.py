@@ -3093,6 +3093,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in scouting_partner_aliases(scenes,bindings):
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=423:
+        from .character_review import witnessed_surname_replies
+
+        for pair,proof in witnessed_surname_replies(scenes,identity_reports,bindings,block_order).items():
+            source_aliases.setdefault(pair,proof)
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -3381,7 +3386,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
-                    if basis in ('self_identified_full_name','guest_identified_host','narrated_scouting_partner'):
+                    if basis in ('self_identified_full_name','guest_identified_host','narrated_scouting_partner',
+                                 'witnessed_surname_reply'):
                         receipt_aliases.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias

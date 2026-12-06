@@ -15,6 +15,38 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize(("lead","reply","extra","merged"),[
+    ("When Mara asked why he'd done that, Lee frowned.", "he said.", "", True),
+    ("When Mara asked why he'd done that, Lee frowned.", "said Rob Dale.", "", False),
+    ("When Mara asked who had taken it, Lee frowned.", "he said.", "", False),
+    ("When Mara asked why he'd done that, Lee frowned.", "he said.",
+     "“There you are,” said Allen Lee.", False),
+])
+def test_surname_reply_uses_the_reported_persons_prior_action(lead,reply,extra,merged):
+    document=Document("The practice match","text","witnessed-surname-reply",[
+        Block("short","“We can try again,” said Lee.",{}),
+        Block("listener","“Wait,” said Mara.",{}),
+        Block("full","“I studied his opening,” said Caleb Lee, adjusting his coat. “I can show you.”",{}),
+        Block("follow",f'{lead} “I wanted to check,” {reply}',{}),
+        *([Block("other",extra,{})] if extra else []),
+    ])
+    prior=plan(document,{"full_cast":True},rule_revision="faithful-539")
+    current=plan(document,{"full_cast":True})
+    before={role["label"]:role["id"] for role in prior["full_cast"]["roles"]}
+    roles={role["label"]:role for role in current["full_cast"]["roles"]}
+    links=[row for row in current["full_cast"].get("identity_links",()) if row.get("basis")=="witnessed_surname_reply"]
+    assert [unit["text"] for unit in prior["utterances"]]==[unit["text"] for unit in current["utterances"]]
+    if merged:
+        link,=links
+        assert link["role"]==before["Lee"]==roles["Lee"]["id"]
+        assert set(link["forms"])=={"Caleb Lee","Lee"}
+        assert [part["block"] for part in link["evidence"]]==["full","follow"]
+        assert "Caleb Lee" not in roles
+    else:
+        assert not links
+        assert {label:role["id"] for label,role in roles.items()}==before
+
+
 @pytest.mark.parametrize(('caption','ambiguous','matches'),[
     ('She spoke with a slight Portuguese accent. The name ‘Ines Duarte’ appeared on screen.',False,True),
     ('Her name ‘Ines Duarte’ flashed on the screen.',False,True),

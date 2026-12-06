@@ -75,6 +75,10 @@ SPOKEN_LINK = re.compile(r'(?:and|but|or|for|while|before|when|although)\b')
 SPEAKER_SELF = re.compile(r'\b(?:I|me|my|myself)\b')
 FULL_NAME = re.compile(
     rf"(?<![\w'’\-])(?P<first>{PERSON_TOKEN})[ \t]+(?P<last>{PERSON_TOKEN})(?![\w'’\-])")
+QUESTIONED_ACTION_REPLY = re.compile(
+    rf"^\s*When (?P<listener>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})"
+    rf" asked (?:why|how) (?:he|she|they)(?:[’']d| had) done (?:that|it),[ \t]+(?P<speaker>{PERSON_TOKEN})"
+    r" (?:frowned|smiled|nodded|paused|sighed|shrugged)\.[ \t]*$")
 HOSTED_INTRODUCTION = re.compile(r'\b(?:joining me|here with me) (?:is|are)\b',re.I)
 HOSTED_HANDOFF = re.compile(
     rf'(?i:\b(?:start|begin|kick (?:it|things) off) with you),[ \t]+(?P<guest>{PERSON_TOKEN})[.!?]')
@@ -859,6 +863,66 @@ def introduced_first_names(scenes, reports, bindings, block_order):
                     and all(digest(owner.source[part['start']:part['end']].encode())==part['sha256']
                             for owner,part in zip((block,opening),proof))):
                 links.setdefault((short,full),(proof,'introduced_full_name'))
+    return links
+
+
+def witnessed_surname_replies(scenes, reports, bindings, block_order):
+    """Join a unique surname when its owner answers about the named speaker's action."""
+    from .dialogue_context import protected_ownership
+
+    full_names = defaultdict(set)
+    for name,scope in bindings:
+        words = name.split()
+        if scope is None and len(words)==2 and words[0] not in TITLES and (words[-1],None) in bindings:
+            full_names[words[-1]].add(name)
+    candidates = {full: last for last,forms in full_names.items() if len(forms)==1 for full in forms}
+    if not candidates:
+        return {}
+    links = {}
+    for _,text,quotes,locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        quote_starts = [row['start'] for row in quotes]
+        for row in quotes:
+            fragment = row['fragment']
+            report = reports.get(fragment['id'])
+            if (not report or report['basis']!='explicit_reporting_clause'
+                    or not person_name(report['actor']) or fragment.get('continued')
+                    or fragment.get('narrative_use')
+                    or report['reporting_start']<row['end'] or not REPLY_PERSON.search(text[row['start']:row['end']])):
+                continue
+            full = normalize_name(report['actor'])
+            if not (last:=candidates.get(full)) or bindings[last,None]==bindings[full,None]:
+                continue
+            index = bisect_right(offsets,row['start'])-1
+            if index+1>=len(locations):
+                continue
+            current,_,end = locations[index]
+            following,start,stop = locations[index+1]
+            if block_order[following.id]!=block_order[current.id]+1 or report['scene_mention'][1]>end:
+                continue
+            reply_index = bisect_left(quote_starts,start)
+            if reply_index==len(quotes) or quote_starts[reply_index]>=stop:
+                continue
+            reply_start = quote_starts[reply_index]
+            reaction = QUESTIONED_ACTION_REPLY.fullmatch(text[start:reply_start])
+            if not reaction or normalize_name(reaction['speaker'])!=last:
+                continue
+            listener = bindings.get((normalize_name(reaction['listener']),None))
+            if not listener or listener in (bindings[last,None],bindings[full,None]):
+                continue
+            reply = quotes[reply_index]['fragment']
+            if reply.get('continued') or reply.get('narrative_use'):
+                continue
+            reply_report = reports.get(reply['id'])
+            if (reply_report and reply_report['basis']=='explicit_reporting_clause'
+                    and person_name(reply_report['actor']) and normalize_name(reply_report['actor']) not in (last,full)):
+                continue
+            proof = [witness(locations,offsets,text,row['start'],report['scene_mention'][1]),
+                     witness(locations,offsets,text,start,reply_start)]
+            if all(proof) and all(not protected_ownership(block,part)
+                    and digest(block.source[part['start']:part['end']].encode())==part['sha256']
+                    for block,part in zip((current,following),proof)):
+                links.setdefault((last,full),(proof,'witnessed_surname_reply'))
     return links
 
 
