@@ -14043,3 +14043,25 @@ def test_observer_reacts_to_the_named_demonstrators_new_mirage(reacts):
     assert any(part['block'] == 'overview' for part in proof) == (reacts == 'Niko')
     if reacts == 'Niko':
         assert roles[quote['speaker']] == 'Niko'
+
+
+@pytest.mark.parametrize('addressed', ['Edda', 'Pia'])
+def test_news_question_is_answered_by_the_addressed_speaker_after_an_interruption(addressed):
+    doc = Document('The guest room', 'epub', 'news-after-an-interruption', [
+        Block('named_guest', '“I thought so,” said Edda.', {}),
+        Block('opening', f'“Anyway,” said Rion, looking up. “I am glad you made it. {addressed}?”', {}),
+        Block('reaction', 'Edda flinched.', {}),
+        Block('question', '“Any news since I’ve been gone?”', {}),
+        Block('news', 'It took Edda a moment to collect herself. She took a deep breath. Her face was flushed. '
+              '“Uh,” she said, which was a word she usually never said. '
+              '“Well. I’ve been hearing several stories about the old tower.”', {}),
+        Block('interrupts', '“They’re probably true,” said Pia.', {}),
+        Block('continues', '“Yes, well. In the past few hours several villages have contacted us about it.”', {}),
+    ])
+    cast = plan(doc, {'full_cast': True}, rule_revision='faithful-482')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    observed = [(q['parts'][0]['block'],roles[q['speaker']]) for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] in {'question','news','continues'}
+                and any(p['block'] == 'interrupts' for p in q.get('attribution_witness', {}).get('parts', ()))]
+    assert observed == ([('question','Rion'),('news','Edda'),('news','Edda'),('continues','Edda')]
+                        if addressed == 'Edda' else [])
