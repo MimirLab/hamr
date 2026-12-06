@@ -154,6 +154,17 @@ MIXED_VOCAL_BRIDGE = re.compile(
     r'(?=[,.][ \t]+["“]\S)')
 NAMED_SPAT_REPORT = re.compile(
     rf'[ \t]+(?P<verb>spat)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
+NAMED_REPORT_SUBJECT = rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+INVERTED_VOCAL_REPORT = re.compile(
+    rf'[ \t]+(?P<verb>chirped|chuckled|chortled|grumbled|snapped)[ \t]+'
+    rf'{NAMED_REPORT_SUBJECT}(?=[ \t]*\.)')
+NAMED_RESPONSE_REPORT = re.compile(
+    rf'[ \t]+{NAMED_REPORT_SUBJECT}[ \t]+(?P<verb>countered|pointed out|suggested|elaborated|spat)(?=[ \t]*\.)')
+INVERTED_CONCLUSION_REPORT = re.compile(
+    rf'[ \t]+(?P<verb>concluded)[ \t]+{NAMED_REPORT_SUBJECT}'
+    r'(?:,[ \t]+(?:nodding|smiling)(?:[ \t]+[a-z]+ly)?)?(?=[ \t]*\.)')
+NAMED_CUTOFF_REPORT = re.compile(
+    rf'[ \t]+{NAMED_REPORT_SUBJECT}[ \t]+(?P<verb>began)[ \t]*\.[ \t]*$')
 NAMED_OUTCRY_REPORT = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})[ \t]+'
     r'(?P<verb>screeched|shrieked)(?=[ \t]*[,.!?])')
@@ -1459,7 +1470,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
-                    named_question_leads=False):
+                    named_question_leads=False, adjacent_named_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1739,6 +1750,17 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             quote_words = text[quote.content_start:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
                 quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
+            if adjacent_named_reports and suffix_match is None and not (quote.continued_at or quote.missing_opening):
+                if attached:
+                    named_report = (INVERTED_VOCAL_REPORT.match(suffix) or NAMED_RESPONSE_REPORT.match(suffix)
+                                    or INVERTED_CONCLUSION_REPORT.match(suffix))
+                # A cutoff can carry a complete speech tag without closing punctuation.
+                elif quote_words.endswith(('—','–')) and re.search(r'\w',quote_words):
+                    named_report = NAMED_CUTOFF_REPORT.match(suffix)
+                else:
+                    named_report = None
+                if named_report and named_report['actor'] not in DAYS and person_name(named_report['actor']):
+                    suffix_match = named_report
             if (interposed_comparatives and quote_words.endswith(',') and seam==following
                     and index+1<len(outer) and text[following] in ('"','“')
                     and text[outer[index+1].end-2]=='?'
@@ -2011,6 +2033,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'completed_delivery':True} if match.re in (
                           CONFIRMING_REPLY_REPORT,NAMED_BREATHLESS_DELIVERY,SPOKEN_INTO_RECEIVER) else {}),
+                      **({'adjacent_named_report':True} if match.re in (
+                          INVERTED_VOCAL_REPORT,NAMED_RESPONSE_REPORT,INVERTED_CONCLUSION_REPORT,NAMED_CUTOFF_REPORT) else {}),
                       **({'receiver_owner':match['receiver_owner']} if match.re is SPOKEN_INTO_RECEIVER else {}),
                       **({'hesitant_question':True} if match.re is HESITANT_QUESTION else {}),
                       **({'deliberative_question':True} if match.re is DELIBERATIVE_QUESTION else {}),
@@ -2634,7 +2658,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  relative_object_reports=identity_revision>=262,
                                  named_purred_reports=identity_revision>=267,
                                  responsive_delivery=identity_revision>=295,
-                                 narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305)
+                                 narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
+                                 adjacent_named_reports=identity_revision>=327)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)

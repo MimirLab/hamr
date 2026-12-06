@@ -12556,3 +12556,52 @@ def test_departing_guest_and_challenger_keep_their_short_replies(hearing_actor,e
     for index,row in changed.items():
         assert row['speaker']==('ivo' if index in ('2','4') else 'dana')
         assert row['attribution_witness']['kind']=='exchange'
+
+
+@pytest.mark.parametrize('source,expected',[
+    ('“You can make it!” chirped Lena.', 'lena'),
+    ('“To the ferry,” snapped Drew.', 'drew'),
+    ('“Five crowns,” Lena countered.', 'lena'),
+    ('“We did it!” concluded Lena, nodding happily.', 'lena'),
+    ('“Drew—” Lena began.', 'lena'),
+    ('“You can make it!” A nearby bird chirped.', None),
+    ('“Five crowns.” Lena countered the blow.', None),
+    ('“Drew.” Lena began the walk home.', None),
+])
+def test_adjacent_named_speech_report_requires_printed_attachment(source,expected):
+    doc = Document('The ferry','epub','adjacent-report',[
+        Block('a',source,{}),
+    ])
+    recipe = {'roles':{'lena':{'label':'Lena'},'drew':{'label':'Drew'}}}
+    old,new = (plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-443','faithful-444'))
+    before,after = (result['full_cast']['quotation_fragments'][0] for result in (old,new))
+    assert before['parts'] == after['parts']
+    assert after['speaker'] == expected
+    if expected:
+        assert after['basis'] == 'explicit_reporting_clause'
+        tags = [unit['cast']['speaker'] for unit in new['utterances']
+                if unit['cast']['kind'] == 'reporting_clause']
+        assert tags == ['narrator']
+    else:
+        assert before == after
+
+
+def test_named_reply_does_not_reassign_the_prior_paragraphs_pronoun():
+    lines = [
+        '“Charge!” cried Cleo, waving her hand. She tugged at Lyle.',
+        'Lyle kept walking.',
+        'She tugged again.',
+        'Lyle sighed and turned left.',
+        'Cleo peered over at him. Which meant she had to lean over, squinting. “You have to turn faster,” she said.',
+        '“That will never happen,” grumbled Lyle.',
+    ]
+    doc = Document('The rider','epub','separate-reply-paragraph',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'cleo':{'label':'Cleo'},'lyle':{'label':'Lyle'}}}
+    old,new = (plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-443','faithful-444'))
+    original = old['full_cast']['quotation_fragments']
+    current = new['full_cast']['quotation_fragments']
+    assert original[1]['speaker'] is None and current[1]['speaker'] is None
+    assert current[2]['speaker'] == 'lyle'
+    assert current[2]['basis'] == 'explicit_reporting_clause'

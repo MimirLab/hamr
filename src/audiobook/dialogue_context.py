@@ -1374,10 +1374,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                         anchor = quotes[near]
                         turn = anchor['fragment']['id']
                         report = reports.get(turn,{})
-                        # A named outcry can be an answer to the previous
-                        # speech. Its tag belongs to its own paragraph.
-                        if (direction<0 or report.get('verb')!='screamed'
-                                or same_report_paragraph(row,anchor,report)):
+                        # The next paragraph can introduce a different speaker.
+                        # These tags identify their own quote, not the preceding pronoun.
+                        reply = report.get('verb')=='screamed' or report.get('adjacent_named_report')
+                        if direction<0 or not reply or same_report_paragraph(row,anchor,report):
                             add(role,'local_reported_turn',{'turn':turn},distance-1)
 
         if not observed and row['bare']:
