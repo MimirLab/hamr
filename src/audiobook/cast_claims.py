@@ -53,6 +53,14 @@ DESCRIPTION_REQUEST = (
     r"\s+(?:asks?|asked|tells?|told|invites?|invited|urges?|urged)\s+"
     r"(?:[\w’'-]+\s+){0,6}?to\s+" + DESCRIPTION_VERB)
 DIRECT_DESCRIPTION = re.compile(r"\s+(?:is|was|were|are|look(?:s|ed)?|sound(?:s|ed)?|seem(?:s|ed)?)\b",re.I)
+PASSIVE_ADDRESS_AS = re.compile(
+    r'\s+(?:is|was|are|were|(?:has|have|had) been)\s+(?:addressed as|called|hailed as)\s+'
+    r'(?P<title>[^.!?]{1,64}?)\s+by\s+(?P<sender>[^.!?]+)\s*[.!?]?$',re.I)
+CLAIMED_COMPARISON = re.compile(r'\s+(?:compar(?:e[sd]?)|liken(?:s|ed)?)\b',re.I)
+CLAIMED_VIEWING_CLAUSE = re.compile(
+    r'\b(?:while|when)\s+(?:observing|seeing|watching|looking at)\b',re.I)
+COMPARISON_EXPERIENCER = re.compile(r"\bremind(?:s|ed)?\s+",re.I)
+PERCEPTION_TIME_LEAD = re.compile(r'^\s*(?:when|as|after|while|once)\b[^,.;!?]{1,95},\s*',re.I)
 REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
 REPORT_CONTINUATION = re.compile(r'(?:,\s+(?:and|but|while|whereas)\s+|;\s+(?:(?:and|but)\s+)?)',re.I)
 COMPARISON_RELATIVE = re.compile(
@@ -1266,6 +1274,160 @@ def description_request_as_report(claim, proof, evidence, labels):
     return requested
 
 
+def witnessed_participant_speech(row, speech, proof):
+    if speech['basis'] in DIRECT:
+        return True
+    if speech['basis']!='contextual_speaker' or not speech['speaker']:
+        return False
+    previous = max((mark for mark in row['speech'] if mark['end']<=speech['start']),
+                   key=itemgetter('end'),default=None)
+    if (not previous or previous['basis']!='explicit_reporting_clause'
+            or previous['speaker']!=speech['speaker']):
+        return False
+    source = row['source']['text']
+    for tag in row.get('reporting',()):
+        start,end = tag['start'],tag['end']
+        if (previous['end']<=start<end<=speech['start']
+                and not source[previous['end']:start].strip() and not source[end:speech['start']].strip()
+                and not PARAGRAPH_GAP.search(source[previous['end']:speech['start']])
+                and any(mention['role']==speech['speaker'] and start<=mention['start']<mention['end']<=end
+                        for mention in row['mentions'])
+                and any(part['evidence']==row['id'] and part['start']<=start<end<=part['end'] for part in proof)):
+            return True
+    return False
+
+
+def reversed_address(claim, proof, evidence, labels):
+    """An honorific spoken by the listener does not belong to the named speaker."""
+    if claim['basis'] not in ('self_report','narrator_assertion','third_party_report'):
+        return False
+    role = claim['role']
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    roles_by_name = {name:actor for actor,name in labels.items()}
+    actor,offset = printed_subject(statement,roles_by_name)
+    if actor!=role or not (address:=PASSIVE_ADDRESS_AS.fullmatch(statement,offset)):
+        return False
+    sender,sender_end = printed_subject(address['sender'],roles_by_name)
+    title = address['title'].strip(' "\u201c\u201d\u2018\u2019')
+    if not sender or sender==role or address['sender'][sender_end:].strip() or not title:
+        return False
+    honorific = r'(?<!\w)'+r'\s+'.join(map(re.escape,title.split()))+r'(?!\w)'
+    title_pattern = re.compile(honorific,re.I)
+    reported = re.compile(
+        r'(?<!\w)'+re.escape(labels[sender])+r'\s+(?:(?:once|often|always)\s+)?'
+        r'(?:call(?:s|ed)?|address(?:es|ed)?)\s+me\s+(?:as\s+)?["“‘]?'+honorific,re.I)
+    narrated = re.compile(
+        r'(?<!\w)'+re.escape(labels[sender])+r'\s+(?:(?:had|has)\s+)?(?:calls?|called|address(?:es|ed)?)\s+'
+        +re.escape(labels[role])+r'\s+(?:as\s+)?["“‘]?'+honorific,re.I)
+    reverse = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        source = row['source']['text']
+        start,end = part['start'],part['end']
+        if narrated.search(witness_narration(row,start,end,row['speech'])):
+            return False
+        for speech in row['speech']:
+            first,last = max(start,speech['start']),min(end,speech['end'])
+            if (first>=last or not title_pattern.search(source,first,last)
+                    or not witnessed_participant_speech(row,speech,proof)):
+                continue
+            if speech['speaker']==sender:
+                return False
+            if speech['speaker']==role:
+                if reported.search(source,first,last):
+                    return False
+                reverse = True
+    return reverse
+
+
+def borrowed_spoken_inference(claim, proof, evidence, labels):
+    """Direct speech about a different person cannot stand in for the dossier subject."""
+    if claim['basis']!='inference':
+        return False
+    role = claim['role']
+    names = {name:actor for actor,name in labels.items()}
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    actor,_ = printed_subject(statement,names)
+    if (not actor or actor==role
+            or re.search(r'(?<!\w)'+re.escape(labels[role])+r'(?!\w)',statement,re.I)):
+        return False
+    spoken = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        if explicit_subject_participation(row,start,end,role):
+            return False
+        for speech in row['speech']:
+            if speech['start']>=end or start>=speech['end'] or not witnessed_participant_speech(row,speech,proof):
+                continue
+            if speech['speaker']==role:
+                return False
+            spoken = spoken or speech['speaker']==actor
+    return spoken
+
+
+def borrowed_narrated_perspective(claim, proof, evidence, labels):
+    """An owned quote does not establish an adjacent narrator's perspective."""
+    if claim['basis'] not in ('narrator_assertion','observed_behavior'):
+        return False
+    role = claim['role']
+    names = {name:actor for actor,name in labels.items()}
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    subject,offset = printed_subject(statement,names)
+    if subject!=role:
+        return False
+    comparison = bool(CLAIMED_COMPARISON.match(statement,offset))
+    if not comparison and not CLAIMED_VIEWING_CLAUSE.search(statement,offset):
+        return False
+    spoken_cue = (COMPARISON_CLAIM if comparison
+                  else re.compile(r'\b(?:I|we)'+VISUAL_OBSERVATION.pattern,re.I))
+    source_cue = COMPARISON_EXPERIENCER if comparison else VISUAL_OBSERVATION
+    unanchored = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        source = row['source']['text']
+        speech = [mark for mark in row['speech'] if mark['start']<end and start<mark['end']]
+        if any(mark['speaker']==role and witnessed_participant_speech(row,mark,proof)
+               and spoken_cue.search(source,max(start,mark['start']),min(end,mark['end'])) for mark in speech):
+            return False
+        text = witness_narration(row,start,end,[*speech,*row.get('reporting',())])
+        if text!=source[start:end] or crosses_unverified_evidence(row,start,end):
+            continue
+        cue = source_cue.search(text)
+        if not cue:
+            continue
+        if row.get('viewpoint',{}).get('speaker')==role and FIRST_PERSON.search(text):
+            return False
+        if comparison:
+            experiencer = text[cue.end():]
+            actor,_ = printed_subject(experiencer,names)
+            if actor==role:
+                return False
+            pronoun = re.match(r'\s*(him|her|them)\b',experiencer,re.I)
+            pronoun = {'him':'he','her':'she','them':'they'}.get(pronoun[1].lower()) if pronoun else None
+        else:
+            lead = PERCEPTION_TIME_LEAD.match(text)
+            main = text[lead.end():] if lead else text
+            actor,offset = printed_subject(main,names)
+            if actor==role and VISUAL_OBSERVATION.match(main,offset):
+                return False
+            pronoun = leading_pronoun(main)
+        if pronoun and (anchor:=pronoun_anchor(row,start,pronoun,labels)):
+            actor,witness = anchor
+            original = source[witness['start']:witness['end']]
+            if actor==role and witness in proof and printed_subject(original,names)[0]==role:
+                return False
+        unanchored = True
+    return unanchored
+
+
+def missing_claim_participant(claim, proof, evidence, labels):
+    return (reversed_address(claim,proof,evidence,labels)
+            or borrowed_spoken_inference(claim,proof,evidence,labels)
+            or borrowed_narrated_perspective(claim,proof,evidence,labels))
+
+
 def another_characters_motive(claim, packet, *, reason_clause=True):
     """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
     if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
@@ -1789,6 +1951,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_description_request')
                     and description_request_as_report(row,witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_claim_participant')
+                    and missing_claim_participant(row,witnesses[row['id']],by_id,labels)):
+                verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
             verdicts[row['id']] = verdict
@@ -2187,6 +2352,9 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if (verdict=='supported' and packet.get('check_description_request')
                         and description_request_as_report(claim,proof,evidence,packet['labels'])):
+                    verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_claim_participant')
+                        and missing_claim_participant(claim,proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'

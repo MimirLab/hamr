@@ -15,6 +15,7 @@
 - A Full Cast biography checks who observed whom before turning a narrated description into a claim about a character’s perception.
 - Full Cast checks who actually gave a description in a reported conversation before adding it to a character’s biography.
 - Full Cast keeps a narrated observation local to its scene when the source gives no duration for a longer character phase.
+- Full Cast checks the speaker, listener, and viewpoint of dossier claims, including continued speech tied to an adjacent printed reporting clause.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 

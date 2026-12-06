@@ -5556,3 +5556,90 @@ def test_single_scene_portrayal_phase_needs_printed_duration(source, quoted, sco
     projected, = cast_claims.accepted([packet],ledger)['mina']['claims'].values()
     assert projected['scope'] == scope
     assert projected['witnesses'] == proof[claim['id']]
+
+
+@pytest.mark.parametrize('basis,statement,source,spoken,rejected',[
+    ('self_report','Mina is addressed as Captain by Vera.',
+     '“Good morning,” Vera said. “Thank you, Captain,” Mina said.',
+     (('vera','“Good morning,”'),('mina','“Thank you, Captain,”')),True),
+    ('self_report','Mina is addressed as Captain by Vera.',
+     '“Good morning, Captain,” Vera said. “Thank you,” Mina said.',
+     (('vera','“Good morning, Captain,”'),('mina','“Thank you,”')),False),
+    ('self_report','Mina is addressed as Captain by Vera.',
+     '“Vera called me Captain,” Mina said.',(('mina','“Vera called me Captain,”'),),False),
+    ('self_report','Mina is addressed as Captain by Vera.',
+     '“Thank you, Captain,” Mina said. Earlier that morning Vera had called Mina Captain.',
+     (('mina','“Thank you, Captain,”'),),False),
+    ('self_report','Mina is addressed as Captain by Vera.',
+     '“Thank you, Captain,” Mina said. Then Vera called Mina Captain.',
+     (('mina','“Thank you, Captain,”'),),False),
+    ('inference','Vera speculates that the gate will open.',
+     '“It might open,” Vera said.',(('vera','“It might open,”'),),True),
+    ('inference','Vera tells her that the gate will open.',
+     '“It will open, Mina,” Vera said.',(('vera','“It will open, Mina,”'),),False),
+    ('narrator_assertion','Mina compares the spectacle to a fair.',
+     'It reminded him of a fair. The lights kept flaring.',(),True),
+    ('narrator_assertion','Mina compares the spectacle to a fair.',
+     'It reminded Mina of a fair. The lights kept flaring.',(),False),
+    ('narrator_assertion','Mina compares the spectacle to a fair.',
+     'It reminded him of a fair. “It looks like a fair to me,” Mina said.',
+     (('mina','“It looks like a fair to me,”'),),False),
+    ('narrator_assertion','Mina announces the result while observing the crowd.',
+     'When he stepped outside, he saw the crowd. “It is over,” Mina announced.',
+     (('mina','“It is over,”'),),True),
+    ('narrator_assertion','Mina announces the result while observing the crowd.',
+     'When the doors opened, Mina saw the crowd. “It is over,” she announced.',
+     (('mina','“It is over,”'),),False),
+])
+def test_dossier_claim_keeps_the_named_speaker_listener_or_perceiver(basis,statement,source,spoken,rejected):
+    import re
+
+    from audiobook import cast_claims
+
+    labels = {'mina':'Mina','vera':'Vera'}
+    speech = [{'speaker':actor,'basis':'explicit_reporting_clause','start':source.index(line),
+               'end':source.index(line)+len(line)} for actor,line in spoken]
+    mentions = [{'role':m[0].lower(),'start':m.start(),'end':m.end()}
+                for m in re.finditer(r'\b(?:Mina|Vera)\b',source)]
+    row = {'id':'e','source':{'text':source},'chapter':'One','scene':1,'mentions':mentions,'speech':speech}
+    claim = {'role':'mina','related_role':'vera','facet':'relationships','scope':'event',
+             'basis':basis,'stance':'asserted','support':['e'],'statement':statement}
+    claim['id'] = key(claim)[:24]
+    packet = {'id':'p','role':'mina','labels':labels,'evidence':[row],'check_claim_participant':True}
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            fields = schema['properties']['c1']['properties']
+            return {'c1':{'verdict':'supported','scope':'event',
+                          'witnesses':fields['witnesses']['items']['enum']}},{}
+
+    verdicts,validity,proof,_ = cast_claims.review(Reviewer,packet,[row],[claim])
+    assert verdicts == {claim['id']: 'ambiguous' if rejected else 'supported'}
+    window = {'evidence':['e'],'claims':[claim],'validity':validity,'witnesses':proof,
+              'verdicts':{claim['id']:'supported'}}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'p':{'windows':{'all':window}}}}
+    result = cast_claims.accepted([packet],ledger)['mina']
+    assert set(result['claims']) == (set() if rejected else {claim['id']})
+
+
+@pytest.mark.parametrize('gap,include_tag,owner,expected',[
+    (' ',True,'vera',True),
+    (' ',False,'vera',False),
+    (' ',True,'mina',False),
+    (' Mina turned to the exit. ',True,'vera',False),
+    ('\n\n',True,'vera',False),
+])
+def test_contextual_speech_requires_its_adjacent_source_report(gap,include_tag,owner,expected):
+    from audiobook.cast_claims import witnessed_participant_speech
+
+    opening,tag,line = '“First,”','said Vera.','“Second.”'
+    source = opening+' '+tag+gap+line
+    start,end = len(opening)+1,len(opening)+1+len(tag)
+    speech = {'start':end+len(gap),'end':len(source),'speaker':owner,'basis':'contextual_speaker'}
+    row = {'id':'e','source':{'text':source},'reporting':[{'start':start,'end':end}],
+           'mentions':[{'role':'vera','start':source.index('Vera'),'end':source.index('Vera')+4}],
+           'speech':[{'start':0,'end':len(opening),'speaker':'vera','basis':'explicit_reporting_clause'},speech]}
+    proof = [{'evidence':'e','start':speech['start'],'end':speech['end']}]
+    if include_tag:
+        proof.append({'evidence':'e','start':start,'end':end})
+    assert witnessed_participant_speech(row,speech,proof) == expected
