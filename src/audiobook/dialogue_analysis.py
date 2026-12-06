@@ -4420,6 +4420,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_scouting import witnessed_scouting
 
             handoffs = chain(witnessed_scouting(sequence),handoffs)
+        if identity_revision>=350:
+            from .dialogue_interviews import witnessed_correspondents
+
+            handoffs = chain(witnessed_correspondents(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

@@ -13453,3 +13453,44 @@ def test_scouts_share_a_game_but_keep_their_own_replies():
     reading = [(q['parts'][0]['block'], labels.get(q['speaker'])) for q in cast['quotation_fragments']]
     assert [role for block, role in reading if block in {'reply','retort','pause','finish'}] == [scout['label']] * 7
     assert [role for block, role in reading if block == 'echo'] == ['Jules']
+
+
+@pytest.mark.parametrize('beat,stays_on_air',[('The correspondent nodded.',True),('Ned nodded.',False)])
+def test_field_snapshot_uses_the_reporter_with_the_printed_live_introduction(beat,stays_on_air):
+    lines = [
+        '“Here is our correspondent, Mira Dale!” said Ned.',
+        'The broadcast shifted.',
+        '“I’m coming to you from the harbor!” shouted a tall young woman. The wind almost drowned her out.',
+        '“The crews are taking on the storm!” She pointed to the horizon, where the ships were rocking. “They’re holding steady!”',
+        beat,
+        '“Look there! The first boat is turning.”',
+        '***',
+        '“This is Kamal Brooks, field reporter!” shouted a broad-shouldered man. He looked soaked.',
+        '“I am reporting live from the hillside!” he said. “Watch the road!”',
+        'He gestured toward the bend.',
+        'The reporter was standing by the fallen fence.',
+        '“Look here!” he cried, pointing toward the town. “The trucks have made it through!”',
+    ]
+    doc = Document('The weather','epub','correspondent-handoff',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles': {
+        'harbor':{'label':'a tall young woman'},
+        'hillside':{'label':'a broad-shouldered man'},
+        'ned':{'label':'Ned'},
+    }}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-466','faithful-467')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    for block,owner in (('3','harbor'),('5','harbor'),('8','hillside'),('11','hillside')):
+        witnessed = [row for row in after if row['parts'][0]['block']==block]
+        if block in ('3','5') and not stays_on_air:
+            assert witnessed==[row for row in before if row['parts'][0]['block']==block]
+        else:
+            assert witnessed and all(row['speaker']==owner for row in witnessed)
+            for fragment in witnessed:
+                for part in fragment['attribution_witness']['parts']:
+                    source = lines[int(part['block'])][part['start']:part['end']]
+                    assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'She pointed' in unit['text'] or 'He gestured' in unit['text'])

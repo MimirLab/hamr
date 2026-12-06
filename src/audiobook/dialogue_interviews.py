@@ -7,6 +7,7 @@ from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
 from .dialogue_exchange import NEW_PARTICIPANT
 from .dialogue_explanations import _uninterrupted_proof
+from .dialogue_identity import normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -276,3 +277,77 @@ def witnessed_camera_handoffs(sequence):
         scene = quotes[0]['scene']
         if (row:=sequence.row(pos,scene,2)) and REQUESTS_MICROPHONE.search(row.words()):
             yield from addresses_a_viewer(sequence,pos,scene,row)
+
+
+
+FIELD_CORRESPONDENT = re.compile(
+    r'[ \t]+(?:shouted|called|said) (?P<label>(?:an?|the) (?:[a-z-]+ ){1,4}(?P<gender>man|woman))\.')
+LOCATION_GREETING = re.compile(r"I(?:[’\x27]m| am) coming to you (?:live )?from\b",re.I)
+FIELD_SELF_INTRO = re.compile(rf"This is {REPORT_NAME},[ \t]+(?:your )?(?:field|local) reporter[.!]")
+BROADCAST_CUT = re.compile(r'The (?:scene|picture|broadcast) (?:shifted|changed|cut away)\.')
+CORRESPONDENT_POINTS = re.compile(
+    r'[ \t]+(?P<subject>He|She) pointed (?:into|to|toward) (?:the )?(?:distance|horizon|scene)\b[^.!?]*\.[ \t]*')
+CORRESPONDENT_NODS = re.compile(r'The (?:reporter|correspondent) nodded\.')
+LOOKS_AT_THE_SCENE = re.compile(r'(?:look|look there|look here)[.!]',re.I)
+REPORTS_LIVE = re.compile(r"I(?:[’\x27]m| am) reporting (?:to you )?live from\b",re.I)
+REPORTS_ON_SITE = re.compile(r'[ \t]+(?P<subject>he|she) said\.[ \t]*')
+GESTURES_AT_THE_SCENE = re.compile(r'(?:He|She) gestured (?:right )?(?:above|toward|behind|around)\b')
+REPORTER_VISIBLE = re.compile(r'The (?:reporter|correspondent) was (?:hunched|standing|crouching|sitting)\b')
+POINTS_FOR_VIEWERS = re.compile(
+    r'[ \t]+(?P<subject>he|she) (?:cried|called|said), pointing (?:into|to|toward)\b[^.!?]+\.[ \t]*')
+
+
+def correspondent_role(sequence,row,description):
+    if description and row.quotes[0].get('basis')=='explicit_reporting_clause':
+        owner = sequence.owner(row)
+        if owner and (role:=sequence.roles.get(owner)):
+            forms = {normalize_name(label) for label in (role['label'],*role.get('aliases',()))}
+            if normalize_name(description['label']) in forms:
+                return owner
+
+
+def describes_the_scene(sequence,pos,scene,reporter,pronoun):
+    explains,invites = sequence.row(pos+1,scene,2),sequence.row(pos+3,scene,1)
+    if (not explains or not bare(invites) or explains.before.strip() or explains.after.strip()
+            or not CORRESPONDENT_NODS.fullmatch(sequence.text(pos+2) or '')
+            or not LOOKS_AT_THE_SCENE.match(invites.words())):
+        return
+    first,second = explains.parts
+    action = CORRESPONDENT_POINTS.fullmatch(explains.text,first['end'],second['start'])
+    if action and action['subject'].casefold()==pronoun:
+        if proof:=sequence.proof(pos,pos+3,scene,{reporter}):
+            yield assignments(reporter,explains,invites),proof,()
+
+
+def reports_from_the_field(sequence,pos,scene,reporter,pronoun):
+    location,followup = sequence.row(pos+1,scene,2),sequence.row(pos+4,scene,2)
+    if (not location or not followup or location.before.strip() or location.after.strip()
+            or followup.before.strip() or followup.after.strip()
+            or not REPORTS_LIVE.match(location.words(0)) or not LOOKS_AT_THE_SCENE.fullmatch(followup.words(0))
+            or not GESTURES_AT_THE_SCENE.match(sequence.text(pos+2) or '')
+            or not REPORTER_VISIBLE.match(sequence.text(pos+3) or '')):
+        return
+    begins,continues = location.parts
+    look,details = followup.parts
+    report = REPORTS_ON_SITE.fullmatch(location.text,begins['end'],continues['start'])
+    points = POINTS_FOR_VIEWERS.fullmatch(followup.text,look['end'],details['start'])
+    if (report and points and report['subject']==points['subject']==pronoun
+            and (proof:=sequence.proof(pos,pos+4,scene,{reporter}))):
+        yield assignments(reporter,location,followup),proof,()
+
+
+def witnessed_correspondents(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if not (row:=sequence.row(pos,scene,1)) or row.before.strip():
+            continue
+        description = FIELD_CORRESPONDENT.match(row.after)
+        reporter = correspondent_role(sequence,row,description)
+        if not reporter:
+            continue
+        pronoun = {'man':'he','woman':'she'}[description['gender']]
+        if (LOCATION_GREETING.match(row.words()) and pos>0
+                and BROADCAST_CUT.fullmatch(sequence.text(pos-1) or '')):
+            yield from describes_the_scene(sequence,pos,scene,reporter,pronoun)
+        elif FIELD_SELF_INTRO.fullmatch(row.words()):
+            yield from reports_from_the_field(sequence,pos,scene,reporter,pronoun)
