@@ -1,5 +1,6 @@
 # hamr 0.4.9.dev90
 
+- Speech review can match verifier spacing inside a printed decimal when the complete reading agrees and the decimal precision is preserved.
 - Official CUDA startup allows up to ten minutes for a cold model load. An environment check timeout reports that it timed out and retains the pinned assets for resume.
 - Export verifies the M4B audio track's declared sample count and the actual decoded samples separately. It accounts for the bounded AAC end padding emitted by some FFmpeg versions.
 - An experimental setup option can activate a staged Breeze CUDA runtime on Linux RTX 5090 after verifying its speech output.
