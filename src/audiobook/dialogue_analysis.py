@@ -4245,12 +4245,22 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         reaction_scenes = {scene for scene,frame in frames_by_scene.items()
                            if identity_revision>=288 and frame not in viewpoint_roles}
         recovered = False
-        for scene,speaker,parts,observed,proof in printed_self_reports(
+        reports_without_quotes = printed_self_reports(
                 document,roles,block_scenes,list(turns.values()),reaction_scenes=reaction_scenes,
                 tagged_questions=identity_revision>=289,ability_invocations=identity_revision>=291,
                 thought_introductions=identity_revision>=292,allow_short_reaction=identity_revision<293,
                 pronoun_thought_tags=identity_revision>=297,ranked_skill_invocations=identity_revision>=298,
-                pronoun_thought_introductions=identity_revision>=301):
+                pronoun_thought_introductions=identity_revision>=301)
+        if identity_revision>=307:
+            from .dialogue_live_speech import named_creature_speech
+
+            creatures = list(named_creature_speech(document,block_scenes,turns.values()))
+            creature_labels = {(label.casefold(),None):label for _,label,_,_ in creatures}
+            creature_roles,_ = bind_names(creature_labels,roles,document.source_sha256)
+            reports_without_quotes = chain(reports_without_quotes,(
+                (scene,owner,parts,None,proof) for scene,label,parts,proof in creatures
+                if (owner:=creature_roles.get((label.casefold(),None)))))
+        for scene,speaker,parts,observed,proof in reports_without_quotes:
             identifier = source_turn_id(document.source_sha256,parts)
             fragment = {'id':identifier,'scene':scene,'parts':parts,'speaker':None,'quoted':False,
                         'kind':'reported_reply','continued':False,'mixed_delimiters':False}

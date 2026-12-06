@@ -2,6 +2,7 @@
 
 import re
 
+from .core import digest
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
 
 
@@ -25,6 +26,17 @@ DAIS = re.compile(
 BANNER = re.compile(
     rf'A banner above (?P<person>her|him) read [‘\x27](?:Lecture|Talk|Seminar) on [^’\x27"“”\n]{{3,90}},[ \t]+'
     rf'by (?:(?:World |National |City )?Rank #\d+,[ \t]+)?(?P<name>{NAME})\.[’\x27][ \t]*')
+CREATURE_IDENTIFICATION = re.compile(
+    rf'["“](?:It(?:[—–]it)? (?:says|reads),[ \t]+)?(?P<name>{PERSON_TOKEN}) the '
+    rf'(?P<kind>{PERSON_TOKEN})[—–]classification[—–](?P<classification>{PERSON_TOKEN})'
+    r'(?: [A-Z][a-z-]+){0,2}(?=[.!?])')
+CREATURE_SPEAKS = re.compile(r'(?:Then )?[Tt]he (?P<kind>[a-z-]+) opened its mouth\.',re.I)
+CREATURE_LAUGHS = re.compile(
+    r'The (?P<kind>[a-z-]+) laughed\.(?:[ \t]+It [^"“”\r\n.!?]{4,80}\.)?',re.I)
+CREATURE_EXPRESSION = re.compile(r'It (?:smiled|grinned)(?: [a-z]+ly)?\.[ \t]+')
+CAPITAL_SPEECH = re.compile(r"[A-Z][A-Z0-9'’—–,;: .!?-]{7,420}[.!?]")
+
+CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OUR|YOU|YOUR)\b')
 
 
 def paragraph_start(text, offset):
@@ -93,6 +105,69 @@ def live_speech_reports(text, quotes, reports, witness):
                   'mention_start':follow.start('role'),'mention_end':follow.end('role'),'introduction_witness':proof}
         reports[first] = {**anchor,'quote':first,'reporting_start':first.end,'reporting_end':last.start}
         reports[last] = {**anchor,'quote':last,'reporting_start':last.end,'reporting_end':last.end}
+
+
+def named_creature_speech(document,scenes,fragments):
+    """Find capitalized speech after a creature is named and visibly starts speaking."""
+    from .cast_displays import GAME_CUE
+    from .dialogue_context import protected_ownership
+
+    blocks = document.blocks
+    occupied = {p['block'] for q in fragments for p in q['parts']}
+
+    def body(block):
+        return (block.role=='body' and not block.issue and not protected_ownership(
+            block,{'start':0,'end':len(block.source)}))
+
+    def speech(block,start=0):
+        text = block.source[start:]
+        return (block.id not in occupied and body(block) and CAPITAL_SPEECH.fullmatch(text)
+                and len(text.split())>=3 and CAPITAL_CONVERSATION.search(text) and not GAME_CUE.match(text))
+
+    def source(block,start=0):
+        return {'block':block.id,'start':start,'end':len(block.source)}
+
+    def witness(parts):
+        return [{**source(block,start),'visible_sha256':digest(block.source[start:].encode())}
+                for block,start in parts]
+
+    for index,header in enumerate(blocks):
+        if header.id not in occupied or not body(header) or not (named:=CREATURE_IDENTIFICATION.match(header.source)):
+            continue
+        name = person_name(named['name'])
+        kind = named['kind'].casefold()
+        scene = scenes[header.id]
+        if not name:
+            continue
+        opening = next((i for i in range(index+1,min(index+4,len(blocks)-1))
+                        if (opens:=CREATURE_SPEAKS.fullmatch(blocks[i].source))
+                        and opens['kind'].casefold()==kind and body(blocks[i]) and speech(blocks[i+1])
+                        and all(scenes[block.id]==scene for block in blocks[index:i+2])),None)
+        if opening is None:
+            continue
+        head = [(header,0),(blocks[opening],0),(blocks[opening+1],0)]
+        yield scene,name,[source(blocks[opening+1])],witness(head)
+
+        return_terms = {kind,named['classification'].casefold()}
+        named_creature = re.compile(rf'\bthe {re.escape(kind)}\b',re.I)
+        for pos in range(opening+3,min(opening+31,len(blocks)-1)):
+            laugh,first,last = blocks[pos-1:pos+2]
+            if any(scenes[block.id]!=scene for block in (laugh,first,last)):
+                break
+            if CREATURE_IDENTIFICATION.match(first.source):
+                break
+            if (not (cue:=CREATURE_LAUGHS.fullmatch(laugh.source)) or cue['kind'].casefold() not in return_terms
+                    or not body(laugh) or blocks[pos-2].id not in occupied or not speech(first)
+                    or not (beat:=CREATURE_EXPRESSION.match(last.source)) or not speech(last,beat.end())):
+                continue
+            recent = next((block for block in reversed(blocks[max(opening+2,pos-9):pos-2])
+                           if block.id not in occupied and body(block) and named_creature.search(block.source)),None)
+            if recent is None:
+                continue
+            facts = witness([*head,(recent,0),(laugh,0),(first,0),(last,0)])
+            yield scene,name,[source(first)],facts
+            yield scene,name,[source(last,beat.end())],facts
+            break
 
 
 OFFICE = r'(?i:captain|commander|lieutenant|colonel|general|sergeant|chief|director)'

@@ -11574,3 +11574,43 @@ def test_named_listener_owns_repaired_pronoun_reports(listener,wait,expected):
     targets = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('mixed','question')]
     assert [roles.get(q['speaker']) for q in targets]==[expected]*3
     assert any('she said slowly.' in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('greeting,cue,expected_blocks',[
+    ('I KNOW WHY YOU HAVE COME.','The monster laughed. It shook the windows.',
+     ['greeting','reply','expression']),
+    ('SO THIS IS EARTH.','The stranger laughed. It shook the windows.',['greeting']),
+    ('DANGER LEVEL EXTREME.','The monster laughed. It shook the windows.',[]),
+    ('YOU HAVE ENTERED THE DUNGEON!','The monster laughed. It shook the windows.',[]),
+])
+def test_unquoted_caps_require_a_named_creature_and_a_spoken_reentry(greeting,cue,expected_blocks):
+    expression = 'It smiled hideously.'
+    second = 'THIS WAS NEVER YOUR PLACE TO STAND.'
+    blocks = [
+        Block('profile','“It says, Gorgon the Basilisk—classification—Monster Knight!”',{}),
+        Block('opening','Then the basilisk opened its mouth.',{}),
+        Block('greeting',greeting,{}),
+        Block('notice','DANGER LEVEL EXTREME.',{}),
+        Block('nearby','The basilisk took a step.',{}),
+        Block('other','“Stand back!” said Mara.',{}),
+        Block('cue',cue,{}),
+        Block('reply','WHY DO YOU STILL STAND HERE?',{}),
+        Block('expression',expression+' '+second,{}),
+    ]
+    doc = Document('The courtyard','epub','named-unquoted-creature-speech',blocks)
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-424')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    recovered = [row for row in cast['quotation_fragments'] if row.get('quoted') is False]
+    assert [row['parts'][0]['block'] for row in recovered]==expected_blocks
+    if not expected_blocks:
+        assert any(greeting in unit['text'] and unit['cast']['label']=='Narrator'
+                   for unit in result['utterances'])
+    assert all(roles[row['speaker']]=='Gorgon' for row in recovered)
+    assert any('DANGER LEVEL EXTREME.' in unit['text'] and unit['cast']['label']=='Narrator'
+               for unit in result['utterances'])
+    if 'expression' in expected_blocks:
+        assert recovered[-1]['parts']==[{'block':'expression','start':len(expression)+1,
+                                        'end':len(expression)+1+len(second)}]
+        assert any(expression in unit['text'] and unit['cast']['label']=='Narrator'
+                   for unit in result['utterances'])
