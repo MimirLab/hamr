@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast grounds speakers in witnessed bout preparations and battle exchanges. Companion, scout and vision voices follow separate source cues through the surrounding action.
+
 - Full Cast uses emphasis together with named action to distinguish a character’s decisions from surrounding dialogue and narration.
 
 - Full Cast keeps an auction bidder’s voice across numbered booth reports and uses the surrounding action to ground the companion’s replies and a challenger’s interrupted demonstration.
