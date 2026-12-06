@@ -15435,7 +15435,8 @@ def test_duelist_keeps_his_voice_while_the_named_opponent_stays_silent(witness):
         before_farewell, = [q for q in old if q['parts'][0]['block'] == '8']
         assert target[-1] == before_farewell
 @pytest.mark.parametrize('leader', ['Storm Regent', 'Mountain King'])
-def test_expedition_profiles_follow_the_later_credited_reporter(leader):
+@pytest.mark.parametrize('sendoff_reporter', ['the reporter', 'Marta'])
+def test_expedition_profiles_follow_the_later_credited_reporter(leader, sendoff_reporter):
     lines = [
         'A picture began to play—a silver-haired old man in a raincoat. He was speaking into the camera.',
         'Snow rose off the slopes.',
@@ -15451,10 +15452,14 @@ def test_expedition_profiles_follow_the_later_credited_reporter(leader):
         'Ahead stood a tall man in black. “World Rank #9, the ranger Edwin Ford! And finally…”',
         'The camera turned to the captain.',
         '“And World Rank #1, Delia Thorn—The Storm Regent, the team’s captain!”',
+        'And off they went, crossing into the snowfield.',
+        f'“There they go. Off to tackle the dungeon,” said {sendoff_reporter} gravely. “We wish them good luck.”',
         '***',
         '“They’re moving onto the third floor now,” said the silver-haired reporter. “They are making good time.”',
         '“They ought to be cautious, Ezra,” said his co-commentator, adjusting her headset. “It gets harder from here.”',
         f'“Certainly. But with the {leader} leading the way, they have a good chance.”',
+        '***',
+        '“News Crew Two at base camp!” said a silver-haired reporter. He smiled. The name ‘Tomas Reed’ popped up on screen.',
     ]
     doc = Document('The expedition', 'epub', 'expedition-broadcast', [
         Block(str(pos), line, {}) for pos, line in enumerate(lines)
@@ -15463,15 +15468,31 @@ def test_expedition_profiles_follow_the_later_credited_reporter(leader):
                      for rule in ('faithful-503', 'faithful-507')]
     old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
     assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    published, expanded = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                           for rule in ('faithful-537', 'faithful-538')]
+    prior, current = (result['full_cast']['quotation_fragments'] for result in (published, expanded))
     if leader != 'Storm Regent':
         assert new == old
+        assert current == prior
         return
-    reporter = next(q['speaker'] for q in new if q['parts'][0]['block'] == '15')
+    reporter = next(q['speaker'] for q in new if q['parts'][0]['block'] == '17')
     assert reporter and next(role['label'] for role in after['full_cast']['roles'] if role['id'] == reporter) == (
         'the silver-haired reporter')
     profiles = [q for q in new if q['parts'][0]['block'] in {'2', '8', '10', '11', '13'}]
     assert len(profiles) == 5 and all(q['speaker'] == reporter for q in profiles)
-    assert all(q['attribution_witness']['parts'][-1]['block'] == '17' for q in profiles)
+    assert all(q['attribution_witness']['parts'][-1]['block'] == '19' for q in profiles)
+
+    assert [q['parts'] for q in current] == [q['parts'] for q in prior]
+    changes = [q for old, q in zip(prior, current, strict=True) if old['speaker'] != q['speaker']]
+    expected = ['6', '15', '15'] if sendoff_reporter == 'the reporter' else ['6']
+    assert [q['parts'][0]['block'] for q in changes] == expected
+    assert all(q['speaker'] == reporter and q['attribution_witness']['parts'][-1]['block'] == '19'
+               for q in changes)
+    base_camp, = [q for q in current if q['parts'][0]['block'] == '21' and q['parts'][0]['start'] == 0]
+    assert base_camp['speaker'] and base_camp['speaker'] != reporter
+    for reporting_clause in ('called the reporter.', f'said {sendoff_reporter} gravely.'):
+        assert [unit['cast']['speaker'] for unit in expanded['utterances']
+                if reporting_clause in unit['text']] == ['narrator']
 
 
 @pytest.mark.parametrize('surname', ['Baker', 'Bell'])

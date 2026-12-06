@@ -710,6 +710,9 @@ EXPEDITION_LISTING = re.compile(r'[ \t]*(?:called|said) the reporter\.[ \t]*')
 EXPEDITION_PROFILE = re.compile(r'\bWorld Rank[ \t]+#?\d+\b', re.I)
 EXPEDITION_FINAL_PROFILE = re.compile(r'\band finally[.…]+$', re.I)
 EXPEDITION_LEADER = re.compile(r'\bWorld Rank[ \t]+#?\d+,? .+?[—–][ \t]*(?P<title>The [A-Z][\w-]*(?: [A-Z][\w-]*){1,3}),')
+EXPEDITION_DEPARTURE = re.compile(r'(?:and[ \t]+)?off they went[,.!]', re.I)
+EXPEDITION_SENDOFF = re.compile(r'(?:there they go|off they go)[.!]', re.I)
+EXPEDITION_SENDOFF_TAG = re.compile(r'[ \t]*said the reporter(?: [a-z]+ly)?\.[ \t]*')
 EXPEDITION_PROGRESS = re.compile(r'they[’\x27]re (?:moving|advancing|heading) onto the \w+ floor now[,.!]', re.I)
 EXPEDITION_REPORT = re.compile(r'[ \t]*said (?P<label>the [a-z]+-haired reporter)\.[ \t]*')
 EXPEDITION_COLLEAGUE = re.compile(r'[ \t]*said (?:his|her) co-commentator\b')
@@ -743,7 +746,25 @@ def credited_expedition_reporter(sequence, first, feature, title):
         return
 
 
-def introduces_the_expedition(sequence, pos, scene, intro):
+def expedition_sendoff(sequence, first, scene):
+    for index in range(first, len(sequence.blocks)):
+        if sequence.scenes.get(sequence.blocks[index].id) != scene or sequence.text(index) is None:
+            return
+        if not sequence.turns.get(index):
+            continue
+        row = sequence.row(index, scene, 2)
+        if (row and not row.before.strip() and not row.after.strip()
+                and EXPEDITION_DEPARTURE.match(sequence.text(index - 1) or '')
+                and EXPEDITION_SENDOFF.match(row.words(0))
+                and EXPEDITION_SENDOFF_TAG.fullmatch(gap(row))):
+            proof = _uninterrupted_proof(sequence.blocks[first:index + 1], sequence.manual,
+                                         dialogue_parts=sequence.positions)
+            if proof:
+                return row, proof
+        return
+
+
+def introduces_the_expedition(sequence, pos, scene, intro, *, include_tagged_turns):
     screen = ONSCREEN_REPORTER.search(sequence.text(pos - 2) or '')
     spoken = REPORTS_ON_SITE.fullmatch(intro.after)
     if (not screen or intro.before.strip() or not spoken
@@ -764,13 +785,18 @@ def introduces_the_expedition(sequence, pos, scene, intro):
     if proof and (credit := credited_expedition_reporter(sequence, pos + 11, screen['feature'], leader['title'])):
         reporter, evidence = credit
         yield assignments(reporter, intro, second, third, fourth, last), proof + evidence, ()
+        if include_tagged_turns:
+            yield assignments(reporter, tagged), proof + evidence, (tagged.quotes[0]['id'],)
+            if sendoff := expedition_sendoff(sequence, pos + 12, scene):
+                row, departure = sendoff
+                yield assignments(reporter, row), proof + departure + evidence, tuple(q['id'] for q in row.quotes)
 
 
-def witnessed_expedition_broadcasts(sequence):
+def witnessed_expedition_broadcasts(sequence, *, include_tagged_turns=False):
     for pos, fragments in sequence.turns.items():
         scene = fragments[0]['scene']
         if (row := sequence.row(pos, scene, 1)) and EXPEDITION_INTRO.fullmatch(row.words()):
-            yield from introduces_the_expedition(sequence, pos, scene, row)
+            yield from introduces_the_expedition(sequence, pos, scene, row, include_tagged_turns=include_tagged_turns)
 
 
 COMMENTATORS_APPEAR = re.compile(r'\bflickered to two reporters\b.*\bprojector\b', re.I)

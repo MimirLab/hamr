@@ -4645,7 +4645,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_duels import witnessed_duel_aftermath
             from .dialogue_interviews import witnessed_expedition_broadcasts
 
-            handoffs = chain(witnessed_duel_aftermath(sequence), witnessed_expedition_broadcasts(sequence), handoffs)
+            expedition = witnessed_expedition_broadcasts(sequence, include_tagged_turns=identity_revision>=421)
+            handoffs = chain(witnessed_duel_aftermath(sequence), expedition, handoffs)
         if identity_revision>=391:
             from .dialogue_confrontation import witnessed_stronghold_guides
             from .dialogue_family import witnessed_parent_and_child_reactions
