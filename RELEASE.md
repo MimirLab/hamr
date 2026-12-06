@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses printed speech tags to separate a reported update from the listener’s reaction when inconsistent quotation marks join the exchange. Intervening prose keeps the narrator.
+
 - Full Cast can keep a speaker identified by a direct action within the same paragraph when a model abstains without citing evidence. Existing reviews and ambiguous roles keep their previous treatment.
 
 - Full Cast follows questions and answers during a lesson when the text independently identifies the instructor and pupil. A printed follow-up and grading response can recover a mismatched closing quote.

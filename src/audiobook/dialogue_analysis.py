@@ -463,7 +463,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
                silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-               printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False):
+               printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -491,7 +491,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                            vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                            scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                           discussion_restarts=discussion_restarts,quiz_replies=quiz_replies)
+                           discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -528,7 +528,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                                 vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                                 scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                                discussion_restarts=discussion_restarts,quiz_replies=quiz_replies)
+                                discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -833,7 +833,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
                     vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-                    printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False):
+                    printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -849,6 +849,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
     result = QuoteScan()
     stack = []
     sibling_ends = {}
+    if news_replies:
+        from .dialogue_news import mixed_news_closers
+
+        sibling_ends.update(mixed_news_closers(text))
     line_has_text = False
     backslashes = 0
     for position, character in enumerate(text):
@@ -2479,7 +2483,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           scene_cutoffs=identity_revision>=306,
                           printed_quote_boundaries=identity_revision>=309,
                           discussion_restarts=identity_revision>=313,
-                          quiz_replies=identity_revision>=316)
+                          quiz_replies=identity_revision>=316,news_replies=identity_revision>=318)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -4224,6 +4228,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_lessons import lessons
 
             handoffs = chain(lessons(sequence),handoffs)
+        if identity_revision>=318:
+            from .dialogue_news import news_handoffs
+
+            handoffs = chain(news_handoffs(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

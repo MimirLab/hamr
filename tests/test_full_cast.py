@@ -12070,3 +12070,47 @@ def test_invitation_to_ask_a_question_matches_the_teacher_who_answers(address,wi
         assert [labels.get(q['speaker']) for q in target]==['Adrian','Dana','Adrian']
     else:
         assert not any(q.get('attribution_witness') for q in target)
+
+
+@pytest.mark.parametrize('listener,answer,delimiters', [
+    ('Lena', 'Lena', ('”', '"')),
+    ('Lena', 'Lena', ('"', '”')),
+    ('Nora', 'Lena', ('”', '"')),
+    ('Lena', 'Nora', ('”', '"')),
+])
+def test_named_news_update_keeps_a_reaction_separate_from_the_report(listener, answer, delimiters):
+    details_close, reaction_close = delimiters
+    paragraphs = [
+        '“I’ll tell you when I know,” said Mira.',
+        '"What happened?" Lena asked.',
+        f'"Have you heard about this—" Mira paused, checked the name again. "Tomas Bell? From the coast.{details_close} '
+        'She noticed how Lena blinked at the name. Odd.',
+        '“He found the missing chart under the bridge.”',
+        f'{listener} gasped. Her hands tightened around the paper. “I thought he’d give it to me!{reaction_close}',
+        '"Who is he?"',
+        f'"Nobody!" said {answer} much too quickly.',
+    ]
+    document = Document('The chart','epub','named-update',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)
+    ])
+    cast = {'roles': {'mira': {'label': 'Mira'}, 'lena': {'label': 'Lena'}, 'nora': {'label': 'Nora'}}}
+    earlier, current = [plan(document,{'full_cast':cast},rule_revision=rule)
+                        for rule in ('faithful-434','faithful-435')]
+    labels = {role['id']:role['label'] for role in current['full_cast']['roles']}
+    before = earlier['full_cast']['quotation_fragments']
+    after = current['full_cast']['quotation_fragments']
+    affected = [q for q in after if q['parts'][0]['block'] in ('2','3','4','5')]
+    if listener != 'Lena' or answer != 'Lena':
+        assert after == before
+        return
+    opening, *recovered = affected
+    prior_opening = next(q for q in before if q['id'] == opening['id'])
+    assert opening['speaker'] == prior_opening['speaker']
+    assert [labels[q['speaker']] for q in recovered] == ['Mira','Mira','Lena','Mira']
+    assert all(q.get('attribution_witness') and len(q['parts']) == 1 for q in recovered)
+    assert [q['mixed_delimiters'] for q in affected] == [
+        False, details_close == '”', False, reaction_close == '"', False,
+    ]
+    for word in ('paused', 'noticed', 'gasped', 'tightened'):
+        units = [unit for unit in current['utterances'] if word in unit['text']]
+        assert units and all(unit['cast']['speaker'] == 'narrator' for unit in units)
