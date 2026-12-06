@@ -17191,3 +17191,51 @@ def test_arena_presenter_stays_local_to_the_printed_bout(handoff, next_corner, r
     else:
         assert not roles
         assert [quote['speaker'] for quote in new] == [quote['speaker'] for quote in old]
+
+
+@pytest.mark.parametrize('named_fighter', [True, False])
+def test_marked_biting_retort_requires_a_named_viewpoint(named_fighter):
+    from audiobook.dialogue_direct_reactions import witnessed_combat_reactions
+
+    thought = 'Oh, is that what we’re doing?'
+    lead = 'It bit at him. '
+    fighter = 'Ivo' if named_fighter else 'he'
+    passage = (
+        f'{lead}{thought} So he bit back, latched onto a flap of ear, and pulled. '
+        f'The creature howled—with one last jerk {fighter} tore it clean off.')
+    blocks = [
+        Block('warning', 'Warning! Health under 50%', {}),
+        Block('reaction', passage, {}),
+        Block('action', 'He got his arms around its throat and firmed a chokehold.', {}),
+    ]
+    marks = ((len(lead), len(lead) + len(thought)),)
+    scenes = {block.id: 0 for block in blocks}
+    found = list(witnessed_combat_reactions(
+        blocks, 1, 0, scenes, {'Ivo': 'ivo'}, passage, marks, encounter_reactions=True))
+    assert found == ([('ivo', marks[0], 0, 2)] if named_fighter else [])
+
+
+@pytest.mark.parametrize('reporter', ['Tomas', 'Soren'])
+def test_narrated_back_clap_carries_the_reported_speakers_congratulations(reporter):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_confrontation import witnessed_encounter_dialogue
+
+    line = (
+        f'“You rascal,” said {reporter}, the burly Faction leader he’d met earlier. '
+        'He was grinning ear to ear as he clapped his hand on his back. “You actually went and did it!”')
+    block = Block('cheers', line, {})
+    roles = {label.casefold(): {'label': label} for label in ('Tomas', 'Soren')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'tomas' if index == 0 else None,
+         'basis': 'explicit_reporting_clause' if index == 0 else None,
+         'parts': [{'block': block.id, 'start': match.start(), 'end': match.end()}]}
+        for index, match in enumerate(re.finditer('“[^”]+”', line))
+    ]
+    source = SourceSequence([block], {block.id: 0}, {block.id: 0}, roles, fragments)
+    found = list(witnessed_encounter_dialogue(source))
+    if reporter == 'Tomas':
+        (assigned, proof, _), = found
+        assert assigned == [(fragments[1], 'tomas')]
+        assert [part['block'] for part in proof] == ['cheers']
+    else:
+        assert not found

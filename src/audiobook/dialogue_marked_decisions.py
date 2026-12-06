@@ -490,7 +490,7 @@ def witnessed_private_reflection(blocks, index, scene, scenes, names, text, mark
 
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
                                direct_reactions=False,applied_skills=None,combat_reactions=False,
-                               private_reflections=False):
+                               private_reflections=False,encounter_reactions=False):
     from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
@@ -528,7 +528,7 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
         combat = set()
         if combat_reactions:
             for speaker,span,first,last in witnessed_combat_reactions(
-                    blocks,index,scene,scenes,labels[scene],text,marks):
+                    blocks,index,scene,scenes,labels[scene],text,marks,encounter_reactions=encounter_reactions):
                 if span not in reactions:
                     reactions[span] = (speaker,span,first,last)
                     combat.add(span)

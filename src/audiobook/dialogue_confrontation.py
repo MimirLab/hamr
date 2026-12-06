@@ -598,3 +598,124 @@ def witnessed_continued_reported_turns(sequence):
             yield from challenges_an_opponent_to_stop_talking(sequence, pos, scene, row)
             yield from warns_after_disarming_an_opponent(sequence, pos, scene, row)
             yield from restates_the_terms_of_passage(sequence, pos, scene, row)
+
+
+ASKS_WHAT_HAPPENED_HESITANTLY = re.compile(r'(?:…|\.{3})[ \t]*What\?', re.I)
+RUMBLES_WHILE_BLINKING = re.compile(r'[ \t]*Rumbled the man, blinking\.[ \t]*', re.I)
+ASKS_WHERE_THE_BOSS_IS = re.compile(r'I was just wondering if you knew where the boss was\.', re.I)
+DENIES_TALKING_ABOUT_HIM = re.compile(r"I wasn[’\x27]t[—–]I wasn[’\x27]t talking about you!", re.I)
+REFERS_TO_ONE_BOSS_LEFT = re.compile(r'But(?:…|\.{3})[ \t]+there[’\x27]s only one boss left(?:…|\.{3})', re.I)
+EXPLAINS_THE_FIGHT = re.compile(r'My fight![ \t]+Against the [A-Z][\w’-]+!')
+SCRATCHES_HEAD_AGAIN = re.compile(r'[ \t]*The big (?:guy|man) scratched his head again\.[ \t]*')
+BELIEVES_THE_OTHER_FIGHTER = re.compile(r'I believe you\.', re.I)
+CHOOSES_THE_LEFT_TUNNEL = re.compile(r"I[’\x27]m going left[,.!]$", re.I)
+DIRECTS_OTHER_TO_THE_RIGHT = re.compile(r'You go right!', re.I)
+OTHER_GOES_LEFT = re.compile(r'(?:She|He) marched off through the tunnel (?:she|he) chose\b')
+BLINKS_AT_THE_DECISION = re.compile(rf'{NAMED_VOICE} blinked\.')
+SUPPOSES_HE_IS_GOING_RIGHT = re.compile(r'Well\.[ \t]+(?:He|She) supposed (?:he|she) was going right\.')
+DISMISSES_THE_CHARGE = re.compile(r'(?:…|\.{3})[ \t]*Sure\?', re.I)
+CROSSES_ARMS_AND_SCOFFS = re.compile(r'(?:She|He) was very red as (?:she|he) crossed (?:her|his) arms\.[ \t]*')
+SCOFFS = re.compile(r'Hmph!', re.I)
+EXCUSES_HERSELF = re.compile(r"Now, if you[’\x27]ll excuse me[,.!]", re.I)
+LOOKS_AFTER_THE_DEPARTING_PERSON = re.compile(
+    rf'{NAMED_VOICE} could see (?:her|his) dot go still on the mini-map\.')
+HESITANT_FAREWELL = re.compile(r'(?:…|\.{3})[ \t]*Bye\?', re.I)
+LEFT_THE_DUNGEON = re.compile(r"(?:She|He)[’\x27]d just run all the way out of the dungeon\.")
+CHECKS_IF_ALL_RIGHT = re.compile(r'Are you (?:all right|alright)\?', re.I)
+SAYS_IT_WINCING = re.compile(rf'[ \t]*said {NAMED_VOICE}, wincing\.[ \t]*')
+REQUESTS_COUNT_WITH_EYES_CLOSED = re.compile(
+    r'Turn around, close your eyes, and count to ten[.!]', re.I)
+FINISHES_COUNTING = re.compile(
+    r'\b(?:He|She) finished counting and opened (?:his|her) eyes\.$')
+CLAPS_FIGHTER_ON_BACK = re.compile(
+    rf"[ \t]*said {NAMED_VOICE}, the burly Faction leader (?:he|she)[’\x27]d met earlier\.[ \t]+"
+    r"(?:He|She) was grinning ear to ear as (?:he|she) clapped (?:his|her) hand on (?:his|her) back\.[ \t]*")
+CONGRATULATES_VICTOR = re.compile(r'You actually went and did it!', re.I)
+
+
+def asks_the_other_fighter_about_the_boss(sequence, position, scene, row):
+    if (not bare(row) or not ASKS_WHAT_HAPPENED_HESITANTLY.fullmatch(row.words(0))
+            or not RUMBLES_WHILE_BLINKING.fullmatch(gap(row)) or not ASKS_WHERE_THE_BOSS_IS.fullmatch(row.words())):
+        return
+    denial, explanation, reaction, reason, belief, direction = (
+        sequence.row(position + offset, scene, count)
+        for offset,count in ((-1,2),(3,1),(8,1),(9,1),(10,2),(13,2)))
+    if (not denial or not explanation or not bare(reaction) or not bare(reason) or not belief or not direction
+            or not DENIES_TALKING_ABOUT_HIM.fullmatch(denial.words(0))
+            or not REFERS_TO_ONE_BOSS_LEFT.fullmatch(explanation.words())
+            or not ASKS_WHAT_HAPPENED_HESITANTLY.fullmatch(reaction.words())
+            or not EXPLAINS_THE_FIGHT.fullmatch(reason.words())
+            or not SCRATCHES_HEAD_AGAIN.fullmatch(gap(belief)) or not BELIEVES_THE_OTHER_FIGHTER.fullmatch(belief.words())
+            or not CHOOSES_THE_LEFT_TUNNEL.fullmatch(direction.words(0))
+            or not DIRECTS_OTHER_TO_THE_RIGHT.match(direction.words())):
+        return
+    if position + 22 >= len(sequence.blocks):
+        return
+    divider = sequence.blocks[position + 19]
+    following = sequence.blocks[position + 20:position + 23]
+    arrival_scene = sequence.scenes[following[0].id]
+    blink = BLINKS_AT_THE_DECISION.fullmatch(sequence.text(position + 21) or '')
+    speaker = unique_owner(blink, sequence.names(arrival_scene))
+    if (not speaker or sequence.text(position + 19) != '***' or arrival_scene == scene
+            or any(sequence.scenes[block.id] != arrival_scene for block in following)
+            or not ASKS_WHAT_HAPPENED_HESITANTLY.fullmatch(sequence.text(position + 20) or '')
+            or not SUPPOSES_HE_IS_GOING_RIGHT.fullmatch(sequence.text(position + 22) or '')
+            or not OTHER_GOES_LEFT.match(sequence.text(position + 18) or '')):
+        return
+    if (lead := sequence.proof(position - 1, position + 18, scene, {speaker})) and (
+            resumed := _uninterrupted_proof(following, sequence.manual)):
+        proof = verified_parts([divider])
+        yield assignments(speaker, row, reaction), [*lead, *proof, *resumed], ()
+
+
+def replies_when_the_other_person_excuses_herself(sequence, position, scene, row):
+    if not bare(row) or not DISMISSES_THE_CHARGE.fullmatch(row.words()):
+        return
+    scoff = sequence.row(position - 1, scene, 1)
+    departure = sequence.row(position + 1, scene, 1)
+    if (not scoff or not departure or not CROSSES_ARMS_AND_SCOFFS.fullmatch(scoff.before)
+            or not SCOFFS.fullmatch(scoff.words()) or not EXCUSES_HERSELF.fullmatch(departure.words())):
+        return
+    observer = LOOKS_AFTER_THE_DEPARTING_PERSON.search(sequence.text(position + 3) or '')
+    speaker = unique_owner(observer, sequence.names(scene))
+    if speaker and (proof := sequence.proof(position - 1, position + 3, scene, {speaker}, narrated_transitions=True)):
+        yield assignments(speaker, row), proof, ()
+
+
+def bids_farewell_after_the_other_person_runs_off(sequence, position, scene, row):
+    if not bare(row) or not HESITANT_FAREWELL.fullmatch(row.words()):
+        return
+    check = sequence.row(position - 18, scene, 2)
+    request = sequence.row(position - 9, scene, 1)
+    if (not check or not request or not CHECKS_IF_ALL_RIGHT.fullmatch(check.words())
+            or not REQUESTS_COUNT_WITH_EYES_CLOSED.fullmatch(request.words())
+            or sequence.text(position - 8) != 'He did.'
+            or not FINISHES_COUNTING.search(sequence.text(position - 7) or '')
+            or not LEFT_THE_DUNGEON.fullmatch(sequence.text(position - 1) or '')):
+        return
+    speaker = unique_owner(SAYS_IT_WINCING.fullmatch(gap(check)), sequence.names(scene))
+    first = check.quotes[0]
+    if (speaker and first.get('basis') == 'explicit_reporting_clause' and sequence.speaker(first) == speaker
+            and (proof := sequence.proof(position - 18, position, scene, {speaker}, narrated_transitions=True))):
+        yield assignments(speaker, row), proof, ()
+
+
+def congratulates_after_clapping_someones_back(sequence, position, scene, row):
+    if not bare(row) or not CONGRATULATES_VICTOR.fullmatch(row.words()):
+        return
+    speaker = unique_owner(CLAPS_FIGHTER_ON_BACK.fullmatch(gap(row)), sequence.names(scene))
+    first = row.quotes[0]
+    if (speaker and first.get('basis') == 'explicit_reporting_clause' and sequence.speaker(first) == speaker
+            and (proof := sequence.proof(position, position, scene, {speaker}))):
+        yield [(row.quotes[1], speaker)], proof, ()
+
+
+def witnessed_encounter_dialogue(sequence):
+    for position, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(position, scene, 1):
+            yield from replies_when_the_other_person_excuses_herself(sequence, position, scene, row)
+            yield from bids_farewell_after_the_other_person_runs_off(sequence, position, scene, row)
+        elif row := sequence.row(position, scene, 2):
+            yield from asks_the_other_fighter_about_the_boss(sequence, position, scene, row)
+            yield from congratulates_after_clapping_someones_back(sequence, position, scene, row)

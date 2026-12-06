@@ -165,7 +165,7 @@ GRABS_THE_FIGHTER = re.compile(r'Then its arms clamped down around (?:him|her)\b
 FIGHTER_FEELS_CRUSHED = re.compile(rf'\b[Aa]nd in that moment, (?P<name>{NAME}) experienced a force like\b')
 
 
-def witnessed_combat_reactions(blocks,index,scene,scenes,names,text,marks):
+def witnessed_combat_reactions(blocks,index,scene,scenes,names,text,marks,*,encounter_reactions=False):
     """Use a printed reaction and the named viewpoint before or after the related action."""
     from .dialogue_self_report import usable
 
@@ -184,6 +184,10 @@ def witnessed_combat_reactions(blocks,index,scene,scenes,names,text,marks):
                 return next(iter(actors))
 
     for start,end in marks:
+        if encounter_reactions and (witness := witnessed_encounter_reaction(text, start, end, nearby, owner)):
+            fighter, first, last = witness
+            yield fighter,(start,end),index+first,index+last
+            continue
         speech = text[start:end]
         if (not start and end == len(text) and REFUSES_TO_BACK_DOWN.fullmatch(speech)
                 and RECOVERS_FROM_WOUND.fullmatch(nearby(-1)) and DODGES_AND_RETALIATES.match(nearby(1))):
@@ -206,3 +210,69 @@ def witnessed_combat_reactions(blocks,index,scene,scenes,names,text,marks):
                 and DISMANTLES_THE_ATTACKER.match(nearby(1)) and GRABS_THE_FIGHTER.match(nearby(2))):
             if fighter := owner(FIGHTER_FEELS_CRUSHED.search(nearby(3))):
                 yield fighter,(start,end),index,index+3
+
+
+QUESTIONS_A_LEARNED_WEAPON_SKILL = re.compile(r'[A-Z][a-z]+ Combat [IVXLCDM]+, eh\?')
+HANDLES_THE_FALLEN_SPEAR = re.compile(
+    r"(?:He|She) picked up the fallen [\w-]+[’\x27]s spear\..+\bknew just where to grip it to keep it balanced\.[ \t]*")
+SPEAR_THRUST_AT_FIGHTER = re.compile(
+    r'The [a-z-]+ launched itself at (?:him|her)\.[ \t]+Its spear shot for (?:his|her) throat\.')
+RETURNS_TO_FALLEN_ENEMY = re.compile(rf'(?P<name>{NAME}) turned back to the [a-z-]+ on the ground\.')
+ANSWERS_THE_BITE = re.compile(r"Oh, is that what we[’\x27]re doing\?", re.I)
+IS_BITTEN = re.compile(r'It bit at (?:him|her)\.[ \t]*')
+BITES_AND_TAKES_HOLD = re.compile(
+    rf'[ \t]*So (?:he|she) bit back, latched onto a flap of ear, .+?\bwith one last jerk (?P<name>{NAME}) tore it clean off')
+LOCKS_THE_ENEMY_IN_PLACE = re.compile(r'(?:He|She) got (?:his|her) arms around its throat and firmed a chokehold\.')
+HEALTH_DROP_NOTICE = re.compile(r'Warning[!:][ \t]+Health under \d+%!?')
+KEEPS_DISTANCE = re.compile(r"Yeah, I(?:[’\x27]m| am) not getting close to that thing[.!]", re.I)
+WAITS_WITH_CHAINS = re.compile(
+    r'[ \t]*So (?:he|she) drew out (?:his|her) chains and waited for it to circle back around\b')
+CHARGES_PAST_FIGHTER = re.compile(
+    r'Its enormous arms struck a tree, swiped clean through it\b')
+GOLEM_TRIES_TO_BREAK_HOLD = re.compile(
+    rf'\b[Tt]he golem tried wrenching out its arm, but once (?P<name>{NAME}) had a bite,')
+APPRECIATES_OPPONENT = re.compile(r'Oh, this thing is good[.!]', re.I)
+ANTICIPATES_HYDRAULIC_PUNCH = re.compile(r'\ba Hydraulic Punch was coming\.[ \t]*$')
+SUSPECTS_A_TRAP = re.compile(rf'\bbut (?P<name>{NAME}) had a strong suspicion it[—–].+?honey trap\.')
+BRACES_FOR_PUNCH = re.compile(
+    r'All (?:he|she) could do was throw up (?:his|her) arms and grit (?:his|her) teeth\.[ \t]+The fist shot out')
+COUNTS_REMAINING_ATTACKERS = re.compile(r'Shit, but there are still so many of them[.!]', re.I)
+HURT_BY_AXE = re.compile(rf'Then an axe scored a gash in (?P<name>{NAME})[’\x27]s side\.')
+NEARS_HALF_HEALTH = re.compile(
+    rf'(?P<name>{NAME}) was getting dangerously close to 50%\.[ \t]+This wouldn[’\x27]t do\.')
+ACKNOWLEDGES_AN_OPPONENT = re.compile(r'Okay\.[ \t]+I see you[.!]', re.I)
+LICKS_BLOODIED_LIPS = re.compile(
+    r'It marched after (?:him|her), and (?:he|she) licked (?:his|her) bloodied lips\.[ \t]*$')
+GOLEM_RAISES_FISTS = re.compile(
+    rf'The [Gg]olem raised fists of its own, three times the size of (?P<name>{NAME})[’\x27]s,')
+DODGES_AND_COUNTERS = re.compile(
+    r'This time, it came straight for (?:his|her) head, .+?\b(?:he|she) ducked, smashing an elbow into its chin\.')
+
+
+def witnessed_encounter_reaction(text, start, end, nearby, owner):
+    speech = text[start:end]
+    if (QUESTIONS_A_LEARNED_WEAPON_SKILL.fullmatch(speech)
+            and HANDLES_THE_FALLEN_SPEAR.fullmatch(text, 0, start)
+            and SPEAR_THRUST_AT_FIGHTER.match(nearby(1))):
+        if fighter := owner(RETURNS_TO_FALLEN_ENEMY.match(nearby(3))):
+            return fighter, 0, 3
+    if (ANSWERS_THE_BITE.fullmatch(speech) and IS_BITTEN.fullmatch(text, 0, start)
+            and HEALTH_DROP_NOTICE.fullmatch(nearby(-1)) and LOCKS_THE_ENEMY_IN_PLACE.match(nearby(1))):
+        if fighter := owner(BITES_AND_TAKES_HOLD.match(text, end)):
+            return fighter, -1, 1
+    if (not start and KEEPS_DISTANCE.fullmatch(speech) and WAITS_WITH_CHAINS.match(text, end)
+            and CHARGES_PAST_FIGHTER.search(nearby(-1))):
+        if fighter := owner(GOLEM_TRIES_TO_BREAK_HOLD.search(nearby(3))):
+            return fighter, -1, 3
+    if (APPRECIATES_OPPONENT.fullmatch(speech) and ANTICIPATES_HYDRAULIC_PUNCH.search(text, 0, start)
+            and BRACES_FOR_PUNCH.match(nearby(1))):
+        if fighter := owner(SUSPECTS_A_TRAP.search(nearby(-3))):
+            return fighter, -3, 1
+    if not start and COUNTS_REMAINING_ATTACKERS.fullmatch(speech) and HEALTH_DROP_NOTICE.fullmatch(nearby(-1)):
+        fighter = owner(HURT_BY_AXE.match(nearby(-2)))
+        if fighter and fighter == owner(NEARS_HALF_HEALTH.match(nearby(1))):
+            return fighter, -2, 1
+    if (ACKNOWLEDGES_AN_OPPONENT.fullmatch(speech) and LICKS_BLOODIED_LIPS.search(text, 0, start)
+            and DODGES_AND_COUNTERS.match(nearby(1))):
+        if fighter := owner(GOLEM_RAISES_FISTS.match(nearby(-4))):
+            return fighter, -4, 1
