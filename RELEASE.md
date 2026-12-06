@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows a scene-local arena announcer through the crowd greeting, the opposing corner introductions, and the starting call when the printed staging establishes one speaker.
+
 - Full Cast can confirm a speaker’s scene-local identity from a printed identification panel. Ticket verification follows the exact retired role ID after an evidenced alias, and attached reporting clauses keep continued dialogue with the same speaker.
 
 - Full Cast keeps companions’ voices through witnessed planning, instruction, and replies. Printed actions and repeated addresses identify the speaker during interruptions and changes of listener.
