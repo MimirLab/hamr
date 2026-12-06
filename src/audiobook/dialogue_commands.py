@@ -356,3 +356,61 @@ def witnessed_nickname_exchanges(sequence):
         row = sequence.row(pos,scene,1)
         if row and (correction := REJECTS_NICKNAME.fullmatch(row.words())):
             yield from responds_to_a_nickname(sequence,pos,scene,row,correction['nickname'])
+
+
+CALLS_ATTENTION = re.compile(r'(?:hey|listen|look)[,.!]', re.I)
+CALL_REPORT = re.compile(r'[ \t]*(?P<speaker>he|she) (?:said|called)\.[ \t]*')
+LOOKS_TO_LISTENER = re.compile(
+    rf'(?P<speaker>He|She) (?:looked over|looked|turned) to (?P<name>{REPORT_NAME})'
+    r'(?:, (?:who|still) [^.!?]{3,90})?\.[ \t]*(?:(?:He|She) had an idea\.)?')
+TURNS_TO_CALLER = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME}), (?:blinking|looking|glancing) (?:up )?at (?:him|her)\.[ \t]*')
+PROMPTS_ACTION = re.compile(r'I (?:want|need) you to\b', re.I)
+REFERS_TO_PRIOR_EQUIPMENT = re.compile(
+    r"(?:use|try) the (?:skill|tool|spell|weapon|technique) I (?:gave|taught|showed) you[.!]", re.I)
+POINTS_TO_TARGET = re.compile(
+    r'[ \t]*(?P<speaker>he|she) said\.[ \t]+(?P=speaker) pointed (?:at|toward|to)\b[^.!?]{2,65}\.[ \t]*',
+    re.I)
+HESITANT_REPLY = re.compile(r'(?:uh+|um+|er+)(?:[.…]+|[—–])', re.I)
+NAMED_ENCOURAGEMENT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.')
+ASSURES_LISTENER = re.compile(r'\bI believe in you\.[ \t]+You can do (?:it|this)[.!]', re.I)
+LISTENER_ACKNOWLEDGES = re.compile(rf'(?P<name>{REPORT_NAME}) (?:gasped|nodded|straightened)\.')
+ACCEPTS_DIRECTION = re.compile(r'(?:yes|un|okay|all right|I can do (?:it|this))[.!]', re.I)
+
+
+def command_with_encouragement(sequence, pos, scene, order):
+    call, answer, hesitation, encouragement, acceptance = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-2, 1), (-1, 1), (1, 1), (2, 2), (3, 1))
+    )
+    if (not call or call.before.strip() or not CALLS_ATTENTION.fullmatch(call.words())
+            or not answer or answer.before.strip() or not answer.words().endswith('?')
+            or not bare(hesitation) or not HESITANT_REPLY.fullmatch(hesitation.words())
+            or not encouragement or encouragement.before.strip() or encouragement.after.strip()
+            or not ASSURES_LISTENER.search(encouragement.words())
+            or not acceptance or not ACCEPTS_DIRECTION.fullmatch(acceptance.words())
+            or order.before.strip() or order.after.strip() or not PROMPTS_ACTION.match(order.words(0))):
+        return
+    glance = LOOKS_TO_LISTENER.fullmatch(sequence.text(pos - 3) or '')
+    caller = CALL_REPORT.fullmatch(call.after)
+    points = POINTS_TO_TARGET.fullmatch(gap(order))
+    speaker = person(sequence, scene, NAMED_ENCOURAGEMENT.match(gap(encouragement)))
+    listener = person(sequence, scene, TURNS_TO_CALLER.fullmatch(answer.after))
+    if (not glance or not caller or not points or not speaker or not listener or speaker == listener
+            or caller['speaker'] != glance['speaker'].casefold() or caller['speaker'] != points['speaker'].casefold()
+            or listener != person(sequence, scene, glance)
+            or listener != person(sequence, scene, LISTENER_ACKNOWLEDGES.match(acceptance.before))
+            or addressed_owners(encouragement.words(0).rstrip(',!'), sequence.names(scene)) != {listener}):
+        return
+    if proof := sequence.proof(pos - 3, pos + 3, scene, {speaker, listener}):
+        yield [*assignments(speaker, call, order), *assignments(listener, hesitation)], proof, ()
+
+
+def witnessed_encouraged_commands(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 2:
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, 2)
+        if row and REFERS_TO_PRIOR_EQUIPMENT.fullmatch(row.words()):
+            yield from command_with_encouragement(sequence, pos, scene, row)

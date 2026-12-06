@@ -14706,3 +14706,62 @@ def test_auction_host_opens_the_first_item_with_matching_reports(reporter):
                    for row in current['utterances'])
     else:
         assert after == before
+
+
+
+@pytest.mark.parametrize('listener', ['Lina', 'Dane'])
+def test_reassuring_speaker_and_worried_listener_are_bound_by_their_introductions(listener):
+    lines = [
+        'She looked like she was about to cry. “Hey, hey,” he said, crouching. “You’re safe now.”',
+        'She wiped at her eyes. “Really?”',
+        '“Really,” he assured her. “My name is Dane. I promise.”',
+        'She seemed to calm down.',
+        '“What is your name?”',
+        f'“{listener},” she said.',
+    ]
+    doc = Document('The cellar', 'epub', 'reassurance-before-introductions', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'dane': {'label': 'Dane'}, 'lina': {'label': 'Lina'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-491', 'faithful-497')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if listener == 'Lina':
+        restored = [q for q in new if q['parts'][0]['block'] in {'0', '1'}]
+        assert [q['speaker'] for q in restored] == ['dane', 'dane', 'lina']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '5' for q in restored)
+        assert all(u['cast']['speaker'] == 'narrator' for u in after['utterances']
+                   if 'he said, crouching' in u['text'] or 'She wiped' in u['text'])
+    else:
+        assert new == old
+
+
+
+@pytest.mark.parametrize('addressee', ['Tomas', 'Niko'])
+def test_encouragement_identifies_the_commander_and_preserves_the_listeners_hesitation(addressee):
+    lines = [
+        'He looked over to Tomas, who was pressed against the wall. He had an idea.',
+        '“Hey,” he said.',
+        '“What?” said Tomas, looking up at him.',
+        '“I need you to open it,” he said. He pointed toward the door. “Use the tool I gave you.”',
+        '“Um…”',
+        f'“{addressee},” said Niko. “I believe in you. You can do this.”',
+        'Tomas nodded. “Okay!”',
+    ]
+    doc = Document('The door', 'epub', 'witnessed-encouraged-command', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'niko': {'label': 'Niko'}, 'tomas': {'label': 'Tomas'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-491', 'faithful-497')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if addressee == 'Tomas':
+        restored = [q for q in new if q['parts'][0]['block'] in {'1', '3', '4'}]
+        assert [q['speaker'] for q in restored] == ['niko', 'niko', 'niko', 'tomas']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '6' for q in restored)
+        assert all(u['cast']['speaker'] == 'narrator' for u in after['utterances']
+                   if 'He pointed toward the door.' in u['text'])
+    else:
+        assert new == old

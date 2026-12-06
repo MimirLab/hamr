@@ -6,6 +6,7 @@ from .cast_conversation import _tag
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
+from .dialogue_identity import SELF_NAME
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -88,3 +89,67 @@ def witnessed_reassurances(sequence):
         row = sequence.row(pos,scene,3)
         if row and STATES_ROLES.match(row.words(1)) and PARTNER_ROLE.match(row.words(2)):
             yield from witness_reassurance(sequence,pos,scene,row)
+
+
+OFFERS_SAFETY = re.compile(
+    r"\byou(?:['’]re| are) safe(?: now| here| with me)?[.!]", re.I)
+GENTLE_REPORT = re.compile(
+    r'[ \t]*(?P<speaker>he|she) said, (?:crouching|kneeling|bending down)'
+    r'(?:, speaking (?:gently|softly|as gently as (?:he|she) could))?\.[ \t]*')
+DISTRESSED_LISTENER = re.compile(
+    r'(?P<listener>He|She) (?:(?:looked like (?:he|she) was about to |began to )'
+    r'cry(?: again)?|began to shake|was still shaking)\.[ \t]*')
+REACTION = re.compile(
+    r'(?P<listener>He|She) (?:wiped (?:at )?(?:his|her) (?:face|eyes)|sniffed|looked up)\.[ \t]*')
+ECHO_REPORT = re.compile(
+    r'[ \t]*(?P<speaker>he|she) assured (?P<listener>him|her)\.[ \t]*')
+NAME_QUESTION = re.compile(r"(?:what(?:['’]s| is) your name|may I know your name)\?", re.I)
+NAME_REPLY = re.compile(r'[ \t]*(?P<listener>he|she) (?:said|answered|replied)\.[ \t]*')
+
+
+def reassurance_before_introductions(sequence, pos, scene, offer):
+    """Ground a two-person reassurance in the introductions that follow it."""
+    doubt, echo, question, answer = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((1, 1), (2, 2), (4, 1), (5, 1))
+    )
+    if (not (distress := DISTRESSED_LISTENER.fullmatch(offer.before))
+            or offer.after.strip() or not doubt or doubt.after.strip()
+            or not (reaction := REACTION.fullmatch(doubt.before))
+            or not echo or echo.before.strip() or echo.after.strip()
+            or not bare(question) or not NAME_QUESTION.fullmatch(question.words())
+            or not answer or answer.before.strip()
+            or not (answer_report := NAME_REPLY.fullmatch(answer.after))):
+        return
+    repeated = doubt.words().removesuffix('?').casefold()
+    if repeated not in {'really', 'truly'} or doubt.words()[-1:] != '?':
+        return
+    tag = GENTLE_REPORT.fullmatch(gap(offer))
+    confirms = ECHO_REPORT.fullmatch(gap(echo))
+    introduction = SELF_NAME.match(echo.words())
+    listener_pronoun = answer_report['listener']
+    if (not tag or not confirms or not introduction
+            or echo.words(0).rstrip(',.!').casefold() != repeated
+            or tag['speaker'] != confirms['speaker'] or tag['speaker'] == listener_pronoun
+            or confirms['listener'] != {'he': 'him', 'she': 'her'}[listener_pronoun]
+            or any(beat['listener'].casefold() != listener_pronoun for beat in (distress, reaction))
+            or sequence.turns.get(pos + 3)):
+        return
+    protector = person(sequence, scene, introduction)
+    listener = person(sequence, scene, {'name': answer.words().rstrip(',.!')})
+    if (not protector or not listener or protector == listener
+            or not compatible(sequence.roles[protector], tag['speaker'])
+            or not compatible(sequence.roles[listener], listener_pronoun)):
+        return
+    if proof := sequence.proof(pos, pos + 5, scene, {protector, listener}):
+        yield [*assignments(protector, offer), *assignments(listener, doubt)], proof, ()
+
+
+def witnessed_reassurance_introductions(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 2:
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, 2)
+        if row and OFFERS_SAFETY.search(row.words()):
+            yield from reassurance_before_introductions(sequence, pos, scene, row)
