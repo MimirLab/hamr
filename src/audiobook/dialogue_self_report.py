@@ -131,6 +131,14 @@ SKILL_SUBJECT = re.compile(
 SKILL_SUBJECT_ACTION = re.compile(
     r"[ \t]+(?:got|caught|had|yanked|grinned|would grin|drew|loosed|struck|lunged|charged|"
     r"wrapped|prepared|let|readied|threw|saw|thought|kept|winced|stood|fell|was falling|traced)\b")
+RELEASES_LOADED_WEAPON = re.compile(
+    r'(?:Then )?(?P<actor>he|she) (?:loosed|released|threw) (?P<possessive>his|her) '
+    r'loaded (?:axe|blade|arrow|weapon)\.', re.I)
+REACTS_TO_RELEASE = re.compile(
+    r"(?:He|She) (?:wasn't|wasn’t|was not) ready for (?:how|what)\b[^.!?]{5,100}\.[ \t]+"
+    r'It took (?:his|her) breath away\.', re.I)
+SETS_FOOTING = re.compile(
+    r'[ \t]+(?:stomped|braced)\.[ \t]+(?:He|She) (?:got|planted) (?:his|her) feet\b')
 SKILL_BREAK = re.compile(
     r"\b(?:hours? later|after the fight|the next morning|earlier that day|"
     r"(?:another|someone|somebody) (?:stepped|entered|arrived|spoke)|"
@@ -607,7 +615,7 @@ def marked_skill_use(text, styles):
     return next(iter(exact)) if len(exact)==1 else None
 
 
-def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
+def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice,*,unmarked_release=False):
     """Bind a styled skill call to its surrounding action and one printed actor."""
     block = blocks[index]
     text = visible_source(block)
@@ -627,6 +635,11 @@ def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
 
     before,lead = prose_at(-1)
     after,follow = prose_at(1)
+    if unmarked_release:
+        release = RELEASES_LOADED_WEAPON.fullmatch(lead)
+        if (not notice or not release or not REACTS_TO_RELEASE.match(follow)
+                or THOUGHT_PRONOUNS[release['possessive'].casefold()] != release['actor'].casefold()):
+            return None
     opening,closing = text[:start],text[end:]
     use = f'{opening}\n{closing}'
     immediate = f'{lead}\n{use}\n{follow}'
@@ -634,7 +647,7 @@ def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
     recurring = re.compile(
         rf"\b(?:(?:had to|needed to|tried to) {title} again|(?:charging|using|invoking) (?:his|her) {title})\b",re.I)
     if (QUOTE_MARK.search(use) or SKILL_BREAK.search(use)
-            or not (notice and (SKILL_ACTION.search(immediate) or SKILL_FLIGHT.search(immediate))
+            or not (unmarked_release or notice and (SKILL_ACTION.search(immediate) or SKILL_FLIGHT.search(immediate))
                     or recurring.search(follow) and SKILL_FLIGHT.search(immediate))):
         return None
 
@@ -650,7 +663,7 @@ def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
             if len(context)>1:
                 break
             actors = {owner for a,b,owner in mentions if SKILL_SUBJECT.search(source,0,a)
-                      and SKILL_SUBJECT_ACTION.match(source,b)}
+                      and (SKILL_SUBJECT_ACTION.match(source,b) or unmarked_release and SETS_FOOTING.match(source,b))}
             if len(actors)==1:
                 anchors.append((next(iter(actors)),offset))
                 break
@@ -659,9 +672,9 @@ def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
     owner,_ = anchors[0]
     earliest = min(0,*(offset for _,offset in anchors))
     latest = max(0,*(offset for _,offset in anchors))
-    if before and SKILL_ACTION.search(lead):
+    if before and (unmarked_release or SKILL_ACTION.search(lead)):
         earliest = min(earliest,-1)
-    if after and (SKILL_ACTION.search(follow) or SKILL_FLIGHT.search(follow) or recurring.search(follow)):
+    if after and (unmarked_release or SKILL_ACTION.search(follow) or SKILL_FLIGHT.search(follow) or recurring.search(follow)):
         latest = max(latest,1)
     scope = [prose_at(off) if off else (block,use) for off in range(earliest,latest+1)]
     pronouns = {token[0].casefold() for _,source in scope for token in PRONOUN_SUBJECT.finditer(source)
@@ -701,11 +714,96 @@ def witnessed_unquoted_outcry(blocks,index,scene,scenes,names,roles,occupied):
                   part(report,0,after.end())]
 
 
+TURNS_TO_ACT = re.compile(r'My turn\.', re.I)
+STEADIES_COMPANION = re.compile(r'hold on(?: tight)?[,.!]', re.I)
+TELLS_COMPANION = re.compile(rf'[ \t]*(?:he|she) told {ACTOR}\.[ \t]*')
+QUESTIONS_COMPARISON = re.compile(r"I(?:['’]m| am) like a what now\?", re.I)
+COMPARES_PARTNER = re.compile(r"\byou(?:['’]re| are) like (?:a|an)\b", re.I)
+DECLINES_HELP = re.compile(r"I (?:do not|don['’]t) need your help[.!]", re.I)
+STOPS_OPPONENT = re.compile(r"No,[ \t]+you (?:do not|don['’]t)\.", re.I)
+CALLS_NEXT_ROUND = re.compile(r'round (?:two|three|four|[2-4])[.!]', re.I)
+OPPONENT_TRIES_TO_RISE = re.compile(
+    r'\bIt (?:tried|struggled) to get up\b[^.!?]{0,95}\.[ \t]*$')
+ATTACK_FOLLOWS = re.compile(
+    r'(He|She) took a step\b[^.!?]{2,135}\b(?:blasted|struck|hit|punched|slashed)\b')
+
+
+def italic_ranges(block):
+    return {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics', ())
+            if (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
+                or row['kind']=='emphasis' and row.get('element')=='em')}
+
+
+def reported_owner(quotes):
+    speakers = {q['speaker'] for q in quotes if q.get('basis')=='explicit_reporting_clause'}
+    if len(speakers)==1:
+        return next(iter(speakers))
+
+
+def marked_thought_before_dialogue(blocks,index,scenes,quotes,names,roles,occupied):
+    block = blocks[index]
+    local = quotes[block.id]
+    if len(local)!=1:
+        return None
+    quote, = local
+    printed, = quote['parts']
+    text = visible_source(block)
+    left,right = printed['start'],printed['end']
+    if text[left:left+1] not in ('"', '“') or text[right-1:right] not in ('"', '”'):
+        return None
+    end = len(text[:left].rstrip())
+    candidates = {start for start,stop in italic_ranges(block)
+                  if start<end and stop<=left and text[stop:end].strip() in ('', '.', '?', '!', '…')}
+    if len(candidates)!=1:
+        return None
+    start, = candidates
+    thought,spoken = text[start:end],text[left+1:right-1]
+    scene = scenes[block.id]
+    witness = part(block,0,len(text))
+    marked = part(block,start,end)
+
+    if (not start and TURNS_TO_ACT.fullmatch(thought) and STEADIES_COMPANION.fullmatch(spoken)
+            and TELLS_COMPANION.fullmatch(text[right:]) and (actor := quote.get('speaker'))
+            and quote.get('basis') in ('explicit_reporting_clause','verified_cast_report')):
+        earlier = quote.get('attribution_witness', {}).get('parts', ())
+        if earlier or quote['basis']=='explicit_reporting_clause':
+            return actor,marked,[*earlier,witness]
+
+    if (not start and index>=2 and QUESTIONS_COMPARISON.fullmatch(thought)
+            and DECLINES_HELP.fullmatch(spoken) and not text[right:].strip()):
+        prior,beat = blocks[index-2:index]
+        if all(usable(row) and scenes[row.id]==scene for row in (prior,beat)):
+            actor,partner = reported_owner(quotes[prior.id]),reported_owner(quotes[beat.id])
+            answered = any(q['speaker']==partner and COMPARES_PARTNER.search(
+                               visible_source(beat)[q['parts'][0]['start']:q['parts'][0]['end']])
+                           for q in quotes[beat.id])
+            if actor and partner and actor!=partner and answered and quote.get('speaker') in (None,actor):
+                return actor,marked,[part(prior,0,len(prior.source)),part(beat,0,len(beat.source)),witness]
+
+    if (start and 3<=index<len(blocks)-1 and STOPS_OPPONENT.fullmatch(thought)
+            and CALLS_NEXT_ROUND.fullmatch(spoken) and OPPONENT_TRIES_TO_RISE.search(text[:start])):
+        before,after = blocks[index-3:index],blocks[index+1]
+        if not all(usable(row) and scenes[row.id]==scene and row.id not in occupied for row in (*before,after)):
+            return None
+        actions = [visible_source(row) for row in before]
+        attack = ATTACK_FOLLOWS.match(visible_source(after))
+        if (attack and not any(QUOTE_MARK.search(row) or MEDIATED_WORDS.search(row) for row in actions)
+                and (anchor := named_subject(actions[0],names))):
+            actor = anchor[2]
+            pronoun = attack[1].casefold()
+            if (compatible(roles[actor],pronoun) and quote.get('speaker') in (None,actor)
+                    and all(owner==actor for row in actions for _,_,owner in narration_index(row,(),names))):
+                return actor,marked,[*(part(row,0,len(row.source)) for row in before),witness,
+                                     part(after,0,len(after.source))]
+    return None
+
+
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
-                         witnessed_skill_invocations=False,unquoted_vocal_reports=False):
+                         witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
+                         unmarked_skill_releases=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -716,12 +814,26 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
-    if pronoun_thought_introductions:
+    if pronoun_thought_introductions or mixed_thoughts:
         for fragment in fragments:
             if len(fragment['parts'])==1 and fragment.get('quoted',True) and not fragment.get('spoken_form'):
                 prior_quotes[fragment['parts'][0]['block']].append(fragment)
+    def witnesses(proof):
+        return [{**row,'visible_sha256':digest(raw_source[row['block']][row['start']:row['end']].encode())}
+                for row in proof]
+
     for index,block in enumerate(blocks):
-        if block.id in occupied or not usable(block):
+        if block.id in occupied:
+            if mixed_thoughts and prior_quotes.get(block.id) and usable(block):
+                scene = scenes[block.id]
+                if scene not in cached_names:
+                    cached_names[scene] = named_roles(roles,scene)
+                if marked := marked_thought_before_dialogue(
+                        blocks,index,scenes,prior_quotes,cached_names[scene],roles,occupied):
+                    actor,span,proof = marked
+                    yield scene,actor,[span],None,witnesses(proof)
+            continue
+        if not usable(block):
             continue
         text = visible_source(block)
         if ranked_skill_invocations and text.strip().casefold()=='key skills:':
@@ -758,9 +870,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             pronoun_tag = None
         introduced = (introduced_question(blocks,index,text,scenes,occupied)
                       or introduced_reaction_pair(blocks,index,text,scenes,occupied)) if thought_introductions else None
-        styles = {(row['source_start'],row['source_end']) for row in block.locator.get('inline_semantics',())
-                  if (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
-                      or row['kind']=='emphasis' and row.get('element')=='em')}
+        styles = italic_ranges(block)
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
         action_start = None
@@ -777,6 +887,10 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             reflection = next((tag for tag in MARKED_THOUGHT_REACTION.finditer(text)
                                if tag.span('word') in styles or tag.span('thought') in styles),None)
         skill_use = marked_skill_use(text,styles) if witnessed_skill_invocations else None
+        unmarked_release = (unmarked_skill_releases and skill_use is None and MARKED_SKILL_NAME.fullmatch(text)
+                            and skill_key(text[:-1]) in skill_evidence)
+        if unmarked_release:
+            skill_use = (0,len(text))
         outcry = unquoted_vocal_reports and UNQUOTED_OUTCRY.fullmatch(text)
         if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use,outcry))
                 and thought_start is None and action_start is None):
@@ -889,11 +1003,10 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = None
         elif skill_use and (invocation:=witnessed_skill_use(
                 blocks,index,skill_use,scenes,names,roles,occupied,
-                skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])))):
+                skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])),unmarked_release=unmarked_release)):
             actor,proof = invocation
             parts = [part(block,*skill_use)]
             observed = None
         else:
             continue
-        yield scene,actor,parts,observed,[{**row,'visible_sha256':digest(raw_source[row['block']][row['start']:row['end']].encode())}
-                                         for row in proof]
+        yield scene,actor,parts,observed,witnesses(proof)

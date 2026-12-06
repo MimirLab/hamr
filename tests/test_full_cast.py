@@ -14515,3 +14515,45 @@ def test_timing_questions_use_the_named_customer_and_the_attendant_activation(co
                      {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
     assert witnessed == ({'duration': 'Dara', 'requests': 'Dara', 'starts': 'the operator'}
                          if considers == 'Dara' else {})
+
+
+@pytest.mark.parametrize('release', ['loosed his loaded arrow', 'examined his loaded arrow'])
+def test_unmarked_skill_title_needs_a_witnessed_release_and_immediate_effect(release):
+    book = Document('The watchtower', 'epub', 'unmarked-released-skill', [
+        Block('voice', '“I only have one arrow,” said Fen.', {}),
+        Block('notice', 'Skill evolved!', {}),
+        Block('skill', 'Wind Dart [Rare] -> Air Bolt [Epic]', {}),
+        Block('footing', 'Fen stomped. He got his feet under him.', {}),
+        Block('act', f'Then he {release}.', {}),
+        Block('invocation', 'Air Bolt!', {}),
+        Block('effect', "He wasn't ready for how bright the sky would get. It took his breath away.", {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-494')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] == 'invocation'
+                 and {'notice', 'footing', 'act', 'effect'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert witnessed == (['Fen'] if release.startswith('loosed') else [])
+
+
+@pytest.mark.parametrize('italic', [True, False])
+def test_marked_comparison_reaction_before_speech_uses_existing_dialogue_partners(italic):
+    thought = 'I’m like a what now?'
+    text = thought + ' “I don’t need your help.”'
+    inline = [{'kind': 'font_style', 'style': 'italic', 'source_start': 0,
+               'source_end': len(thought), 'source': thought}] if italic else []
+    book = Document('On the road', 'epub', 'marked-thought-before-dialogue', [
+        Block('question', '“Why are you following me?” asked Dana.', {}),
+        Block('comparison', '“It’s obvious,” said Cora. “You’re like a beacon to us.”', {}),
+        Block('reaction', text, {'inline_semantics': inline}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-494')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    recovered = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'reaction'
+                 and q.get('quoted') is False]
+    assert [(roles[q['speaker']], q['parts'][0]['start'], q['parts'][0]['end']) for q in recovered] == (
+        [('Dana', 0, len(thought))] if italic else [])
+    spoken, = [q for q in cast['quotation_fragments']
+               if q['parts'][0]['block'] == 'reaction' and q.get('quoted', True)]
+    assert spoken['parts'][0]['start'] == len(thought) + 1
