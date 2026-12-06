@@ -13780,3 +13780,22 @@ def test_reported_contract_questions_share_the_named_interviewers(last_reactor):
     witnessed = [roles[quote['speaker']] for quote in quotes
                  if any(part['block'] == 'reaction' for part in quote.get('attribution_witness', {}).get('parts', ()))]
     assert witnessed == (['Nahla', 'Bren', 'Nahla', 'Bren'] if last_reactor == 'Bren' else [])
+
+
+@pytest.mark.parametrize('clapper', ['Soren', 'Mika'])
+def test_the_contract_counterparty_keeps_the_witnessed_signoff(clapper):
+    book = Document('The bargain', 'epub', 'contract-giver-signoff', [
+        Block('speaker', '“They will hold their value,” said Soren.', {}),
+        Block('recipient_lead', '“I will keep them intact,” said Mika.', {}),
+        Block('hands_over', '“Each one of these is worth twice its weight in silver,” said Soren.', {}),
+        Block('puts_away', 'Mika put them all in her bag of holding.', {}),
+        Block('signoff', f'“And that should be it!” {clapper} clapped his hands. '
+              '“To a long and fruitful partnership! We can meet again next spring.”', {}),
+        Block('farewell', 'He grinned and held out a hand for a high-five. Mika watched.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-475')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'signoff']
+    recovered = [roles[q['speaker']] for q in quotes
+                 if any(p['block'] == 'hands_over' for p in q.get('attribution_witness', {}).get('parts', ()))]
+    assert recovered == (['Soren', 'Soren'] if clapper == 'Soren' else [])

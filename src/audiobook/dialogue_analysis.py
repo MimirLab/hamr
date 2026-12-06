@@ -4454,6 +4454,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             hearings = (handoff for pos,group in sequence.turns.items() if len(group)==4
                         for handoff in witnessed_negotiation_questions(sequence,pos,group[0]['scene']))
             handoffs = chain(hearings,handoffs)
+        if identity_revision>=358:
+            from .dialogue_contract_exchange import witnessed_contract_exchange
+
+            handoffs = chain(witnessed_contract_exchange(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
