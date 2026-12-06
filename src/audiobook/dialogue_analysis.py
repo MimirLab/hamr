@@ -4528,6 +4528,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_commands import witnessed_field_orders
 
             handoffs = chain(witnessed_field_orders(sequence),handoffs)
+        if identity_revision>=374:
+            from .dialogue_ship import witnessed_trainee_and_ship_dialogue
+
+            handoffs = chain(witnessed_trainee_and_ship_dialogue(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

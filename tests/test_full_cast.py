@@ -14307,3 +14307,56 @@ def test_cover_agreement_owns_the_speaker_before_the_other_persons_order():
     assert [q['speaker'] for q in quotes if q['parts'][0]['block'] in {'2','4','6','7'}] == [
         'lina','lina','lina','lina','dane']
     assert any('she sighed' in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize('requester', ['Leo', 'Mira'])
+def test_the_named_instructor_answers_a_trainees_permission_request(requester):
+    lines = [
+        f'“Sir!” {requester} piped up, bright-eyed. “Could you let us handle it? It would help us learn, sir!”',
+        'Mira thought about it. Then shrugged. “Sure.”',
+        'They picked up their practice swords.',
+    ]
+    doc = Document('The yard', 'epub', 'training-permission', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    recipe = {'roles': {'leo': {'label': 'Leo'}, 'mira': {'label': 'Mira'}}}
+    previous, current = [plan(doc, {'full_cast': recipe}, rule_revision=rule)
+                         for rule in ('faithful-490', 'faithful-491')]
+    before, after = (value['full_cast']['quotation_fragments'] for value in (previous, current))
+    assert [quote['parts'] for quote in before] == [quote['parts'] for quote in after]
+    if requester == 'Leo':
+        assert [quote['speaker'] for quote in after if quote['parts'][0]['block'] == '1'] == ['mira']
+        assert all(unit['cast']['speaker'] == 'narrator' for unit in current['utterances']
+                   if 'Then shrugged' in unit['text'])
+    else:
+        assert before == after
+
+
+def test_a_captain_description_requires_one_role_in_the_current_scene():
+    from types import SimpleNamespace
+    from audiobook.dialogue_ship import local_captain
+
+    sequence = SimpleNamespace(roles={
+        'earlier': {'label': 'the captain', 'scope_scene': 3},
+        'current': {'label': 'the captain', 'scope_scene': 4},
+        'named': {'label': 'Captain Lee'},
+    })
+    assert local_captain(sequence, 4) == 'current'
+    assert local_captain(sequence, 5) is None
+    sequence.roles['another'] = {'label': 'the captain', 'scope_scene': 4}
+    assert local_captain(sequence, 4) is None
+
+def test_the_instructor_owns_the_first_order_when_the_trainees_acknowledge():
+    lines = [
+        'Pavel wasn’t a very talkative person himself. That made the greeting rather awkward. He just grunted. “Right. Let’s get started.”',
+        'They all nodded quickly. “Yes sir!”',
+    ]
+    doc = Document('Practice', 'epub', 'opening-training-order', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    recipe = {'roles': {'pavel': {'label': 'Pavel'}}}
+    result = plan(doc, {'full_cast': recipe}, rule_revision='faithful-491')
+    quotes = result['full_cast']['quotation_fragments']
+    assert [quote['speaker'] for quote in quotes] == ['pavel', None]
+    assert all(unit['cast']['speaker'] == 'narrator' for unit in result['utterances']
+               if 'He just grunted' in unit['text'])
