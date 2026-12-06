@@ -198,7 +198,7 @@ OPENING_REVIEW = 'ASR misses the opening words of the planned reading; inspect p
 RETAKEN_OPENING_REVIEW = 'An independent speech check has yet to confirm the replacement opening words.'
 RETAKEN_COUNT_REVIEW = 'An independent speech check has yet to confirm the replacement count.'
 RETAKEN_COPULA_REVIEW = 'An independent speech check has yet to confirm the replacement wording.'
-RETAKEN_INTERFACE_RARITY_REVIEW = 'An independent speech check has yet to confirm the replacement rarity.'
+RETAKEN_INTERFACE_RARITY_REVIEW = 'An independent speech check has yet to confirm the replacement grade or rarity.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
 
 

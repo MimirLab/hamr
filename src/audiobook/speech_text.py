@@ -145,31 +145,82 @@ def copula_variant(unit, spans):
     return text if comparison_tokens(text)==comparison_tokens(original) else ''
 
 
+def standalone_interface_grade(unit, part, span, printed, observed):
+    from .cast_displays import RANKING_ENTRY
+    from .speech_compare import comparison_tokens, notation_observation
+    from .spoken_forms import number
+
+    entry = RANKING_ENTRY.fullmatch(printed)
+    grade = re.search(r' \(([A-Z])\)$', printed)
+    if not entry or not grade or part['start']<span['start'] or part['end']!=span['end']:
+        return None
+    text = unit['text']
+    piece = printed[part['start']-span['start']:]
+    name = entry['name'].strip()
+    named_grade = f'{name} ({grade[1]})'
+    expected = {named_grade} if piece==named_grade else set()
+    if piece==printed and entry['ordinal']:
+        expected.add(f"Number {number(int(entry['ordinal']))}, {named_grade}")
+    if text not in expected:
+        return None
+    heading = text[:-len(grade[0])]
+    before = comparison_tokens(heading)
+    field = comparison_tokens(grade[1])
+    alternate = f'{heading}. {grade[1]}.'
+    if (not field or comparison_tokens(text)!=before+field
+            or comparison_tokens(alternate)!=before+field):
+        return None
+    if observed is not None and comparison_tokens(notation_observation(text,observed))!=before:
+        return None
+    return {'block':span['block'],'source_sha256':span['sha256'],
+            'token_range':[len(before),len(before)+len(field)]},alternate
+
+
 def interface_rarity_recovery(job, unit, observed=None):
-    """Separate a typed ability's status and rarity when a reader misses only the rarity."""
+    """Separate a missing grade or rarity from its exact printed interface label."""
     from .cast_displays import LABEL_PROTECTED, ROLE
+    from .core import digest
     from .display_speech_qa import full_source
     from .interface_readings import ABILITY_RARITY_HEADING, label_words
     from .speech_compare import comparison_tokens, notation_observation
 
     cast = unit.get('cast',{})
-    if (cast.get('speaker')!=ROLE or not cast.get('reading_parts') or not cast.get('evidence')
+    if (cast.get('speaker')!=ROLE or not cast.get('reading_parts')
             or any(unit.get(flag) for flag in ('performance','reaction','fragment_echo','quote_timing'))):
         return None
     part = cast['reading_parts'][0]
-    span = cast['evidence'][0]
-    if part['start'] or span['block']!=part['block']:
-        return None
-    text = unit['text']
-    heading = text[:part['end']]
-    if not heading or text[len(heading):len(heading)+1] not in ('',' '):
-        return None
     block = next((row for row in job['document']['blocks'] if row['id']==part['block']),None)
     if (not block or block['role']!='body' or block.get('issue') or any(
             row['kind'] in LABEL_PROTECTED for row in block['locator'].get('inline_semantics',()))):
         return None
+    evidence = cast.get('evidence')
+    if not evidence:
+        source = block['source']
+        if (cast.get('kind')!='displayed_speech' or len(cast['reading_parts'])!=1
+                or unit.get('sources')!=[block['id']] or part['start']
+                or part['end'] not in (len(source),len(unit['text']))):
+            return None
+        # Older targeted repairs recorded offsets in the normalized reading.
+        # Rebuild the whole span only when the literal field yields that reading.
+        printed = source.strip()
+        start = len(source)-len(source.lstrip())
+        end = len(source.rstrip())
+        span = {'block':block['id'],'start':start,'end':end,'sha256':digest(printed.encode())}
+        return standalone_interface_grade(unit,span,span,printed,observed)
+    span = evidence[0]
+    if span['block']!=part['block']:
+        return None
     printed = full_source(span,{block['id']:block['source']})
-    if not printed or not (match:=ABILITY_RARITY_HEADING.fullmatch(printed)):
+    if not printed:
+        return None
+    if len(cast['reading_parts'])==len(cast['evidence'])==1 and (
+            grade:=standalone_interface_grade(unit,part,span,printed,observed)):
+        return grade
+    if part['start'] or not (match:=ABILITY_RARITY_HEADING.fullmatch(printed)):
+        return None
+    text = unit['text']
+    heading = text[:part['end']]
+    if not heading or text[len(heading):len(heading)+1] not in ('',' '):
         return None
     title, mode, rarity = (match[name] for name in ('title','mode','rarity'))
     rarity = label_words(rarity)

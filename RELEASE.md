@@ -1,5 +1,7 @@
 # hamr development
 
+- Game Interface retakes can separate a printed grade from the name when two speech checks hear the complete name and miss the same grade.
+
 - Official CUDA startup allows up to fifteen minutes for a cold model load. Storage timeouts during environment checks remain distinct from changed assets.
 - Speech review can match verifier spacing inside a printed decimal when the complete reading agrees and the decimal precision is preserved.
 - Speech review can verify stand-alone printed web addresses when a reader varies the spacing but preserves the exact address.
