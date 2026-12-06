@@ -12464,3 +12464,95 @@ def test_counteroffer_and_named_appeal_ground_the_customers_short_refusal(heard_
         assert last['attribution_witness']['kind']=='exchange'
     else:
         assert first==last
+
+
+@pytest.mark.parametrize('title,quoted_minutes,expected',[
+    ('examiner',12,True),
+    ('examiner',21,False),
+    ('assistant',12,False),
+])
+def test_verified_report_echo_preserves_both_speakers(title,quoted_minutes,expected):
+    lines = [
+        'The examiner cleared her throat. “As requested, I ended your test early.”',
+        'Dana froze.',
+        '“Your final test results are: 6 points in 12 minutes.”',
+        'There was a long silence.',
+        '“Err,” said Dana. “I thought I misheard you say 6 points in 12 minutes.”',
+        f'“I did say that,” said the {title} lady.',
+        f'“6 points. In {quoted_minutes} minutes.”',
+        '“That’s right.”',
+        f'“{quoted_minutes} minutes!”',
+        '“Yes.”',
+    ]
+    doc = Document('The test','epub','repeated-number-report',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{'dana':{'label':'Dana'},'examiner':{'label':'the examiner lady'},
+                      'assistant':{'label':'the assistant lady'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-442','faithful-443')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not expected:
+        assert before==after
+        return
+    expected_roles = {'0':'examiner','2':'examiner','6':'dana','7':'examiner','8':'dana','9':'examiner'}
+    for row in after:
+        index = row['parts'][0]['block']
+        if index not in expected_roles:
+            continue
+        assert row['speaker']==expected_roles[index]
+        for part in row['attribution_witness']['parts']:
+            source = lines[int(part['block'])][part['start']:part['end']]
+            assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'Dana froze' in unit['text'] or 'cleared her throat' in unit['text'])
+
+
+@pytest.mark.parametrize('reply,verified',[
+    ('Yes, ma’am. I understand.',True),
+    ('Is dinner served?',False),
+])
+def test_named_attendant_answers_their_employer(reply,verified):
+    doc = Document('Dinner','epub','named-assistant',[
+        Block('a','“We’ll wait another hour,” Dana grumbled.',{}),
+        Block('b',f'Her secretary Ivo nodded. “{reply}”',{}),
+    ])
+    recipe = {'roles':{'dana':{'label':'Dana'},'ivo':{'label':'Ivo'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-442','faithful-443')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    if verified:
+        assert after[-1]['speaker']=='ivo'
+        assert after[-1]['attribution_witness']['kind']=='exchange'
+    else:
+        assert before==after
+
+
+@pytest.mark.parametrize('hearing_actor,expected',[
+    ('Ivo',{'2','4','5','8'}),
+    ('Riley',set()),
+])
+def test_departing_guest_and_challenger_keep_their_short_replies(hearing_actor,expected):
+    lines = [
+        '“I’ll see you tomorrow,” Ivo said. He turned to walk away.',
+        '“Wait!” cried Dana. “What did you change?!”',
+        '“What?”',
+        '“You’ve taken the key, haven’t you? Tell me!” They all stared at her.',
+        f'{hearing_actor} looked confused. “What?”',
+        '“How did you open the gate?!”',
+        '“I turned the handle,” said Ivo. “It was already open.”',
+        'A long silence.',
+        '“…Ah.”',
+        'Then Dana looked stunned.',
+    ]
+    doc = Document('The gate','epub','challenger-and-guest',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{label.casefold():{'label':label} for label in ('Dana','Ivo','Riley')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-442','faithful-443')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    changed = {q['parts'][0]['block']:q for prior,q in zip(before,after,strict=True) if prior!=q}
+    assert set(changed)==expected
+    for index,row in changed.items():
+        assert row['speaker']==('ivo' if index in ('2','4') else 'dana')
+        assert row['attribution_witness']['kind']=='exchange'

@@ -4278,6 +4278,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_bargaining import bargaining_turns
 
             handoffs = chain(bargaining_turns(sequence),handoffs)
+        if identity_revision>=326:
+            from .dialogue_role_exchanges import witnessed_role_exchanges
+
+            handoffs = chain(witnessed_role_exchanges(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
