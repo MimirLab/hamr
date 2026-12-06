@@ -3433,6 +3433,26 @@ def test_named_handoffs_protect_the_narrated_actions(case):
                if any(phrase in line['text'] for phrase in ('Kai shrugged','She winked','had said','Dana walked away')))
 
 
+@pytest.mark.parametrize('speaker',['Dana','Vera'])
+def test_a_taunt_requires_the_same_named_actor_at_both_ends(speaker):
+    passages = {
+        'start':'Dana cackled. “You have come a long way.”',
+        'middle':'He licked his lips. “You made my captain very angry.”',
+        'thought':'What had they discovered?',
+        'end':f'“Well?!” {speaker} swept his arms across the gathered guards. “Enough for you?”',
+    }
+    document = Document('The patrol','text','witnessed-taunt',
+                        [Block(block,source,{}) for block,source in passages.items()])
+    result = plan(document,{'full_cast':{'roles':{'dana':{'label':'Dana'},'vera':{'label':'Vera'}}}})
+    quote, = [part for part in result['full_cast']['quotation_fragments'] if part['parts'][0]['block']=='middle']
+    if speaker=='Dana':
+        assert quote['speaker']=='dana' and quote['attribution_witness']['kind']=='exchange'
+    else:
+        assert not quote.get('attribution_witness')
+    narrated, = [row for row in result['utterances'] if 'licked his lips' in row['text']]
+    assert narrated['cast']['speaker']=='narrator'
+
+
 @pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
 def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
     paragraphs = {

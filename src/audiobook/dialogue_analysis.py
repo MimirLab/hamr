@@ -4333,6 +4333,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             interviews = list(witnessed_interviews(sequence))
             indefinite_descriptions.update(identifier for _,_,ids in interviews for identifier in ids)
             handoffs = chain(interviews,handoffs)
+        if identity_revision>=336:
+            from .dialogue_companion_turns import witnessed_companions
+
+            handoffs = chain(witnessed_companions(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

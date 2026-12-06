@@ -122,6 +122,18 @@ def _decline_after(groups,index,get_row,blocks,order,actor):
     return c,(*refusal,*reason,*alert),alert[0]['id']
 
 
+def reciprocal_reply(answer,remark,offer):
+    if (answer.before.strip() or answer.after.strip() or not CONFIRMATION.match(answer.words().lstrip(' ….'))
+            or remark.before.strip() or not (reaction:=RECIPROCAL_REACTION.fullmatch(remark.after))
+            or not FIRST_PERSON.search(remark.words()) or not SECOND_PERSON.search(remark.words())
+            or offer.after.strip() or not INVITATION.match(offer.words())):
+        return None
+    actor = reaction['actor'].casefold()
+    other = {'him':'he','her':'she'}[reaction['other'].casefold()]
+    if actor!=other and _matches_actor(REFLECTIVE_BEAT,offer.before,other):
+        return actor,other
+
+
 def witnessed_pronoun_conversation(analysis, fragments, speaker):
     """Bind opposing pronouns to a witnessed pair before propagating a turn."""
     order = analysis.block_order
@@ -150,15 +162,10 @@ def witnessed_pronoun_conversation(analysis, fragments, speaker):
         answer,remark,offer = rows
         start = order[answer.block.id]
         if ([order[row.block.id] for row in rows]!=list(range(start,start+3))
-                or answer.before.strip() or answer.after.strip() or not CONFIRMATION.match(answer.words().lstrip(' ….'))
-                or remark.before.strip() or not (reaction:=RECIPROCAL_REACTION.fullmatch(remark.after))
-                or not FIRST_PERSON.search(remark.words()) or not SECOND_PERSON.search(remark.words())
-                or offer.after.strip() or not INVITATION.match(offer.words())):
+                or not (speakers:=reciprocal_reply(answer,remark,offer))):
             continue
-        actor = reaction['actor'].casefold()
-        other = {'him':'he','her':'she'}[reaction['other'].casefold()]
-        if (actor==other or not _matches_actor(REFLECTIVE_BEAT,offer.before,other)
-                or not compatible(analysis.roles[asker],actor) or not compatible(analysis.roles[respondent],other)):
+        actor,other = speakers
+        if not compatible(analysis.roles[asker],actor) or not compatible(analysis.roles[respondent],other):
             continue
         names = named_roles(analysis.roles,scene)
         pair = {asker,respondent}

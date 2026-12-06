@@ -214,20 +214,25 @@ def short_exchange(sequence, pos, scene):
         yield [*assignments(partner,reply),*assignments(observer,react)],proof,set()
 
 
-def warning_sequence(sequence,pos,scene):
+def warning_sequence(sequence,pos,scene,*,witnessed_pair=None):
     """Keep the person who notices a disturbance through the listener's questions."""
     first,question,hush,whisper,repeat,report = (
         sequence.row(pos+offset,scene,count)
         for offset,count in ((0,1),(1,1),(2,1),(4,2),(5,1),(6,1)))
-    observer = sequence.owner(first)
-    listener = sequence.owner(question)
+    if witnessed_pair is None:
+        observer = sequence.owner(first)
+        listener = sequence.owner(question)
+    else:
+        observer,listener = witnessed_pair
     observed = sequence.text(pos+3) or ''
-    if (not observer or not listener or listener==observer or not sequence.grounded(first.quotes[0])
+    if (not first or not observer or not listener or listener==observer
+            or witnessed_pair is None and not sequence.grounded(first.quotes[0])
             or not NOTICES_CHANGE.match(first.words()) or not bare(question) or not CUT_SHORT.fullmatch(question.words())
             or not bare(hush) or not HUSH.fullmatch(hush.words()) or not WATCHES_REACTION.match(observed)
             or not whisper or whisper.before.strip() or whisper.after.strip()
             or not (tag:=_tag(whisper)) and not REPORT.fullmatch(whisper.text,whisper.parts[0]['end'],whisper.parts[1]['start'])
-            or not bare(repeat) or sequence.owner(repeat)!=listener or not ASKS_WHAT_HAPPENED.fullmatch(repeat.words())
+            or not bare(repeat) or witnessed_pair is None and sequence.owner(repeat)!=listener
+            or not ASKS_WHAT_HAPPENED.fullmatch(repeat.words())
             or not bare(report) or not FIRST_PERSON.search(report.words()) or not SENSORY_REPORT.search(report.words())):
         return
     tag = tag or REPORT.fullmatch(whisper.text,whisper.parts[0]['end'],whisper.parts[1]['start'])
@@ -238,7 +243,8 @@ def warning_sequence(sequence,pos,scene):
                 break
             continue
         close = sequence.row(pos+offset+1,scene,1)
-        if (not close or sequence.owner(close)!=listener or end.after.strip()
+        if (not close or sequence.owner(close) not in ((None,listener) if witnessed_pair else (listener,))
+                or end.after.strip()
                 or not end.before.startswith(('He ', 'She '))
                 or any(sequence.turns.get(i) for i in range(pos+7,pos+offset))):
             break
@@ -248,7 +254,11 @@ def warning_sequence(sequence,pos,scene):
                 or not VOICE_STATE.fullmatch(end.text,first_report.end(),right['start'])):
             break
         if proof:=sequence.proof(pos,pos+offset+1,scene,{observer,listener}):
-            yield assignments(observer,hush,whisper,report,end),proof,{q['id'] for row in (hush,whisper) for q in row.quotes}
+            if witnessed_pair is not None:
+                yield [*assignments(observer,first,hush,whisper,report,end),
+                       *assignments(listener,question,repeat)],proof,set()
+            else:
+                yield assignments(observer,hush,whisper,report,end),proof,{q['id'] for row in (hush,whisper) for q in row.quotes}
         break
 
 
