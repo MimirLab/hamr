@@ -12828,3 +12828,57 @@ def test_repeated_demand_uses_the_named_outcry_and_silent_listener(final_actor,e
         source = lines[int(part['block'])][part['start']:part['end']]
         assert digest(source.encode())==part['visible_sha256']
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'Jules Mills did nothing' in unit['text'])
+
+
+@pytest.mark.parametrize('addressed,expected',[
+    ('Liam',True),
+    ('Mia',False),
+])
+def test_an_interviewers_entrance_identifies_the_voice_and_the_guest(addressed,expected):
+    lines = [
+        f'“{addressed}! Wait up!” cried a familiar little voice.',
+        'He felt a tug on the back of his sleeve. He turned.',
+        'It was Ari, holding a little crystal microphone.',
+        '“Hi!” beamed Ari. “Can I give you an interview?”',
+        'Liam blinked. “Sure.”',
+        '“Okay!”',
+        'Ari blinked at Liam. Liam blinked back.',
+        '“Um,” said Ari.',
+    ]
+    doc = Document('The plaza','epub','field-interview-opening',[
+        Block(str(index),line,{}) for index,line in enumerate(lines)
+    ])
+    recipe = {'roles':{name.casefold():{'label':name} for name in ('Ari','Liam','Mia')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-450','faithful-451')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not expected:
+        assert before==after
+        return
+    assert [row['speaker'] for row in after]==['ari','ari','ari','liam','ari','ari']
+    for part in after[0]['attribution_witness']['parts']:
+        source = lines[int(part['block'])][part['start']:part['end']]
+        assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'felt a tug' in unit['text'])
+
+
+@pytest.mark.parametrize('announcement,expected',[
+    ('Dana Mills—final run-time—twelve minutes!',True),
+    ('Would you like a glass of water?',False),
+])
+def test_typed_result_recovers_the_technicians_incomplete_reporting_verb(announcement,expected):
+    source = f'The technician cleared her throat and announce shakily, “{announcement}”'
+    doc = Document('The test','epub','technician-result',[
+        Block('a',source,{}),
+    ])
+    old,new = [plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-450','faithful-451')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not expected:
+        assert before==after
+        return
+    fragment, = after
+    label, = [role['label'] for role in new['full_cast']['roles'] if role['id']==fragment['speaker']]
+    assert label=='The technician'
+    assert fragment['basis']=='explicit_reporting_clause'
+    assert any(unit['cast']['speaker']=='narrator' and 'cleared her throat' in unit['text'] for unit in new['utterances'])

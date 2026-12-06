@@ -1470,10 +1470,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
-                    named_question_leads=False, adjacent_named_reports=False):
+                    named_question_leads=False, adjacent_named_reports=False, results_announcements=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
+    if results_announcements:
+        from .dialogue_interviews import ANNOUNCER_AT_ARRAY, REPORT_TIME
 
     cue_pattern = '|'.join(sorted(cue_pattern.split('|'),key=len,reverse=True))
     if kinship_reports:
@@ -1682,6 +1684,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 suffix += '  '+continuation
         prefix_match = before.search(prefix) or (repeated_words and repeated_words.search(prefix))
         prefix_match = prefix_match or before_inverted.search(prefix) or before_relative.search(prefix)
+        if (prefix_match is None and results_announcements and not (quote.continued_at or quote.missing_opening)
+                and REPORT_TIME.fullmatch(text[quote.content_start:quote.end-1].strip())):
+            prefix_match = ANNOUNCER_AT_ARRAY.fullmatch(prefix)
         if prefix_match is None and rejoinder_reports:
             prefix_match = next((candidate for pattern in rejoinder_openings
                                  if (candidate:=reporting_actor(pattern.search(prefix)))),None)
@@ -2659,7 +2664,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_purred_reports=identity_revision>=267,
                                  responsive_delivery=identity_revision>=295,
                                  narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
-                                 adjacent_named_reports=identity_revision>=327)
+                                 adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
@@ -4320,6 +4325,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_commands import witnessed_commands
 
             handoffs = chain(witnessed_commands(sequence),handoffs)
+        if identity_revision>=334:
+            from .dialogue_interviews import witnessed_interviews
+
+            interviews = list(witnessed_interviews(sequence))
+            indefinite_descriptions.update(identifier for _,_,ids in interviews for identifier in ids)
+            handoffs = chain(interviews,handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
