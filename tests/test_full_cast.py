@@ -13712,3 +13712,49 @@ def test_a_witnessed_discovery_allows_the_listener_to_be_mentioned_between_turns
         assert all(not row.get('attribution_witness') for row in announcement)
     prose, = [row for row in reading['utterances'] if 'scout’s attention' in row['text']]
     assert prose['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('interruption', [False, True])
+def test_quiet_visit_keeps_the_witnessed_host_and_named_visitor(interruption):
+    later = 'Then Inez stepped between them.' if interruption else 'They both knew whom he meant.'
+    doc = Document('The ridge', 'epub', 'quiet-visit-withdrawal', [
+        Block('earlier', '“I preferred it quiet,” said Rion.', {}),
+        Block('observed_bystander', '“Let me rest here,” said Inez.', {}),
+        Block('earlier_opponent', '“I will stay,” said Victor.', {}),
+        Block('host', 'Around evening, Rion found Inez asleep beside the well.', {}),
+        Block('avoidance', 'He tried staying out of the public eye.', {}),
+        Block('noise', 'Music came from the square.', {}),
+        Block('departure', 'He excused himself and made for the far ledge. There he sat alone.', {}),
+        Block('recollection', 'Victor still lived. Every time he thought about how it ended, he grew quiet.', {}),
+        Block('visitor', 'And later, Nora herself came to visit.', {}),
+        Block('joins', '“Can I join you?”', {}),
+        Block('sits', 'He shrugged. She sat down beside him, looking at him.', {}),
+        Block('notices', '“You seem… tense.”', {}),
+        Block('thinks', 'It had been a long day.', {}),
+        Block('opening', '“We have to return,” he said. “I need to put this right.”', {}),
+        Block('interruption', later, {}),
+        Block('comfort', '“We can do that tomorrow,” said Nora softly. “Can we rest first?”', {}),
+        Block('leans', 'She leaned her head against his chest.', {}),
+        Block('address', '“Nora—” he said hesitantly.', {}),
+        Block('response', '“I know,” she whispered.', {}),
+        Block('pause', 'For a while, they sat there in silence.', {}),
+        Block('recalls', '“Earlier today,” he said. “In the storm. You came back for me.”', {}),
+        Block('continues', 'He felt bad about asking. “You cannot always do that, Nora.”', {}),
+        Block('question', 'She was quiet. Then she said—“It worked out, didn’t it?”', {}),
+        Block('reply', '“It won’t always.”', {}),
+        Block('assurance', 'She looked at him closely. “Yes, it will,” she said simply. “I trust you.”', {}),
+    ])
+    cast = plan(doc, {'full_cast': True}, rule_revision='faithful-473')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    checked = {'opening', 'address', 'recalls', 'continues', 'question', 'reply', 'assurance'}
+    results = {}
+    for quote in cast['quotation_fragments']:
+        block = quote['parts'][0]['block']
+        if block in checked and any(part['block'] == 'host' for part in quote.get('attribution_witness', {}).get('parts', ())):
+            results.setdefault(block, []).append(roles[quote['speaker']])
+    if interruption:
+        assert not results
+    else:
+        assert results == {'opening': ['Rion', 'Rion'], 'address': ['Rion'], 'recalls': ['Rion', 'Rion'],
+                           'continues': ['Rion'], 'question': ['Nora'], 'reply': ['Rion'],
+                           'assurance': ['Nora', 'Nora']}

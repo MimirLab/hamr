@@ -88,6 +88,21 @@ AFFECTIONATE_LOOK = re.compile(
 REASSURING_REPORT = re.compile(
     r'[ \t]*(?P<actor>he|she) (?:said|replied|answered)(?: [a-z]+ly)?'
     r'(?:,[ \t]+(?:yet |but )?[a-z]+ly)?(?:,?[ \t]+with [a-z ]{3,50})?\.[ \t]*',re.I)
+QUIET_VISIT_HOST = re.compile(
+    r"(?:(?:Around|Near) (?:early |late )?(?:evening|dawn|noon|sunset),[ \t]+)?"
+    r"(?P<host>[A-Z][\w’'-]*(?:[ \t]+[A-Z][\w’'-]*){0,2}) found "
+    r"(?P<other>[A-Z][\w’'-]*(?:[ \t]+[A-Z][\w’'-]*){0,2}) (?:asleep|blacked out)\b")
+AVOIDS_CROWD = re.compile(r'(?P<host>He|She) (?:tried staying|stayed) out of the public eye\b')
+WITHDRAWS_FROM_CROWD = re.compile(
+    r"\b(?P<host>He|She) excused (?:himself|herself) and made for\b[^.!?]{6,170}\."
+    r"[ \t]+There (?:he|she) sat\b")
+RECOLLECTS_OPPONENT = re.compile(
+    r"(?P<other>[A-Z][\w’'-]*(?:[ \t]+[A-Z][\w’'-]*){0,2}) still lived\."
+    r"[ \t]+Every time (?P<host>he|she) thought about how\b")
+SITS_WITH_HOST = re.compile(
+    r"(?:He|She) shrugged\.[ \t]+(?:He|She) sat down beside (?:him|her), looking at (?:him|her)\.")
+NOTICES_TENSION = re.compile(r'\byou seem[ .…]+(?:tense|upset|worried)\b',re.I)
+
 REPORTED_INTERVIEW = re.compile(r'(?:(?:When|Once) )?(?P<asker>he|she) asked (?P<respondent>him|her),[ \t]*',re.I)
 REPORTED_ANSWER = re.compile(r'[ \t]*(?P<actor>he|she) (?:said|answered|replied)(?: [a-z]+ly)?,[ \t]*',re.I)
 NEXT_REPORTED_QUESTION = re.compile(r'[ \t]*(?:And )?to the (?:next )?question,[ \t]*',re.I)
@@ -426,7 +441,34 @@ def negotiation(sequence,pos,scene):
             yield assignments(listener,asks),proof,set()
 
 
-def quiet_conversation(sequence,pos,scene):
+def witnessed_quiet_visit(sequence,pos,scene):
+    """Link the visiting speaker to the named character who left the crowd."""
+    comfort = sequence.row(pos+2,scene,2)
+    if not comfort or comfort.quotes[0].get('basis')!='explicit_reporting_clause':
+        return
+    visitor = sequence.speaker(comfort.quotes[0])
+    stage = sequence.text(pos-5) or ''
+    host = QUIET_VISIT_HOST.match(sequence.text(pos-10) or '')
+    avoid = AVOIDS_CROWD.match(sequence.text(pos-9) or '')
+    departs = WITHDRAWS_FROM_CROWD.search(sequence.text(pos-7) or '')
+    recalls = RECOLLECTS_OPPONENT.match(sequence.text(pos-6) or '')
+    if (not visitor or not host or not avoid or not departs or not recalls
+            or len({match['host'].casefold() for match in (avoid,departs,recalls)})!=1
+            or not any(owner==visitor and VISITING.match(stage,end)
+                       for _,end,owner in sequence.subjects(pos-5,scene))):
+        return
+    names = sequence.names(scene)
+    character = names.get(host['host'])
+    bystander = names.get(host['other'])
+    references = {owner for start,end,owner in sequence.subjects(pos-6,scene)
+                  if start==recalls.start('other') and end<=recalls.end('other')}
+    if (character and bystander and character!=visitor and bystander not in (character,visitor)
+            and len(references)==1 and not references.intersection({character,visitor})
+            and (proof:=sequence.proof(pos-10,pos-6,scene,{character,visitor,bystander,*references}))):
+        yield from quiet_conversation(sequence,pos,scene,witnessed_pair=(character,visitor,avoid['host'].casefold(),proof))
+
+
+def quiet_conversation(sequence,pos,scene, *, witnessed_pair=None):
     """Keep a pronoun-led exchange inside a witnessed visit by two participants."""
     visit = sequence.text(pos-5)
     joins = sequence.row(pos-4,scene,1)
@@ -434,24 +476,38 @@ def quiet_conversation(sequence,pos,scene):
     comfort = sequence.row(pos+2,scene,2)
     character = sequence.speaker(opening.quotes[0]) if opening else None
     visitor = sequence.speaker(comfort.quotes[0]) if comfort else None
-    if (not character or not visitor or character==visitor or not visit or not bare(joins)
-            or not JOINS.fullmatch(joins.words()) or sequence.owner(joins)!=visitor
+    if witnessed_pair:
+        character,visitor,viewpoint,lead = witnessed_pair
+        visitor_turn = (None,visitor)
+    else:
+        viewpoint,lead = None,[]
+        visitor_turn = (visitor,)
+    if (not character or not visitor or character==visitor or not visit or not bare(joins) or not opening or not comfort
+            or not JOINS.fullmatch(joins.words()) or sequence.owner(joins) not in visitor_turn
             or comfort.quotes[0].get('basis')!='explicit_reporting_clause'
             or not any(owner==visitor and VISITING.match(visit,end)
                        for _,end,owner in sequence.subjects(pos-5,scene))
             or opening.before.strip() or opening.after.strip() or not (anchor:=tagged(opening))
+            or viewpoint and anchor['actor'].casefold()!=viewpoint
             or not FIRST_PERSON.search(opening.words(0)) or not FIRST_PERSON.search(opening.words())):
         return
     pair = {character,visitor}
     if proof:=sequence.proof(pos-5,pos+2,scene,pair):
-        yield [(opening.quotes[1],character)],proof,set()
+        if witnessed_pair:
+            yield [*assignments(character,opening), *assignments(visitor,joins)],lead+proof,set()
+            concern = sequence.row(pos-2,scene,1)
+            if (bare(concern) and NOTICES_TENSION.search(concern.words())
+                    and SITS_WITH_HOST.fullmatch(sequence.text(pos-3) or '')):
+                yield assignments(visitor,concern),lead+proof,set()
+        else:
+            yield [(opening.quotes[1],character)],proof,set()
 
     embrace = sequence.text(pos+3)
     address = sequence.row(pos+4,scene,1)
     response = sequence.row(pos+5,scene,1)
     if (not embrace or not (lean:=LEANS_CLOSE.fullmatch(embrace)) or not address or not response
             or address.before.strip() or response.before.strip() or not (speaker_tag:=tagged(address))
-            or not (listener_tag:=tagged(response)) or sequence.owner(response)!=visitor
+            or not (listener_tag:=tagged(response)) or sequence.owner(response) not in visitor_turn
             or not ACKNOWLEDGES_FEELING.fullmatch(response.words())
             or sequence.names(scene).get(address.words().rstrip('—–-…').strip())!=visitor):
         return
@@ -462,7 +518,9 @@ def quiet_conversation(sequence,pos,scene):
             or (subject=='she' and lean['other'].casefold()!='her')):
         return
     if proof:=sequence.proof(pos-5,pos+5,scene,pair):
-        yield assignments(character,address),proof,set()
+        yield assignments(character,address),lead+proof,set()
+        if witnessed_pair:
+            yield assignments(visitor,response),lead+proof,set()
 
     pause = sequence.text(pos+6)
     recalls = sequence.row(pos+7,scene,2)
@@ -475,15 +533,16 @@ def quiet_conversation(sequence,pos,scene):
             or thought['actor'].casefold()!=subject or vocative(continues.words(),sequence.names(scene))!=visitor):
         return
     if proof:=sequence.proof(pos-5,pos+8,scene,pair):
-        yield assignments(character,recalls,continues),proof,set()
+        yield assignments(character,recalls,continues),lead+proof,set()
 
     question = sequence.row(pos+9,scene,1)
     concern = sequence.row(pos+10,scene,1)
     assurance = sequence.row(pos+11,scene,2)
-    if (sequence.owner(question)!=visitor or not (question_tag:=QUIET_QUESTION.fullmatch(question.before))
+    if (not question or sequence.owner(question) not in visitor_turn
+            or not (question_tag:=QUIET_QUESTION.fullmatch(question.before))
             or question_tag['actor'].casefold()!=other or not question.words().endswith('?')
             or not bare(concern) or not TEMPERED_REPLY.fullmatch(concern.words())
-            or not assurance or sequence.speaker(assurance.quotes[0])!=visitor
+            or not assurance or sequence.speaker(assurance.quotes[0]) not in visitor_turn
             or not (look:=AFFECTIONATE_LOOK.fullmatch(assurance.before))
             or look['actor'].casefold()!=other or look['other'].casefold()!={'he':'him','she':'her'}[subject]
             or not CONFIDENT_REPLY.fullmatch(assurance.words(0))
@@ -494,7 +553,10 @@ def quiet_conversation(sequence,pos,scene):
     if not tag or tag['actor'].casefold()!=other:
         return
     if proof:=sequence.proof(pos-5,pos+11,scene,pair):
-        yield assignments(character,concern),proof,set()
+        if witnessed_pair:
+            yield [*assignments(character,concern), *assignments(visitor,question,assurance)],lead+proof,set()
+        else:
+            yield assignments(character,concern),proof,set()
 
 
 def parallel_questions(sequence,pos,scene):

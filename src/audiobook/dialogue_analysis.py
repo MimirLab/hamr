@@ -4442,6 +4442,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_challenges import witnessed_group_orders
 
             handoffs = chain(witnessed_group_orders(sequence),handoffs)
+        if identity_revision>=356:
+            from .cast_sequence import witnessed_quiet_visit
+
+            visits = (handoff for pos,group in sequence.turns.items() if len(group)==2
+                      for handoff in witnessed_quiet_visit(sequence,pos,group[0]['scene']))
+            handoffs = chain(visits,handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
