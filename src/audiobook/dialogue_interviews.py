@@ -4,7 +4,7 @@ import re
 
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
-from .dialogue_context import addressed_owners
+from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
 from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import normalize_name
@@ -351,3 +351,101 @@ def witnessed_correspondents(sequence):
             yield from describes_the_scene(sequence,pos,scene,reporter,pronoun)
         elif FIELD_SELF_INTRO.fullmatch(row.words()):
             yield from reports_from_the_field(sequence,pos,scene,reporter,pronoun)
+
+
+OFFERS_QUICK_INTERVIEW = re.compile(r"\bare you free for (?:a quick |an )?interview\?",re.I)
+PASSES_TO_COLLEAGUE = re.compile(rf"(?:passing (?:it )?off to you|over to you), (?P<name>{REPORT_NAME})[.!]$")
+REPORTER_BEGINS = re.compile(
+    r"\bthe (?:panting |nervous |breathless )?reporter (?:started|began) (?:stammering|talking|speaking) at (?:him|her)\.")
+SHRUGS = re.compile(rf"(?P<name>{REPORT_NAME}) shrugged\.")
+ASKS_ABOUT_COMPOSURE = re.compile(r"\bhow(?:[’\x27]d| did) you stay (?:so )?calm\b",re.I)
+CONSIDERS_FAMILIAR_QUESTION = re.compile(rf"(?P<name>{REPORT_NAME}) got this kind of question\b")
+DENIES_COMPOSURE = re.compile(r"I (?:wasn[’\x27]t|was not) calm[,.!]",re.I)
+EXPLAINS_CALMLY = re.compile(r"[ \t]*(?P<subject>he|she) explained\.[ \t]*")
+SURPRISED_INTERVIEWER = re.compile(r"[ \t]*(?P<subject>He|She) didn[’\x27]t seem to expect that answer\.[ \t]*")
+LAUGHS_BRIEFLY = re.compile(r"[ \t]*(?P<subject>He|She) gave a (?:little|short) laugh\.[ \t]*")
+ASKS_ABOUT_DOUBT = re.compile(r"\bdid you have any doubts\b",re.I)
+DENIES_DOUBT = re.compile(r"No[.!]",re.I)
+REASSURES = re.compile(r"Don[’\x27]t be[.!]",re.I)
+RATTLED_INTERVIEWER = re.compile(r"\bwe were getting (?:nervous|worried)\b",re.I)
+ANSWERS_AT_A_LOSS = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:wasn[’\x27]t sure|didn[’\x27]t know) what to say to that(?: either)?\.[ \t]*")
+COMPANION_INTERVENES = re.compile(r"(?:Thankfully, )?(?:[A-Z][\w’-]* )+jumped in\b")
+SHEEPISH_GESTURE = re.compile(
+    r"[ \t]*(?P<subject>He|She) looked (?:a little |a bit )?sheepish\.[ \t]+"
+    r"(?P=subject) puffed out (?:his|her) cheeks\.[ \t]*")
+REFLECTS_ON_OWN_WORK = re.compile(
+    r"I mean[—–][^.!?]{15,150}\bI (?:definitely )?(?:coulda|could have|could’ve) done better\b",re.I)
+
+def accepts_a_reporters_questions(sequence,pos,scene,row):
+    handoff,consent,question,reaction = (sequence.row(pos+i,scene,n) for i,n in ((-5,2),(1,1),(2,1),(4,2)))
+    if (not bare(row) or not handoff or not bare(consent) or not AGREES.fullmatch(consent.words())
+            or not bare(question) or not ASKS_ABOUT_COMPOSURE.search(question.words())
+            or not bare(reaction) or not DENIES_COMPOSURE.fullmatch(reaction.words(0))
+            or not (explanation:=EXPLAINS_CALMLY.fullmatch(gap(reaction)))
+            or not REPORTER_BEGINS.search(sequence.text(pos-1) or '')):
+        return
+    reporter = person(sequence,scene,PASSES_TO_COLLEAGUE.search(handoff.words()))
+    guest = person(sequence,scene,SHRUGS.fullmatch(sequence.text(pos-2) or ''))
+    adviser = sequence.row(pos-3,scene,2)
+    if (not reporter or not guest or guest==reporter or not adviser
+            or 'interview' not in adviser.words(0).casefold()
+            or guest!=person(sequence,scene,CONSIDERS_FAMILIAR_QUESTION.match(sequence.text(pos+3) or ''))
+            or not compatible(sequence.roles[guest],explanation['subject'])):
+        return
+    guide = {owner for _,_,owner in sequence.subjects(pos-3,scene)}-{guest,reporter}
+    if len(guide)!=1:
+        return
+    anchor = sequence.speaker(handoff.quotes[0])
+    actors = {reporter,guest,*guide,anchor}-{None}
+    if proof:=sequence.proof(pos-5,pos+4,scene,actors):
+        yield assignments(reporter,row,question)+assignments(guest,consent,reaction),proof,()
+    surprise,more,no = (sequence.row(pos+i,scene,n) for i,n in ((5,2),(7,1),(8,1)))
+    if (not surprise or surprise.before.strip() or not (turned:=SURPRISED_INTERVIEWER.fullmatch(gap(surprise)))
+            or not (laugh:=LAUGHS_BRIEFLY.fullmatch(surprise.after)) or turned['subject']!=laugh['subject']
+            or not compatible(sequence.roles[reporter],turned['subject'].casefold())
+            or guest!=person(sequence,scene,SHRUGS.match(sequence.text(pos+6) or ''))
+            or not bare(more) or not ASKS_ABOUT_DOUBT.search(more.words())
+            or not bare(no) or not DENIES_DOUBT.fullmatch(no.words())):
+        return
+    if proof:=sequence.proof(pos-5,pos+8,scene,actors):
+        yield assignments(reporter,surprise,more),proof,()
+
+
+def reassures_a_reporter(sequence,pos,scene,row):
+    guest = person(sequence,scene,ANSWERS_AT_A_LOSS.fullmatch(row.before))
+    previous,following = (sequence.row(pos+i,scene,2) for i in (-1,1))
+    if (not guest or row.after.strip() or not previous or not following
+            or not RATTLED_INTERVIEWER.search(previous.words())
+            or not COMPANION_INTERVENES.match(following.before)):
+        return
+    reporter = sequence.speaker(previous.quotes[0])
+    companion = {owner for _,_,owner in sequence.subjects(pos+1,scene)}-{guest,reporter}
+    if reporter and reporter!=guest and len(companion)==1:
+        if proof:=sequence.proof(pos-1,pos+1,scene,{guest,reporter,*companion}):
+            yield assignments(guest,row),proof,()
+
+
+def assesses_own_contribution(sequence,pos,scene,row):
+    middle,last = row.parts[1:]
+    action = SHEEPISH_GESTURE.fullmatch(row.text,middle['end'],last['start'])
+    speaker = row.quotes[0]['speaker']
+    if (not bare(row) or not action or not speaker or row.quotes[0].get('basis')!='explicit_reporting_clause'
+            or sequence.speaker(row.quotes[1]) not in (None,speaker)
+            or not compatible(sequence.roles[speaker],action['subject'].casefold())
+            or not REFLECTS_ON_OWN_WORK.match(row.words())):
+        return
+    if proof:=sequence.proof(pos,pos,scene,{speaker}):
+        yield [(row.quotes[2],speaker)],proof,()
+
+
+def interviews_after_a_return(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if row:=sequence.row(pos,scene,1):
+            if OFFERS_QUICK_INTERVIEW.search(row.words()):
+                yield from accepts_a_reporters_questions(sequence,pos,scene,row)
+            elif REASSURES.fullmatch(row.words()):
+                yield from reassures_a_reporter(sequence,pos,scene,row)
+        elif row:=sequence.row(pos,scene,3):
+            yield from assesses_own_contribution(sequence,pos,scene,row)

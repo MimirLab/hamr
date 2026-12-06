@@ -13882,3 +13882,36 @@ def test_a_witnessed_retort_stays_with_the_actor_who_cannot_finish_speaking():
     assert all(row['speaker']=='baron' and row['attribution_witness']['kind']=='exchange' for row in retort)
     aside, = [unit for unit in reading['utterances'] if 'He chuckled.' in unit['text']]
     assert aside['cast']['speaker']=='narrator'
+@pytest.mark.parametrize('recipient',['Sana','Tessa'])
+def test_an_interview_uses_the_broadcast_handoff_to_name_the_reporter(recipient):
+    passages = {
+        'handoff':f'“They’re back!” said Niko. “We’ll see what they say—passing it off to you, {recipient}!”',
+        'arrival':'The blonde reporter flew over, looking anxious.',
+        'advice':'Leo looked at Mira, confused. “It’s an interview,” she explained. “Just answer their questions.”',
+        'shrugs':'Leo shrugged.',
+        'approach':'The craft drew alongside, and the breathless reporter started talking at him.',
+        'offer':'“Are you free for a quick interview?”',
+        'consent':'“Sure.”',
+        'question':'“How did you stay so calm?”',
+        'considers':'Leo got this kind of question a lot.',
+        'reply':'“I wasn’t calm,” he explained. “I didn’t want my friends to get hurt.”',
+        'surprise':'“Oh!” She didn’t seem to expect that answer. “I see.” She gave a little laugh.',
+        'gesture':'Leo shrugged. It was simple.',
+        'doubt':'“Did you have any doubts about your chances?”',
+        'denial':'“No.”',
+    }
+    document = Document('The interview','text','handed-off-interview',
+                        [Block(block,source,{}) for block,source in passages.items()])
+    roles = {name.casefold():{'label':name} for name in ('Sana','Leo','Mira','Niko')}
+    result = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-478')
+    rows = {}
+    for fragment in result['full_cast']['quotation_fragments']:
+        rows.setdefault(fragment['parts'][0]['block'],[]).append(fragment)
+    if recipient=='Sana':
+        for block,speaker in (('offer','sana'),('consent','leo'),('question','sana'),('reply','leo'),
+                              ('surprise','sana'),('doubt','sana')):
+            assert all(row['speaker']==speaker and row['attribution_witness']['kind']=='exchange' for row in rows[block])
+    else:
+        assert not rows['offer'][0].get('attribution_witness')
+    prose, = [unit for unit in result['utterances'] if 'didn’t seem to expect' in unit['text']]
+    assert prose['cast']['speaker']=='narrator'
