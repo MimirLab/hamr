@@ -1,5 +1,7 @@
 # hamr development
 
+- Speech review matches “on-ramp” and “onramp” when the surrounding words support the same printed occurrence.
+
 - Full Cast can attribute cries and interrupted speech to an injured character when the surrounding action establishes who was hurt and who heard or approached them.
 
 - Full Cast can keep speech with a named actor when their physical or vocal action and the surrounding source support the continuation.

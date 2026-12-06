@@ -84,7 +84,7 @@ QUOTED_MM = re.compile(r'''\s*(?:“Mm[,.?!…]+”|"Mm[,.?!…]+"|‘Mm[,.?!…
 COMPOUND_GAP = r'(?:[^\S\r\n]+|[-‐‑])?'
 COMPOUND_SPELLINGS_AT_BOUNDARY = {'harbor':r'harbou?r'}
 COMPOUND_FORMS=re.compile(r"(?<![\w'’\-‐‑])(?<!\w[./\\])(?:"
-    r'(?P<tonight>to[-‐‑]?night)|(?P<bigwig>big[-‐‑]?wig)|'
+    r'(?P<tonight>to[-‐‑]?night)|(?P<bigwig>big[-‐‑]?wig)|(?P<onramp>on[-‐‑]?ramp)|'
     r'(?P<acknowledgment>'+ACKNOWLEDGMENT_FORM+r')|'+'|'.join(
     rf'(?P<{first}{last}>{COMPOUND_SPELLINGS_AT_BOUNDARY.get(first,first)}{COMPOUND_GAP}{last})'
     for first,last in BOUNDARY_COMPOUNDS

@@ -671,6 +671,16 @@ def test_title_and_farewell_compounds_keep_their_neighbors_and_words():
     assert c(compare(reported,'She was only feeling second hand surprise.'))!=c(reported)
 
 
+def test_on_ramp_spelling_keeps_the_exact_source_word_site():
+    from audiobook.speech_compare import notation_observation
+
+    source = 'They reached the on-ramp before dawn.'
+    assert c(notation_observation(source, 'They reached the onramp before dawn.')) == c(source)
+    assert c(notation_observation(source, 'They reached the onramp after dawn.')) != c(source)
+    connected = 'A loading platform on ramp two was closed.'
+    assert c(notation_observation(connected, 'A loading platform onramp two was closed.')) != c(connected)
+
+
 def test_hyphenated_bigwig_matches_the_same_word_in_context():
     from audiobook.speech_compare import notation_observation
 
