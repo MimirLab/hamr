@@ -125,6 +125,45 @@ def test_take_diagnostics_only_compare_comparable_speech_and_reuse_unaffected_pc
     assert checked == ['2.pcm']
 
 
+def test_full_cast_mastering_measures_each_uncached_recording_with_one_open(tmp_path, monkeypatch):
+    from audiobook import mastering_continuity as continuity
+
+    samples = 3 * RATE
+    pcm = np.zeros(samples,dtype='<i2')
+    pcm[RATE//2:2*RATE] = 3000
+    pcm[-1] = 1500
+    path = tmp_path/'take.pcm'
+    path.write_bytes(pcm.tobytes())
+    sha = filehash(path)
+    takes = [(path,400),(path,600)]
+    receipts = [{'sha256':sha,'samples':samples}]*2
+    expected = {
+        'take_meter':mastering.TAKE_METER,'takes':{sha:mastering._take_reading(path)},
+        'edge_meter':continuity.EDGE_METER,'edges':{sha:continuity.observe_edges(path,samples)},
+        'cast_edge_meter':continuity.CAST_EDGE_METER,'cast_edges':{sha:continuity.observe_cast_edges(path,samples)},
+    }
+    opened = []
+    original = Path.open
+
+    def track(file, *args, **kwargs):
+        if file==path:
+            opened.append(file)
+        return original(file,*args,**kwargs)
+
+    monkeypatch.setattr(Path,'open',track)
+    measure = {'measure_edges':True,'measure_cast_edges':True}
+    assert mastering._observe_takes(takes,receipts,{},**measure)==expected
+    assert opened==[path]
+    assert mastering._observe_takes(takes,receipts,expected,**measure)==expected
+    assert opened==[path]
+    missing_short_edges = {**expected,'edges':{}}
+    assert mastering._observe_takes(takes,receipts,missing_short_edges,**measure)==expected
+    assert opened==[path,path]
+    missing_cast_edges = {**expected,'cast_edge_meter':'older'}
+    assert mastering._observe_takes(takes,receipts,missing_cast_edges,**measure)==expected
+    assert opened==[path,path,path]
+
+
 def test_long_programme_meter_reuses_exact_cache_and_replays_fallback(tmp_path,monkeypatch):
     pcm = (np.sin(np.arange(2*RATE)*2*np.pi*311/RATE)*6000).astype('<i2').tobytes()
     path = tmp_path/'source.pcm'

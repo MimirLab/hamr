@@ -42,14 +42,28 @@ def _isolated_step(edge):
     return STEP_SAMPLES
 
 
+def observe_take_edges(stream, samples, *, ordinary, cast):
+    """Read the requested edge windows from the same open PCM file."""
+    width = min(samples, CAST_EDGE_LIMIT if cast else EDGE_LIMIT)
+    stream.seek(0)
+    head = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)
+    stream.seek((samples - width) * 2)
+    tail = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)[::-1]
+    edges = cast_edges = None
+    if ordinary:
+        first,last = head[:EDGE_LIMIT],tail[:EDGE_LIMIT]
+        edges = {'leading_quiet':_quiet_samples(first),'trailing_quiet':_quiet_samples(last),
+                 'leading_step':_isolated_step(first),'trailing_step':_isolated_step(last)}
+    if cast:
+        cast_edges = {'leading':_quiet_samples(head,CAST_QUIET_PEAK),
+                      'trailing':_quiet_samples(tail,CAST_QUIET_PEAK),
+                      'strict_leading':_quiet_samples(head,0),'strict_trailing':_quiet_samples(tail,0)}
+    return edges,cast_edges
+
+
 def observe_edges(path, samples):
-    width = min(samples, EDGE_LIMIT)
     with path.open('rb') as stream:
-        head = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)
-        stream.seek((samples - width) * 2)
-        tail = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)[::-1]
-    return {'leading_quiet': _quiet_samples(head), 'trailing_quiet': _quiet_samples(tail),
-            'leading_step': _isolated_step(head), 'trailing_step': _isolated_step(tail)}
+        return observe_take_edges(stream,samples,ordinary=True,cast=False)[0]
 
 
 def valid_edges(reading, samples):
@@ -63,14 +77,8 @@ def valid_edges(reading, samples):
 
 def observe_cast_edges(path, samples):
     """Measure bounded padding and keep a strict-zero option for quiet acting."""
-    width = min(samples, CAST_EDGE_LIMIT)
     with path.open('rb') as stream:
-        head = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)
-        stream.seek((samples - width) * 2)
-        tail = np.frombuffer(stream.read(width * 2), dtype='<i2').astype(np.int32)[::-1]
-    return {'leading':_quiet_samples(head,CAST_QUIET_PEAK),
-            'trailing':_quiet_samples(tail,CAST_QUIET_PEAK),
-            'strict_leading':_quiet_samples(head,0), 'strict_trailing':_quiet_samples(tail,0)}
+        return observe_take_edges(stream,samples,ordinary=False,cast=True)[1]
 
 
 def valid_cast_edges(reading, samples):

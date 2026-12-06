@@ -464,6 +464,8 @@ Gain is constant within each controlled performance, with smooth transitions at 
 
 At joins, Hamr counts quiet already present toward the planned pause and can smooth an isolated edge discontinuity. Dialogue handoffs, reporting clauses and chapter breaks keep their source-aware pause rules. Speech and authored sounds remain tied to their original recordings.
 
+Mastering gathers missing level and boundary measurements for a take together and reuses valid measurements for unchanged recording bytes. Revising a book with a few new recordings can reuse the measurements for the rest of the book.
+
 The ordinary-speech target is −19 LUFS for mono playback. Final gain uses that speech baseline, so a mostly whispered book stays quieter. Corrections and programme boost are bounded to 18 dB, with peak headroom; the decoded M4B must meet a −2 dBTP ceiling. Strong peaks can keep ordinary speech below target. On a peak overshoot Hamr lowers gain and encodes again from the saved recordings. `report.json` records the baselines, gain components, constraints and decoded measurements. Chapter and subtitle times follow the finished sample sequence, and each export checks its decoded sample count independently of chapter markers. A failed export retains the checked speech and prints its resume command.
 
 Use `--mastering off` on `open` or `queue` to keep the assembly's original playback level. Saved jobs retain their mastering mode. Published editions stay unchanged; an explicit remaster uses the current recipe. To master an existing book from its checked takes:

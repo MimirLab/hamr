@@ -162,25 +162,29 @@ def encode_checked(path, reading, recipe, encode, *, gain_reference_lufs=None, f
 
 
 def _take_reading(path):
+    with path.open('rb') as stream:
+        return _read_take_level(stream)
+
+
+def _read_take_level(stream):
     # Clip receipts cap duration. Read at most one second of samples at a time.
     peak = 0
     energy = 0.0
     active_samples = 0
-    with path.open('rb') as stream:
-        while chunk := stream.read(CHUNK):
-            samples = np.frombuffer(chunk, dtype='<i2').astype(np.float64)
-            peak = max(peak, float(np.max(np.abs(samples))))
-            window = RATE // 10
-            count = len(samples) // window
-            windows = samples[:count * window].reshape(count, window)
-            squares = np.sum(windows * windows, axis=1)
-            lengths = np.full(count, window)
-            if len(tail := samples[count * window:]) >= window // 2:
-                squares = np.append(squares, np.dot(tail, tail))
-                lengths = np.append(lengths, len(tail))
-            active = squares >= lengths * (32768 * 10 ** (-48 / 20)) ** 2
-            energy += float(squares[active].sum())
-            active_samples += int(lengths[active].sum())
+    while chunk := stream.read(CHUNK):
+        samples = np.frombuffer(chunk, dtype='<i2').astype(np.float64)
+        peak = max(peak, float(np.max(np.abs(samples))))
+        window = RATE // 10
+        count = len(samples) // window
+        windows = samples[:count * window].reshape(count, window)
+        squares = np.sum(windows * windows, axis=1)
+        lengths = np.full(count, window)
+        if len(tail := samples[count * window:]) >= window // 2:
+            squares = np.append(squares, np.dot(tail, tail))
+            lengths = np.append(lengths, len(tail))
+        active = squares >= lengths * (32768 * 10 ** (-48 / 20)) ** 2
+        energy += float(squares[active].sum())
+        active_samples += int(lengths[active].sum())
 
     return {'sample_peak_dbfs': round(20 * math.log10(peak / 32768), 2) if peak else None,
             'active_rms_dbfs': round(10 * math.log10(energy / active_samples / 32768**2), 2) if active_samples else None,
@@ -254,6 +258,51 @@ def _assess(job, receipts, readings):
     return {'meter': TAKE_METER, 'offset_threshold_db': OFFSET_DB, 'takes': levels, 'findings': findings}
 
 
+def _observe_takes(takes, receipts, cache, *, measure_edges, measure_cast_edges):
+    def saved(field, meter_field, meter):
+        values = cache.get(field)
+        return values if cache.get(meter_field) == meter and isinstance(values,dict) else {}
+
+    old_readings = saved('takes','take_meter',TAKE_METER)
+    old_edges = saved('edges','edge_meter',continuity.EDGE_METER) if measure_edges else {}
+    old_cast_edges = saved('cast_edges','cast_edge_meter',continuity.CAST_EDGE_METER) if measure_cast_edges else {}
+    readings,edges,cast_edges = {},{},{}
+    for (path, _), receipt in zip(takes, receipts, strict=True):
+        sha = receipt['sha256']
+        if sha in readings:
+            continue
+        samples = receipt['samples']
+        level = old_readings.get(sha)
+        need_level = not _valid_take(level,samples)
+        if not measure_edges:
+            readings[sha] = _take_reading(path) if need_level else level
+            continue
+        ordinary,cast = old_edges.get(sha),old_cast_edges.get(sha)
+        need_ordinary = not continuity.valid_edges(ordinary,samples)
+        need_cast = measure_cast_edges and not continuity.valid_cast_edges(cast,samples)
+        if need_level or need_ordinary or need_cast:
+            with path.open('rb') as stream:
+                if need_level:
+                    level = _read_take_level(stream)
+                if need_ordinary or need_cast:
+                    observed,cast_observed = continuity.observe_take_edges(
+                        stream,samples,ordinary=need_ordinary,cast=need_cast)
+                    if need_ordinary:
+                        ordinary = observed
+                    if need_cast:
+                        cast = cast_observed
+        readings[sha] = level
+        edges[sha] = ordinary
+        if measure_cast_edges:
+            cast_edges[sha] = cast
+    updated = {'take_meter': TAKE_METER, 'takes': readings}
+    if measure_edges:
+        updated.update(edge_meter=continuity.EDGE_METER,edges=edges)
+    if measure_cast_edges:
+        updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
+    return updated
+
+
 def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=None, force_reply_alignment=False):
     try:
         cache = loadjson(cache_path)
@@ -261,43 +310,19 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
         cache = {}
     if not isinstance(cache, dict):
         cache = {}
-    old_takes = cache.get('takes') if cache.get('take_meter') == TAKE_METER else None
-    readings = {}
-    for (path, _), receipt in zip(takes, receipts, strict=True):
-        sha = receipt['sha256']
-        if sha not in readings:
-            saved = old_takes.get(sha) if isinstance(old_takes, dict) else None
-            readings[sha] = saved if _valid_take(saved, receipt['samples']) else _take_reading(path)
-    updated = {'take_meter': TAKE_METER, 'takes': readings}
+    measure_edges = job.get('mastering_contract', 1) >= 2 or job.get('mastering')=='natural'
+    updated = _observe_takes(takes,receipts,cache,measure_edges=measure_edges,
+                             measure_cast_edges=measure_edges and 'full_cast' in job['plan'])
     units = job['plan']['utterances']
-    diagnostics = _assess(job, receipts, readings)
+    diagnostics = _assess(job, receipts, updated['takes'])
     stream = [(receipt['sha256'], receipt['samples'], pause)
               for receipt, (_, pause) in zip(receipts, takes, strict=True)]
     edits = {}
     source = rendered_pcm
     pcm_input = PCM_INPUT
-    if job.get('mastering_contract', 1) >= 2 or job.get('mastering')=='natural':
-        margins = {}
-        saved = cache.get('edges') if cache.get('edge_meter') == continuity.EDGE_METER else None
-        for (path, _), receipt in zip(takes, receipts, strict=True):
-            sha = receipt['sha256']
-            if sha in margins:
-                continue
-            margin = saved.get(sha) if isinstance(saved, dict) else None
-            margins[sha] = margin if continuity.valid_edges(margin, receipt['samples']) else continuity.observe_edges(path, receipt['samples'])
-        updated.update(edge_meter=continuity.EDGE_METER, edges=margins)
-        cast_edges = None
-        if 'full_cast' in job['plan']:
-            cast_edges = {}
-            saved = cache.get('cast_edges') if cache.get('cast_edge_meter')==continuity.CAST_EDGE_METER else None
-            for (path,_),receipt in zip(takes,receipts,strict=True):
-                sha = receipt['sha256']
-                if sha in cast_edges:
-                    continue
-                observation = saved.get(sha) if isinstance(saved,dict) else None
-                cast_edges[sha] = (observation if continuity.valid_cast_edges(observation,receipt['samples'])
-                                   else continuity.observe_cast_edges(path,receipt['samples']))
-            updated.update(cast_edge_meter=continuity.CAST_EDGE_METER,cast_edges=cast_edges)
+    if measure_edges:
+        margins = updated['edges']
+        cast_edges = updated.get('cast_edges')
         calibrated = job.get('mastering')=='natural' and job.get('voice') is not None
         tail_repairs = None
         if calibrated and cast_edges is not None and store is not None:
