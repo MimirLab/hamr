@@ -2,7 +2,7 @@
 
 import re
 
-from .cast_sequence import assignments, bare
+from .cast_sequence import REPORT, assignments, bare
 from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, addressed_role, compatible
@@ -778,3 +778,121 @@ def witnessed_pursuit_and_apology(sequence):
             yield from caller_pursues_a_listener(sequence, pos, scene, row)
             yield from listener_accepts_a_limit(sequence, pos, scene, row)
             yield from apologizes_after_waking(sequence, pos, scene, row)
+
+
+ANNOUNCES_DEPARTURE = re.compile(r"I(?:[’\x27]m| am) (?:going|leaving) now,", re.I)
+TELLS_THE_GROUP = re.compile(r'[ \t]*(?P<actor>he|she) told them\.[ \t]*', re.I)
+REFLECTS_ON_LESSON = re.compile(
+    r'(?P<actor>He|She) scratched (?:his|her) head\.[ \t]+'
+    r'(?:He|She) wasn[’\x27]t sure what\b[^.!?]+\bwanted them to learn\.')
+GROUP_ANSWERS_IN_UNISON = re.compile(
+    r'(?:s[—–-])?(?:sir|ma’am|ma[\x27]am)[!.]', re.I)
+GROUP_STAMMERS = re.compile(r'[ \t]*They all (?:stammered|answered|replied)\.[ \t]*')
+OFFERS_TO_PAY_FOR_DAMAGE = re.compile(r"I[’\x27]ll pay for (?:the )?(?:damage|damages)[,.!]", re.I)
+CAPTAIN_ACKNOWLEDGES = re.compile(r"\bthanks to you\b", re.I)
+WATCHED_CREW = re.compile(r'\b(?:defenders|crew|guards|companions) were still (?:staring|blinking)\b', re.I)
+ACTOR_SITS_UP = re.compile(rf'(?P<name>{REPORT_NAME}) (?:started sitting|sat) up\.[ \t]*')
+ACTOR_SETS_COMPANION_DOWN = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:gently )?set (?:him|her) down\.[ \t]*')
+ASKS_WHATS_HAPPENING = re.compile(r"What[’\x27]s going on\?", re.I)
+SPEAKER_STATES_NEED = re.compile(r"There[’\x27]s something I (?:need|have) to do,", re.I)
+FROWNS = re.compile(rf'(?P<name>{REPORT_NAME}) frowned\.[ \t]*')
+QUIET_NAMED_ADDRESS = re.compile(rf'(?P<name>{REPORT_NAME})[…]+')
+TAKES_THE_LEAD = re.compile(r"I[’\x27]ve got it\.", re.I)
+MEETS_DANGER = re.compile(r'It was time for (?P<actor>him|her) to meet them head-on\.[ \t]*')
+ACTOR_FREES_HANDS = re.compile(rf'(?P<actor>He|She) set (?P<name>{REPORT_NAME}) down\.')
+KNOWS_THE_TOOL = re.compile(rf'(?P<name>{REPORT_NAME}) (?:felt (?:he|she) )?knew just the tool to (?:handle|deal with) them\.')
+EXPLAINS_RISKY_PLAN = re.compile(
+    rf'(?P<actor>He|She) explained it to (?:his|her) (?:friends|companions)\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) was a little apprehensive;[^.!?]+\b(?:he|she) suggested something risky\.'
+    r'[ \t]+But in the end (?:he|she) agreed it was the best course of action\.[ \t]*')
+WARNS_COMPANIONS = re.compile(r'[ \t]*(?P<actor>he|she) warned\.[ \t]*')
+KEEP_YOUR_DISTANCE = re.compile(r'(?:Stay|Keep) (?:at )?a safe distance,', re.I)
+PREDICTS_DANGER = re.compile(r'This (?:could|might) get (?:messy|dangerous)\.', re.I)
+NODS_IN_AGREEMENT = re.compile(r'They nodded\.[ \t]*')
+WIELDS_THE_TOOL = re.compile(rf'(?P<name>{REPORT_NAME})[’\x27]s [A-Z][\w-]* would really be fighting (?:him|her) this time\b')
+
+
+def leaves_the_group_after_taking_responsibility(sequence, pos, scene, departure):
+    report = TELLS_THE_GROUP.fullmatch(departure.after)
+    reflection = REFLECTS_ON_LESSON.match(sequence.text(pos - 1) or '')
+    payer, captain, response = (sequence.row(pos + offset, scene, count)
+                                for offset, count in ((-5, 1), (-4, 2), (1, 1)))
+    leader = explicit_owner(payer)
+    captain_role = explicit_owner(captain)
+    if (departure.before.strip() or not report or not reflection or not leader or not captain_role
+            or leader == captain_role or not response or not OFFERS_TO_PAY_FOR_DAMAGE.fullmatch(payer.words())
+            or not CAPTAIN_ACKNOWLEDGES.search(captain.words())
+            or not WATCHED_CREW.search(sequence.text(pos - 3) or '')
+            or not GROUP_ANSWERS_IN_UNISON.fullmatch(response.words()) or not GROUP_STAMMERS.fullmatch(response.after)
+            or report['actor'].casefold() != reflection['actor'].casefold()
+            or not compatible(sequence.roles[leader], report['actor'].casefold())):
+        return
+    # The crew are addressed together. Earlier narration can name the subject of
+    # the lesson and the crew without introducing a competing speaker.
+    observers = {owner for j in (pos - 3, pos - 1) for _, _, owner in sequence.subjects(j, scene)}
+    if proof := sequence.proof(pos - 5, pos + 1, scene, {leader, captain_role} | observers,
+                               nonparticipants={'everyone'}, narrated_transitions=True):
+        yield assignments(leader, departure), proof, ()
+
+
+def answers_after_setting_down_a_companion(sequence, pos, scene, reply):
+    asked = sequence.row(pos - 1, scene, 1)
+    questioner = explicit_owner(asked)
+    reply_tag = REPORT.fullmatch(reply.after)
+    if (reply.before.strip() or not questioner or not reply_tag
+            or not ASKS_WHATS_HAPPENING.fullmatch(asked.words())):
+        return
+    actor = person(sequence, scene, ACTOR_SITS_UP.fullmatch(sequence.text(pos - 2) or ''))
+    set_down = ACTOR_SETS_COMPANION_DOWN.search(asked.after)
+    if (actor and actor != questioner and actor == person(sequence, scene, set_down)
+            and compatible(sequence.roles[actor], reply_tag['actor'].casefold())
+            and (proof := sequence.proof(pos - 2, pos, scene, {actor, questioner}, narrated_transitions=True))):
+        yield assignments(actor, reply), proof, ()
+
+
+def accepts_responsibility_when_addressed(sequence, pos, scene, reply):
+    address = sequence.row(pos - 1, scene, 1)
+    addresser = explicit_owner(address)
+    if not addresser or not bare(reply):
+        return
+    leader = person(sequence, scene, FROWNS.fullmatch(sequence.text(pos - 2) or ''))
+    undertaking = MEETS_DANGER.fullmatch(sequence.text(pos + 1) or '')
+    freeing_hands = ACTOR_FREES_HANDS.match(sequence.text(pos + 2) or '')
+    companion = person(sequence, scene, freeing_hands)
+    if (leader and leader != addresser and leader == person(sequence, scene, QUIET_NAMED_ADDRESS.fullmatch(address.words()))
+            and undertaking and freeing_hands and companion and companion not in {leader, addresser}
+            and ((undertaking['actor'] == 'him') == (freeing_hands['actor'] == 'He'))
+            and compatible(sequence.roles[leader], freeing_hands['actor'].casefold())
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {leader, addresser, companion},
+                                         narrated_transitions=True))):
+        yield assignments(leader, reply), proof, ()
+
+
+def warns_others_before_using_the_plan(sequence, pos, scene, warning):
+    if (warning.before.strip() or warning.after.strip() or not PREDICTS_DANGER.fullmatch(warning.words())
+            or not NODS_IN_AGREEMENT.fullmatch(sequence.text(pos + 1) or '')):
+        return
+    knows = person(sequence, scene, KNOWS_THE_TOOL.fullmatch(sequence.text(pos - 2) or ''))
+    explains = EXPLAINS_RISKY_PLAN.fullmatch(sequence.text(pos - 1) or '')
+    uses = person(sequence, scene, WIELDS_THE_TOOL.match(sequence.text(pos + 2) or ''))
+    report = WARNS_COMPANIONS.fullmatch(gap(warning))
+    other = person(sequence, scene, explains)
+    if (knows and knows == uses and other and knows != other and report
+            and explains['actor'].casefold() == report['actor'].casefold()
+            and compatible(sequence.roles[knows], report['actor'].casefold())
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {knows, other}, narrated_transitions=True))):
+        yield assignments(knows, warning), proof, ()
+
+
+def witnessed_initiated_actions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)):
+            if ANNOUNCES_DEPARTURE.fullmatch(row.words()):
+                yield from leaves_the_group_after_taking_responsibility(sequence, pos, scene, row)
+            elif SPEAKER_STATES_NEED.fullmatch(row.words()):
+                yield from answers_after_setting_down_a_companion(sequence, pos, scene, row)
+            elif TAKES_THE_LEAD.fullmatch(row.words()):
+                yield from accepts_responsibility_when_addressed(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)) and KEEP_YOUR_DISTANCE.fullmatch(row.words(0)):
+            yield from warns_others_before_using_the_plan(sequence, pos, scene, row)

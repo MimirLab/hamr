@@ -16519,3 +16519,79 @@ def test_party_reassurance_uses_the_leader_named_before_an_interrupted_address(a
         assert assigned == [(fragments[3], 'pavel')]
         assert [part['block'] for part in proof] == list(map(str, range(6)))
     assert not results
+
+
+@pytest.mark.parametrize('clearance', ['Asura Hell Array has been cleared!', 'The audience cheered.'])
+def test_result_announcements_reuse_the_witnessed_array_technician_with_a_matching_run(clearance):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_interviews import witnessed_array_announcements
+
+    lines = [
+        '“The Azure Sage has cleared the fifth layer!” The technician announced.',
+        'The crowd cheered.',
+        'The crowd studied the Array and discussed adding a projector.',
+        'The operator called out—“The Azure Sage has entered the ninth layer!”',
+        'Applause went up.',
+        'They were installing a projector to carry the Array feed.',
+        clearance,
+        'The world opened out.',
+        '***',
+        'Pavel Holt staggered out into the plaza.',
+        'The technician cleared her throat and announce shakily, “Pavel Holt—final run-time—thirty-two minutes!”',
+        'Then Pavel looked to the scoreboard.',
+        'His name moved to the top.',
+        'Pavel Holt, 900 kills.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    scenes = {block.id: (0 if pos < 3 else 1 if pos < 8 else 2) for pos, block in enumerate(blocks)}
+    known = {0: 'technician', 10: 'local-technician'}
+    roles = {
+        'technician': {'label': 'The technician', 'scope_scene': 0},
+        'local-technician': {'label': 'The technician', 'scope_scene': 2},
+    }
+    fragments = [
+        {'id': f'quote-{pos}', 'scene': scenes[str(pos)], 'continued': False,
+         'speaker': known.get(pos), 'basis': 'explicit_reporting_clause' if pos in known else None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)}, scenes, roles, fragments)
+    results = list(witnessed_array_announcements(sequence))
+    assert results[0][0] == [(fragments[1], 'technician')]
+    assert results[0][2] == set()
+    if 'Array has been cleared' in clearance:
+        assert len(results) == 2
+        assert results[1][0] == [(fragments[2], 'technician')]
+        assert results[1][2] == {'quote-10'}
+    else:
+        assert len(results) == 1
+
+
+@pytest.mark.parametrize('prepares', ['Tomas', 'Iris'])
+def test_intended_action_requires_the_same_actor_before_and_after_the_question(prepares):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_arrivals import witnessed_initiated_actions
+
+    lines = [
+        f'{prepares} started sitting up.',
+        '“What’s going on?” murmured Anya. Tomas gently set her down.',
+        '“There’s something I need to do,” he breathed.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Tomas', 'Anya', 'Iris')}
+    quotes = [
+        {'scene': 0, 'continued': False, 'speaker': 'anya' if pos == 1 else None,
+         'basis': 'explicit_reporting_clause' if pos == 1 else None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, quotes)
+    results = list(witnessed_initiated_actions(sequence))
+    if prepares == 'Tomas':
+        assignments, evidence, _ = results.pop()
+        assert assignments == [(quotes[1], 'tomas')]
+        assert [part['block'] for part in evidence] == ['0', '1', '2']
+    assert not results

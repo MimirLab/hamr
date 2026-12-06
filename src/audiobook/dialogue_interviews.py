@@ -972,3 +972,98 @@ def witnessed_anchorman_updates(sequence):
             if speaker and compatible(sequence.roles[speaker],report['actor'].casefold()):
                 if proof := sequence.proof(pos-1,pos,scene,{speaker},narrated_transitions=True):
                     yield assignments(speaker, pair), proof, ()
+
+
+RANKED_LAYER_PROGRESS = re.compile(
+    r'(?P<title>The [A-Z][\w-]+(?: [A-Z][\w-]+){0,3}) has (?P<action>cleared|entered) the '
+    r'(?:first|second|third|fourth|fifth|sixth|seventh|eighth|ninth|tenth|\d+(?:st|nd|rd|th)) layer!', re.I)
+TECHNICIAN_ANNOUNCES = re.compile(r'[ \t]*(?P<label>The technician) announced\.[ \t]*', re.I)
+ARRAY_OPERATOR_CALL = re.compile(r'[ \t]*The operator called (?:out|over)[—–][ \t]*', re.I)
+ARRAY_AND_PROJECTOR = re.compile(r'\b(?:the )?array\b[^“”"\r\n]{0,90}\bprojector\b|'
+                                 r'\bprojector\b[^“”"\r\n]{0,90}\barray\b', re.I)
+ARRAY_CLEARED = re.compile(r'[A-Z][\w-]+(?: [A-Z][\w-]+){0,4} Array has been cleared!', re.I)
+RUNNER_EMERGES = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:staggered|walked|stepped) out\b')
+READS_SCOREBOARD = re.compile(r'(?:Then )?(?:[A-Z][\w-]+|he|she) looked to the scoreboard\.')
+RECORDS_SCORE = re.compile(rf'(?P<name>{REPORT_NAME}),[ \t]+[\d,]+ kills\.', re.I)
+
+
+def prior_technician_announcement(sequence, pos, scene, row):
+    from .dialogue_lessons import explicit_owner
+
+    report = TECHNICIAN_ANNOUNCES.fullmatch(row.after)
+    progress = RANKED_LAYER_PROGRESS.fullmatch(row.words())
+    technician = explicit_owner(row) if report and progress else None
+    if not technician or progress['action'].casefold() != 'cleared':
+        return None
+    if sequence.roles[technician]['label'].casefold() != report['label'].casefold():
+        return None
+    live_feed = sequence.text(pos + 2) or ''
+    if (not ARRAY_AND_PROJECTOR.search(live_feed)
+            or sequence.scenes.get(sequence.blocks[pos + 2].id) != scene):
+        return None
+    proof = _uninterrupted_proof((row.block, sequence.blocks[pos + 2]), sequence.manual,
+                                 dialogue_parts=sequence.positions)
+    if proof:
+        return technician, progress['title'].casefold(), proof
+
+
+def array_result_announcement(sequence, pos, scene, row):
+    report = ANNOUNCER_AT_ARRAY.fullmatch(row.before)
+    outcome = REPORT_TIME.fullmatch(row.words())
+    if not report or not outcome or report['actor'].casefold() != 'the technician':
+        return None
+    clearance = sequence.text(pos - 4) or ''
+    arrival = RUNNER_EMERGES.match(sequence.text(pos - 1) or '')
+    record = RECORDS_SCORE.fullmatch(sequence.text(pos + 3) or '')
+    if (not ARRAY_CLEARED.fullmatch(clearance) or not arrival or not record
+            or not READS_SCOREBOARD.fullmatch(sequence.text(pos + 1) or '')):
+        return None
+    if len({normalize_name(m['name']) for m in (outcome, arrival, record)}) != 1:
+        return None
+    for offset in (-1, 1, 3):
+        if sequence.scenes.get(sequence.blocks[pos + offset].id) != scene:
+            return None
+    return _uninterrupted_proof(
+        (sequence.blocks[pos - 4], sequence.blocks[pos - 1], row.block,
+         sequence.blocks[pos + 1], sequence.blocks[pos + 3]), sequence.manual,
+        dialogue_parts=sequence.positions)
+
+
+def witnessed_array_announcements(sequence):
+    """Keep the Array's stage and result announcements with its established technician."""
+    anchors = {}
+    active_titles = set()
+    for pos in sorted(sequence.turns):
+        group = sequence.turns[pos]
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, 1)
+        if not row:
+            continue
+        if anchor := prior_technician_announcement(sequence, pos, scene, row):
+            role, title, proof = anchor
+            anchors[role] = proof
+            active_titles.add(title)
+            continue
+        if len(anchors) != 1 or row.after.strip():
+            continue
+        technician, = anchors
+        replacement = set()
+        if ARRAY_OPERATOR_CALL.fullmatch(row.before):
+            progress = RANKED_LAYER_PROGRESS.fullmatch(row.words())
+            target = sequence.text(pos + 2) or ''
+            if (not progress or progress['action'].casefold() != 'entered'
+                    or progress['title'].casefold() not in active_titles or not ARRAY_AND_PROJECTOR.search(target)
+                    or sequence.scenes.get(sequence.blocks[pos + 2].id) != scene):
+                continue
+            proof = _uninterrupted_proof((row.block, sequence.blocks[pos + 2]), sequence.manual,
+                                         dialogue_parts=sequence.positions)
+        else:
+            proof = array_result_announcement(sequence, pos, scene, row)
+            fragment, = group
+            local = sequence.roles.get(fragment['speaker'], {})
+            if (local.get('scope_scene') == scene and local.get('label', '').casefold() == 'the technician'
+                    and fragment['speaker'] != technician):
+                replacement.add(fragment['id'])
+        if proof:
+            yield assignments(technician, row), [*anchors[technician], *proof], replacement

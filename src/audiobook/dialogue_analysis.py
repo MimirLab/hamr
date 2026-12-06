@@ -4681,6 +4681,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(witnessed_defender_and_companion_reactions(sequence),
                              witnessed_party_reassurance(sequence), handoffs)
+        if identity_revision>=406:
+            from .dialogue_arrivals import witnessed_initiated_actions
+            from .dialogue_interviews import witnessed_array_announcements
+
+            handoffs = chain(witnessed_initiated_actions(sequence), witnessed_array_announcements(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
