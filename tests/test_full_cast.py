@@ -14154,3 +14154,40 @@ def test_a_mixed_quote_retains_its_named_speaker_through_a_matching_interruption
     assert [quote['speaker'] for quote in quotes[2:]] == [expected, expected]
     assert all(unit['cast']['speaker'] == 'narrator' for unit in report['utterances']
                if 'clenched' in unit['text'] or 'broke off' in unit['text'])
+
+
+@pytest.mark.parametrize('introduced', ['Mira', 'Lea'])
+def test_companion_introduction_requires_a_matching_handshake(introduced):
+    book = Document('The reception', 'epub', 'companion-greeting', [
+        Block('anchor', '“I will join you,” said Mira.', {}),
+        Block('listener', '“She will be here,” said Tomas.', {}),
+        Block('greeting', '“We meet again,” said Arian. He held out his hand. Tomas shook it.', {}),
+        Block('question', '“And this is your partner?”', {}),
+        Block('name', f'“{introduced}.”', {}),
+        Block('salutation', '“Pleased to meet you, Miss Hale.”', {}),
+        Block('decline', 'Arian offered a hand. Mira did not take it.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-486')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    recovered = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'question', 'name', 'salutation'}
+                 and any(p['block'] == 'decline' for p in q.get('attribution_witness', {}).get('parts', ()))}
+    assert recovered == ({'question': 'Arian', 'name': 'Tomas', 'salutation': 'Arian'}
+                         if introduced == 'Mira' else {})
+
+
+@pytest.mark.parametrize('smiling', ['Arian', 'Tomas'])
+def test_shared_intention_needs_the_same_named_speaker_on_either_side(smiling):
+    book = Document('The reception', 'epub', 'shared-intention', [
+        Block('anchor', '“That is my plan,” said Arian.', {}),
+        Block('announcement', '“After the storm…” Arian grimaced. “I will try to cross.”', {}),
+        Block('reply', '“I plan to do that too,” said Tomas.', {}),
+        Block('encouragement', f'“I look forward to it.” {smiling} smiled. “Be careful out there.”', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-486')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    recovered = [roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'announcement', 'encouragement'}
+                 and {'announcement', 'reply', 'encouragement'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert recovered == (['Arian'] * 3 if smiling == 'Arian' else [])

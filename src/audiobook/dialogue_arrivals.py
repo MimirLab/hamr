@@ -102,6 +102,67 @@ def delays_leaving(sequence, pos, scene, row):
         yield assignments(visitor, row), proof, set()
 
 
+SHAKES_GREETERS_HAND = re.compile(
+    rf'[^.!?]*\.[ \t]+(?:He|She) (?:held out|offered) (?:a|his|her) hand'
+    rf'[^.!?]*\.[ \t]+(?P<name>{REPORT_NAME}) shook it\.[ \t]*')
+ASKS_ABOUT_COMPANION = re.compile(
+    r"(?:and )?(?:this is|is this) your (?:[a-z]+ )?(?:partner|companion|guest)\?", re.I)
+GREETS_INTRODUCED_PERSON = re.compile(
+    rf'(?i:Well met|Pleased to meet you|Nice to meet you),[ \t]+{REPORT_NAME}[.!]')
+DECLINES_HAND = re.compile(
+    rf'(?P<greeter>{REPORT_NAME}) (?:held out|offered) (?:a|his|her) hand\.[ \t]+'
+    rf'(?P<introduced>{REPORT_NAME}) (?:did not take it|declined it)\b')
+ANNOUNCES_INTENTION = re.compile(r"\bI will\b", re.I)
+INTENDS_THE_SAME = re.compile(r"I (?:intend|plan) to do (?:that|the same) too[,.!]", re.I)
+DISPLEASED_PAUSE = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) (?:wrinkled (?:his|her) nose|made a face|grimaced)\.[ \t]*')
+ENCOURAGES_OTHER = re.compile(r"I look forward to (?:it|that)[.!]", re.I)
+SMILES = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:smiled|grinned|nodded)\.[ \t]*')
+
+
+def introduces_companion(sequence, pos, scene, question):
+    greeting, name, salutation = (sequence.row(pos + offset, scene, 1) for offset in (-1, 1, 2))
+    greeter = explicit_owner(greeting)
+    if not greeter or not bare(question) or not bare(name) or not bare(salutation):
+        return
+    listener = person(sequence, scene, SHAKES_GREETERS_HAND.fullmatch(greeting.after))
+    introduction = DECLINES_HAND.match(sequence.text(pos + 3) or '')
+    if not listener or not introduction or not GREETS_INTRODUCED_PERSON.fullmatch(salutation.words()):
+        return
+    introduced = person(sequence, scene, {'name': introduction['introduced']})
+    if (not introduced or len({greeter, listener, introduced}) != 3
+            or person(sequence, scene, {'name': introduction['greeter']}) != greeter
+            or person(sequence, scene, {'name': name.words().rstrip('.!?')}) != introduced):
+        return
+    if proof := sequence.proof(pos - 1, pos + 3, scene, {greeter, listener, introduced}):
+        yield [*assignments(greeter, question, salutation), *assignments(listener, name)], proof, set()
+
+
+def announces_shared_intention(sequence, pos, scene, reply):
+    announcement, encouragement = (sequence.row(pos + offset, scene, 2) for offset in (-1, 1))
+    respondent = explicit_owner(reply)
+    if (not respondent or not announcement or not encouragement
+            or not announcement.words(0).endswith(('…', '...'))
+            or not ANNOUNCES_INTENTION.search(announcement.words())
+            or not ENCOURAGES_OTHER.fullmatch(encouragement.words(0))):
+        return
+    speaker = person(sequence, scene, DISPLEASED_PAUSE.fullmatch(gap(announcement)))
+    if (speaker and speaker != respondent and speaker == person(sequence, scene, SMILES.fullmatch(gap(encouragement)))
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {speaker, respondent}))):
+        yield [*assignments(speaker, announcement), (encouragement.quotes[0], speaker)], proof, set()
+
+
+def witnessed_introductions_and_intentions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
+            continue
+        if ASKS_ABOUT_COMPANION.fullmatch(row.words()):
+            yield from introduces_companion(sequence, pos, scene, row)
+        elif INTENDS_THE_SAME.fullmatch(row.words()):
+            yield from announces_shared_intention(sequence, pos, scene, row)
+
+
 def witnessed_arrival_warning(sequence):
     for pos, group in sequence.turns.items():
         scene = group[0]['scene']
