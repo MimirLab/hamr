@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast recovers mismatched quotation cutoffs with printed evidence of an interrupted speaker. Named broadcasts and supported pronoun reports can retain their speaker across a restart.
 - Full Cast recovers a mismatched closing quote when a named speaker restarts the same words. It can also attribute a question introduced by a named speaker and a dash-delimited aside.
 - A short reply can keep its source-identified speaker when a matching named gesture and the spoken words agree.
 - Full Cast can match a character’s spoken introduction to their printed profile when a nearby action confirms the speaker. The profile and unquoted descriptions keep their own reading.

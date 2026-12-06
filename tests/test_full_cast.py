@@ -11504,3 +11504,73 @@ def test_named_question_with_an_interposed_explanation_owns_only_the_question_wo
     assert actors.get(quote['speaker'])==expected
     assert quote['parts']==[{'block':'called','start':len(lead),'end':len(lead+question)}]
     assert any(lead in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('answer,assigned',[
+    ('YOU STILL THINK YOU CAN STOP ME?',True),
+    ('The creature remained perfectly still.',False),
+])
+def test_reversed_cutoff_before_a_separate_vocal_response(answer,assigned):
+    cut = '"Keep your hands on the rail—“'
+    doc = Document('The crossing','epub','cutoff-before-another-voice',[
+        Block('warning','“Lionel!” called Dana. Her voice was steady the whole time. '+cut,{}),
+        Block('reaction','The creature laughed. It shook the windows.',{}),
+        Block('answer',answer,{}),
+        Block('later','“Stand well back!” said Lionel.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-423')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    recovered = [q for q in cast['quotation_fragments']
+                 if q['parts']==[{'block':'warning','start':len(doc.blocks[0].source)-len(cut),
+                                  'end':len(doc.blocks[0].source)}]]
+    assert [roles.get(q['speaker']) for q in recovered]==(['Dana'] if assigned else [])
+    assert any('The creature laughed.' in unit['text'] and unit['cast']['label']=='Narrator'
+               for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('breath,pause,owners',[
+    ('He took a breath.','Another long silence.',['Reporter Kael Drew']),
+    ('He took a breath.','Lionel took over the microphone.',[]),
+    ('She took a breath.','Another long silence.',[None]),
+])
+def test_reporter_resumes_after_an_audible_cutoff_and_pause(breath,pause,owners):
+    restart = '"The station has emergency room for everyone who needs it!”'
+    doc = Document('The broadcast','epub','reporter-cutoff-and-restart',[
+        Block('opening','“Please listen,” said Reporter Kael Drew.',{}),
+        Block('breath',breath,{}),
+        Block('cutoff','“We need to take everyone along the river to safety until—" he choked up.',{}),
+        Block('pause',pause,{}),
+        Block('restart',restart,{}),
+        Block('end','His breathing grew heavier. “Please share this information with everyone you can.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-423')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    recovered = [roles.get(q['speaker']) for q in cast['quotation_fragments']
+                 if q['parts']==[{'block':'restart','start':0,'end':len(restart)}]]
+    assert recovered==owners
+    assert any(pause in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('listener,wait,expected',[
+    ('She listened with her hands folded.','She took a breath.','Mara'),
+    ('A woman listened with her hands folded.','She took a breath.',None),
+    ('She listened with her hands folded.','Dorian took a breath.',None),
+])
+def test_named_listener_owns_repaired_pronoun_reports(listener,wait,expected):
+    question = '“How did you get the key? Or…”'
+    doc = Document('The station','epub','listening-to-repaired-mixed-quotes',[
+        Block('known','“I’m here,” said Mara.',{}),
+        Block('prior','“The train’s late,” said Dorian.',{}),
+        Block('lead',f'Dorian told Mara about the delay. {listener}',{}),
+        Block('waiting',f'She was silent for a little, just thinking. {wait} Then—',{}),
+        Block('mixed','“It sounds complicated," she said slowly. “I think the guards will help us.”',{}),
+        Block('question','Something seemed to baffle her. '+question,{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-423')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    targets = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('mixed','question')]
+    assert [roles.get(q['speaker']) for q in targets]==[expected]*3
+    assert any('she said slowly.' in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])

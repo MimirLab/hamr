@@ -3,7 +3,7 @@ import re
 
 from .cast_sequence import REPORT, SourceSequence
 from .core import digest
-from .dialogue_analysis import visible_source
+from .dialogue_analysis import ADVERBIAL_PRONOUN_RESTART, visible_source
 from .dialogue_identity import PERSON_TOKEN, heading, person_name, scene_scope
 
 
@@ -33,6 +33,23 @@ INTRODUCTION_GESTURE = re.compile(
     r'(?P<actor>He|She) gestured to (?:the|his|her) (?P<group>men|women|people|guards|companions)'
     r' behind (?P<position>him|her)\b')
 REPORTED_INTRODUCTION = re.compile(r'[ \t]+(?P<actor>he|she) said(?: [a-z]+ly)?\.[ \t]*',re.I)
+REPORTER_LABEL = re.compile(rf'Reporter {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,1}}')
+REPORTER_PRONOUN = re.compile(r'\b(?:he|him|his|she|her)\b',re.I)
+REPORTER_PAUSE = re.compile(
+    r'(?:It took (?:him|her) a few seconds to find (?:his|her) next words\. '
+    r'(?:His|Her) voice was (?:trembling|shaking)\.|(?:He|She) took a breath\.|Another long silence\.)')
+REPORTER_BREATHING = re.compile(r'(?:His|Her) breathing grew heavier\.[ \t]*')
+REPORTER_CHOKES = re.compile(r'[ \t]+(?:he|she) choked up\.[ \t]*')
+RESUMING_PRONOUN = re.compile(r'[ \t]+(?P<actor>he|she) (?:said|asked|replied|answered) [a-z]+ly\.[ \t]*')
+REFLECTS_ON_SPOKEN_INTENT = re.compile(
+    rf'It said a lot about (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) that '
+    r'that was what (?P<possessive>his|her) mind (?:instantly|immediately) went to\.')
+REPORTS_TO_LISTENER = re.compile(
+    rf'(?P<speaker>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) told '
+    rf'(?P<listener>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) about [^.!?"“”]{{2,105}}\.[ \t]+'
+    r'(?P<actor>He|She) listened [^.!?"“”]{2,105}\.')
+LISTENER_PREPARATION = re.compile(r'(?P<actor>He|She) was silent [^"“”\r\n]{8,155}\. Then[—–][ \t]*')
+REPLY_BEWILDERMENT = re.compile(r'Something seemed to baffle (?P<object>him|her)\.[ \t]*')
 RECORDING_CLOSED = re.compile(
     r'\b(?:the|this|that) (?:recording|projection|playback|lesson|broadcast|presentation) '
     r'(?:(?:had|finally|then) )?(?:ended|stopped|cut out|went silent|faded (?:out|away))\b',re.I)
@@ -82,6 +99,98 @@ SHAKES = re.compile(r'\b(?:trembl\w*|shudder\w*|shook|shaking)\b',re.I)
 def verified_parts(blocks):
     return [{'block':b.id,'start':0,'end':len(b.source),'visible_sha256':digest(visible_source(b).encode())}
             for b in blocks]
+
+
+def reporter_monologues(sequence,reports):
+    """Continue a named reporter through explicitly narrated breath and pauses."""
+    def pronouns(prose):
+        return {'he' if word.casefold() in ('he','him','his') else 'she'
+                for word in REPORTER_PRONOUN.findall(prose)}
+
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        if not sequence.row(pos,scene,len(group)):
+            continue
+        owners = {sequence.speaker(q) for q in group if (tag:=reports.get(q['id']))
+                  and tag.get('basis')=='explicit_reporting_clause' and REPORTER_LABEL.fullmatch(tag['actor'])}
+        if len(owners)!=1 or not (owner:=next(iter(owners))) or any(
+                sequence.speaker(q) not in (None,owner) for q in group):
+            continue
+        had_pause = False
+        subjects = set()
+        for index in range(pos+1,min(pos+9,len(sequence.blocks))):
+            block = sequence.blocks[index]
+            if sequence.scenes[block.id]!=scene or not (source:=sequence.text(index)):
+                break
+            if REPORTER_PAUSE.fullmatch(source) and not sequence.turns.get(index):
+                subjects.update(pronouns(source))
+                if len(subjects)>1:
+                    break
+                had_pause = True
+                continue
+            row = sequence.row(index,scene,1)
+            if (not row or len(row.words())<40 or sequence.speaker(row.quotes[0]) not in (None,owner)
+                    or row.before.strip() and not REPORTER_BREATHING.fullmatch(row.before)
+                    or row.after.strip() and not REPORTER_CHOKES.fullmatch(row.after)
+                    or not (had_pause or row.before.strip())):
+                break
+            subjects.update(pronouns(row.before),pronouns(row.after))
+            if len(subjects)!=1:
+                break
+            fragment = row.quotes[0]
+            if fragment['speaker'] is None:
+                yield [(fragment,owner)],verified_parts(sequence.blocks[pos:index+1]),set()
+            had_pause = False
+
+
+def witnessed_pronoun_restarts(sequence):
+    """Identify a repaired pronoun report through its printed listener or reflection."""
+    from .dialogue_context import compatible
+
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,2)
+        if not row or pos<2 or row.after.strip() or not group[0]['mixed_delimiters']:
+            continue
+        first,last = row.parts
+        if not ADVERBIAL_PRONOUN_RESTART.match(row.text,first['end']):
+            continue
+        tag = RESUMING_PRONOUN.fullmatch(row.text,first['end'],last['start'])
+        if not tag:
+            continue
+        names = sequence.names(scene)
+        pronoun = tag['actor']
+        after = sequence.text(pos+1)
+        prior = sequence.text(pos-1)
+        if (after and (reflection:=REFLECTS_ON_SPOKEN_INTENT.fullmatch(after))
+                and reflection['possessive']==('his' if pronoun=='he' else 'her')
+                and re.match(rf'{pronoun}\b',row.before,re.I)
+                and (owner:=names.get(reflection['actor']))
+                and any(speaker==owner for _,_,speaker in sequence.subjects(pos-1,scene))
+                and all(sequence.scenes[sequence.blocks[i].id]==scene for i in (pos-1,pos+1))
+                and compatible(sequence.roles[owner],pronoun)):
+            yield [(q,owner) for q in group],verified_parts(sequence.blocks[pos-1:pos+2]),set()
+            continue
+        setup = sequence.text(pos-2)
+        if (row.before.strip() or not (setup and prior)
+                or not (listeners:=REPORTS_TO_LISTENER.fullmatch(setup))
+                or not (preparing:=LISTENER_PREPARATION.fullmatch(prior))
+                or any(m['actor'].casefold()!=pronoun for m in (listeners,preparing))
+                or not (owner:=names.get(listeners['listener']))
+                or names.get(listeners['speaker'])==owner
+                or any(speaker!=owner for _,_,speaker in sequence.subjects(pos-1,scene))
+                or not compatible(sequence.roles[owner],pronoun)):
+            continue
+        question = sequence.row(pos+1,scene,1)
+        if (not question or question.after.strip() or '?' not in question.words()
+                or not re.search(r'\byou\b',question.words(),re.I)
+                or not (reaction:=REPLY_BEWILDERMENT.fullmatch(question.before))
+                or reaction['object']!=('him' if pronoun=='he' else 'her')):
+            continue
+        blocks = sequence.blocks[pos-2:pos+2]
+        if any(sequence.scenes[block.id]!=scene for block in blocks):
+            continue
+        yield [(q,owner) for q in (*group,*question.quotes)],verified_parts(blocks),set()
 
 
 def profiled_self_introductions(sequence, reports):

@@ -461,7 +461,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
-               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False):
+               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -487,7 +487,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                            live_speech=live_speech,office_replies=office_replies,
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                           vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts)
+                           vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
+                           scene_cutoffs=scene_cutoffs)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -522,7 +523,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                                 live_speech=live_speech,office_replies=office_replies,
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                                vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts)
+                                vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
+                                scene_cutoffs=scene_cutoffs)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -683,6 +685,21 @@ NAMED_QUESTION_LEAD = re.compile(
     rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>asked) the question'
     r'(?: on (?:everyone|everybody)[’\x27]s mind)?'
     r'[—–]the question [^"“”\r\n.!?—–]{4,130}[—–][ \t]*')
+HALTING_SPEECH_RESTART = re.compile(
+    r'[ \t]+(?:he|she) (?:choked up|lost (?:his|her) voice|trailed off)\.[ \t]*\n\n'
+    r'[ \t]*(?:(?:Another|A) (?:long|brief) silence|Silence)\.[ \t]*\n\n'
+    r'[ \t]*(?P<quote>"[^"“”\r\n]{5,500}[.!?]["”]|“[^"“”\r\n]{5,500}[.!?]”)[ \t]*(?=\n\n|\Z)')
+ADVERBIAL_PRONOUN_RESTART = re.compile(
+    r'[ \t]+(?:he|she) (?:said|asked|replied|answered) [a-z]+ly\.[ \t]+'
+    r'(?P<quote>"[^"“”\r\n]{5,500}[.!?]"|“[^"“”\r\n]{5,500}[.!?]”)[ \t]*(?=\n\n|\Z)')
+INTERRUPTING_LAUGH = re.compile(
+    r'\n\n[ \t]*The [a-z-]+ (?:laughed|bellowed|roared)\.'
+    r'(?:[ \t]+It [^"“”\r\n.!?]{4,80}\.)?[ \t]*\n\n'
+    r'[ \t]*[A-Z][A-Z0-9\x27’ ,—–]{8,130}[!?][ \t]*(?=\n\n|\Z)')
+COMMAND_BEFORE_REPLY = re.compile(
+    rf'“[^"“”\r\n]{{1,60}}!”[ \t]+(?:growled|said|shouted|called) '
+    rf'(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.'
+    r'[ \t]+(?:Her|His) [^"“”\r\n]{12,200}\.[ \t]*$')
 
 
 def vocal_quote_restart(text, start, position):
@@ -721,7 +738,8 @@ def named_voice_restart(text,start,position):
     return None
 
 
-def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,vocal_restarts=False,named_voice_restarts=False):
+def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,vocal_restarts=False,
+                            named_voice_restarts=False,scene_cutoffs=False):
     """Find the independent reply that corroborates a mismatched closing mark."""
     start = opening['start']
     character = text[position]
@@ -730,6 +748,8 @@ def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,voca
     if ((opening['opening'],character) in (('"','”'),('“','"'))
             and text[position-1] in ',.!?…'):
         if sibling:=REPORTED_RESTART_BEAT.match(text,position+1):
+            return sibling
+        if scene_cutoffs and (sibling:=ADVERBIAL_PRONOUN_RESTART.match(text,position+1)):
             return sibling
         if ((reaction:=CUTOFF_BEFORE_COMPLETE_QUOTE.match(text,position+1))
                 and person_name(reaction['actor'])):
@@ -748,10 +768,22 @@ def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,voca
             and set(normalize_name(speaker).split()).isdisjoint(normalize_name(other).split())):
         return first
     if (vocal_restarts and opening['opening']=='“' and character=='"' and text[position-1] in '—–'):
-        return vocal_quote_restart(text,start,position)
+        if (restart:=vocal_quote_restart(text,start,position)) or (
+                scene_cutoffs and (restart:=HALTING_SPEECH_RESTART.match(text,position+1))):
+            return restart
     if named_voice_restarts:
         return named_voice_restart(text,start,position)
     return None
+
+
+def interrupted_before_reply(text,position,opening):
+    if (text[position]!='“' or opening['opening']!='"' or text[position-1] not in '—–'
+            or opening['continued_at'] or '\n' in text[opening['start']:position]
+            or not INTERRUPTING_LAUGH.match(text,position+1)):
+        return False
+    paragraph = text.rfind('\n\n',0,opening['start'])
+    lead = text[paragraph+2 if paragraph>=0 else 0:opening['start']]
+    return bool((tag:=COMMAND_BEFORE_REPLY.search(lead)) and person_name(tag['actor']))
 
 
 def closes_before_action(text, position, opening, *, narrated_quote_restarts=False, named_cutoff_beats=False,
@@ -796,7 +828,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
-                    vocal_restarts=False,named_voice_restarts=False):
+                    vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -961,8 +993,11 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             closes = mixed = True
         elif (witnessed_restarts and len(stack)==1
               and (restart:=witnessed_quote_restart(text,position,stack[-1],silent_restarts=silent_restarts,
-                                                   vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts))):
+                                                   vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
+                                                   scene_cutoffs=scene_cutoffs))):
             sibling_ends[restart.start('quote')] = restart.end('quote')-1
+            closes = mixed = True
+        elif scene_cutoffs and len(stack)==1 and interrupted_before_reply(text,position,stack[-1]):
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
             paragraph_end = text.find('\n\n', position)
@@ -1985,7 +2020,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                            gestural_continuations=False, native_order=None, viewpoint_asides=False,
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
                            parenthetical_roles=None, mixed_closing=False, split_report=None,
-                           effortful_completion=False,witnessed_restarts=False,named_report_beats=False):
+                           effortful_completion=False,witnessed_restarts=False,named_report_beats=False,
+                           scene_cutoffs=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SHORT_REPLY, compatible,
                                    continues_native_paragraph, protected_ownership)
@@ -2018,6 +2054,19 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                              and len(first['parts'])==len(second['parts'])==1
                              and first['parts'][0]['block']==second['parts'][0]['block']
                              and CONTINUING_RESTART_BEAT.fullmatch(text,left['end'],right['end']))
+            if (scene_cutoffs and not following and report and first.get('basis')=='explicit_reporting_clause'
+                    and first['speaker'] and not second['speaker'] and not second.get('narrative_use')
+                    and not second.get('spoken_form') and len(first['parts'])==len(second['parts'])==1
+                    and first['parts'][0]['block']==second['parts'][0]['block']
+                    and (command:=COMMAND_BEFORE_REPLY.fullmatch(text,left['start'],right['start']))
+                    and report['actor']==command['actor']
+                    and interrupted_before_reply(text,right['end']-1,{'start':right['start'],
+                        'opening':text[right['start']],'continued_at':second['continued']})
+                    and not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0])):
+                exact = source_parts(text,locations,(left['start'],right['end']))
+                proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']} for part in exact]
+                yield second,first,{**report,'continuation_witness':proof}
+                continue
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
@@ -2389,7 +2438,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279,
                           office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283,
                           silent_restarts=identity_revision>=290,vocal_restarts=identity_revision>=294,
-                          named_voice_restarts=identity_revision>=305)
+                          named_voice_restarts=identity_revision>=305,
+                          scene_cutoffs=identity_revision>=306)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -3582,6 +3632,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             parenthetical_roles=roles if identity_revision>=108 else None,
             mixed_closing=identity_revision>=124,split_report=split_report,effortful_completion=identity_revision>=166,
             witnessed_restarts=identity_revision>=283,named_report_beats=identity_revision>=302,
+            scene_cutoffs=identity_revision>=306,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
@@ -4071,6 +4122,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_continuity import profiled_self_introductions
 
             handoffs = chain(profiled_self_introductions(sequence,reports),handoffs)
+        if identity_revision>=306:
+            from .dialogue_continuity import reporter_monologues,witnessed_pronoun_restarts
+
+            handoffs = chain(witnessed_pronoun_restarts(sequence),reporter_monologues(sequence,reports),handoffs)
         if identity_revision>=229:
             from .dialogue_continuity import remembered_parent_speakers
 
