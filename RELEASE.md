@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows a marked battle decision when the source identifies the fighter, names the learned skill and shows that skill being used.
+
 - Full Cast follows a trainer and partner through practical feedback, tracks a studio guest’s introduction, and uses independently witnessed actions to assign breakthrough reactions.
 
 - Full Cast uses marked skill text, a named battle action, and the actor’s follow-through to identify battle invocations.
