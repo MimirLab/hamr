@@ -15032,3 +15032,99 @@ def test_demonstration_cries_and_praise_have_different_source_witnessed_speakers
                    for row in new['utterances'])
     else:
         assert first == second
+
+
+
+@pytest.mark.parametrize('farewell', ['It was an honor meeting you!', 'Hold on, we haven’t finished!'])
+def test_praised_visitor_owns_the_thanks_question_and_departure(farewell):
+    lines = [
+        '“Yes,” said Robin. “How did you—”',
+        '“I wish I could’ve seen the match. A spectacular affair!”',
+        '“Thank you.”',
+        'The fan stared at him. Looking him up and down, wide-eyed.',
+        '“Why are you staring?”',
+        '“Pardon. Just taking you in, sir!”',
+        'Since when was Robin a famous fighter?',
+        '“Right. I’m going to leave now.”',
+        f'He heard the voice behind him—“{farewell}”',
+    ]
+    doc = Document('After the match', 'epub', 'witnessed-departure-after-praise', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'robin': {'label': 'Robin'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-497', 'faithful-503')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if farewell.startswith('It was'):
+        restored = [q for q in new if q['parts'][0]['block'] in {'2', '4', '7'}]
+        assert [q['speaker'] for q in restored] == ['robin'] * 3
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '8' for q in restored)
+    else:
+        assert new == old
+
+
+
+@pytest.mark.parametrize('guide', ['Mira', 'Nora'])
+def test_the_named_escort_speaks_until_the_injured_person_greets_the_new_arrival(guide):
+    lines = [
+        'Then he felt a strong tug on his arm—it turned out to be Mira. “Easy now,” she said, guiding him along. '
+        '“Stay with me now. We’re almost there.”',
+        'Pavel nodded blearily.',
+        'They stumbled toward the inn.',
+        f'Then {guide} stopped right in the middle of the road.',
+        '“Err,” she said.',
+        'Standing there, blocking the way, was a familiar figure. Pavel grinned foolishly. '
+        '“Dara,” he slurred. He stumbled toward her.',
+    ]
+    doc = Document('After the duel', 'epub', 'injured-companion-and-escort', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        name.casefold(): {'label': name} for name in ('Mira', 'Nora', 'Pavel', 'Dara')
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-497', 'faithful-503')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if guide == 'Mira':
+        assert [q['speaker'] for q in new] == ['mira', 'mira', 'mira', 'pavel']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '5' for q in new
+                   if q.get('basis') == 'verified_cast_report')
+    else:
+        assert new == old
+
+
+
+@pytest.mark.parametrize('echo', ['battle spell', 'shield spell'])
+def test_learning_explanation_keeps_the_two_speakers_through_their_repeated_question(echo):
+    lines = [
+        '“I finished it,” Dara said. “And added it to another technique.”',
+        'Fen still looked baffled. “Heh?” He said again.',
+        '“What?”',
+        '“It’s been like half an hour!”',
+        'Dara didn’t understand. Then—oh. She could see the confusion. '
+        '“No,” she said. “I didn’t learn the whole battle spell at once. I combined the parts.”',
+        'It would have sounded strange without the context.',
+        'Fen looked more baffled. “Huh?!”',
+        '“…”',
+        f'“You learned a whole {echo} just now?”',
+        'Dara shrugged.',
+        'Fen scratched his head. He looked like he was realizing something.',
+        '“Yes?” Dara prompted.',
+    ]
+    doc = Document('Training', 'epub', 'witnessed-explanation-about-learning', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'dara': {'label': 'Dara'}, 'fen': {'label': 'Fen'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-498', 'faithful-503')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if echo == 'battle spell':
+        restored = [q for q in new if q['parts'][0]['block'] in {'3', '4', '6', '8', '11'}]
+        assert [q['speaker'] for q in restored] == ['fen', 'dara', 'dara', 'fen', 'fen', 'dara']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '11' for q in restored
+                   if q.get('basis') == 'verified_cast_report')
+    else:
+        assert new == old

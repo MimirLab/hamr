@@ -519,3 +519,64 @@ def witnessed_companion_reactions(sequence):
                 yield from cries_after_surprise(sequence, pos, scene, row)
             elif ACKNOWLEDGES_WARNING.fullmatch(row.words()):
                 yield from nods_to_a_warning(sequence, pos, scene, row)
+
+
+TALENT_ELAPSED = re.compile(
+    r"It(?: has|[’\x27]s) been (?:like |only )?(?:half an hour|an hour|a few minutes)[!.]", re.I)
+TALENT_COMPLETED = re.compile(r"(?:(?:I[’\x27]ve|I have) finished|I finished) it[,.!]", re.I)
+TALENT_BAFFLED = re.compile(
+    rf'(?:But if anything )?(?P<name>{REPORT_NAME}) (?:still )?looked (?:more )?(?:baffled|confused|puzzled)\.[ \t]*')
+TALENT_BAFFLED_REPLY = re.compile(r'(?:heh|huh|what)[!?]{1,2}', re.I)
+TALENT_EXPLAINS_CONFUSION = re.compile(
+    rf"(?P<name>{REPORT_NAME}) didn[’\x27]t understand\.[ \t]+Then[—–]oh\.[ \t]+"
+    r'(?:He|She) could see the confusion\.[ \t]*')
+TALENT_CORRECTING_REPORT = re.compile(r'[ \t]*(?:he|she) said\.[ \t]*')
+TALENT_NOT_AT_ONCE = re.compile(
+    r"I didn[’\x27]t learn (?:the |that )whole (?P<skill>[A-Za-z -]{2,36}) at once[.!]", re.I)
+TALENT_ECHOES_LEARNING = re.compile(
+    r'You learned (?:a |the |that )whole (?P<skill>[A-Za-z -]{2,36}) just now\?', re.I)
+TALENT_PROMPTS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) prompted\.[ \t]*')
+TALENT_AFFIRMS = re.compile(r'(?:yes|right|yeah)\?', re.I)
+TALENT_PAUSE = re.compile(r'["“][.… ]+["”]')
+TALENT_ABSORBS_REPLY = re.compile(
+    rf'(?P<name>{REPORT_NAME}) scratched (?:his|her) head\.[ \t]+'
+    r'(?:He|She) looked like (?:he|she) was realizing\b')
+
+
+def explains_unexpected_learning(sequence, pos, scene, elapsed):
+    opening, initial, asks, explains, baffled, repeats, prompt = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-3, 2), (-2, 1), (-1, 1), (1, 2), (3, 1), (5, 1), (8, 1)))
+    if (not opening or not TALENT_COMPLETED.fullmatch(opening.words(0))
+            or not initial or not TALENT_BAFFLED_REPLY.fullmatch(initial.words())
+            or not bare(asks) or not TALENT_BAFFLED_REPLY.fullmatch(asks.words())
+            or not explains or explains.after.strip() or not TALENT_CORRECTING_REPORT.fullmatch(gap(explains))
+            or explains.words(0).rstrip(',!.').casefold() != 'no'
+            or not (explanation := TALENT_NOT_AT_ONCE.match(explains.words()))
+            or not baffled or baffled.after.strip() or not TALENT_BAFFLED_REPLY.fullmatch(baffled.words())
+            or not TALENT_PAUSE.fullmatch(sequence.text(pos + 4) or '')
+            or not bare(repeats) or not (echo := TALENT_ECHOES_LEARNING.fullmatch(repeats.words()))
+            or explanation['skill'].casefold() != echo['skill'].casefold()
+            or not prompt or prompt.before.strip() or not TALENT_AFFIRMS.fullmatch(prompt.words())):
+        return
+    teacher = person(sequence, scene, TALENT_EXPLAINS_CONFUSION.fullmatch(explains.before))
+    student = person(sequence, scene, TALENT_BAFFLED.fullmatch(initial.before))
+    anchor = opening.quotes[0]
+    if (not teacher or not student or teacher == student or anchor.get('basis') != 'explicit_reporting_clause'
+            or anchor['speaker'] != teacher
+            or person(sequence, scene, TALENT_PROMPTS.fullmatch(prompt.after)) != teacher
+            or person(sequence, scene, TALENT_BAFFLED.fullmatch(baffled.before)) != student
+            or person(sequence, scene, TALENT_ABSORBS_REPLY.match(sequence.text(pos + 7) or '')) != student):
+        return
+    if proof := sequence.proof(pos - 3, pos + 8, scene, {teacher, student}):
+        yield [*assignments(student, elapsed, baffled, repeats), *assignments(teacher, explains, prompt)], proof, ()
+
+
+def witnessed_learning_explanations(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 1:
+            continue
+        scene = group[0]['scene']
+        elapsed = sequence.row(pos, scene, 1)
+        if bare(elapsed) and TALENT_ELAPSED.fullmatch(elapsed.words()):
+            yield from explains_unexpected_learning(sequence, pos, scene, elapsed)

@@ -126,3 +126,55 @@ def witnessed_healer_reunion(sequence):
             yield from introduces_visitor(sequence, pos, scene, row)
         elif DENIES_UNDERSTANDING.fullmatch(row.words()):
             yield from stays_with_startled_speaker(sequence, pos, scene, row)
+
+
+TAKES_INJURED_PERSON_BY_ARM = re.compile(
+    rf'(?:(?:Then )?(?:he|she) felt [^.!?]{{3,55}}\btug on (?:his|her) arm[—–]'
+    rf'it turned out to be (?P<name>{REPORT_NAME}))\.[ \t]*', re.I)
+SPEAKS_WHILE_GUIDING = re.compile(r'[ \t]*(?:he|she) said, guiding (?:him|her) along\.[ \t]*')
+ENCOURAGES_INJURED = re.compile(r"\b(?:stay with me|I[’\x27]ve got you)\b", re.I)
+WOOZY_ACKNOWLEDGMENT = re.compile(rf'(?P<name>{REPORT_NAME}) nodded (?:blearily|dazedly|groggily)\.')
+NAMED_COMPANION_HUGS = re.compile(
+    rf'\bit was (?P<name>{REPORT_NAME}), wrapping (?:him|her) in a hug\.')
+GUIDE_STOPS = re.compile(
+    rf'(?:Then )?(?P<name>{REPORT_NAME}) (?:stopped|halted) (?:right )?in the middle of the (?:road|street|hall)\.')
+NAMES_THE_PERSON_IN_THE_WAY = re.compile(
+    rf'Standing there, blocking the way, was [^.!?]{{4,60}}\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) (?:grinned|smiled|blinked)(?: [a-z]+ly)?\.')
+SLURS_GREETING = re.compile(
+    r'[ \t]*(?:he|she) slurred\.[ \t]+(?:He|She) (?:stumbled|staggered) toward (?:him|her)\.[ \t]*')
+
+
+def guide_escorts_injured_companion(sequence, pos, scene, escort):
+    hesitation = sequence.row(pos + 4, scene, 1)
+    greeting = sequence.row(pos + 5, scene, 1)
+    guide = person(sequence, scene, TAKES_INJURED_PERSON_BY_ARM.fullmatch(escort.before))
+    injured = person(sequence, scene, WOOZY_ACKNOWLEDGMENT.match(sequence.text(pos + 1) or ''))
+    if (not guide or not injured or guide == injured or escort.after.strip()
+            or not SPEAKS_WHILE_GUIDING.fullmatch(gap(escort))
+            or guide != person(sequence, scene, GUIDE_STOPS.fullmatch(sequence.text(pos + 3) or ''))
+            or not hesitation or hesitation.before.strip() or not HESITATES.fullmatch(hesitation.words())
+            or not MESSAGE_REPORT.fullmatch(hesitation.after)
+            or not greeting or injured != person(sequence, scene, NAMES_THE_PERSON_IN_THE_WAY.match(greeting.before))
+            or not SLURS_GREETING.fullmatch(greeting.after)):
+        return
+    greeted = person(sequence, scene, {'name': greeting.words().rstrip(',.!')})
+    if not greeted or greeted in (guide, injured):
+        return
+    companions = {guide, injured, greeted}
+    start = pos
+    if companion := person(sequence, scene, NAMED_COMPANION_HUGS.search(sequence.text(pos - 1) or '')):
+        companions.add(companion)
+        start -= 1
+    if proof := sequence.proof(start, pos + 5, scene, companions):
+        yield [*assignments(guide, escort, hesitation), *assignments(injured, greeting)], proof, ()
+
+
+def witnessed_injured_escorts(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 2:
+            continue
+        scene = group[0]['scene']
+        escort = sequence.row(pos, scene, 2)
+        if escort and ENCOURAGES_INJURED.search(escort.words()):
+            yield from guide_escorts_injured_companion(sequence, pos, scene, escort)

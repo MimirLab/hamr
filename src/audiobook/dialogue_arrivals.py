@@ -607,3 +607,47 @@ def witnessed_defense_captains(sequence):
             arrival = sequence.row(pos, scene, 2)
             if arrival and ARRIVAL_ACKNOWLEDGMENT.fullmatch(arrival.words(0)):
                 yield from defense_captain_after_rescue(sequence, pos, scene, arrival)
+
+
+FAN_PRAISE = re.compile(r'\b(?:wish I could have seen|wish I could[’\x27]ve seen|spectacular (?:fight|affair|match))\b', re.I)
+BRIEF_THANKS = re.compile(r'(?:thanks|thank you)[.!]', re.I)
+STARES_AFTER_PRAISE = re.compile(
+    r'(?:For a moment )?[Tt]he (?:old )?(?:man|woman|fan) (?:just )?(?:goggled|stared) at (?:him|her)\.[ \t]+'
+    r'Looking (?:him|her) up and down, (?:wide-eyed|speechless)\.')
+ASKS_ABOUT_STARING = re.compile(r'(?:what are you doing|why are you staring)\?', re.I)
+PARDONS_STARING = re.compile(
+    r"\b(?:sorry|pardon)[.,!][ \t]+(?:simply[—– -]+|just )*(?:taking|looking) (?:you in|at you)\b", re.I)
+DISBELIEVES_STATUS = re.compile(
+    rf'Since when was (?P<name>{REPORT_NAME}) (?:a|an) (?:top |famous )?[^.!?]{{3,35}}\?')
+ENTHUSIASTIC_FAREWELL = re.compile(
+    r"\b(?:it was an honou?r meeting you|what an honou?r to meet you)\b",re.I)
+STARTS_LEAVING = re.compile(
+    r"\bI(?:[’\x27]m| am) (?:going to go|going to leave|leaving) now[.!]", re.I)
+FIRST_REPLY_TO_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+
+
+def praised_visitor_questions_and_leaves(sequence, pos, scene, question):
+    answer = sequence.row(pos - 4, scene, 2)
+    praise, thanks, apology, departure, farewell = (
+        sequence.row(pos + offset, scene, 1) for offset in (-3, -2, 1, 3, 4))
+    if (not answer or not answer.words().endswith(('—','–')) or not bare(praise)
+            or not FAN_PRAISE.search(praise.words()) or not bare(thanks) or not BRIEF_THANKS.fullmatch(thanks.words())
+            or not STARES_AFTER_PRAISE.fullmatch(sequence.text(pos - 1) or '')
+            or not bare(apology) or not PARDONS_STARING.search(apology.words())
+            or not bare(departure) or not STARTS_LEAVING.search(departure.words())
+            or not farewell or not ENTHUSIASTIC_FAREWELL.search(farewell.words())):
+        return
+    visitor = person(sequence, scene, FIRST_REPLY_TO_REPORT.fullmatch(gap(answer)))
+    thinks = person(sequence, scene, DISBELIEVES_STATUS.fullmatch(sequence.text(pos + 2) or ''))
+    if visitor and visitor == thinks and (proof := sequence.proof(pos - 4, pos + 4, scene, {visitor})):
+        yield assignments(visitor, thanks, question, departure), proof, ()
+
+
+def witnessed_departures_after_praise(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 1:
+            continue
+        scene = group[0]['scene']
+        question = sequence.row(pos, scene, 1)
+        if bare(question) and ASKS_ABOUT_STARING.fullmatch(question.words()):
+            yield from praised_visitor_questions_and_leaves(sequence, pos, scene, question)
