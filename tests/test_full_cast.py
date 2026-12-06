@@ -12665,3 +12665,66 @@ def test_attached_pronoun_report_can_use_the_named_reaction_in_its_paragraph(sou
                 assert digest(source[part['start']:part['end']].encode()) == part['visible_sha256']
     else:
         assert before == after
+
+
+@pytest.mark.parametrize('caller,ending,expected',[
+    ('Dara Mills','She winked.',True),
+    ('June Ross','She winked.',False),
+    ('Dara Mills','June winked.',False),
+])
+def test_printed_studio_handoff_identifies_the_next_chapters_caller(caller,ending,expected):
+    lines = [
+        f'“We have a surprise caller—it’s {caller}, our first guest! We’re putting her through now…”',
+        '2. The Interview',
+        'The studio faded—and up came Dara’s smiling face.',
+        '“This is a message to my sister,” she said. She lifted her hand. “Take care of yourself.”',
+        'She nodded. “You remember the first time we went to the pier, right?”',
+        'She paused. “I’ll meet you there when I get home.”',
+        'She smiled. “Everything will be fine.”',
+        ending,
+        'The image faded to black.',
+    ]
+    doc = Document('The studio','epub','studio-guest',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{'dara':{'label':'Dara'},'june':{'label':'June'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-446','faithful-447')]
+    before,after = (item['full_cast']['quotation_fragments'] for item in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not expected:
+        assert before==after
+        return
+    output = [row for row in after if row['parts'][0]['block'] in ('3','4','5','6')]
+    assert len(output)==5 and all(row['speaker']=='dara' for row in output)
+    for part in output[0]['attribution_witness']['parts']:
+        source = lines[int(part['block'])][part['start']:part['end']]
+        assert digest(source.encode())==part['visible_sha256']
+
+
+@pytest.mark.parametrize('addressed,expect_speaker',[
+    ('Riley',True),
+    ('June',False),
+])
+def test_past_lesson_opening_identifies_the_child_by_later_named_exchange(addressed,expect_speaker):
+    lines = [
+        'Ten years ago…',
+        f'“{addressed}, {addressed}! What are we doing today?”',
+        '“You’ll see. It’s a surprise.”',
+        'A teenager walked through the woods. Beside him ran a boy who resembled him closely.',
+        '“Another running drill? Or a race?”',
+        '“None of that,” laughed Riley. “Today we’re working on your balance.”',
+        '“Balance?” said Ivo, blinking.',
+    ]
+    doc = Document('The woods','epub','past-balancing-lesson',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{label.casefold():{'label':label} for label in ('Ivo','June','Riley')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-446','faithful-447')]
+    before,after = (item['full_cast']['quotation_fragments'] for item in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if expect_speaker:
+        spoken, = [row for row in after if row['parts'][0]['block']=='1']
+        assert spoken['speaker']=='ivo'
+        assert spoken['attribution_witness']['kind']=='exchange'
+    else:
+        assert before==after
