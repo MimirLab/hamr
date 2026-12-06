@@ -331,7 +331,12 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
                 store, job, takes, receipts, cache.get('reporting_tail_checks'))
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                 calibrated=calibrated, tail_repairs=tail_repairs)
-        restoration = mastering_bursts.plan(units, takes, receipts) if job.get('mastering') == 'natural' else {}
+        restoration = {}
+        if job.get('mastering') == 'natural':
+            prior_scans = cache.get('burst_scans')
+            burst_scans = dict(prior_scans) if isinstance(prior_scans, dict) else {}
+            restoration = mastering_bursts.plan(units, takes, receipts, cache=burst_scans)
+            updated['burst_scans'] = burst_scans
         if restoration and store is not None:
             old_checks = cache.get('burst_speech_checks')
             if not isinstance(old_checks, dict):

@@ -456,6 +456,8 @@ Natural mastering is automatic, including unfinished saved jobs resumed with nat
 
 Hamr also reduces short, unusually loud high-frequency bursts during export. It treats the affected samples in the high band and protects authored vocal events such as laughter and sighs. If the speech checker reports a new word discrepancy after treatment, Hamr keeps the original take for that passage. Exact treatment ranges and decisions appear in the mastering report.
 
+When a book is exported again, Hamr can reuse the burst scan for recordings with the same verified PCM and detection recipe. The speech check still uses the planned text and the exact treatment.
+
 When a character's continuing thought comes from one checked performance, Hamr measures the actor's slices together and applies one gain to them. A change in emphasis carries across the restored narrator or other speaker. Their own performances keep their own levels.
 
 Repeated use of one recording counts once when estimating a voice's ordinary level. When a voice has no standalone ordinary take, Hamr can use verified reporting speech around dialogue. Each verified region gets its own peak headroom. The report records any gain that peak or safety limits prevented.

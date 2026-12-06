@@ -363,6 +363,10 @@ def test_default_mastering_restores_local_burst_across_stream_blocks(tmp_path):
     edit = {'burst_restoration': edits[unit['id']]['burst_restoration']}
     restoration = edit['burst_restoration']
     assert restoration['source_pcm_sha256'] == filehash(path) == receipt['sha256']
+    cached = json.loads((store.path(job) / 'mastering-analysis.json').read_text())['burst_scans']
+    assert cached['recipe'] == mastering_bursts.RECIPE
+    assert cached['takes'][receipt['sha256']] == {
+        'samples': len(original), 'regions': restoration['regions']}
     (first, last), = restoration['regions']
     assert first < RATE < last
     finished = np.frombuffer(b''.join(mastering_continuity.render_take(path, edit)), '<f4')
@@ -377,6 +381,51 @@ def test_default_mastering_restores_local_burst_across_stream_blocks(tmp_path):
     assert decoded['samples'] in {decoded['track_samples'],(decoded['track_samples']+1023)//1024*1024}
     authored = {**unit, 'performance': {'event': {'kind': 'laugh'}}}
     assert mastering_bursts.plan([authored], [(path, 0)], [receipt]) == {}
+
+
+def test_burst_scan_cache_reuses_positive_and_empty_scans(monkeypatch):
+    from audiobook import mastering_bursts
+
+    calls = []
+    regions = [[RATE // 4, RATE // 2]]
+
+    def observe(path, samples):
+        calls.append(path)
+        return regions if path == 'burst' else []
+
+    monkeypatch.setattr(mastering_bursts, 'observe', observe)
+    units = [{'id': name, 'text': name} for name in ('a', 'b', 'a-again', 'laugh')]
+    units[-1]['performance'] = {'event': {'kind': 'laugh'}}
+    takes = [(name, 0) for name in ('burst', 'clean', 'burst', 'authored')]
+    receipts = [{'sha256': name, 'samples': RATE}
+                for name in ('burst-hash', 'clean-hash', 'burst-hash', 'authored-hash')]
+    cache = {}
+    expected = mastering_bursts.plan(units, takes, receipts, cache=cache)
+    assert set(expected) == {'a', 'a-again'}
+    assert expected['a']['regions'] == regions
+    assert set(cache['takes']) == {'burst-hash', 'clean-hash'}
+    assert calls == ['burst', 'clean']
+
+    calls.clear()
+    persisted = json.loads(json.dumps(cache))
+    assert mastering_bursts.plan(units, takes, receipts, cache=persisted) == expected
+    assert calls == []
+
+    updated_receipts = list(receipts)
+    updated_receipts[1] = {'sha256': 'new-clean-hash', 'samples': RATE}
+    assert mastering_bursts.plan(units, takes, updated_receipts, cache=persisted) == expected
+    assert calls == ['clean']
+    assert 'clean-hash' not in persisted['takes']
+
+    calls.clear()
+    persisted['takes']['burst-hash']['regions'] = [[-1, RATE]]
+    assert mastering_bursts.plan(units, takes, updated_receipts, cache=persisted) == expected
+    assert calls == ['burst']
+
+    calls.clear()
+    persisted['recipe'] = 'outdated'
+    assert mastering_bursts.plan(units, takes, updated_receipts, cache=persisted) == expected
+    assert calls == ['burst', 'clean']
 
 
 def test_burst_restoration_keeps_original_if_checked_word_changes(tmp_path, monkeypatch):
