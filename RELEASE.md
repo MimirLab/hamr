@@ -1,5 +1,7 @@
 # hamr development
 
+- Shared Full Cast claims can replay source rules and reserve only the reports that still reproduce in that mode.
+
 - Game Interface retakes can separate a printed grade from the name when two speech checks hear the complete name and miss the same grade.
 
 - Official CUDA startup allows up to fifteen minutes for a cold model load. Storage timeouts during environment checks remain distinct from changed assets.

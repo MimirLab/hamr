@@ -97,6 +97,37 @@ def test_simultaneous_claims_from_two_job_copies_have_one_winner(tmp_path):
     assert cast_ticket_claims.claims(shared)['claims']==[winner]
 
 
+def test_source_only_claim_logs_the_replay_mode_and_reserves_only_reproduced_tickets(tmp_path,capsys,monkeypatch):
+    from audiobook import cast_ticket_check
+
+    home = tmp_path/'source'
+    shared = tmp_path/'claims.sqlite'
+    still_wrong = saved_ticket(home,0,8)
+    already_correct = saved_ticket(home,10,15)
+    args = ['--home',str(home),'cast','claim',still_wrong,already_correct,
+            '--owner','worker','--claim-store',str(shared),'--json']
+
+    def verify(store, tickets, *, source_only=False):
+        states = ('still_wrong','already_correct') if source_only else ('already_correct','already_correct')
+        mode = 'source_only' if source_only else 'saved_analysis'
+        return {'schema_version':1,'checks':[
+            {'ticket':ticket,'mode':mode,'status':state} for ticket,state in zip(tickets,states,strict=True)]}
+
+    monkeypatch.setattr(cast_ticket_check,'verify',verify)
+    assert main([*args,'--verify'])==0
+    saved_model = json.loads(capsys.readouterr().out)
+    assert saved_model['claim'] is None
+    assert {row['mode'] for row in saved_model['checks']}=={'saved_analysis'}
+    assert main([*args,'--source-only'])==0
+    source = json.loads(capsys.readouterr().out)
+    assert source['claim']['tickets']==[still_wrong]
+    assert {row['mode'] for row in source['checks']}=={'source_only'}
+    recorded = cast_ticket_claims.claims(shared)
+    assert recorded['claims']==[source['claim']]
+    assert len(recorded['checks'])==4
+    assert {row['mode'] for row in recorded['checks']}=={'source_only','saved_analysis'}
+
+
 def test_verify_replays_current_rules_without_overriding_the_exact_tickets(tmp_path,capsys):
     from copy import deepcopy
 

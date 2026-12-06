@@ -466,6 +466,7 @@ def parser():
     z.add_argument('--owner',required=True,help='Unique worker or thread ID')
     z.add_argument('--claim-store',type=Path,required=True,help='Shared SQLite file for attribution claims')
     z.add_argument('--verify',action='store_true',help='Record a current planner recheck and claim only defects that reproduce')
+    z.add_argument('--source-only',action='store_true',help='Check current source rules and claim only defects that reproduce without saved model decisions')
     z.add_argument('--reopen',action='store_true',help='Claim previously completed source ranges for a new fix')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('verify-ticket',help='Check speaker tickets against the current planner')
@@ -839,8 +840,12 @@ def dispatch(argv=None):
                 emit(cast_tickets.scan(s,a.scan) if a.scan else
                      cast_tickets.inspect(s,a.job,claim_store=a.claim_store),True)
             elif a.cast_command=='claim':
-                reserve = cast_ticket_claims.verify_and_claim if a.verify else cast_ticket_claims.claim
-                emit(reserve(s,a.claim_store,a.tickets,a.owner,reopen=a.reopen),True)
+                if a.verify or a.source_only:
+                    result = cast_ticket_claims.verify_and_claim(
+                        s,a.claim_store,a.tickets,a.owner,reopen=a.reopen,source_only=a.source_only)
+                else:
+                    result = cast_ticket_claims.claim(s,a.claim_store,a.tickets,a.owner,reopen=a.reopen)
+                emit(result,True)
             elif a.cast_command=='verify-ticket':
                 from .cast_ticket_check import verify
 
