@@ -11463,3 +11463,44 @@ def test_named_reply_gesture_needs_the_matching_reply_and_unique_source_subject(
     else:
         assert old.get('basis')==new.get('basis')
         assert old.get('attribution_witness')==new.get('attribution_witness')
+
+
+@pytest.mark.parametrize('bridge,resumption,recovered',[
+    ('Mara was struggling to find her voice.','“It’s going to hold!”',True),
+    ('Mara was struggling to find her voice.','“The rail will hold!”',False),
+    ('Mara wrote the words down.','“It’s going to hold!”',False),
+])
+def test_repeated_opening_curly_closes_a_witnessed_voice_cutoff(bridge,resumption,recovered):
+    source = f'“It’s—“ {bridge} {resumption}'
+    document = Document('The rail','epub','witnessed-curly-cutoff',[
+        Block('broken',source,{}),
+        Block('narration','The rail opened slowly in front of them.',{}),
+        Block('later','“Stand back!” said Lionel.',{}),
+    ])
+    old,new = [plan(document,{'full_cast':True},rule_revision=rev)
+               for rev in ('faithful-421','faithful-422')]
+    quotes = new['full_cast']['quotation_fragments']
+    if recovered:
+        actors = {role['id']:role['label'] for role in new['full_cast']['roles']}
+        assert [actors[q['speaker']] for q in quotes]==['Mara','Mara','Lionel']
+        assert quotes[0]['parts']==[{'block':'broken','start':0,'end':len('“It’s—“')}]
+        start = source.index(resumption)
+        assert quotes[1]['parts']==[{'block':'broken','start':start,'end':len(source)}]
+        assert any(bridge in unit['text'] and unit['cast']['label']=='Narrator' for unit in new['utterances'])
+    else:
+        assert quotes==old['full_cast']['quotation_fragments']
+
+
+@pytest.mark.parametrize('question,expected',[('“How is it still standing?!”','Ellis'),('“It is still standing.”',None)])
+def test_named_question_with_an_interposed_explanation_owns_only_the_question_words(question,expected):
+    lead = 'Ellis asked the question on everyone’s mind—the question the crowd shouted from the stands—'
+    doc = Document('The contest','epub','dash-introduced-named-question',[
+        Block('called',lead+question,{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-422')
+    cast = result['full_cast']
+    actors = {role['id']:role['label'] for role in cast['roles']}
+    quote, = cast['quotation_fragments']
+    assert actors.get(quote['speaker'])==expected
+    assert quote['parts']==[{'block':'called','start':len(lead),'end':len(lead+question)}]
+    assert any(lead in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])

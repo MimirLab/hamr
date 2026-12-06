@@ -461,7 +461,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
-               silent_restarts=False, vocal_restarts=False):
+               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -487,7 +487,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                            live_speech=live_speech,office_replies=office_replies,
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                           vocal_restarts=vocal_restarts)
+                           vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -522,7 +522,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
                                 live_speech=live_speech,office_replies=office_replies,
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                                vocal_restarts=vocal_restarts)
+                                vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -675,6 +675,14 @@ RESTART_PROSE = re.compile(
 RESTART_ADDRESSEE = re.compile(
     r'\n\n[ \t]*(?P<quote>"[^"“”\r\n]{1,180}[,.!?…]"|“[^"“”\r\n]{1,180}[,.!?…]”)'
     rf'[ \t]+{POSTPOSED_RESTART_VERB}[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.')
+NAMED_VOICE_RESTART = re.compile(
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})'
+    r'[ \t]+(?:struggled|was struggling|tried|was trying) to (?:find|steady) (?:his|her|their) voice\.'
+    r'[ \t]+(?P<quote>“[^"“”\r\n]{1,180}[.!?]”)[ \t]*(?=\n\n|\Z)')
+NAMED_QUESTION_LEAD = re.compile(
+    rf'[ \t]*(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>asked) the question'
+    r'(?: on (?:everyone|everybody)[’\x27]s mind)?'
+    r'[—–]the question [^"“”\r\n.!?—–]{4,130}[—–][ \t]*')
 
 
 def vocal_quote_restart(text, start, position):
@@ -697,7 +705,23 @@ def vocal_quote_restart(text, start, position):
     return None
 
 
-def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,vocal_restarts=False):
+def named_voice_restart(text,start,position):
+    """Use a named vocal struggle and the repeated opening words to close a cutoff."""
+    if text[start]!='“' or text[position]!='“' or text[position-1] not in '—–':
+        return None
+    paragraph = text.rfind('\n\n',0,start)
+    if text[paragraph+2 if paragraph>=0 else 0:start].strip():
+        return None
+    if (restart:=NAMED_VOICE_RESTART.match(text,position+1)) and person_name(restart['actor']):
+        interrupted = text[start+1:position-1].strip().casefold().replace('’',"'")
+        resumed = restart['quote'][1:-1].lstrip().casefold().replace('’',"'")
+        if (re.fullmatch(r"[a-z][a-z' -]{0,40}[a-z]",interrupted)
+                and re.match(rf'{re.escape(interrupted)}\b',resumed)):
+            return restart
+    return None
+
+
+def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,vocal_restarts=False,named_voice_restarts=False):
     """Find the independent reply that corroborates a mismatched closing mark."""
     start = opening['start']
     character = text[position]
@@ -725,6 +749,8 @@ def witnessed_quote_restart(text,position,opening, *, silent_restarts=False,voca
         return first
     if (vocal_restarts and opening['opening']=='“' and character=='"' and text[position-1] in '—–'):
         return vocal_quote_restart(text,start,position)
+    if named_voice_restarts:
+        return named_voice_restart(text,start,position)
     return None
 
 
@@ -770,7 +796,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
-                    vocal_restarts=False):
+                    vocal_restarts=False,named_voice_restarts=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -935,7 +961,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             closes = mixed = True
         elif (witnessed_restarts and len(stack)==1
               and (restart:=witnessed_quote_restart(text,position,stack[-1],silent_restarts=silent_restarts,
-                                                   vocal_restarts=vocal_restarts))):
+                                                   vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts))):
             sibling_ends[restart.start('quote')] = restart.end('quote')-1
             closes = mixed = True
         elif stack and character == '"' and stack[-1]['closing'] == '”' and before in '.!?,;:':
@@ -1347,7 +1373,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
-                    named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False):
+                    named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
+                    named_question_leads=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1582,6 +1609,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                      and ('him' if pronoun=='he' else 'her') not in (candidate['object'],candidate['other']))
                 and not OTHER_SUBJECT.search(prefix,candidate.end('actor'),candidate.start('subject'))
                 and not REPORTING_HANDOFF.search(prefix,candidate.end('actor'),candidate.start('subject'))):
+            prefix_match = candidate
+        if (prefix_match is None and named_question_leads and not (quote.continued_at or quote.missing_opening)
+                and '?' in text[quote.end-3:quote.end-1]
+                and (candidate:=NAMED_QUESTION_LEAD.fullmatch(prefix))
+                and person_name(candidate['actor'])):
             prefix_match = candidate
         if (prefix_match is None and wrapped_before and len(paragraphs)>1
                 and WRAPPED_REPORT_ONSET.fullmatch(prefix)
@@ -1933,6 +1965,20 @@ def possessive_voice_pair_reports(text, quotes, reports):
                    'mention_start':beat.start('actor'),'mention_end':beat.end('actor'),
                    'reporting_start':beat.start('actor'),'reporting_end':first.end+len(beat[0].rstrip()),
                    'basis':'explicit_reporting_clause','voice_source':True}
+
+
+def named_voice_restart_reports(text, quotes, reports):
+    reported = {row['quote'].start for row in reports}
+    for first,last in pairwise(quote for quote in quotes if not quote.depth):
+        if (first.start in reported or last.start in reported or first.continued_at or last.continued_at
+                or not (restart:=named_voice_restart(text,first.start,first.end-1))
+                or last.start!=restart.start('quote') or last.end!=restart.end('quote')):
+            continue
+        for quote in (first,last):
+            yield {'quote':quote,'actor':restart['actor'],'verb':'said',
+                   'mention_start':restart.start('actor'),'mention_end':restart.end('actor'),
+                   'reporting_start':restart.start('actor'),'reporting_end':last.start,
+                   'basis':'explicit_reporting_clause'}
 
 
 def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
@@ -2342,7 +2388,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           causal_elisions=identity_revision>=262,audible_quote_asides=identity_revision>=265,
                           curly_reported_restart=identity_revision>=272,live_speech=identity_revision>=279,
                           office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283,
-                          silent_restarts=identity_revision>=290,vocal_restarts=identity_revision>=294)
+                          silent_restarts=identity_revision>=290,vocal_restarts=identity_revision>=294,
+                          named_voice_restarts=identity_revision>=305)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2471,7 +2518,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  relative_object_reports=identity_revision>=262,
                                  named_purred_reports=identity_revision>=267,
                                  responsive_delivery=identity_revision>=295,
-                                 narrated_vocal_leads=identity_revision>=296)
+                                 narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305)
+        if identity_revision>=305:
+            direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
+            direct.sort(key=lambda row:row['quote'].start)
         if questioned:
             direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in questioned]
         if identity_revision>=100:
