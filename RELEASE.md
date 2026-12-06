@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows a printed, named vocal preparation into a matching self-introduction. The reading uses the established role and its confirmed voice.
+
 - Full Cast preserves the speaker in a reported encounter through its replies and departure. Marked battle thoughts follow the named viewpoint when nearby printed action corroborates it.
 
 - Full Cast follows a scene-local arena announcer through the crowd greeting, the opposing corner introductions, and the starting call when the printed staging establishes one speaker.
