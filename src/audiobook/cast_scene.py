@@ -68,9 +68,11 @@ TERROR_PRONOUNS = {'him':('he','his'),'her':('she','her'),'them':('they','their'
 PLEA = re.compile(r'\b(?:help (?:me|us)|save (?:me|us)|please|mercy)\b',re.I)
 TERROR_PLEA = 'Plead in terror. Let the first word break on a sharp, shaky breath. Keep every word intelligible.'
 TERROR_PLEA_REVISION = 257
+OUTCRY_REPORT_REVISION = 425
 REPORT_PRONOUNS = {'he','she','they','i','we'}
 EXACT_REPORT_BASES = {'explicit_reporting_clause','direct_attribution','verified_cast_report','manual'}
 PAIRED_REPORT_BASES = EXACT_REPORT_BASES|{'enhanced_cast'}
+SHRIEK_REPORT = re.compile(rf'[ \t]+{REPORT_SUBJECT}[ \t]+(?:shrieked|screeched)(?=[ \t]*[.!?])')
 INDIRECT_WARNING = re.compile(
     rf'[ \t]*(?P<speaker>{PERSON}) (?i:warned|cautioned) {PERSON} (?i:that (?:the|a|an) '
     r'(?P<object>[\w-]+(?:[ \t]+[\w-]+){0,4}?) (?:is|are|was|were|had|has|could|might|would|will) '
@@ -357,6 +359,28 @@ def preceding_terror(analysis, text, first, following, subject, names):
                             'text':text[report.start():end]})
 
 
+def witnessed_outcry(analysis, text, fragment, part):
+    from .dialogue_exchange import RECALLED_OUTBURST
+
+    role = analysis.roles[fragment['speaker']]
+    names = {name.casefold() for name in (role['label'], *role.get('aliases', ()))}
+    block, start, end = part['block'], part['start'], part['end']
+    if report := SHRIEK_REPORT.match(text, end):
+        if report['subject'].casefold() in names | REPORT_PRONOUNS:
+            return anchor(analysis, {'block':block, 'start':report.start('subject'), 'end':report.end()})
+    if fragment.get('basis') != 'verified_cast_report':
+        return None
+    proof = fragment.get('attribution_witness', {})
+    if proof.get('kind') != 'exchange':
+        return None
+    for report in RECALLED_OUTBURST.finditer(text, max(0, start - 130), start):
+        if (report.end() == start and report['name'].casefold() in names
+                and any(row['block'] == block and row['start'] <= report.start() < end <= row['end']
+                        for row in proof['parts'])):
+            return anchor(analysis, {'block':block, 'start':report.start('name'), 'end':report.end()})
+    return None
+
+
 def exact_report_directions(analysis, utterances, counts):
     """Apply an attached vocal manner to the quoted range that it describes."""
     from .dialogue_analysis import visible_source
@@ -366,6 +390,7 @@ def exact_report_directions(analysis, utterances, counts):
     fragments = analysis.discovery['quotation_fragments']
     paired_reports = analysis.discovery['identity_revision']>=255
     terror_pleas = analysis.discovery['identity_revision']>=TERROR_PLEA_REVISION
+    outcry_reports = analysis.discovery['identity_revision']>=OUTCRY_REPORT_REVISION
     bases = PAIRED_REPORT_BASES if paired_reports else EXACT_REPORT_BASES
     for index,fragment in enumerate(fragments):
         role = fragment.get('speaker')
@@ -380,6 +405,10 @@ def exact_report_directions(analysis, utterances, counts):
             visible[block] = visible_source(analysis.blocks[block])
         text = visible[block]
         if text[end-1:end] not in ('”','"','’',"'"):
+            continue
+        if outcry_reports and (witness := witnessed_outcry(analysis, text, fragment, part)):
+            locator = role, fragment['turn'], block, part['start'], end
+            quotes[locator] = (fragment['scene'], witness, 'forceful_projection', None)
             continue
         targets = (fragment,)
         change = 'gruff_voice'
@@ -432,8 +461,9 @@ def exact_report_directions(analysis, utterances, counts):
                  {'role':role,'scene':scene,'turn':[turn],'action':'none','changes':{},'claims':[],'events':[]})
         score.pop('id',None)
         changes = dict(score['changes'])
-        changes.pop('texture',None)
-        score['changes'] = dict(list({'texture':change,**changes}.items())[:3])
+        axis = CHANGES[change][0]
+        changes.pop(axis,None)
+        score['changes'] = dict(list({axis:change,**changes}.items())[:3])
         score['events'] = [*score['events'],event]
         score['source_reports'] = [*score.get('source_reports',()),witness]
         if terror:

@@ -130,6 +130,8 @@ Phrases such as “she answered quietly” and “he said slowly” can shape th
 
 Reporting phrases also distinguish firm emphasis and calm delivery. “Ada replied firmly” and “said Ada firmly” describe the same delivery. “Answered quickly” can refer to the timing of a reply, so Hamr leaves its pace to Breeze. The plan shows which words supported each direction.
 
+Full Cast can give stronger projection to an attached shriek or a recalled outburst when the source establishes who speaks the quoted line. The direction applies to that turn and the reporting prose keeps its narrator voice.
+
 The same rules recognize locally attached speaker descriptions, such as “whispered the night watchman,” “the doctor replied firmly,” and “her brother answered quietly.” Those descriptions identify the turn being directed.
 
 Voice descriptions attached to the reporting clause can also direct one quotation. “She said, her voice barely audible” asks for softer speech when the possessive refers to the same speaker. An introduction such as “She said, in a whisper:” directs the quotation that follows. Hamr records the reporting verb, voice description and quoted span together.
