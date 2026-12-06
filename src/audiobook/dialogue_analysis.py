@@ -4397,7 +4397,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 tagged_questions=identity_revision>=289,ability_invocations=identity_revision>=291,
                 thought_introductions=identity_revision>=292,allow_short_reaction=identity_revision<293,
                 pronoun_thought_tags=identity_revision>=297,ranked_skill_invocations=identity_revision>=298,
-                pronoun_thought_introductions=identity_revision>=301,action_invocations=identity_revision>=312)
+                pronoun_thought_introductions=identity_revision>=301,action_invocations=identity_revision>=312,
+                witnessed_skill_invocations=identity_revision>=328)
         creature_turns = set()
         if identity_revision>=307:
             from .dialogue_live_speech import CREATURE_SPEECH_IDENTITY, named_creature_speech

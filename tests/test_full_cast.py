@@ -12605,3 +12605,38 @@ def test_named_reply_does_not_reassign_the_prior_paragraphs_pronoun():
     assert original[1]['speaker'] is None and current[1]['speaker'] is None
     assert current[2]['speaker'] == 'lyle'
     assert current[2]['basis'] == 'explicit_reporting_clause'
+
+
+@pytest.mark.parametrize('lead,result,marked,expected',[
+    ('Dara drew her blades. ','Her blades flew into the vines.',True,True),
+    ('Dara drew her blades. ','Riley ducked and drew his own blades.',True,False),
+    ('Dara drew her blades. ','Her blades flew into the vines.',False,False),
+    ('Dara opened an old letter. ','Her blades flew into the vines.',True,False),
+])
+def test_styled_skill_use_owns_only_the_call_between_combat_actions(lead,result,marked,expected):
+    call = 'Star Spiral!'
+    prose = lead+call+' She leaped aside.'
+    start,end = len(lead),len(lead)+len(call)
+    layout = {'inline_semantics':[{'kind':'font_style','style':'italic','source_start':start,
+                                   'source_end':end,'source':call}]} if marked else {}
+    doc = Document('The vines','epub','witnessed-skill-use',[
+        Block('header','Skill evolved!',{}),
+        Block('skill','Star Arc [Epic] -> Star Spiral [Legendary]',{}),
+        Block('call',prose,layout),
+        Block('effect',result,{}),
+    ])
+    recipe = {'roles':{'dara':{'label':'Dara'},'riley':{'label':'Riley'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-444','faithful-445')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    if not expected:
+        assert before==after
+        return
+    fragment, = [row for row in after if row not in before]
+    assert fragment['speaker']=='dara' and fragment['quoted'] is False
+    assert fragment['parts']==[{'block':'call','start':start,'end':end}]
+    proof = fragment['attribution_witness']['parts']
+    assert {part['block'] for part in proof}=={'header','skill','call','effect'}
+    for part in proof:
+        source, = [block.source for block in doc.blocks if block.id==part['block']]
+        assert digest(source[part['start']:part['end']].encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'She leaped aside' in unit['text'])
