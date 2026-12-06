@@ -351,3 +351,71 @@ def witnessed_duel_aftermath(sequence):
         elif (row := sequence.row(pos, scene, 2)) and DUELIST_EFFORTFUL_TAG.fullmatch(gap(row)):
             if DUELIST_IMPRESSED.fullmatch(row.words(0)):
                 yield from assesses_fight_from_the_ground(sequence, pos, scene, row)
+
+
+DUELIST_MEETS_EYES = re.compile(
+    rf"(?P<name>{REPORT_NAME}) nodded\.[ \t]+(?:He|She) met (?P<opponent>{REPORT_NAME})[’\x27]s eyes\b")
+DUELIST_QUESTIONS_BOAST = re.compile(r'\byou said you could (?:beat|defeat)\b[^.!?]+\. Did you mean that\?', re.I)
+FEELS_HOPE_FROM_DUELIST = re.compile(
+    rf'[ \t]*(?:He|She) sounded (?:strangely |oddly )?hopeful\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) (?:even )?felt\b')
+DUELIST_BLUFFS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:blustered|stammered)\.[ \t]*')
+EXTENDS_HAND_BEFORE_DUEL = re.compile(r'(?:He|She) held out a hand\.[ \t]*')
+SUGGESTS_STARTING_DUEL = re.compile(r'(?:shall we|should we) (?:begin|start)\?', re.I)
+DUELISTS_SHAKE_HANDS = re.compile(
+    rf'[ \t]*They shook\.[ \t]+(?:And )?(?P<name>{REPORT_NAME}) gave a [a-z ,]{{3,45}} smile\.[ \t]*')
+WISHES_LUCK = re.compile(r'(?:best of|good) luck[!.]', re.I)
+ECHOES_LUCK = re.compile(r'luck[,.!]', re.I)
+DUELIST_RECONSTRUCTS_BOUT = re.compile(
+    rf'[ \t]*(?:mused|murmured) (?P<name>{REPORT_NAME})[;,.][ \t]+(?:his|her) eyes\b')
+STILL_SMILES = re.compile(r'(?:He|She) was still smiling as (?:he|she) cocked (?:his|her) head\.[ \t]*')
+FIRST_BLOOD = re.compile(r'\bfirst blood goes to you\b', re.I)
+WARNS_OPPONENT_OF_MISTAKE = re.compile(
+    r"\byou(?:[’\x27]ve| have) made one (?:crucial|costly|serious) mistake[.!]", re.I)
+RECOMMENDS_DUEL_WEAPON = re.compile(r"you(?: should[’\x27]ve| should have) used your\b", re.I)
+
+
+def asks_whether_opponent_meant_the_boast(sequence, pos, scene, question):
+    visual = DUELIST_MEETS_EYES.match(sequence.text(pos - 1) or '')
+    witness = participant(sequence, scene, FEELS_HOPE_FROM_DUELIST.match(question.after))
+    reply, boasts, begins, shake, luck = (sequence.row(pos + offset, scene, count)
+        for offset, count in ((1,2), (3,3), (4,1), (5,2), (6,2)))
+    if (not visual or not witness or not reply or not boasts or not begins or not shake or not luck
+            or question.before.strip() or not EXTENDS_HAND_BEFORE_DUEL.fullmatch(begins.before)
+            or not SUGGESTS_STARTING_DUEL.fullmatch(begins.words()) or begins.after.strip()
+            or not WISHES_LUCK.fullmatch(shake.words()) or not ECHOES_LUCK.fullmatch(luck.words(0))):
+        return
+    challenger = participant(sequence, scene, visual)
+    opponent = participant(sequence, scene, {'name': visual['opponent']})
+    if (challenger and opponent and challenger != opponent
+            and opponent == participant(sequence, scene, DUELIST_BLUFFS.fullmatch(gap(reply)))
+            and opponent == participant(sequence, scene, DUELISTS_SHAKE_HANDS.fullmatch(gap(shake)))
+            and challenger == named_report(sequence, scene, boasts) == named_report(sequence, scene, luck)
+            and (proof := sequence.proof(pos - 1, pos + 6, scene, {challenger, opponent, witness}))):
+        yield [*assignments(challenger, question), *assignments(opponent, shake)], proof, ()
+
+
+def explains_opponents_mistake(sequence, pos, scene, explanation):
+    first_blood, reconstruction = sequence.row(pos - 3, scene, 2), sequence.row(pos - 1, scene, 2)
+    if (not first_blood or not reconstruction or not FIRST_BLOOD.search(first_blood.words(0))
+            or explanation.after.strip() or not STILL_SMILES.fullmatch(explanation.before)
+            or not WARNS_OPPONENT_OF_MISTAKE.search(reconstruction.words())):
+        return
+    speaker = named_report(sequence, scene, first_blood)
+    reconstruction_cue = DUELIST_RECONSTRUCTS_BOUT.match(gap(reconstruction))
+    if not speaker or speaker != participant(sequence, scene, reconstruction_cue):
+        return
+    participants = {speaker, *(owner for _, _, owner in sequence.subjects(pos - 2, scene))}
+    if proof := sequence.proof(pos - 3, pos, scene, participants):
+        yield assignments(speaker, explanation), proof, ()
+
+
+def witnessed_duel_challenges(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if not (row := sequence.row(pos, scene, 1)):
+            continue
+        if DUELIST_QUESTIONS_BOAST.search(row.words()):
+            yield from asks_whether_opponent_meant_the_boast(sequence, pos, scene, row)
+        elif RECOMMENDS_DUEL_WEAPON.match(row.words()):
+            yield from explains_opponents_mistake(sequence, pos, scene, row)

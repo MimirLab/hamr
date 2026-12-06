@@ -580,3 +580,77 @@ def witnessed_learning_explanations(sequence):
         elapsed = sequence.row(pos, scene, 1)
         if bare(elapsed) and TALENT_ELAPSED.fullmatch(elapsed.words()):
             yield from explains_unexpected_learning(sequence, pos, scene, elapsed)
+
+
+COMPANION_KISS = re.compile(
+    r'\bAs they stood before the (?:entrance|door|gate), (?P<actor>she|he) gave (?:him|her) a kiss\.'
+    r'[ \t]+(?:He|She) pulled away\b[^.!?]*\.[ \t]*$')
+COMPANION_FOLLOWS = re.compile(r"I(?:[’\x27]m| am) (?:right )?behind you[,.!]", re.I)
+COMPANION_SAYS_NODDING = re.compile(r'[ \t]*(?P<actor>she|he) said, nodding\b[^.!?]*\.')
+COMPANION_COUNTS_FLOORS = re.compile(r'\b(?:first|second|third|fourth|fifth) floor\b', re.I)
+COMPANION_FORECAST = re.compile(rf'[ \t]*murmured (?P<name>{REPORT_NAME})\.')
+COMPANIONS_ENTER = re.compile(r'They (?:went on|stepped|walked) through\.')
+COMPANION_PLAN = re.compile(r"what(?:[’\x27]ll| will) our battle plan be\?", re.I)
+COMPANION_ANSWERS_NERVOUSLY = re.compile(r'[ \t]*(?:he|she) said, chewing on (?:a|his|her) lip\.[ \t]*')
+COMPANION_OFFERS_IDEAS = re.compile(r'I have (?:a few|some) ideas[—–.…]+', re.I)
+COMPANION_CLINGS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) tensed at the sight of it\.[ \t]+(?:He|She) held (?:him|her) tighter\.')
+COMPANION_NAMED_AS_FORMER_THOUGHT = re.compile(rf'\balso known as (?P<name>{REPORT_NAME})\.')
+COMPANION_ASKS_TO_BE_HEALED = re.compile(r'heal me[,!.]', re.I)
+COMPANION_COMMITS_TO_ACT = re.compile(r'and I will (?:destroy|stop|fight) it[.!]', re.I)
+COMPANION_GIVES_ORDER = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) said simply\.[ \t]*')
+COMPANION_STARES_BACK = re.compile(
+    rf'(?:He|She) looked up at (?P<name>{REPORT_NAME}), who was staring at (?:him|her), '
+    r'mouth (?:a little )?open\.[ \t]*')
+COMPANION_CALLS_NAME = re.compile(rf'[.… \t]*(?P<name>{REPORT_NAME})\?')
+COMPANION_SNAPS_OUT = re.compile(r'Which snapped (?:him|her) out of it\.')
+
+
+def reassures_at_the_entrance(sequence, pos, scene, row):
+    kiss = COMPANION_KISS.search(row.before)
+    tag = COMPANION_SAYS_NODDING.match(row.after)
+    previous = sequence.row(pos - 2, scene, 2)
+    if (not kiss or not tag or kiss['actor'] != tag['actor'] or not previous
+            or not COMPANION_COUNTS_FLOORS.search(previous.words(0))
+            or not COMPANION_COUNTS_FLOORS.search(previous.words())
+            or not COMPANIONS_ENTER.fullmatch(sequence.text(pos + 1) or '') or sequence.turns.get(pos - 1)):
+        return
+    companion = person(sequence, scene, COMPANION_FORECAST.match(gap(previous)))
+    if companion and companion == explicit_owner(previous) and (proof := sequence.proof(pos - 2, pos + 1, scene, {companion})):
+        yield assignments(companion, row), proof, ()
+
+
+def proposes_a_battle_plan(sequence, pos, scene, row):
+    answer = sequence.row(pos + 1, scene, 2)
+    if (row.before.strip() or row.after.strip() or not answer
+            or not COMPANION_ANSWERS_NERVOUSLY.fullmatch(gap(row)) or not COMPANION_OFFERS_IDEAS.fullmatch(row.words())
+            or not COMPANION_ASKS_TO_BE_HEALED.fullmatch(answer.words(0))
+            or not COMPANION_COMMITS_TO_ACT.fullmatch(answer.words())):
+        return
+    companion = person(sequence, scene, COMPANION_CLINGS.match(sequence.text(pos - 3) or ''))
+    fighter = person(sequence, scene, COMPANION_GIVES_ORDER.fullmatch(gap(answer)))
+    if (companion and fighter and companion != fighter
+            and companion == person(sequence, scene, COMPANION_NAMED_AS_FORMER_THOUGHT.search(sequence.text(pos - 1) or ''))
+            and (proof := sequence.proof(pos - 3, pos + 1, scene, {companion, fighter}))):
+        yield assignments(companion, row), proof, ()
+
+
+def brings_the_fighter_back(sequence, pos, scene, row, address):
+    companion = person(sequence, scene, COMPANION_STARES_BACK.fullmatch(row.before))
+    fighter = person(sequence, scene, address)
+    if (companion and fighter and companion != fighter and not row.after.strip()
+            and COMPANION_SNAPS_OUT.fullmatch(sequence.text(pos + 1) or '')
+            and (proof := sequence.proof(pos, pos + 1, scene, {companion, fighter}))):
+        yield assignments(companion, row), proof, ()
+
+
+def witnessed_battle_partners(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 1 and (row := sequence.row(pos, scene, 1)):
+            if COMPANION_FOLLOWS.fullmatch(row.words()):
+                yield from reassures_at_the_entrance(sequence, pos, scene, row)
+            elif row.before.strip() and (address := COMPANION_CALLS_NAME.fullmatch(row.words())):
+                yield from brings_the_fighter_back(sequence, pos, scene, row, address)
+        elif len(group) == 2 and (row := sequence.row(pos, scene, 2)) and COMPANION_PLAN.fullmatch(row.words(0)):
+            yield from proposes_a_battle_plan(sequence, pos, scene, row)

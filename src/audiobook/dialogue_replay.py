@@ -4,10 +4,14 @@ from difflib import SequenceMatcher
 from itertools import pairwise
 import re
 
+from .cast_sequence import assignments
 from .core import digest
+from .dialogue_actions import REPORT_NAME
 from .dialogue_callbacks import attested_continuation, own_report, source_parts, spoken
 from .dialogue_context import named_roles, narration_index, protected_ownership
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import normalize_name
+from .dialogue_reactions import gap
 from .dialogue_visits import narrative
 
 
@@ -126,3 +130,66 @@ def retold_start_signals(fragments, blocks, order, scenes, roles):
             evidence.append({'block':block.id,'start':0,'end':len(text),'visible_sha256':digest(text.encode())})
         else:
             yield target,caller,evidence
+
+
+VISION_IDENTIFIES_FIGHTER = re.compile(
+    r'\bIn the (?:vision|memory|dream), (?P<label>the (?:man|woman|fighter)) sat\b')
+VISION_FIGHTER_REPORT = re.compile(r'[ \t]*said (?P<label>the (?:man|woman|fighter))\.')
+VISION_FIGHTER_NAMES_TITLE = re.compile(r'to think[.!][ \t]+the (?:sage|master|champion) of [\w -]{3,45},', re.I)
+VISION_FIGHTER_CURSES = re.compile(r'(?P<label>The (?:man|woman|fighter)) cursed and kept running\.')
+VISION_FIGHTER_CHALLENGES_HONOR = re.compile(r'has .+ no hono[u]?r\?', re.I)
+VISION_FIGHTER_SCREAMS = re.compile(r'[ \t]*(?:he|she) screamed\.[ \t]*')
+VISION_FIGHTER_DENOUNCES_AMBUSH = re.compile(r'to ambush a rival\b[^?]*\?', re.I)
+VISION_FIGHTER_DRAWS_SLASH = re.compile(
+    r'(?P<label>The (?:man|woman|fighter)) drew (?:his|her) last slash and shuddered\.')
+VISION_OBSERVER_MISSES_TRANSITION = re.compile(rf'{REPORT_NAME} caught none of it\.')
+VISION_FIGHTER_TREMBLES = re.compile(
+    r'\b(?P<label>the (?:man|woman|fighter)) was on (?:his|her) knees, trembling\.')
+VISION_FIGHTER_WHISPERS = re.compile(r'[ \t]*(?:he|she) whispered\.[ \t]*')
+VISION_FIGHTER_REPEATS_YES = re.compile(r'(?:yes,[ \t]+)+yes[!.]', re.I)
+
+
+def witnessed_vision_speakers(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        title = sequence.row(pos, scene, 2)
+        if (not title or pos < 3 or group[0].get('basis') != 'explicit_reporting_clause'
+                or not VISION_FIGHTER_NAMES_TITLE.match(title.words())):
+            continue
+        report = VISION_FIGHTER_REPORT.match(gap(title))
+        frame = VISION_IDENTIFIES_FIGHTER.search(sequence.text(pos - 3) or '')
+        fighter = sequence.speaker(group[0])
+        role = sequence.roles.get(fighter, {})
+        if (not report or not frame or report['label'] != frame['label']
+                or normalize_name(role.get('label', '')) != report['label'] or role.get('scope_scene') != scene):
+            continue
+        challenged, breakthrough = [], []
+        for offset in range(max(2, pos - 20), min(len(sequence.blocks), pos + 21)):
+            row = sequence.row(offset, scene, 2)
+            if not row or row.before.strip() or row.after.strip():
+                continue
+            if offset < pos:
+                action = VISION_FIGHTER_CURSES.fullmatch(sequence.text(offset - 2) or '')
+                if (action and normalize_name(action['label']) == report['label']
+                        and VISION_FIGHTER_CHALLENGES_HONOR.fullmatch(row.words(0))
+                        and VISION_FIGHTER_SCREAMS.fullmatch(gap(row))
+                        and VISION_FIGHTER_DENOUNCES_AMBUSH.fullmatch(row.words())):
+                    challenged.append((offset, row))
+            elif offset > pos:
+                trembles = VISION_FIGHTER_TREMBLES.search(sequence.text(offset - 1) or '')
+                stroke = VISION_FIGHTER_DRAWS_SLASH.fullmatch(sequence.text(offset - 4) or '')
+                if (trembles and stroke and trembles['label'] == report['label'] == normalize_name(stroke['label'])
+                        and VISION_OBSERVER_MISSES_TRANSITION.fullmatch(sequence.text(offset - 2) or '')
+                        and row.words(0).casefold() == 'yes,' and VISION_FIGHTER_WHISPERS.fullmatch(gap(row))
+                        and VISION_FIGHTER_REPEATS_YES.fullmatch(row.words())):
+                    breakthrough.append((offset, row))
+        if len(challenged) != 1 or len(breakthrough) != 1:
+            continue
+        (first, question), = challenged
+        (last, reply), = breakthrough
+        if any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[first - 2:last + 1]):
+            continue
+        blocks = [*sequence.blocks[first - 2:first + 1], *sequence.blocks[pos - 3:pos + 1],
+                  *sequence.blocks[last - 4:last + 1]]
+        if proof := _uninterrupted_proof(blocks, sequence.manual, dialogue_parts=sequence.positions):
+            yield assignments(fighter, question, reply), proof, ()

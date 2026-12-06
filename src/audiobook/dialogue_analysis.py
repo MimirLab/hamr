@@ -4630,6 +4630,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(witnessed_anonymous_auction_bidders(sequence), witnessed_auction_partner_replies(sequence),
                              witnessed_interrupted_demonstrations(sequence), handoffs)
+        if identity_revision>=395:
+            from .dialogue_companion_turns import witnessed_battle_partners
+            from .dialogue_duels import witnessed_duel_challenges
+            from .dialogue_replay import witnessed_vision_speakers
+            from .dialogue_scouting import witnessed_expedition_scouts
+
+            handoffs = chain(witnessed_duel_challenges(sequence), witnessed_battle_partners(sequence),
+                             witnessed_expedition_scouts(sequence), witnessed_vision_speakers(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

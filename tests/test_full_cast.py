@@ -15773,3 +15773,136 @@ def test_marked_challenge_follows_the_combatants_witnessed_approach(recipient, e
         challenge, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] == '3']
         assert challenge['speaker'] == expected
         assert challenge['parts'][0]['start'] == cue
+@pytest.mark.parametrize('companion', ['Nell', 'Rian'])
+def test_battle_partner_speaks_after_named_travel_and_reaction_cues(companion):
+    lines = [
+        '“The second floor was quieter,” murmured Nell. She frowned at the stairs. “What about the third floor?”',
+        'There was one way to find out.',
+        'As they stood before the entrance, she gave him a kiss. She pulled away with a determined look. '
+        '“I’m right behind you,” she said, nodding.',
+        'They went on through.',
+        'Nell tensed at the sight of it. She held him tighter. Galen felt confident.',
+        'He had one advantage this time.',
+        f'The person beside him, also known as {companion}.',
+        '“What’ll our battle plan be?” she said, chewing on a lip. “I have some ideas—”',
+        '“Heal me,” Galen said simply. “And I will stop it.”',
+        'He looked up at Nell, who was staring at him, mouth a little open. “…Galen?”',
+        'Which snapped him out of it.',
+    ]
+    doc = Document('The descent', 'epub', 'named-battle-partners', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Galen', 'Nell', 'Rian')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-507', 'faithful-512')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    for block in ('2', '9'):
+        reading, = [q for q in new if q['parts'][0]['block'] == block]
+        assert reading['speaker'] == 'nell' and reading.get('attribution_witness')
+    proposal = [q for q in new if q['parts'][0]['block'] == '7']
+    if companion == 'Nell':
+        assert len(proposal) == 2 and all(q['speaker'] == 'nell' and q.get('attribution_witness') for q in proposal)
+    else:
+        assert proposal == [q for q in old if q['parts'][0]['block'] == '7']
+
+@pytest.mark.parametrize('guide', ['Nell', 'Rian'])
+def test_expedition_scout_keeps_named_observations_and_warnings(guide):
+    lines = [
+        'Nell was studying him thoughtfully. “Hey, does being barefoot give you an advantage?”',
+        '“…”',
+        '***',
+        '“One second!” Nell closed her eyes. Spread out her senses…',
+        '“Ohhh boy,” she said a second later. “Let’s stay around the edge for now.”',
+        'She started swimming for the rim.',
+        'The others waited for an answer.',
+        f'“So here’s what I’m thinking. We’ll go around the edge,” said {guide}.',
+        '***',
+        'It was Nell; she gasped. Then—',
+        '“Watch out!” she cried. “Back, back, back!”',
+        'She barreled into him, tried shoving him out of the way.',
+        'A different shadow moved.',
+        'Nell let out a strangled cry. “Behind you!”',
+        'He felt a huge presence blasting right for him.',
+    ]
+    doc = Document('The expedition', 'epub', 'named-expedition-scout', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Nell', 'Rian')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-507', 'faithful-512')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    warnings = [q for q in new if q['parts'][0]['block'] in {'0', '10', '13'}]
+    assert len(warnings) == 4 and all(q['speaker'] == 'nell' and q.get('attribution_witness') for q in warnings)
+    route = [q for q in new if q['parts'][0]['block'] in {'3', '4'}]
+    if guide == 'Nell':
+        assert len(route) == 3 and all(q['speaker'] == 'nell' and q.get('attribution_witness') for q in route)
+    else:
+        assert route == [q for q in old if q['parts'][0]['block'] in {'3', '4'}]
+
+
+@pytest.mark.parametrize('witness', ['Ludo', 'Jareth'])
+def test_duel_boast_and_handshake_follow_the_named_opponents(witness):
+    lines = [
+        'Ivo nodded. He met Ludo’s eyes with a calm stare.',
+        '“You said you could beat any swordsman. Did you mean that?” '
+        'He sounded oddly hopeful. Mira even felt the mood change.',
+        '“Sure,” Ludo blustered. “No doubt at all.”',
+        'Ludo held his ground.',
+        '“I hope so,” said Ivo. “Try me.” He took a breath. “Ready?”',
+        'He held out a hand. “Shall we start?”',
+        f'“Er—yes.” They shook. And {witness} gave a strained smile. “Good luck.”',
+        '“Luck,” said Ivo. He smiled. “We will see.”',
+    ]
+    doc = Document('The challenge', 'epub', 'witnessed-duel-handshake', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.casefold(): {'label': name} for name in ('Ivo','Ludo','Jareth','Mira')}
+    old, new = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                for rule in ('faithful-511','faithful-512')]
+    prev, curr = (item['full_cast']['quotation_fragments'] for item in (old,new))
+    assert [q['parts'] for q in curr] == [q['parts'] for q in prev]
+    if witness != 'Ludo':
+        assert curr == prev
+        return
+    spoken = [q for q in curr if q['parts'][0]['block'] in {'1','6'}]
+    assert [q['speaker'] for q in spoken] == ['ivo','ludo','ludo']
+    assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in spoken)
+@pytest.mark.parametrize(('fighter', 'possessive'), [('man', 'his'), ('woman', 'her')])
+def test_vision_speaker_keeps_the_scope_of_his_printed_self_description(fighter, possessive):
+    lines = [
+        'The man cursed and kept running.',
+        'He reached for his sword.',
+        '“Has the Warden no honor?” he screamed. “To ambush a rival at the threshold?”',
+        'The beast backed away.',
+        'He found room to breathe.',
+        'It was quieter inside.',
+        'In the vision, the man sat at the edge of the cave.',
+        'The ridge rattled.',
+        'He looked down.',
+        '“Is this the end?” said the man. “To think! The Sage of the Western Rift, cornered here!”',
+        'He glanced toward the cave mouth.',
+        'The man drew his last slash and shuddered.',
+        'The cave was filled with light.',
+        'Galen caught none of it.',
+        f'When the light faded, the {fighter} was on {possessive} knees, trembling.',
+        '“Yes,” he whispered. “Yes, yes, yes!”',
+    ]
+    doc = Document('The vision', 'epub', 'scoped-vision-speaker', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                     for rule in ('faithful-507', 'faithful-512')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if fighter != 'man':
+        assert new == old
+        return
+    anchor = next(q for q in new if q['parts'][0]['block'] == '9')
+    role = next(role for role in after['full_cast']['roles'] if role['id'] == anchor['speaker'])
+    assert role['label'] == 'the man' and role['scope_scene'] == anchor['scene']
+    restored = [q for q in new if q['parts'][0]['block'] in {'2', '15'}]
+    assert len(restored) == 4 and all(q['speaker'] == anchor['speaker'] for q in restored)
+    assert all({part['block'] for part in q['attribution_witness']['parts']} >= {'0', '6', '9', '13'}
+               for q in restored)
