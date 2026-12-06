@@ -17728,3 +17728,36 @@ def test_old_mans_followup_belongs_to_the_named_reporter(response_name):
         assert [part['block'] for part in proof] == [str(index) for index in range(len(lines))]
     else:
         assert witnessed == []
+
+
+@pytest.mark.parametrize(('report', 'followers', 'scene_break', 'existing_owner', 'expected'), [
+    ('he shrieked.', 'Nolan', False, None, 'nolan'),
+    ('she shrieked.', 'Nolan', False, None, None),
+    ('he shrieked.', 'Ivo', False, None, None),
+    ('he shrieked.', 'Nolan', True, None, None),
+    ('he shrieked.', 'Nolan', False, 'nolan', None),
+])
+def test_shrieked_order_uses_the_leader_whose_followers_respond(report, followers, scene_break,
+                                                               existing_owner, expected):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_commands import witnessed_orders_to_followers
+
+    words = '“Stop him!”'
+    blocks = [
+        Block('approach', 'Ivo took a step toward him, and Nolan stumbled back.', {}),
+        Block('order', f'{words} {report}', {}),
+        Block('response', f"{followers}'s guards charged. The doors shook.", {}),
+    ]
+    fragment = {'scene': 0, 'continued': False, 'speaker': existing_owner,
+                'parts': [{'block': 'order', 'start': 0, 'end': len(words)}]}
+    scenes = {'approach': 0, 'order': 0, 'response': int(scene_break)}
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Nolan')}
+    sequence = SourceSequence(blocks, {block.id: i for i, block in enumerate(blocks)}, scenes, roles, [fragment])
+
+    results = list(witnessed_orders_to_followers(sequence))
+    if expected:
+        (assigned, proof, _), = results
+        assert assigned == [(fragment, expected)]
+        assert [part['block'] for part in proof] == ['approach', 'order', 'response']
+    else:
+        assert results == []

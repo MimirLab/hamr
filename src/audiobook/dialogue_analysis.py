@@ -4789,6 +4789,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                              witnessed_hospitality(sequence), witnessed_survivor_and_winter_replies(sequence),
                              witnessed_escape_plans(sequence), witnessed_rescuer_and_companion_replies(sequence),
                              handoffs)
+        if identity_revision>=428:
+            from .dialogue_commands import witnessed_orders_to_followers
+
+            handoffs = chain(witnessed_orders_to_followers(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

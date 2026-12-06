@@ -63,6 +63,38 @@ REACTS_TO_INJURY = re.compile(
     r"(?:Then )?(?P<subject>he|she) shrieked, clutching at the (?:stump|wound), and dropped to (?:his|her) knees\.",re.I)
 SCREAMS = re.compile(r"[ \t]+(?P<subject>he|she) screamed\.[ \t]*",re.I)
 
+APPROACH_AND_RETREAT = re.compile(
+    rf'(?P<approacher>{REPORT_NAME}) (?:stepped|took a step) toward (?P<object>him|her), '
+    rf'and (?P<name>{REPORT_NAME}) (?:stumbled|staggered|recoiled) back\.[ \t]*')
+ORDER_TO_SEIZE = re.compile(r'(?:get|stop|seize|grab|catch) (?:him|her|them)!',re.I)
+STARTLED_ORDER_REPORT = re.compile(r'[ \t]*(?P<subject>he|she) (?:shrieked|screeched|yelled|shouted)\.[ \t]*',re.I)
+FOLLOWERS_CHARGE = re.compile(
+    rf"(?P<name>{REPORT_NAME})[’\x27]s (?:men|guards|soldiers|followers) "
+    r'(?:charged|rushed forward|lunged)\.')
+
+
+def witnessed_orders_to_followers(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, 1)
+        if (not row or sequence.speaker(row.quotes[0]) is not None or row.before.strip()
+                or not ORDER_TO_SEIZE.fullmatch(row.words())):
+            continue
+        tag = STARTLED_ORDER_REPORT.fullmatch(row.after)
+        retreat = APPROACH_AND_RETREAT.fullmatch(sequence.text(pos - 1) or '')
+        charge = FOLLOWERS_CHARGE.match(sequence.text(pos + 1) or '')
+        if not (tag and retreat and charge):
+            continue
+        if tag['subject'].casefold() != {'him': 'he', 'her': 'she'}[retreat['object']]:
+            continue
+        leader = person(sequence, scene, retreat)
+        approachers = addressed_owners(retreat['approacher'], sequence.names(scene))
+        if (not leader or leader != person(sequence, scene, charge)
+                or len(approachers) != 1 or leader in approachers):
+            continue
+        if proof := sequence.proof(pos - 1, pos + 1, scene, approachers | {leader}):
+            yield assignments(leader, row), proof, ()
+
 
 def permits_reply(sequence,pos,scene,row):
     previous = sequence.row(pos-1,scene,2)
