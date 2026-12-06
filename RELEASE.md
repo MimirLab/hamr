@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast assigns the quoted auction briefing to the character who brings the funds and delivers the pass. A separately witnessed rescue keeps the injured speaker’s instructions distinct from the companion’s encouragement.
+
 - Full Cast uses named reporting and action to follow two sides of an investment visit and to ground a duelist’s reactions around the ring.
 
 - Full Cast follows source cues through contract replies, healing, and a resumed duel. A witnessed faction warning carries the speaker across a scene break.
