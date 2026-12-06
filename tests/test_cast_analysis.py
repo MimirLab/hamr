@@ -5465,3 +5465,46 @@ def test_review_and_saved_dossier_require_a_witnessed_observer():
     result = cast_claims.accepted([packet],ledger)['nora']
     assert set(result['claims']) == {right}
     assert {row['claim']['id'] for row in result['unresolved']} == {wrong}
+
+
+@pytest.mark.parametrize('source,quote,rejected',[
+    ("The reporters asked Milo to describe Vera. By the way he told it, Vera's strength was legendary.",False,True),
+    ('The reporters asked Vera to describe Milo. Vera said little.',False,True),
+    ('The reporters asked Milo to describe Vera. Her friend later described Milo as gentle.',False,True),
+    ('The reporters asked Milo to describe Vera. Later the reporters described Milo as gentle.',False,False),
+    ('The reporters asked Milo to describe Vera. Milo was described by the reporters as gentle.',False,False),
+    ('The reporters asked Milo to describe Vera. “Milo looks gentle,” said the reporters.',True,False),
+    ('The reporters asked Milo to describe Vera. “Milo looks gentle?” asked the reporters.',True,True),
+    ('The reporters asked Milo to describe Vera. “Vera looks gentle,” said the reporters.',True,True),
+    ('The reporters described Milo as gentle without comment.',False,False),
+])
+def test_a_description_request_does_not_establish_a_report(source,quote,rejected):
+    import re
+
+    from audiobook import cast_claims
+
+    names = [{'role':match[0].lower(),'start':match.start(),'end':match.end()}
+             for match in re.finditer(r'\b(?:Milo|Vera)\b',source)]
+    labels = {'milo':'Milo','vera':'Vera','reporters':'The reporters'}
+    speech = ([{'speaker':'reporters','basis':'explicit_reporting_clause',
+                'start':source.index('“'),'end':source.index('”')+1}] if quote else [])
+    row = {'id':'p','source':{'text':source},'chapter':'The interview','scene':1,'mentions':names,'speech':speech}
+    claim = {'role':'milo','related_role':None,'facet':'relationships','scope':'event',
+             'basis':'narrator_assertion','stance':'asserted','support':['p'],
+             'statement':'The narrator states that Milo is described by the reporters as gentle.'}
+    claim['id'] = key(claim)[:24]
+    packet = {'id':'interview','role':'milo','labels':labels,'evidence':[row],'check_description_request':True}
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            fields = schema['properties']['c1']['properties']
+            return {'c1':{'verdict':'supported','scope':'event',
+                          'witnesses':fields['witnesses']['items']['enum']}},{}
+
+    verdicts,validity,proof,_ = cast_claims.review(Reviewer,packet,[row],[claim])
+    assert verdicts == {claim['id']: 'ambiguous' if rejected else 'supported'}
+    window = {'evidence':['p'],'claims':[claim],'validity':validity,'witnesses':proof,
+              'verdicts':{claim['id']:'supported'}}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'interview':{'windows':{'all':window}}}}
+    accepted = cast_claims.accepted([packet],ledger)['milo']
+    assert set(accepted['claims']) == (set() if rejected else {claim['id']})

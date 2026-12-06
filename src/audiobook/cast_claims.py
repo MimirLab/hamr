@@ -45,6 +45,14 @@ VISUAL_OBSERVATION = re.compile(
     r'(?:sees?|saw|seen|notic(?:e[sd]?)|observ(?:e[sd]?)|perceiv(?:e[sd]?)|'
     r'spot(?:s|ted)?|watch(?:es|ed)?|look(?:s|ed)? (?:at|over)|took in)\b',re.I)
 OBSERVING_PRONOUN = re.compile(r'(?:I|he|she|they)\b',re.I)
+DESCRIPTION_VERB = r'(?:describ(?:e[sd]?|ing)|portray(?:s|ed|ing)?|depict(?:s|ed|ing)?|characteriz(?:e[sd]?|ing))\b'
+DESCRIPTION_BY = re.compile(
+    r"\s+(?:is|are|was|were|(?:has|had|have) been)\s+" + DESCRIPTION_VERB
+    + r"\s+by\s+(?:the\s+)?(?P<agent>[^\W\d_][\w’'-]*(?:\s+[\w’'-]+){0,4}?)\s+as\b",re.I)
+DESCRIPTION_REQUEST = (
+    r"\s+(?:asks?|asked|tells?|told|invites?|invited|urges?|urged)\s+"
+    r"(?:[\w’'-]+\s+){0,6}?to\s+" + DESCRIPTION_VERB)
+DIRECT_DESCRIPTION = re.compile(r"\s+(?:is|was|were|are|look(?:s|ed)?|sound(?:s|ed)?|seem(?:s|ed)?)\b",re.I)
 REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
 REPORT_CONTINUATION = re.compile(r'(?:,\s+(?:and|but|while|whereas)\s+|;\s+(?:(?:and|but)\s+)?)',re.I)
 COMPARISON_RELATIVE = re.compile(
@@ -1194,6 +1202,53 @@ def missing_observer_witness(claim, proof, evidence, labels):
     return True
 
 
+def description_request_as_report(claim, proof, evidence, labels):
+    """A request for someone else to describe a person is not the requester's account."""
+    if claim['basis'] not in ('narrator_assertion','third_party_report') or claim['stance'] not in ('asserted','claimed'):
+        return False
+    role = claim['role']
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    subject,offset = printed_subject(statement,{labels[role]:role})
+    if subject!=role or not (framing:=DESCRIPTION_BY.match(statement,offset)):
+        return False
+    agent = ' '.join(framing['agent'].casefold().split())
+    agent_prefix = r'(?<!\w)'+r'\s+'.join(re.escape(word) for word in agent.split())
+    request = re.compile(agent_prefix+DESCRIPTION_REQUEST,re.I)
+    active = re.compile(agent_prefix+r'\s+(?:(?:now|then|later|also|had|has)\s+){0,2}'+DESCRIPTION_VERB+r'\s+',re.I)
+    requested = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        source = row['source']['text']
+        text = source[start:end]
+
+        def narrated(first,last):
+            return not crosses_unverified_evidence(row,first,last) and not any(
+                mark['start']<last and first<mark['end'] for mark in row['speech'])
+
+        requested = requested or any(narrated(start+match.start(),start+match.end()) for match in request.finditer(text))
+        own_names = [mark for mark in row['mentions']
+                     if mark['role']==role and start<=mark['start']<mark['end']<=end]
+        positions = {mark['start']-start for mark in own_names}
+        if any(match.end() in positions and narrated(start+match.start(),start+match.end())
+               for match in active.finditer(text)):
+            return False
+        for mark in own_names:
+            if ((explicit:=DESCRIPTION_BY.match(text,mark['end']-start))
+                    and ' '.join(explicit['agent'].casefold().split())==agent
+                    and narrated(mark['start'],start+explicit.end())):
+                return False
+            for speech in row['speech']:
+                speaker = labels.get(speech['speaker'],'').casefold()
+                if (speech['basis'] in DIRECT and speaker.removeprefix('the ')==agent
+                        and speech['start']<=mark['start'] and mark['end']<=min(end,speech['end'])):
+                    if (NAME_LEAD.fullmatch(source[speech['start']:mark['start']])
+                            and DIRECT_DESCRIPTION.match(source,mark['end'],min(end,speech['end']))
+                            and not source[speech['start']:speech['end']].rstrip(' ”"').endswith('?')):
+                        return False
+    return requested
+
+
 def another_characters_motive(claim, packet, *, reason_clause=True):
     """Keep a comparison or beneficiary from inheriting someone else's stated goal."""
     if not packet.get('check_motive_owner') or claim['facet']!='wants_and_costs':
@@ -1680,6 +1735,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_observer_witness')
                     and missing_observer_witness(row,witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_description_request')
+                    and description_request_as_report(row,witnesses[row['id']],by_id,labels)):
+                verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
             verdicts[row['id']] = verdict
@@ -2069,6 +2127,9 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if (verdict=='supported' and packet.get('check_observer_witness')
                         and missing_observer_witness(claim,proof,evidence,packet['labels'])):
+                    verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_description_request')
+                        and description_request_as_report(claim,proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'

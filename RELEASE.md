@@ -13,6 +13,7 @@
 - Full Cast excludes bare replies from character biographies when the claim leaves out what a character agreed to, confirmed, or denied. A reply with a concrete subject or a supported manner of speaking can still inform casting.
 - Full Cast checks the cited text for audible behavior before using a physical description as evidence of how a character speaks.
 - A Full Cast biography checks who observed whom before turning a narrated description into a claim about a character’s perception.
+- Full Cast checks who actually gave a description in a reported conversation before adding it to a character’s biography.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 
