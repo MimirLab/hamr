@@ -17394,3 +17394,18 @@ def test_solo_decision_requires_the_printed_style_and_witnessed_action(marked):
     result = plan(document, policy, rule_revision='faithful-535')
     spoken, = [line for line in result['utterances'] if line['text'] == text]
     assert spoken['cast']['speaker'] == ('ivo' if marked else 'narrator')
+
+
+@pytest.mark.parametrize('witnessed_weapon', [True, False])
+def test_unquoted_question_uses_the_named_character_only_in_the_witnessed_weapon_context(witnessed_weapon):
+    thought = 'Did Hector count?'
+    opening = 'He never played characters that fought with chains before.' if witnessed_weapon else 'He considered his options.'
+    body = f'{opening} {thought} He was skeptical they could actually be used to fight.'
+    document = Document('The new weapon', 'text', 'witnessed-unquoted-question', [
+        Block('consideration', body, {}),
+        Block('summons', 'He could feel them there, like a new limb, waiting. So he called them.', {}),
+        Block('named-observation', 'The links glinted like the blackest thing Ivo had ever seen; it was uncanny.', {}),
+    ])
+    result = plan(document, {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}, rule_revision='faithful-536')
+    spoken = [line for line in result['utterances'] if line['cast']['speaker'] == 'ivo']
+    assert [line['text'] for line in spoken] == ([thought] if witnessed_weapon else [])

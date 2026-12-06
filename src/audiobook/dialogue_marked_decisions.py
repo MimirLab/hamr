@@ -410,8 +410,9 @@ ANSWERS_THE_OFFER = re.compile(
     r'[“"]Don[’\x27]t be silly\.[ \t]+I[’\x27]m only one person,[”"][ \t]+(?:he|she) said\b', re.I)
 
 
-def solo_reflection_after_a_divider(blocks, index, scenes, names, quotations):
-    bounds = range(max(index - 29, 0), index - 17)
+def solo_reflection_after_a_divider(blocks, index, scenes, names, quotations, *,
+                                    earliest=29, latest=17, followthrough=1):
+    bounds = range(max(index - earliest, 0), index - latest)
     chapter = blocks[index].chapter
     for split in bounds:
         divider = blocks[split]
@@ -425,7 +426,7 @@ def solo_reflection_after_a_divider(blocks, index, scenes, names, quotations):
             speaker = role(names, SOLO_FIGHTER_RECOVERS.match(visible_source(anchor)))
             if not speaker or anchor.chapter != chapter or scenes[anchor.id] == scenes[divider.id]:
                 continue
-            lead, tail = blocks[pos:split], blocks[split + 1:index + 2]
+            lead, tail = blocks[pos:split], blocks[split + 1:index + followthrough + 1]
             if len({scenes[block.id] for block in lead}) != 1 or len({scenes[block.id] for block in tail}) != 1:
                 continue
             if any(quotations.get(block.id) or any(
@@ -487,7 +488,6 @@ def witnessed_private_reflection(blocks, index, scene, scenes, names, text, mark
         if speaker and turn and response and {role for _, role in (*turn, *response)} <= {None, speaker}:
             if proof := _uninterrupted_proof(blocks[index - 7:index + 3], None):
                 return speaker, proof
-
 
 
 IDENTIFIES_MISSING_PERSON = re.compile(rf"So there[’\x27]s that (?P<name>{ACTOR}), I guess\.")
@@ -618,9 +618,133 @@ def axe_wielder_across_travel_divider(blocks, index, scenes, names, quotations):
                 middle = _paragraph_proof((Paragraph(divider, visible_source(divider), ()),))
                 return speaker, [*prior, *middle, *after]
 
+
+STOPS_DELIBERATING = re.compile(
+    r"(?:He|She) stopped thinking about it\.[ \t]+(?P<thought>Fuck it\.[ \t]+Just this once\.)[ \t]+"
+    r"If it [a-z]+ (?:him|her) up,[^.!?]+\.[ \t]+Just this once,[^.!?]+(?:he|she) swore it[—–]")
+LIKES_THE_FIGHT_MORE_THAN_WINNING = re.compile(
+    rf'\b(?P<name>{ACTOR}) cared less about winning than having a good fight\.')
+REALIZES_SOMETHING_ABOUT_SELF = re.compile(r'(?:He|She) blinked\.[ \t]+(?:He|She) just had a startling realization about (?:himself|herself)\.')
+
+NOTICES_WOUNDS_AND_POISON = re.compile(
+    r'(?P<thought>Right, right, the bleeding and the poison[—–])(?:he|she) should probably get on that\.[ \t]+'
+    r'First (?:he|she) yanked the spears out of (?:him|her)\.')
+IS_FULLY_HEALED = re.compile(r'There was a brilliant white flash, and like that, (?:he|she) was fully healed\.')
+ANNOUNCES_A_MEAL = re.compile(
+    r'(?:He|She) took stock of the rest of the tree\.[ \t]+The boughs were heaving with [^.!?]+\.[ \t]+'
+    r'(?P<thought>Time for lunch\.)$')
+BEGINS_EATING_FRUIT = re.compile(r'This [A-Z][a-z]+ Tree had (?:[a-z]+|\d+) fruits, and each soothed (?:his|her) throat going down\b')
+
+QUESTIONS_WHETHER_CHARACTER_COUNTS = re.compile(
+    rf"\b(?:He|She) never played characters that fought with chains before\.[ \t]+"
+    rf"(?P<thought>Did {ACTOR} count\?)[ \t]+(?:He|She) was skeptical\b")
+SUMMONS_NEW_WEAPONS = re.compile(r'(?:He|She) could feel them there, like a new limb, waiting\.')
+FIRST_IMPRESSION_OF_CHAINS = re.compile(rf"\bthe blackest thing (?P<name>{ACTOR}) had ever seen[;.]")
+
+QUESTIONS_LEARNED_MASTERY = re.compile(
+    r"And it came so easily too, as though (?:he|she)[’\x27]d been practicing for years\.[ \t]+"
+    r'(?P<thought>[A-Z][a-z]+ Mastery did this\?)[ \t]+(?:He|She) lashed it up and down\b')
+TRIED_TO_CONTROL_MIND = re.compile(r'Could (?:he|she) move it around with (?:his|her) mind too\?')
+THROWS_WITH_FULL_WEIGHT = re.compile(
+    r'Then (?:he|she) put all the weight back and threw it casually to the side\b')
+CHANGES_MIND_ABOUT_WEAPON = re.compile(
+    rf'(?P<name>{ACTOR}) was quickly changing (?:his|her) mind\.[ \t]+Yeah[—–](?:he|she) could see how these things could be useful')
+
+MAKES_RULE_FROM_LESSON = re.compile(
+    r"(?P<thought>Lesson learned![ \t]+Don[’\x27]t throw naked lunges at its arms\.)[ \t]+"
+    r'If they tried grappling (?:his|her) head, (?:he|she) imagined')
+TRIES_THE_LEGS_INSTEAD = re.compile(
+    r"(?P<thought>Can[’\x27]t go for its head, might as well try its legs\.)[ \t]+"
+    r"It moved less, and it was closer too\.[ \t]+But when (?:he|she) tried throwing (?:his|her) Chain around")
+LOOKS_FOR_A_NEW_COMBAT_PLAN = re.compile(r'Now (?:he|she) had to come up with a new one on the fly as the brute stomped after (?:him|her)\b')
+CONSIDERS_GUARDED_WEAK_POINT = re.compile(rf'\bbut (?P<name>{ACTOR}) had a strong suspicion it[—–].+?honey trap\.')
+CHECKED_BY_THE_SENTINEL = re.compile(r'No time to check on (?:her|him), no time to think on it\.[ \t]+The Sentinel was stomping at (?:him|her) again\.')
+ASKS_FOR_DISORIENTATION = re.compile(
+    rf'(?P<name>{ACTOR}) felt a little bad asking now, of all times, but[—–][“"]You said you had a disorientation skill\b')
+
+ACCEPTS_THE_DETOUR = re.compile(
+    r"(?:He|She) could feel a detour coming on\.[ \t]+And at this point, (?:he|she) was pretty much committed\.[ \t]+(?P<thought>Fuck it\.)$")
+ORDERS_THE_SURVIVORS_TO_STAND = re.compile(
+    r'[“"]Stand up,[”"][ \t]+(?:he|she) said,[ \t]+[“"]All of you\.[”"]')
+ASKS_ABOUT_LEADERS_LEVEL = re.compile(r'[“"]What Level is their leader, this [^“”\"?]+\?[”"]')
+DETOUR_ENDS_WITH_NAMED_QUERY = re.compile(rf'(?P<name>{ACTOR}) nodded\.[ \t]+[“"]And they[’\x27]re the strongest\?[”"]')
+
+
+def witnessed_narrated_decision(blocks, index, scene, scenes, names, text, marks, quotations):
+    def nearby(offset):
+        pos = index + offset
+        if 0 <= pos < len(blocks) and scenes[blocks[pos].id] == scene and usable(blocks[pos]):
+            return visible_source(blocks[pos])
+        return ''
+
+    def with_named_viewpoint(cue, actor, first, last, *, rejects_other_speakers=False):
+        if not actor or not nearby(first) or not nearby(last):
+            return None
+        scope = blocks[index + first:index + last + 1]
+        if any(scenes[block.id] != scene for block in scope):
+            return None
+        if rejects_other_speakers and any(
+                speaker not in (None, actor) for block in scope for _, speaker in quotations.get(block.id, ())):
+            return None
+        if proof := _uninterrupted_proof(scope, None):
+            return cue.span('thought'), actor, proof
+        return None
+
+    if (cue := STOPS_DELIBERATING.fullmatch(text)) and REALIZES_SOMETHING_ABOUT_SELF.match(nearby(1)):
+        for offset in range(-11, -18, -1):
+            if actor := role(names, LIKES_THE_FIGHT_MORE_THAN_WINNING.search(nearby(offset))):
+                return with_named_viewpoint(cue, actor, offset, 1, rejects_other_speakers=True)
+
+    if (cue := NOTICES_WOUNDS_AND_POISON.match(text)) and re.fullmatch(r'Warning[!:] Critical health!', nearby(-1)):
+        resolved = solo_reflection_after_a_divider(blocks, index, scenes, names, quotations,
+                                                   earliest=39, latest=30, followthrough=0)
+        if resolved:
+            actor, proof = resolved
+            return cue.span('thought'), actor, proof
+    if (cue := ANNOUNCES_A_MEAL.fullmatch(text)) and IS_FULLY_HEALED.fullmatch(nearby(-1)) and index + 2 < len(blocks):
+        title, aftermath = blocks[index + 1:index + 3]
+        if (re.fullmatch(r'\d+\.[ \t]+[^.!?\r\n]+', visible_source(title)) and scenes[title.id] == scenes[aftermath.id] != scene
+                and BEGINS_EATING_FRUIT.match(visible_source(aftermath))):
+            resolved = solo_reflection_after_a_divider(blocks, index, scenes, names, quotations,
+                                                       earliest=45, latest=35, followthrough=0)
+            if resolved:
+                actor, proof = resolved
+                after = _paragraph_proof(Paragraph(block, visible_source(block), ()) for block in (title, aftermath))
+                return cue.span('thought'), actor, [*proof, *after]
+
+    if (cue := QUESTIONS_WHETHER_CHARACTER_COUNTS.search(text)) and SUMMONS_NEW_WEAPONS.match(nearby(1)):
+        actor = role(names, FIRST_IMPRESSION_OF_CHAINS.search(nearby(2)))
+        return with_named_viewpoint(cue, actor, 0, 2, rejects_other_speakers=True)
+    if ((cue := QUESTIONS_LEARNED_MASTERY.match(text)) and TRIED_TO_CONTROL_MIND.match(nearby(-1))
+            and THROWS_WITH_FULL_WEIGHT.match(nearby(1))):
+        actor = role(names, CHANGES_MIND_ABOUT_WEAPON.match(nearby(3)))
+        if actor and actor == role(names, FIRST_IMPRESSION_OF_CHAINS.search(nearby(-5))):
+            return with_named_viewpoint(cue, actor, -5, 3, rejects_other_speakers=True)
+
+    lesson_end = 'Lesson learned!'
+    if ((cue := MAKES_RULE_FROM_LESSON.match(text)) and (0, len(lesson_end)) in marks
+            and CHECKED_BY_THE_SENTINEL.match(nearby(-1)) and LOOKS_FOR_A_NEW_COMBAT_PLAN.match(nearby(1))
+            and TRIES_THE_LEGS_INSTEAD.match(nearby(3))):
+        actor = role(names, CONSIDERS_GUARDED_WEAK_POINT.search(nearby(-12)))
+        if actor and actor == role(names, ASKS_FOR_DISORIENTATION.match(nearby(10))):
+            return with_named_viewpoint(cue, actor, -12, 10, rejects_other_speakers=True)
+    if ((cue := TRIES_THE_LEGS_INSTEAD.match(text)) and LOOKS_FOR_A_NEW_COMBAT_PLAN.match(nearby(-2))
+            and MAKES_RULE_FROM_LESSON.match(nearby(-3))
+            and (0, len(lesson_end)) in tuple(marked_parts(blocks[index - 3], nearby(-3)))):
+        actor = role(names, CONSIDERS_GUARDED_WEAK_POINT.search(nearby(-15)))
+        if actor and actor == role(names, ASKS_FOR_DISORIENTATION.match(nearby(7))):
+            return with_named_viewpoint(cue, actor, -15, 7, rejects_other_speakers=True)
+
+    if ((cue := ACCEPTS_THE_DETOUR.fullmatch(text)) and ORDERS_THE_SURVIVORS_TO_STAND.match(nearby(-1))
+            and ASKS_ABOUT_LEADERS_LEVEL.match(nearby(1))):
+        actor = role(names, DETOUR_ENDS_WITH_NAMED_QUERY.match(nearby(5)))
+        return with_named_viewpoint(cue, actor, -1, 5)
+
+
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
                                direct_reactions=False,applied_skills=None,combat_reactions=False,
-                               private_reflections=False,encounter_reactions=False,solo_actions=False):
+                               private_reflections=False,encounter_reactions=False,solo_actions=False,
+                               narrated_decisions=False):
     from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
@@ -662,6 +786,12 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if span not in reactions:
                     reactions[span] = (speaker,span,first,last)
                     combat.add(span)
+        narrated = None
+        if narrated_decisions:
+            narrated = witnessed_narrated_decision(
+                blocks, index, scene, scenes, labels[scene], text, marks, quotations)
+            if narrated and narrated[0] not in spans:
+                spans = (narrated[0], *spans)
         reflection = None
         full_span = (0, len(text))
         if private_reflections and marks:
@@ -704,6 +834,8 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if not resumed and solo_actions and span in marks:
                     resumed = witnessed_marked_solo_action(
                         blocks, index, scene, scenes, labels[scene], text, span, quotations)
+                if not resumed and narrated and span == narrated[0]:
+                    resumed = narrated[1:]
                 if not resumed:
                     continue
                 owner,proof = resumed
