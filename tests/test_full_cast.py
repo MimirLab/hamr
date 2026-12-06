@@ -12798,3 +12798,33 @@ def test_unquoted_outcry_requires_a_vocal_report_and_the_same_focal_character(li
         assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if unit['text'] != outcry)
     else:
         assert not after
+
+
+@pytest.mark.parametrize('final_actor,expected',[
+    ('Ivo',True),
+    ('Riley',False),
+])
+def test_repeated_demand_uses_the_named_outcry_and_silent_listener(final_actor,expected):
+    lines = [
+        '“Didn’t you hear what I said?” he snapped. But the man just closed his eyes.',
+        'Ivo thought about leaving him there, but it wouldn’t be as fun.',
+        '“Look at me!” he shrieked. Jules Mills did nothing. “Look. At. Me!”',
+        'The man wouldn’t do it. His eyes were still closed.',
+        '“ARGH!!!”',
+        f'{final_actor} just started stamping his foot, screaming, “LOOK! AT! ME!”',
+    ]
+    doc = Document('The station','epub','ignored-repeated-demand',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{label.casefold():{'label':label} for label in ('Ivo','Jules','Riley')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-449','faithful-450')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not expected:
+        assert before==after
+        return
+    assert len(after)==5 and all(row['speaker']=='ivo' for row in after)
+    for part in after[-1]['attribution_witness']['parts']:
+        source = lines[int(part['block'])][part['start']:part['end']]
+        assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'Jules Mills did nothing' in unit['text'])
