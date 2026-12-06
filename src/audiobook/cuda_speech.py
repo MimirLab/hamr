@@ -12,7 +12,7 @@ PROFILE = 'cuda-bf16-fast-decode'
 # The local 5090 control reserved 24.67 GiB before driver and context overhead.
 DEVICE_BYTES = 27 * 1024**3
 # Cold storage can take several minutes to load and warm the CUDA model.
-STARTUP_SECONDS = 600
+STARTUP_SECONDS = 900
 ENVIRONMENT_CHECK_SECONDS = 120
 WORKER = Path(__file__).with_name('cuda_speech_worker.py')
 
