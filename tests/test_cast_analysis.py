@@ -5356,3 +5356,33 @@ def test_unspecified_replies_are_not_used_as_character_observations(statement, s
 
     claim = {'role':'nora','facet':'speech_behavior','scope':scope,'statement':statement}
     assert unspecified_reply(claim,{'nora':'Nora'}) == rejected
+
+
+@pytest.mark.parametrize('statement,source,facet,speech,before,rejected',[
+    ('Nora kept overshooting her movements.', 'She kept missing her footing.',
+     'speech_behavior', False, '', True),
+    ('Nora’s posture was imposing.', 'The onlookers stopped to look at her.',
+     'speech_behavior', False, '“Come here,” she called. ', True),
+    ('Nora maintained a strong presence.', 'The onlookers stepped back as Nora arrived.',
+     'speech_behavior', False, '', True),
+    ('Nora spoke with a clipped voice as she gestured.', 'She gestured once.',
+     'speech_behavior', False, '', True),
+    ('Nora’s strong presence changed during the address.', 'Her formerly gravelly voice softened.',
+     'speech_behavior', False, '', False),
+    ('Nora’s strong presence changed during the address.', '“Only this once. Think about that.”',
+     'speech_behavior', True, '', False),
+    ('Nora never whimpered after losing her footing.', 'She did not whimper.',
+     'speech_behavior', False, '', False),
+    ('Nora kept overshooting her movements.', 'She kept missing her footing.',
+     'embodiment', False, '', False),
+])
+def test_physical_portrayal_needs_an_exact_speech_witness(statement, source, facet, speech, before, rejected):
+    from audiobook.cast_claims import missing_speech_witness
+
+    start,end = len(before),len(before)+len(source)
+    marks = [{'speaker':'nora','basis':'explicit_reporting_clause','start':0,'end':start}] if before else []
+    if speech:
+        marks.append({'speaker':'nora','basis':'explicit_reporting_clause','start':start,'end':end})
+    evidence = {'witness':{'source':{'text':before+source},'speech':marks}}
+    claim = {'role':'nora','facet':facet,'statement':statement}
+    assert missing_speech_witness(claim,[{'evidence':'witness','start':start,'end':end}],evidence) == rejected

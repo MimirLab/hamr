@@ -88,6 +88,14 @@ UNSPECIFIED_REPLY = re.compile(
     r"\s+(?:confirm(?:ed|s)?|den(?:y|ies|ied)|agree(?:d|s)?|disagree(?:d|s)?)"
     r"(?:\s+(?:that\s+)?(?:it|this|that)(?:\s+(?:is|was|isn['’]t|wasn['’]t)\s+"
     r"(?:not\s+)?(?:true|correct|the case))?)?\s*[.!?]?\s*$",re.I)
+PHYSICAL_PORTRAYAL = re.compile(
+    r'\b(?:movements?|footing|gait|posture|gestur(?:e[sd]?|ing)|appearance|body language|facial expressions?|'
+    r'(?:physical|strong|commanding|imposing) presence)\b',re.I)
+AUDIBLE_BEHAVIOR = re.compile(
+    r'\b(?:voices?|vocal|delivery|spoke|speaking|talk(?:s|ed|ing)?|says?|said|asked|'
+    r'repl(?:ies|ied)|answered|yell\w*|groan\w*|utter\w*|pronunciat\w*|accent|dialect|vowels?|syllables?|'
+    r'cr(?:ies|ied)|laugh\w*|whimper\w*|giggl\w*|chuckl\w*|sob(?:s|bed|bing)?|'
+    r'silence|silent|hoarse)\b',re.I)
 FRAMED_SPEECH = re.compile(
     r"\b(?:said|says|states?|stated|told|reported|reports?|claimed|claims?|asked|asks?|"
     r"answered|answers?|promised|promises?|warned|warnings?|offered|offers?|"
@@ -588,6 +596,24 @@ def conditional_speech_only(proof, evidence):
                     return False
                 found = True
     return found
+
+
+def missing_speech_witness(claim, proof, evidence):
+    """Check a physical description before it becomes evidence about speaking."""
+    if claim['facet']!='speech_behavior' or not PHYSICAL_PORTRAYAL.search(claim['statement']):
+        return False
+    from .cast_persona import VOICE_MANNER
+
+    for part in proof:
+        row = evidence[part['evidence']]
+        start,end = part['start'],part['end']
+        text = row['source']['text'][start:end]
+        if AUDIBLE_BEHAVIOR.search(text) or VOICE_MANNER.search(text) or any(
+            mark['speaker']==claim['role'] and mark['basis'] in DIRECT
+            and mark['start']<end and start<mark['end'] for mark in row['speech']
+        ):
+            return False
+    return True
 
 
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False,
@@ -1593,6 +1619,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 verdict = 'ambiguous'
             if verdict=='supported' and missing_addressee_witness(row,witnesses[row['id']],by_id,packet):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_speech_witness')
+                    and missing_speech_witness(row,witnesses[row['id']],by_id)):
+                verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
             verdicts[row['id']] = verdict
@@ -1942,6 +1971,9 @@ def accepted(packets, ledger):
                 if (verdict=='supported' and packet.get('check_reply_content')
                         and unspecified_reply({**claim,'scope':scope},packet['labels'])):
                     verdict = 'unsupported'
+                if (verdict=='supported' and packet.get('check_speech_witness')
+                        and missing_speech_witness(claim,proof,evidence)):
+                    verdict = 'ambiguous'
                 if verdict=='supported' and another_characters_motive(claim,packet,reason_clause=persona_revision>=27):
                     verdict = 'unsupported'
                 if verdict=='supported' and any(part['evidence'] in packet.get('reported_formation',{})
