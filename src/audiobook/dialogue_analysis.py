@@ -4571,6 +4571,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             arena_challenges = list(witnessed_arena_challenges(sequence))
             indefinite_descriptions.update(identifier for _, _, identifiers in arena_challenges for identifier in identifiers)
             handoffs = chain(arena_challenges, witnessed_celebrations(sequence), handoffs)
+        if identity_revision>=383:
+            from .dialogue_news import witnessed_message_reactions
+
+            handoffs = chain(witnessed_message_reactions(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

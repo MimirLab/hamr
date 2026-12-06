@@ -14888,3 +14888,31 @@ def test_congratulations_after_a_hug_and_question_from_the_storyteller(apologize
         assert question['attribution_witness']['parts'][-1]['block'] == '4'
     else:
         assert question == next(q for q in old if q['parts'][0]['block'] == '3')
+
+
+@pytest.mark.parametrize('recipient', ['Pavel', 'Dane'])
+def test_reported_message_reactions_follow_the_witnessed_listener(recipient):
+    lines = [
+        'The scout told Pavel that last bit was exaggerated.',
+        'Marek winked. “The mayor wants to meet you about the bridge.”',
+        '“Really?”',
+        '“You still don’t get it.” Marek held up his hands. He started counting them off. '
+        '“The mayor, the clerk, and the whole council.”',
+        'He chuckled. “Your partner has a message waiting for you. She heard from them first.”',
+        '“Ah.” Lena had so much work already. He thought about helping her.',
+        f'“Anyway,” said Marek. And he handed {recipient} a sealed envelope. “Here is the letter.”',
+    ]
+    document = Document('The council', 'epub', 'reported-message-reaction', [
+        Block(str(pos), text, {}) for pos, text in enumerate(lines)
+    ])
+    roles = {name.casefold(): {'label': name} for name in ('Marek','Pavel','Lena','Dane')}
+    before, after = [plan(document, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-499','faithful-500')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before,after))
+    assert [q['parts'] for q in old] == [q['parts'] for q in new]
+    if recipient == 'Pavel':
+        assert [q['speaker'] for q in new if q['parts'][0]['block'] in {'2','5'}] == ['pavel','pavel']
+        assert any('Lena had so much work' in unit['text'] and unit['cast']['speaker']=='narrator'
+                   for unit in after['utterances'])
+    else:
+        assert new == old

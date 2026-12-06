@@ -3,6 +3,7 @@
 import re
 
 from .cast_sequence import assignments, bare
+from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
 from .dialogue_identified_exchanges import COMPANION_REACTION
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
@@ -153,3 +154,50 @@ def witnessed_family_updates(sequence):
         scene = group[0]['scene']
         if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_ABOUT_RELATIVE.fullmatch(row.words()):
             yield from reports_relatives_progress(sequence, pos, scene, row)
+
+
+FOCAL_KNOWS = re.compile(rf'\b(?:told|warned) (?P<name>{REPORT_NAME}) that last (?:bit|claim) was\b')
+WINKS = re.compile(rf'(?P<name>{REPORT_NAME}) winked\.[ \t]*')
+MENTIONS_REQUEST = re.compile(r'\b(?:wants|asked) to meet you\b', re.I)
+ACKNOWLEDGES_NEWS = re.compile(r'(?:huh|really)[.!?]', re.I)
+EXPLAINS_SIGNIFICANCE = re.compile(r"you still (?:don[’\x27]t|do not) get it\b", re.I)
+COUNTS_THE_REASONS = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) held up (?:his|her) hands?[.;][ \t]+'
+    r'(?:He|She|he|she) (?:started|began) counting (?:them )?(?:down|off)\.[ \t]*')
+ADDS_A_MESSAGE = re.compile(r'Your (?:girlfriend|boyfriend|partner|friend) has a message waiting for you\b', re.I)
+CHUCKLES = re.compile(r'(?P<actor>He|She) chuckled\.[ \t]*')
+EXPRESSES_SURPRISE = re.compile(r'(?:oh|ah)[.!?]', re.I)
+RECALLS_WORKLOAD = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) had so much work already\b')
+NAMED_REPORT_AND_DELIVERY = re.compile(
+    rf'[ \t]*said (?P<reporter>{REPORT_NAME})\.[ \t]+(?:And )?(?:he|she|He|She) '
+    rf'(?:tossed|handed|gave) (?P<recipient>{REPORT_NAME}) [^.!?]{{8,90}}\.[ \t]*')
+
+
+def acknowledges_a_reported_message(sequence, pos, scene, initial_reaction):
+    opening, lists, message, acknowledgment, finish = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-1,1),(1,2),(2,1),(3,1),(4,2)))
+    if not all((opening, lists, message, acknowledgment, finish)) or not bare(initial_reaction):
+        return
+    listener = person(sequence, scene, FOCAL_KNOWS.search(sequence.text(pos - 2) or ''))
+    reporter = person(sequence, scene, WINKS.fullmatch(opening.before))
+    partner = person(sequence, scene, RECALLS_WORKLOAD.match(acknowledgment.after))
+    delivery = NAMED_REPORT_AND_DELIVERY.fullmatch(gap(finish))
+    count = person(sequence, scene, COUNTS_THE_REASONS.fullmatch(gap(lists)))
+    chuckle = CHUCKLES.fullmatch(message.before)
+    if (not listener or not reporter or not partner or len({listener, reporter, partner}) != 3
+            or not delivery or person(sequence, scene, {'name':delivery['reporter']}) != reporter
+            or person(sequence, scene, {'name':delivery['recipient']}) != listener or count != reporter
+            or not chuckle or not compatible(sequence.roles[reporter], chuckle['actor'].casefold())
+            or not MENTIONS_REQUEST.search(opening.words())
+            or not EXPLAINS_SIGNIFICANCE.match(lists.words(0)) or not ADDS_A_MESSAGE.match(message.words())
+            or acknowledgment.before.strip() or not EXPRESSES_SURPRISE.fullmatch(acknowledgment.words())):
+        return
+    if proof := sequence.proof(pos - 2, pos + 4, scene, {reporter, listener, partner}, narrated_transitions=True):
+        yield assignments(listener, initial_reaction, acknowledgment), proof, ()
+
+
+def witnessed_message_reactions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ACKNOWLEDGES_NEWS.fullmatch(row.words()):
+            yield from acknowledges_a_reported_message(sequence, pos, scene, row)
