@@ -993,7 +993,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
                          unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False,
-                         marked_decisions=False,cued_reactions=False):
+                         marked_decisions=False,cued_reactions=False,direct_reactions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1269,4 +1269,5 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     if marked_decisions:
         from .dialogue_marked_decisions import witnessed_marked_decisions
 
-        yield from witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,cued_reactions=cued_reactions)
+        yield from witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,
+                                              cued_reactions=cued_reactions,direct_reactions=direct_reactions)

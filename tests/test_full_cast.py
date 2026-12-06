@@ -15932,3 +15932,48 @@ def test_reaction_to_printed_numbers_preserves_adjacent_narration(cue):
                    if u['text']=='What.' or 'He was reeling' in u['text'])
     else:
         assert new == old
+
+
+@pytest.mark.parametrize('pops_up',[True,False])
+def test_a_witnessed_recollection_keeps_each_question_separate_from_the_goal_list(pops_up):
+    opening = 'Weren’t there three bosses? He frowned. What were they, again? He tried remembering, and the box popped back up—'
+    if not pops_up:
+        opening = opening.replace('the box popped back up—','he walked away.')
+    texts = [
+        opening,
+        '1. Slay the Gatekeeper',
+        '2. Slay the Lookout',
+        '3. Slay the King',
+        'That left the Gatekeeper where Leo was. He had seen the tracks.',
+    ]
+    document = Document('The crossroads','text','witnessed-recollection',
+                        [Block(str(i),source,{}) for i,source in enumerate(texts)])
+    recipe = {'roles':{'leo':{'label':'Leo'}}}
+    reading = plan(document,{'full_cast':recipe})
+    questions = [row for row in reading['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='0']
+    if not pops_up:
+        assert not questions
+        return
+    assert len(questions)==2 and all(row['speaker']=='leo' and row['quoted'] is False for row in questions)
+    expected = ['Weren’t there three bosses?', 'What were they, again?']
+    assert [opening[part['start']:part['end']] for row in questions for part in row['parts']]==expected
+    for row in reading['utterances']:
+        if row['cast']['speaker']=='leo':
+            assert row['text'] in expected
+
+
+@pytest.mark.parametrize('marked,fighter,owner', [(True,'Ivo','ivo'), (False,'Ivo','narrator'),
+                                                   (True,'Tomas','narrator')])
+def test_an_unquoted_cry_requires_emphasis_and_the_same_named_silent_reaction(marked, fighter, owner):
+    blocks = [
+        Block('0','And he caught her by the throat with one hand. And all Ivo knew was fear.',{}),
+        Block('1','NO!',{'inline_semantics':[{'kind':'font_style','style':'italic','source_start':0,
+                                             'source_end':3,'source':'NO!'}]} if marked else {}),
+        Block('2','She thrashed. She choked.',{}),
+        Block('3',f'{fighter} opened his mouth and let out a soundless scream.',{}),
+    ]
+    doc = Document('The outcry','epub','witnessed-soundless-cry',blocks)
+    roles = {name.lower(): {'label':name} for name in ('Ivo','Tomas')}
+    result = plan(doc,{'full_cast':{'roles':roles}},rule_revision='faithful-514')
+    actor, = [unit['cast']['speaker'] for unit in result['utterances'] if unit['text']=='NO!']
+    assert actor == owner

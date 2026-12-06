@@ -269,30 +269,40 @@ def carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,names):
     return actor,[*lead,*_paragraph_proof((Paragraph(chapter,title,()),)),*tail]
 
 
-def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False):
+def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,direct_reactions=False):
+    from .dialogue_direct_reactions import witnessed_direct_reactions
+
     quotations = {}
     for fragment in fragments:
         for p in fragment['parts']:
             quotations.setdefault(p['block'],[]).append((p,fragment['speaker']))
     labels = {}
     for index,block in enumerate(blocks):
-        if (not cued_reactions and not block.locator.get('inline_semantics')) or not usable(block):
+        if (not (cued_reactions or direct_reactions) and not block.locator.get('inline_semantics')) or not usable(block):
             continue
         text = visible_source(block)
-        spans = tuple(marked_parts(block,text))
+        marks = tuple(marked_parts(block,text))
+        spans = marks
         if cued_reactions:
             spans += tuple(span for span in explicitly_cued_spans(text) if span not in spans)
-        if not spans:
+        if not spans and not direct_reactions:
             continue
         scene = scenes[block.id]
         if scene not in labels:
             labels[scene] = named_roles(roles,scene)
+        reactions = {}
+        if direct_reactions:
+            reactions = {span:(speaker,span,first,last) for speaker,span,first,last in
+                         witnessed_direct_reactions(blocks,index,scene,scenes,labels[scene],text,marks)}
+            spans += tuple(span for span in reactions if span not in spans)
         for span in spans:
             found = choice(blocks,index,span,scene,scenes,labels[scene],roles,occupied)
             cued = False
             if not found and cued_reactions:
                 found = witnessed_reaction(blocks,index,span,scene,scenes,labels[scene])
                 cued = found is not None
+            if not found:
+                found = reactions.get(span)
             if found:
                 owner,(start,end),first,last = found
                 scope = blocks[first:last+1]
