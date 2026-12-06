@@ -4531,7 +4531,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=374:
             from .dialogue_ship import witnessed_trainee_and_ship_dialogue
 
-            handoffs = chain(witnessed_trainee_and_ship_dialogue(sequence),handoffs)
+            ship_replies = witnessed_trainee_and_ship_dialogue(sequence, witnessed_replies=identity_revision>=375)
+            handoffs = chain(ship_replies,handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

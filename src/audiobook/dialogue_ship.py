@@ -54,7 +54,7 @@ def starts_training(sequence, pos, scene, opening):
         yield assignments(instructor, opening), proof, ()
 
 
-def grants_permission(sequence, pos, scene, approval):
+def grants_permission(sequence, pos, scene, approval, *, witnessed_replies):
     request = sequence.row(pos - 1, scene, 2)
     instructor = person(sequence, scene, CONSIDERS_AND_SHRUGS.fullmatch(approval.before))
     if (instructor and request and not request.before.strip() and not request.after.strip()
@@ -63,6 +63,8 @@ def grants_permission(sequence, pos, scene, approval):
             and trainee != instructor and not approval.after.strip()
             and (proof := sequence.proof(pos - 1, pos, scene, {instructor, trainee}))):
         yield assignments(instructor, approval), proof, ()
+        if witnessed_replies:
+            yield assignments(trainee, request), proof, ()
 
 
 def appraises_training(sequence, pos, scene, praise):
@@ -84,7 +86,7 @@ def local_captain(sequence, scene):
         return eligible[0]
 
 
-def directs_the_ship(sequence, pos, scene, order):
+def directs_the_ship(sequence, pos, scene, order, *, witnessed_replies):
     speaker = person(sequence, scene, INSPECTS.match(sequence.text(pos - 1) or ''))
     captain = local_captain(sequence, scene)
     reply, checks, continues, agrees = (sequence.row(pos + i, scene, 1) for i in (1, 3, 4, 5))
@@ -96,6 +98,8 @@ def directs_the_ship(sequence, pos, scene, order):
             and not agrees.after.strip()
             and (proof := sequence.proof(pos - 1, pos + 5, scene, {speaker, captain}))):
         yield assignments(speaker, order, continues), proof, ()
+        if witnessed_replies:
+            yield assignments(captain, agrees), proof, ()
 
 
 def warns_from_the_ship(sequence, pos, scene, order):
@@ -115,7 +119,7 @@ def warns_from_the_ship(sequence, pos, scene, order):
         yield [(order.quotes[1], captain), *assignments(speaker, warning)], proof, ()
 
 
-def witnessed_trainee_and_ship_dialogue(sequence):
+def witnessed_trainee_and_ship_dialogue(sequence, *, witnessed_replies=False):
     for pos, quotes in sequence.turns.items():
         scene = quotes[0]['scene']
         if row := sequence.row(pos, scene, 1):
@@ -123,10 +127,10 @@ def witnessed_trainee_and_ship_dialogue(sequence):
             if LETS_START.fullmatch(words):
                 yield from starts_training(sequence, pos, scene, row)
             elif APPROVES.fullmatch(words):
-                yield from grants_permission(sequence, pos, scene, row)
+                yield from grants_permission(sequence, pos, scene, row, witnessed_replies=witnessed_replies)
             elif PRAISES_WORK.fullmatch(words):
                 yield from appraises_training(sequence, pos, scene, row)
             elif BACKS_THE_SHIP.fullmatch(words):
-                yield from directs_the_ship(sequence, pos, scene, row)
+                yield from directs_the_ship(sequence, pos, scene, row, witnessed_replies=witnessed_replies)
         elif (row := sequence.row(pos, scene, 2)) and GO_FARTHER.fullmatch(row.words(0)):
             yield from warns_from_the_ship(sequence, pos, scene, row)

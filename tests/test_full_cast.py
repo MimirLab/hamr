@@ -14330,6 +14330,15 @@ def test_the_named_instructor_answers_a_trainees_permission_request(requester):
                    if 'Then shrugged' in unit['text'])
     else:
         assert before == after
+    reviewed = plan(doc, {'full_cast': recipe}, rule_revision='faithful-492')
+    replies = reviewed['full_cast']['quotation_fragments']
+    assert [quote['parts'] for quote in replies] == [quote['parts'] for quote in after]
+    if requester == 'Leo':
+        assert [quote['speaker'] for quote in replies] == ['leo', 'leo', 'mira']
+        assert any('piped up' in unit['text'] and unit['cast']['speaker'] == 'narrator'
+                   for unit in reviewed['utterances'])
+    else:
+        assert replies == after
 
 
 def test_a_captain_description_requires_one_role_in_the_current_scene():
@@ -14360,3 +14369,34 @@ def test_the_instructor_owns_the_first_order_when_the_trainees_acknowledge():
     assert [quote['speaker'] for quote in quotes] == ['pavel', None]
     assert all(unit['cast']['speaker'] == 'narrator' for unit in result['utterances']
                if 'He just grunted' in unit['text'])
+
+
+@pytest.mark.parametrize('actor', ['The captain', 'The navigator'])
+def test_the_attached_ship_acknowledgment_needs_a_witnessed_captain(actor):
+    lines = [
+        'Ravi studied the waves.',
+        '“Back the boat up,” he called to the captain.',
+        '“Of course, sir!”',
+        'The boat moved astern.',
+        '“Is this enough?”',
+        '“Keep going until I say stop!”',
+        f'{actor} nodded, slowly. “Uh. Right away, sir!”',
+    ]
+    doc = Document('Sea trial', 'epub', 'witnessed-ship-ack', [
+        Block(str(pos), text, {}) for pos, text in enumerate(lines)
+    ], metadata={'authored_speakers': [
+        {'id': 'captain', 'label': 'the captain', 'scope_scene': 1, 'voice': None},
+    ]})
+    roles = {'ravi': {'label': 'Ravi'}}
+    previous, current = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                         for rule in ('faithful-491', 'faithful-492')]
+    before, after = (value['full_cast']['quotation_fragments'] for value in (previous, current))
+    assert [quote['parts'] for quote in before] == [quote['parts'] for quote in after]
+    if actor == 'The captain':
+        assert after[-1]['speaker'] == 'captain'
+        assert after[-1]['basis'] == 'verified_cast_report'
+        assert any('nodded' in unit['text'] and unit['cast']['speaker'] == 'narrator'
+                   for unit in current['utterances'])
+        assert after[:-1] == before[:-1]
+    else:
+        assert after == before
