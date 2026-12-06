@@ -14765,3 +14765,51 @@ def test_encouragement_identifies_the_commander_and_preserves_the_listeners_hesi
                    if 'He pointed toward the door.' in u['text'])
     else:
         assert new == old
+
+
+@pytest.mark.parametrize('resumes', ['She', 'He'])
+def test_auction_purchase_explanation_preserves_an_unrelated_quoted_title(resumes):
+    document = Document('The sale', 'epub', 'auction-companion-purchase', [
+        Block('offers', "A sash called the 'Winter Banner.' It would be perfect for Mira. "
+              'Niko asked if she wanted to bid on it—she shook her head.', {}),
+        Block('purchase', '“I’m getting you your wand first,” she said firmly. “We can do without the sash.”', {}),
+        Block('clarifies', 'Then she blinked, like she realized what she was saying, and blushed. '
+              '“For the expedition,” she added. “We can use it tomorrow.”', {}),
+        Block('returns', f'{resumes} went back to bidding.', {}),
+    ])
+    cast = {'roles': {'mira': {'label': 'Mira'}, 'niko': {'label': 'Niko'}}}
+    before, after = [plan(document, {'full_cast': cast}, rule_revision=rule)
+                     for rule in ('faithful-497','faithful-498')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before,after))
+    assert [q['parts'] for q in old] == [q['parts'] for q in new]
+    if resumes == 'She':
+        assert [q['speaker'] for q in new if q['parts'][0]['block'] in {'purchase','clarifies'}] == ['mira']*4
+        assert [q for q in new if q['parts'][0]['block']=='offers'] == [q for q in old if q['parts'][0]['block']=='offers']
+        assert any('she added' in unit['text'] and unit['cast']['speaker']=='narrator'
+                   for unit in after['utterances'])
+    else:
+        assert new == old
+
+
+@pytest.mark.parametrize('counterbid', ['Dane', 'Ravi'])
+def test_auction_bidder_recognition_checks_the_next_named_counterbid(counterbid):
+    document = Document('The sale', 'epub', 'auction-bidder-recognition', [
+        Block('earlier', '“I won’t bid high,” said Dane. “I’ll watch,” said Ravi.', {}),
+        Block('bid', '“50 gold,” said a calm low voice. Ravi looked at a face in the crowd. '
+              'He knew who that was. It had to be Dane.', {}),
+        Block('remembers', 'Ravi remembered Dane’s interest in the stone.', {}),
+        Block('other', '“55,” said another voice.', {}),
+        Block('counter', f'“60,” {counterbid} countered.', {}),
+    ])
+    before, after = [plan(document, {'full_cast': True}, rule_revision=rule)
+                     for rule in ('faithful-497','faithful-498')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before,after))
+    assert [q['parts'] for q in old] == [q['parts'] for q in new]
+    if counterbid == 'Dane':
+        roles = {role['id']:role['label'] for role in after['full_cast']['roles']}
+        bid, = [quote for quote in new if quote['parts'][0]['block']=='bid']
+        assert roles[bid['speaker']]=='Dane'
+        assert {part['block'] for part in bid['attribution_witness']['parts']}=={'bid','remembers','other','counter'}
+        assert [q for q in new if q['parts'][0]['block']=='other'] == [q for q in old if q['parts'][0]['block']=='other']
+    else:
+        assert new == old

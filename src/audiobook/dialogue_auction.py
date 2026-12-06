@@ -5,6 +5,7 @@ import re
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_role, compatible
+from .dialogue_identity import in_scene, normalize_name, scene_scope
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -39,6 +40,36 @@ REPEATS_VIEW = re.compile(
     r'[ \t]*(?P<actor>he|she) said\.[ \t]+And (?P=actor) meant it\.[ \t]*', re.I)
 FRETS_ABOUT_HARM = re.compile(r'I hate it when they (?:hit|hurt|attack) you[,.!]', re.I)
 EXPLAINS_PROTECTION = re.compile(r'But if you have to get (?:hit|hurt|attacked)\b', re.I)
+
+SUITS_BIDDER = re.compile(
+    rf'(?:^|(?<=[.!?])[’\x27”"]?[ \t]+)It(?:[’\x27]d| would) be (?:perfect|ideal) for (?P<name>{REPORT_NAME})\.')
+OTHER_ASKS_ABOUT_BID = re.compile(
+    rf'(?P<name>{REPORT_NAME}) asked if (?:he|she) wanted to (?:win|bid (?:on|for)) it[—–]'
+    r'(?:he|she) shook (?:his|her) head\.[ \t]*$')
+FAVORS_ANOTHER_PURCHASE = re.compile(r"\bI[’\x27]m getting you\b[^.!?]{4,85}\bfirst[,.!]", re.I)
+FIRM_REPORT = re.compile(r'[ \t]*(?P<actor>he|she) said (?:firmly|decisively)\.[ \t]*', re.I)
+CLARIFIES_OWN_WORDS = re.compile(
+    r'(?:Then )?(?P<actor>he|she) blinked, like (?P=actor) realized what (?P=actor) was saying, '
+    r'and (?:flushed|blushed)(?: a little)?\.[ \t]*', re.I)
+ADDS_CLARIFICATION = re.compile(r'[ \t]*(?P<actor>he|she) added\.[ \t]*', re.I)
+RETURNS_TO_BIDDING = re.compile(r'(?P<actor>he|she) went (?:right )?back to bidding\.', re.I)
+HOST_NEXT_ITEM = re.compile(r'\b(?:first up|next up|our next)\b', re.I)
+SHOWS_ITEM = re.compile(r'[ \t]*(?:He|She) (?:touted|held up|displayed|raised)\b')
+EXPLAINS_ITEM = re.compile(r'(?:drinking|using|wearing|holding) this\b', re.I)
+OPENS_BIDDING = re.compile(r'bidding starts(?:…|\.{3}|[,.!])[ \t]*at\b', re.I)
+SELLS_ITEM = re.compile(rf'(?P<name>{REPORT_NAME}) had done a good job of selling it\.')
+CHECKS_READINESS = re.compile(r'(?:are you )?ready\?', re.I)
+ACKNOWLEDGES_BID = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:bit (?:his|her) lip|hesitated)\b[^“”"]{{8,180}}'
+    r'(?:He|She) nodded\.[ \t]*$')
+FOLLOWS_WITH_BIDS = re.compile(r'(?:And )?(?:a flurry of|more) bids (?:poured|came) in\.', re.I)
+RECOGNIZES_BIDDER = re.compile(
+    rf'[ \t]*said (?P<description>a [a-z -]{{3,40}} voice)\.[ \t]+'
+    rf'(?P<observer>{REPORT_NAME}) (?:frowned|looked) at [^.!?]{{8,115}}\.[ \t]+'
+    r'(?:He|She) knew who that was\.[ \t]+'
+    rf'It had to be (?P<name>{REPORT_NAME})\.[ \t]*')
+COUNTERBID = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:countered|bid again)\.[ \t]*')
+ANOTHER_BID = re.compile(r'[ \t]*said another voice\.[ \t]*')
 
 
 def calls_a_bid(sequence, pos, scene, bid):
@@ -116,3 +147,81 @@ def witnessed_auction_dialogue(sequence):
             yield from introduces_the_first_item(sequence, pos, scene, row)
         elif CHECKS_INTENT.fullmatch(words):
             yield from clarifies_a_purchase(sequence, pos, scene, row)
+
+
+def explains_preferred_purchase(sequence, pos, scene, opening):
+    correction = sequence.row(pos + 1, scene, 2)
+    context = sequence.text(pos - 1) or ''
+    buyer = person(sequence, scene, SUITS_BIDDER.search(context))
+    listener = person(sequence, scene, OTHER_ASKS_ABOUT_BID.search(context))
+    report = FIRM_REPORT.fullmatch(gap(opening))
+    if (not buyer or not listener or buyer == listener or not report or not correction
+            or opening.before.strip() or opening.after.strip() or correction.after.strip()):
+        return
+    actor = report['actor'].casefold()
+    followups = (CLARIFIES_OWN_WORDS.fullmatch(correction.before), ADDS_CLARIFICATION.fullmatch(gap(correction)),
+                 RETURNS_TO_BIDDING.fullmatch(sequence.text(pos + 2) or ''))
+    if (all(cue and cue['actor'].casefold() == actor for cue in followups)
+            and compatible(sequence.roles[buyer], actor)
+            and (proof := sequence.proof(pos - 1, pos + 2, scene, {buyer, listener}, narrated_transitions=True))):
+        yield assignments(buyer, opening, correction), proof, ()
+
+
+def describes_catalogue_item(sequence, pos, scene, pitch):
+    previous = sequence.row(pos - 1, scene, 2)
+    host = explicit_owner(previous)
+    if (host and bare(pitch) and HOST_NEXT_ITEM.search(previous.words())
+            and SHOWS_ITEM.match(previous.after)
+            and (proof := sequence.proof(pos - 1, pos, scene, {host}, narrated_transitions=True))):
+        yield assignments(host, pitch), proof, ()
+
+
+def opens_item_bidding(sequence, pos, scene, announcement):
+    pitch, ready = sequence.row(pos - 4, scene, 2), sequence.row(pos - 2, scene, 1)
+    host, listener = explicit_owner(pitch), explicit_owner(ready)
+    buyer = person(sequence, scene, ACKNOWLEDGES_BID.fullmatch(sequence.text(pos - 1) or ''))
+    if (host and listener and buyer and len({host, listener, buyer}) == 3 and bare(announcement)
+            and CHECKS_READINESS.fullmatch(ready.words())
+            and person(sequence, scene, SELLS_ITEM.match(sequence.text(pos - 3) or '')) == host
+            and FOLLOWS_WITH_BIDS.fullmatch(sequence.text(pos + 1) or '')
+            and (proof := sequence.proof(pos - 4, pos + 1, scene, {host, listener, buyer},
+                                         narrated_transitions=True))):
+        yield assignments(host, announcement), proof, ()
+
+
+def identifies_bidding_voice(sequence, pos, scene, bid):
+    report = RECOGNIZES_BIDDER.fullmatch(bid.after)
+    actor = person(sequence, scene, report)
+    if not actor or bid.before.strip() or bid.quotes[0].get('basis') != 'explicit_reporting_clause':
+        return
+    spoken_as = sequence.speaker(bid.quotes[0])
+    description = sequence.roles.get(spoken_as, {})
+    scope = scene_scope(description)
+    observer = person(sequence, scene, {'name': report['observer']})
+    interjection = sequence.row(pos + 2, scene, 1)
+    counter = sequence.row(pos + 3, scene, 1)
+    if (observer and observer != actor and scope is not None and in_scene(scope, scene)
+            and normalize_name(description['label']) == normalize_name(report['description'])
+            and interjection and ANOTHER_BID.fullmatch(interjection.after)
+            and counter and explicit_owner(counter) == actor
+            and person(sequence, scene, COUNTERBID.fullmatch(counter.after)) == actor
+            and (proof := sequence.proof(pos, pos + 3, scene, {actor, observer, spoken_as},
+                                         nonparticipants=('another voice',),
+                                         narrated_transitions=True))):
+        yield assignments(actor, bid), proof, (bid.quotes[0]['id'],)
+
+
+def witnessed_auction_catalogue(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if len(fragments) == 2:
+            if (row := sequence.row(pos, scene, 2)) and FAVORS_ANOTHER_PURCHASE.search(row.words(0)):
+                yield from explains_preferred_purchase(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 1):
+            words = row.words()
+            if EXPLAINS_ITEM.match(words):
+                yield from describes_catalogue_item(sequence, pos, scene, row)
+            elif OPENS_BIDDING.match(words):
+                yield from opens_item_bidding(sequence, pos, scene, row)
+            elif words.endswith(',') and BID.fullmatch(words[:-1] + '.'):
+                yield from identifies_bidding_voice(sequence, pos, scene, row)
