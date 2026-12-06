@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast checks the words a character actually speaks before using a self-report as a lasting characterization. A quoted line beside narration no longer gives that narrator observation the authority of a self-report.
+
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 
 - Full Cast carries the speaker through witnessed companion training and check-ins, and uses printed challenges and safety appeals to keep replies with the right people.
