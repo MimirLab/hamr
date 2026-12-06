@@ -8,8 +8,9 @@ from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REA
                             RISING_QUESTION, assignments, bare, tagged, warning_sequence)
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, vocative
-from .dialogue_explanations import FIRST_PERSON
+from .dialogue_explanations import FIRST_PERSON, _source_paragraph
 from .dialogue_exchange import SECOND_PERSON
+from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
 
@@ -214,3 +215,121 @@ def witnessed_companion_explanations(sequence):
             yield from asks_to_work_together(sequence,pos,scene,row)
         if len(quotes)==2 and (row:=sequence.row(pos,scene,2)) and SECOND_THEORY.fullmatch(row.before):
             yield from gives_second_theory(sequence,pos,scene,row)
+
+
+GIVES_AWAY_SURPRISE = re.compile(
+    rf"\b(?P<name>{REPORT_NAME}) blew (?:his|her|their) cover by (?:coming|walking|running) up to "
+    r"(?:him|her) and saying,[ \t]*$")
+TELLS_THE_PLAN = re.compile(r"\b[A-Z][\w’-]+ wants me to distract you\b")
+REVEALED_BY_LOST_ILLUSION = re.compile(
+    rf"\b(?:there was|revealed) (?P<name>{REPORT_NAME}) looking (?:grumpy|annoyed|disappointed)\.")
+RECOVERS_COMPOSURE = re.compile(r"(?P<subject>He|She) quickly recovered\.")
+ANNOUNCES_BREAKTHROUGH = re.compile(r"I (?:broke through|did it) too[.!]",re.I)
+SHOWS_PROOF = re.compile(
+    r"[ \t]*(?P<subject>he|she) said, (?:grinning|smiling)\.[ \t]+(?:He|She) "
+    r"(?:tossed|held|lifted|showed|raised) [^.!?]{6,70}\bas proof\.[ \t]*")
+HEARS_A_FAVORITE = re.compile(
+    rf"(?P<name>{REPORT_NAME}) had zoned out up until then; (?P<subject>he|she) was too busy "
+    r"(?:staring at|watching|looking at) [^.!?]{3,65}\.[ \t]+Then (?P=subject) heard the word "
+    r"['‘](?P<term>[a-z-]+),?['’],?[ \t]+gasped, and (?:instantly )?snapped back\.[ \t]*")
+EXPRESSES_A_FAVORITE = re.compile(r"I love (?P<term>[a-z-]+)!",re.I)
+THINKS_IT_OVER = re.compile(r"(?:ah+h*|oh+h*)[.!][ \t]+(?:hm+|hmm+)[.!]",re.I)
+PAUSES = re.compile(rf"[ \t]*(?P<name>{REPORT_NAME}) paused\.[ \t]*")
+OFFERS_A_COMPROMISE = re.compile(r"hey,?[ \t]+how about this\?",re.I)
+AGREES_TO_COMPROMISE = re.compile(r"(?:sure|okay|all right)[.!][ \t]+that works\.",re.I)
+BRAGS_WHILE_RIDING = re.compile(
+    rf"(?P<name>{REPORT_NAME}), meanwhile, was eating it up\.[ \t]+(?:He|She) waved cheerfully\.[ \t]*")
+CLAIMS_MOUNT = re.compile(r"\bclaimed (?:him|her) as my loyal mount\b",re.I)
+PULLS_DOWN_RIDER = re.compile(
+    rf"(?P<name>{REPORT_NAME}) grabbed (?:him|her) by the leg and was now dangling (?:him|her) upside down "
+    r"in front of (?:him|her)\.[ \t]+(?:He|She) gave (?:him|her) a dry look\.")
+WARNS_A_RIDER = re.compile(r"Don[’\x27]t push it\.",re.I)
+NODS_SLOWLY = re.compile(r"(?P<subject>He|She) nodded slowly\.[ \t]*")
+PROTESTS_BEING_PUT_DOWN = re.compile(r"\bputting me (?:back )?down\b",re.I)
+ENDS_A_RIDE = re.compile(r"\byou have lost your (?:piggyback )?riding privileges[.!]",re.I)
+REGRETS_LOSS = re.compile(r"(?:…|\.{3})?(?:drat|rats)[.!]",re.I)
+
+def reveals_a_friends_surprise(sequence,pos,scene,row):
+    actor = person(sequence,scene,GIVES_AWAY_SURPRISE.search(row.before))
+    if actor and not row.after.strip() and (proof:=sequence.proof(pos,pos,scene,{actor})):
+        yield assignments(actor,row),proof,()
+
+
+def announces_progress_after_being_revealed(sequence,pos,scene,row):
+    actor = person(sequence,scene,REVEALED_BY_LOST_ILLUSION.search(sequence.text(pos-2) or ''))
+    recovers,report = RECOVERS_COMPOSURE.fullmatch(sequence.text(pos-1) or ''),SHOWS_PROOF.fullmatch(row.after)
+    if (actor and not row.before.strip() and recovers and report
+            and recovers['subject'].casefold()==report['subject']
+            and compatible(sequence.roles[actor],report['subject'])
+            and (proof:=sequence.proof(pos-2,pos,scene,{actor}))):
+        yield assignments(actor,row),proof,()
+
+
+def reacts_to_a_favorite_subject(sequence,pos,scene,row,favorite):
+    reaction = HEARS_A_FAVORITE.fullmatch(row.before)
+    actor = person(sequence,scene,reaction)
+    previous = sequence.row(pos-1,scene,2)
+    previous_actor = sequence.speaker(previous.quotes[0]) if previous else None
+    if (not actor or not previous_actor or actor==previous_actor or row.after.strip()
+            or not compatible(sequence.roles[actor],reaction['subject'])
+            or not re.fullmatch(re.escape(reaction['term'])+r"s?",favorite['term'],re.I)
+            or not re.search(rf"\b{re.escape(favorite['term'])}\b",previous.words(),re.I)):
+        return
+    if len(sequence.turns[pos])==2:
+        mention = sequence.turns[pos][0]
+        if len(mention['parts'])!=1:
+            return
+        printed = mention['parts'][0]
+        start,end = reaction.span('term')
+        if printed['block']!=row.block.id or not printed['start']<start<end<printed['end']:
+            return
+    if proof:=sequence.proof(pos-1,pos,scene,{actor,previous_actor}):
+        yield assignments(actor,row),proof,()
+
+
+def accepts_a_compromise(sequence,pos,scene,idea):
+    if not bare(idea) or not OFFERS_A_COMPROMISE.match(idea.words()):
+        return
+    proposer = person(sequence,scene,PAUSES.fullmatch(gap(idea)))
+    plan,consent = (sequence.row(pos+i,scene,1) for i in (-1,1))
+    if (not proposer or not plan or plan.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not bare(consent) or not AGREES_TO_COMPROMISE.fullmatch(consent.words())):
+        return
+    partner = sequence.speaker(plan.quotes[0])
+    if partner and proposer!=partner and (proof:=sequence.proof(pos-1,pos+1,scene,{proposer,partner})):
+        yield [(idea.quotes[0],proposer),*assignments(partner,consent)],proof,()
+
+
+def stops_carrying_a_companion(sequence,pos,scene,warning):
+    brag = sequence.row(pos-2,scene,2)
+    rider = person(sequence,scene,BRAGS_WHILE_RIDING.fullmatch(brag.before)) if brag else None
+    carrier = person(sequence,scene,PULLS_DOWN_RIDER.fullmatch(sequence.text(pos-1) or ''))
+    protest,loss,regret = (sequence.row(pos+i,scene,1) for i in (1,2,3))
+    if (not rider or not carrier or rider==carrier or not bare(warning) or not CLAIMS_MOUNT.search(brag.words())
+            or not protest or protest.after.strip() or not (nod:=NODS_SLOWLY.fullmatch(protest.before))
+            or not compatible(sequence.roles[rider],nod['subject'].casefold())
+            or not PROTESTS_BEING_PUT_DOWN.search(protest.words()) or not bare(loss) or not ENDS_A_RIDE.search(loss.words())
+            or not bare(regret) or not REGRETS_LOSS.fullmatch(regret.words())):
+        return
+    if proof:=sequence.proof(pos-2,pos+3,scene,{rider,carrier}):
+        yield assignments(carrier,warning,loss)+assignments(rider,protest,regret),proof,()
+
+
+def witnessed_reunions(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if row:=sequence.row(pos,scene,1):
+            if TELLS_THE_PLAN.search(row.words()):
+                yield from reveals_a_friends_surprise(sequence,pos,scene,row)
+            elif ANNOUNCES_BREAKTHROUGH.fullmatch(row.words()):
+                yield from announces_progress_after_being_revealed(sequence,pos,scene,row)
+            elif favorite:=EXPRESSES_A_FAVORITE.fullmatch(row.words()):
+                yield from reacts_to_a_favorite_subject(sequence,pos,scene,row,favorite)
+            elif WARNS_A_RIDER.fullmatch(row.words()):
+                yield from stops_carrying_a_companion(sequence,pos,scene,row)
+        elif (row:=sequence.row(pos,scene,2)) and THINKS_IT_OVER.fullmatch(row.words(0)):
+            yield from accepts_a_compromise(sequence,pos,scene,row)
+        elif len(quotes)==2 and quotes[0].get('narrative_use',{}).get('kind')=='mention':
+            row = _source_paragraph((quotes[1],),scene,sequence.blocks,sequence.order,sequence.manual)
+            if row and (favorite:=EXPRESSES_A_FAVORITE.fullmatch(row.words())):
+                yield from reacts_to_a_favorite_subject(sequence,pos,scene,row,favorite)

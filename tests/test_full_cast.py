@@ -13983,3 +13983,45 @@ def test_departure_wish_belongs_to_the_witnessed_travel_arranger(sendoff,expecte
     else:
         assert before==after
     assert any(unit['cast']['speaker']=='narrator' and 'she whispered' in unit['text'] for unit in new['utterances'])
+@pytest.mark.parametrize('continues_ride',[True,False])
+def test_a_playful_ride_ends_with_the_witnessed_carrier_and_rider(continues_ride):
+    protest = 'Why are you putting me down?' if continues_ride else 'Where are the others?'
+    passages = [
+        'Lina, meanwhile, was eating it up. She waved cheerfully. “Hello!” she called to the crowd. '
+        '“I won and claimed him as my loyal mount!”',
+        'Dane grabbed her by the leg and was now dangling her upside down in front of him. He gave her a dry look.',
+        '“Don’t push it.”',
+        f'She nodded slowly. “{protest}”',
+        '“You have lost your riding privileges.”',
+        '“…Drat.”',
+    ]
+    document = Document('The walk','text','witnessed-ride',
+                        [Block(str(i),source,{}) for i,source in enumerate(passages)])
+    roles = {name.casefold():{'label':name} for name in ('Dane','Lina')}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-480')
+    replies = [row for row in reading['full_cast']['quotation_fragments'] if int(row['parts'][0]['block'])>=2]
+    assert len(replies)==4
+    if continues_ride:
+        assert [row['speaker'] for row in replies]==['dane','lina','dane','lina']
+        assert all(row['attribution_witness']['kind']=='exchange' for row in replies)
+    else:
+        assert all(not row.get('attribution_witness') for row in replies)
+
+
+@pytest.mark.parametrize('subject',['penguins','dolphins'])
+def test_reacting_to_a_topic_preserves_the_quoted_word_in_narration(subject):
+    document = Document('The harbor','text','heard-topic',[
+        Block('conversation','“We’re sailing south,” said Sana. “Perhaps we’ll see penguins?”',{}),
+        Block('reaction','Leo had zoned out up until then; he was too busy staring at the boat. '
+              'Then he heard the word ‘penguin,’ gasped, and instantly snapped back. '
+              f'“I love {subject}!”',{}),
+    ])
+    roles = {name.casefold():{'label':name} for name in ('Sana','Leo')}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-480')
+    mention,reaction = [row for row in reading['full_cast']['quotation_fragments']
+                        if row['parts'][0]['block']=='reaction']
+    assert mention['narrative_use']['kind']=='mention' and mention['speaker'] is None
+    if subject=='penguins':
+        assert reaction['speaker']=='leo' and reaction['attribution_witness']['kind']=='exchange'
+    else:
+        assert not reaction.get('attribution_witness')
