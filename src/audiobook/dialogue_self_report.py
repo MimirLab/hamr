@@ -992,7 +992,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
-                         unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False):
+                         unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False,
+                         marked_decisions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1003,6 +1004,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
+    seen = defaultdict(list)
     if pronoun_thought_introductions or mixed_thoughts or witnessed_thoughts:
         for fragment in fragments:
             if len(fragment['parts'])==1 and fragment.get('quoted',True) and not fragment.get('spoken_form'):
@@ -1020,6 +1022,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                 if marked := marked_thought_before_dialogue(
                         blocks,index,scenes,prior_quotes,cached_names[scene],roles,occupied):
                     actor,span,proof = marked
+                    if marked_decisions:
+                        seen[block.id].append((span['start'],span['end']))
                     yield scene,actor,[span],None,witnesses(proof)
             continue
         if not usable(block):
@@ -1249,6 +1253,9 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = None
         else:
             continue
+        if marked_decisions:
+            for row in parts:
+                seen[row['block']].append((row['start'],row['end']))
         yield scene,actor,parts,observed,witnesses(proof)
         if (witnessed_thoughts and pronoun_tag and pronoun_tag.re is SEPARATE_REMINDER
                 and parts==[part(block,*pronoun_tag.span('thought'))]
@@ -1256,4 +1263,10 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                 and repeat.span('thought') in styles):
             repeated = [part(block,*repeat.span('thought'))]
             witness = [*proof[:-1],part(block,0,len(text))]
+            if marked_decisions:
+                seen[block.id].append(repeat.span('thought'))
             yield scene,actor,repeated,None,witnesses(witness)
+    if marked_decisions:
+        from .dialogue_marked_decisions import witnessed_marked_decisions
+
+        yield from witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen)

@@ -15726,3 +15726,50 @@ def test_auction_warning_is_repeated_by_the_named_reacting_listener(phrase):
     target = [q for q in new if q['parts'][0]['block'] == '3']
     assert len(target) == 2 and {q['speaker'] for q in target} == {'celia'}
     assert all(q['attribution_witness']['parts'][0]['block'] == '1' for q in target)
+@pytest.mark.parametrize('marked',[True,False])
+def test_a_marked_decision_between_printed_quotes_owns_only_its_exact_words(marked):
+    words = 'ah, fuck it'
+    source = ('Kai frowned. He wasn’t sure how to say this. “I agree,” he said. “And…” he paused. '
+              f'He wasn’t sure how to say this either—{words}. “Let us try it.”')
+    start = source.index(words)
+    locator = {'inline_semantics':[{'kind':'font_style','style':'italic','source':words,
+                                   'source_start':start,'source_end':start+len(words)}]} if marked else {}
+    document = Document('The choice','text','marked-decision-between-quotes',[Block('choice',source,locator)])
+    policy = {'full_cast':{'roles':{'kai':{'label':'Kai'}}}}
+    previous = plan(document,policy,rule_revision='faithful-510')['full_cast']['quotation_fragments']
+    current = plan(document,policy)['full_cast']['quotation_fragments']
+    assert [q for q in current if q.get('quoted',True)]==previous
+    decisions = [q for q in current if not q.get('quoted',True)]
+    if marked:
+        decision, = decisions
+        assert decision['speaker']=='kai'
+        assert [(p['start'],p['end']) for p in decision['parts']]==[(start,start+len(words)+1)]
+    else:
+        assert not decisions
+
+
+@pytest.mark.parametrize('recipient,expected', [('him', 'ivo'), ('her', 'narrator')])
+def test_marked_challenge_follows_the_combatants_witnessed_approach(recipient, expected):
+    line = 'He put up his fists. Let’s go.'
+    cue = line.index('Let’s go')
+    source = [
+        'He was already walking into the pit. “Don’t interfere.”',
+        f'It rose to meet {recipient}, rattling the bars.',
+        'He decided to make the first move.',
+        line,
+        'The idol raised fists of its own, twice the size of Ivo’s, and leaned forward.',
+    ]
+    blocks = [Block(str(index), text, {}) for index, text in enumerate(source)]
+    blocks[3] = Block('3', line, {'inline_semantics': [{
+        'kind': 'font_style', 'style': 'italic', 'source_start': cue, 'source_end': len(line),
+        'source': line[cue:],
+    }]})
+    document = Document('The pit', 'epub', 'witnessed-marked-challenge', blocks)
+    policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}
+    result = plan(document, policy, rule_revision='faithful-511')
+    if expected == 'narrator':
+        assert all(q['parts'][0]['block'] != '3' for q in result['full_cast']['quotation_fragments'])
+    else:
+        challenge, = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] == '3']
+        assert challenge['speaker'] == expected
+        assert challenge['parts'][0]['start'] == cue
