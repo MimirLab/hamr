@@ -987,13 +987,120 @@ def skill_after_steadying_companion(blocks,index,span,scenes,quotes,names,roles,
     return actor,[*notice,*proof,part(block,*span),part(after,0,len(after.source))]
 
 
+FIST_PREPARATION = re.compile(r'\b(?P<actor>He|She) wound (?:his|her) fist all the way back\.', re.I)
+FIST_REUSES_TECHNIQUE = re.compile(r'\b(?P<actor>He|She) dodged, turned, and brushed off an old trick\b')
+FIST_CONTACT = re.compile(r'(?P<actor>He|She) caught it near the chin\b')
+FIST_WARNING_ADDRESS = re.compile(rf',[ \t]+(?P<name>{ACTOR})[—–!?.]$')
+CHARGED_BREATH = re.compile(rf'(?P<name>{ACTOR}) breathed out\.[ \t]+To (?:his|her) surprise, '
+                             r'(?:he|she) saw (?:his|her) breath crackling\b[^.!?]*\belectricity\b')
+CHARGED_BODY = re.compile(r'(?P<actor>He|She) coated (?:his|her) body with Fire Laws\.')
+CHARGED_STOMP = re.compile(r'Then (?P<actor>he|she) stomped\.')
+EVADES_AT_LAST_INSTANT = re.compile(r'(?P<actor>He|She) had a split-second to react\.[ \t]*')
+EVADES_IMMEDIATE_STRIKE = re.compile(r'(?P<actor>He|She) skidded out of the way\b')
+HOLDS_ATTENTION_FOR_ALLY = re.compile(
+    rf'(?P<name>{ACTOR}) just had to survive\.[ \t]+Survive and do what damage (?:he|she) could\.[ \t]+'
+    rf'(?:He|She) had to keep its attention on (?:him|her) so (?P<other>{ACTOR}) could chip away in the background\.')
+
+
+def uninterrupted_skill_action(blocks, scene, scenes, names, owner, occupied):
+    for block in blocks:
+        if not usable(block) or scenes.get(block.id) != scene or block.id in occupied:
+            return False
+        source = visible_source(block)
+        if (QUOTE_MARK.search(source) or SKILL_BREAK.search(source) or MEDIATED_WORDS.search(source)
+                or any(actor != owner for _, _, actor in narration_index(source, (), names, protect_titles=True))):
+            return False
+    return True
+
+
+def skill_after_an_addressed_warning(blocks, index, span, scenes, quotes, names, roles, occupied, notice):
+    block = blocks[index]
+    if not notice or span != (0, len(block.source)) or not 5 <= index < len(blocks) - 1:
+        return None
+    warning, preparation, approach, contact = (blocks[index + j] for j in (-5, -3, -2, 1))
+    initial = FIST_PREPARATION.search(visible_source(preparation))
+    turns = FIST_REUSES_TECHNIQUE.search(visible_source(approach))
+    impact = FIST_CONTACT.match(visible_source(contact))
+    warning_quotes = quotes.get(warning.id, ())
+    reporter = reported_owner(warning_quotes)
+    if not initial or not turns or not impact or not reporter:
+        return None
+    addresses = set()
+    for quote in warning_quotes:
+        if quote['speaker'] != reporter or len(quote['parts']) != 1:
+            continue
+        speech, = quote['parts']
+        spoken = visible_source(warning)[speech['start']:speech['end']].strip('"“”')
+        if addressed := FIST_WARNING_ADDRESS.search(spoken):
+            addresses.update(addressed_owners(addressed['name'], names))
+    if len(addresses) != 1:
+        return None
+    owner, = addresses
+    scene = scenes[block.id]
+    actors = {match['actor'].casefold() for match in (initial, turns, impact)}
+    if (owner == reporter or scenes.get(warning.id) != scene or not usable(warning)
+            or len(actors) != 1 or not compatible(roles[owner], next(iter(actors)))
+            or not uninterrupted_skill_action(blocks[index - 3:index + 2], scene, scenes, names, owner, occupied)):
+        return None
+    return owner, [*notice, part(warning, 0, len(warning.source)),
+                   *(part(row, 0, len(row.source)) for row in blocks[index - 3:index + 2])]
+
+
+def skill_with_repeated_named_action(blocks, index, span, scenes, names, roles, occupied, notice):
+    block = blocks[index]
+    scene = scenes[block.id]
+    if not 0 < index < len(blocks) - 2:
+        return None
+    start, end = span
+    text = visible_source(block)
+    title = re.escape(text[start:end - 1])
+    before, after, next_action = (visible_source(blocks[index + offset]) for offset in (-1, 1, 2))
+    action = EVADES_AT_LAST_INSTANT.fullmatch(text[:start])
+    step = EVADES_IMMEDIATE_STRIKE.match(after)
+    repeated = re.match(rf'(?:No time\.[ \t]+)?(?P<actor>He|She) had to {title} again\.', next_action, re.I)
+    if action and step and repeated:
+        pronouns = {match['actor'].casefold() for match in (action, step, repeated)}
+        anchor_pattern = HOLDS_ATTENTION_FOR_ALLY
+    else:
+        charge = CHARGED_BODY.fullmatch(before)
+        stomp = CHARGED_STOMP.fullmatch(next_action)
+        recalled = re.match(
+            rf'(?P<actor>He|She) would later realize charging (?P<possessive>his|her) {title} for\b', after, re.I)
+        if not (charge and stomp and recalled and not start and end == len(text)):
+            return None
+        pronouns = {match['actor'].casefold() for match in (charge, stomp, recalled)}
+        pronouns.add('he' if recalled['possessive'].casefold() == 'his' else 'she')
+        anchor_pattern = CHARGED_BREATH
+    if len(pronouns) != 1:
+        return None
+    pronoun, = pronouns
+    for first in range(index - 1, max(-1, index - 22), -1):
+        anchor = blocks[first]
+        if scenes.get(anchor.id) != scene or not usable(anchor) or anchor.id in occupied:
+            return None
+        if not (cue := anchor_pattern.match(visible_source(anchor))):
+            continue
+        owners = addressed_owners(cue['name'], names)
+        if len(owners) != 1:
+            return None
+        owner, = owners
+        if 'other' in cue.groupdict():
+            associates = addressed_owners(cue['other'], names)
+            if len(associates) != 1 or owner in associates:
+                return None
+        if (not compatible(roles[owner], pronoun)
+                or not uninterrupted_skill_action(blocks[first + 1:index + 3], scene, scenes, names, owner, occupied)):
+            return None
+        return owner, [*(notice or ()), *(part(row, 0, len(row.source)) for row in blocks[first:index + 3])]
+
+
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
                          unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False,
-                         marked_decisions=False,cued_reactions=False,direct_reactions=False):
+                         marked_decisions=False,cued_reactions=False,direct_reactions=False,witnessed_battle_skills=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1005,7 +1112,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
     seen = defaultdict(list)
-    if pronoun_thought_introductions or mixed_thoughts or witnessed_thoughts:
+    if pronoun_thought_introductions or mixed_thoughts or witnessed_thoughts or witnessed_battle_skills:
         for fragment in fragments:
             if len(fragment['parts'])==1 and fragment.get('quoted',True) and not fragment.get('spoken_form'):
                 prior_quotes[fragment['parts'][0]['block']].append(fragment)
@@ -1109,6 +1216,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                             and skill_key(text[:-1]) in skill_evidence)
         if unmarked_release:
             skill_use = (0,len(text))
+        skill_notice = skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1] - 1])) if skill_use else None
         outcry = unquoted_vocal_reports and UNQUOTED_OUTCRY.fullmatch(text)
         if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use,outcry,sudden,wondered,departed))
                 and thought_start is None and action_start is None):
@@ -1244,10 +1352,15 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             observed = None
         elif skill_use and (invocation:=witnessed_skill_use(
                 blocks,index,skill_use,scenes,names,roles,occupied,
-                skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])),unmarked_release=unmarked_release)
+                skill_notice,unmarked_release=unmarked_release)
                 or skill_after_companion_instruction and not unmarked_release and skill_after_steadying_companion(
-                    blocks,index,skill_use,scenes,prior_quotes,names,roles,occupied,
-                    skill_evidence.get(skill_key(text[skill_use[0]:skill_use[1]-1])))):
+                    blocks,index,skill_use,scenes,prior_quotes,names,roles,occupied,skill_notice)
+                or witnessed_battle_skills and not unmarked_release and not nearby_mediated_words(
+                    blocks,index,text,skill_use[0],scene,scenes) and (
+                    skill_after_an_addressed_warning(
+                        blocks,index,skill_use,scenes,prior_quotes,names,roles,occupied,skill_notice)
+                    or skill_with_repeated_named_action(
+                        blocks,index,skill_use,scenes,names,roles,occupied,skill_notice))):
             actor,proof = invocation
             parts = [part(block,*skill_use)]
             observed = None

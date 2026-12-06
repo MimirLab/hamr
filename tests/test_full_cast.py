@@ -16176,3 +16176,74 @@ def test_unanswered_greetings_require_a_later_tag_for_the_same_speaker(final_spe
         assert all(roles[q['speaker']] == 'Arin' and q.get('attribution_witness') for q in after.values())
     else:
         assert before == after
+
+
+@pytest.mark.parametrize('nearby,restored', [
+    ('The beast gathered its strength.', True),
+    ('Mira took over the defense.', False),
+    ('“Keep going!” cried Mira.', False),
+])
+def test_marked_evasion_uses_the_foreground_combatant_and_matching_skill(nearby, restored):
+    from audiobook.dialogue_self_report import printed_self_reports
+
+    invocation = 'Wind Step!'
+    approach = 'He had a split-second to react. '
+    lines = [
+        ('anchor', 'Ivo just had to survive. Survive and do what damage he could. '
+         'He had to keep its attention on him so Mira could chip away in the background.', {}),
+        ('nearby', nearby, {}),
+        ('attack', approach + invocation, {
+            'inline_semantics': [{'kind': 'font_style', 'style': 'italic', 'source': invocation,
+                                  'source_start': len(approach), 'source_end': len(approach + invocation)}],
+        }),
+        ('evade', 'He skidded out of the way of the blow.', {}),
+        ('repeat', 'No time. He had to Wind Step again.', {}),
+    ]
+    book = Document('A clash', 'epub', 'repeating-evasion', [Block(*line) for line in lines])
+    scenes = {block.id: 0 for block in book.blocks}
+    roles = {'ivo': {'label': 'Ivo'}, 'mira': {'label': 'Mira'}}
+    reports = list(printed_self_reports(
+        book, roles, scenes, [], ability_invocations=True, witnessed_skill_invocations=True,
+        witnessed_battle_skills=True))
+    if restored:
+        scene, speaker, parts, _, proof = reports.pop()
+        assert scene == 0 and speaker == 'ivo'
+        assert parts == [{'block': 'attack', 'start': len(approach), 'end': len(approach + invocation)}]
+        assert {part['block'] for part in proof} == {row[0] for row in lines}
+    assert not reports
+
+
+@pytest.mark.parametrize('address,restored', [('Ivo', True), ('Mira', False)])
+def test_marked_fist_cue_requires_a_warning_addressed_to_another_character(address, restored):
+    from audiobook.dialogue_self_report import printed_self_reports
+
+    warning = f'“Look out, {address}—”'
+    invocation = 'Sky Fist!'
+    book = Document('A clash', 'epub', 'warned-fist-invocation', [
+        Block('notice', 'Class Skill Learned!', {}),
+        Block('title', 'Sky Fist (Active) [Rare]', {}),
+        Block('warning', f'{warning} Mira said.', {}),
+        Block('reaction', 'The creature drew closer.', {}),
+        Block('windup', 'He wound his fist all the way back.', {}),
+        Block('approach', 'It swung for him. He dodged, turned, and brushed off an old trick…', {}),
+        Block('close', 'The creature came in close.', {}),
+        Block('attack', invocation, {
+            'inline_semantics': [{'kind': 'font_style', 'style': 'italic', 'source': invocation,
+                                  'source_start': 0, 'source_end': len(invocation)}],
+        }),
+        Block('impact', 'He caught it near the chin with the strike.', {}),
+    ])
+    scenes = {block.id: 0 for block in book.blocks}
+    roles = {'ivo': {'label': 'Ivo'}, 'mira': {'label': 'Mira'}}
+    dialogue = [{'speaker': 'mira', 'basis': 'explicit_reporting_clause',
+                 'parts': [{'block': 'warning', 'start': 0, 'end': len(warning)}]}]
+    reports = list(printed_self_reports(
+        book, roles, scenes, dialogue, ability_invocations=True, witnessed_skill_invocations=True,
+        witnessed_battle_skills=True))
+    if restored:
+        _, speaker, parts, _, proof = reports.pop()
+        assert speaker == 'ivo'
+        assert parts == [{'block': 'attack', 'start': 0, 'end': len(invocation)}]
+        assert {part['block'] for part in proof} == {
+            'notice', 'title', 'warning', 'windup', 'approach', 'close', 'attack', 'impact'}
+    assert not reports
