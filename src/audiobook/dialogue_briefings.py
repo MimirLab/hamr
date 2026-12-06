@@ -5,6 +5,8 @@ import re
 from .cast_sequence import ACKNOWLEDGMENT, assignments, bare
 from .dialogue_identity import PERSON_TOKEN
 from .dialogue_reactions import gap
+from .dialogue_lessons import explicit_owner
+from .dialogue_role_exchanges import person
 
 
 NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
@@ -117,3 +119,78 @@ def witnessed_briefings(sequence):
                 yield from reviews_the_risk(sequence, pos, scene, row)
             elif GREETING.fullmatch(row.words(0)):
                 yield from takes_the_door(sequence, pos, scene)
+
+
+GESTURES_TO_GROUP = re.compile(r'(He|She) gestured (?:around|to|at) (?:them|the group)\.[ \t]*')
+HESITATES = re.compile(r'[ \t]*(He|She) (?:chewed|bit) (?:his|her) lips?\.[ \t]*')
+TURNS_TO_COLLEAGUES = re.compile(r'(He|She) turned to (?:his|her) (?:friends|colleagues|companions)\.[ \t]*')
+ASKS_COLLEAGUES = re.compile(
+    r"(?:do you|you (?:guys|all)) (?:have a clue|know(?: anything| more| what happened)?)\?", re.I)
+ANSWERS_COLLEAGUES = re.compile(r'(?:I think so|I do|I know some of it|I might)[,.!]', re.I)
+UNCERTAIN = re.compile(r"\b(?:not (?:as |so )?sure|don't know|do not know)\b", re.I)
+BRIEFING_RESUMPTION = re.compile(r'(?:again|as I said|to return to the point)[,.!]', re.I)
+SHAKES_HEAD = re.compile(r'(?:He|She) shook (?:his|her) head\.[ \t]*')
+ECHOED_TERM = re.compile(r'[A-Za-z][\w’\x27-]*(?: [a-z][\w’\x27-]*){0,3}\?', re.I)
+REACTS_TO_QUESTION = re.compile(rf'(?P<name>{NAME}) (?:blinked|stared|looked) at (?:him|her)\.[ \t]*')
+QUESTIONER = re.compile(
+    rf'(?P<name>{NAME}) [^.!?]{{6,95}}\.[ \t]+'
+    r'(?:Finally|Then),?[ \t]+(?:he|she) asked,[ \t]*')
+QUESTION_GESTURE = re.compile(r'[ \t]*(?:he|she) gestured to them,[ \t]*')
+LAUGHS = re.compile(rf'(?P<name>{NAME}) (?:let out (?:a|an) [a-z]+ laugh|laughed)\.[ \t]*')
+DISAGREES = re.compile(r'(?:(?:oh|ah),[ \t]+)?(?:god[ \t]+)?(?:no|of course not|not at all|absolutely not)[,.!]', re.I)
+
+
+def hands_briefing_to_colleagues(sequence, pos, scene, question):
+    setup, continued, assessment = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-3, 3), (-2, 1), (-1, 2)))
+    speaker = explicit_owner(setup)
+    turns = TURNS_TO_COLLEAGUES.fullmatch(question.before)
+    if (not speaker or not bare(continued) or not assessment or not turns or question.after.strip()
+            or not UNCERTAIN.search(assessment.words())
+            or assessment.after.strip()):
+        return
+    gesture = GESTURES_TO_GROUP.fullmatch(assessment.before)
+    hesitation = HESITATES.fullmatch(gap(assessment))
+    if not gesture or not hesitation or turns[1] != gesture[1] or gesture[1] != hesitation[1]:
+        return
+    response = sequence.turns.get(pos + 1, ())
+    if not response or response[0].get('basis') != 'explicit_reporting_clause':
+        return
+    first = response[0]['parts'][0]
+    source = sequence.text(pos + 1) or ''
+    colleague = sequence.speaker(response[0])
+    if (not colleague or colleague == speaker or source[:first['start']].strip()
+            or not ANSWERS_COLLEAGUES.fullmatch(source[first['start'] + 1:first['end'] - 1])):
+        return
+    if proof := sequence.proof(pos - 3, pos + 1, scene, {speaker, colleague}):
+        yield [(assessment.quotes[1], speaker), *assignments(speaker, question)], proof, set()
+
+
+def clarifies_the_briefing(sequence, pos, scene, echo):
+    resumed, assessment, explanation, question, answer = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-2, 2), (-1, 1), (1, 1), (2, 2), (3, 1)))
+    briefing_speaker = explicit_owner(resumed)
+    if (not briefing_speaker or not BRIEFING_RESUMPTION.fullmatch(resumed.words(0)) or not assessment
+            or not SHAKES_HEAD.fullmatch(assessment.before)
+            or not re.search(r'\b' + re.escape(echo.words()[:-1]) + r'\b', assessment.words(), re.I)
+            or not explanation or not question or not answer or not QUESTION_GESTURE.fullmatch(gap(question))
+            or not DISAGREES.match(answer.words())):
+        return
+    respondent = person(sequence, scene, REACTS_TO_QUESTION.fullmatch(explanation.before))
+    questioner = person(sequence, scene, QUESTIONER.fullmatch(question.before))
+    if (not respondent or not questioner or len({briefing_speaker, respondent, questioner}) != 3
+            or respondent != person(sequence, scene, LAUGHS.fullmatch(answer.before))):
+        return
+    if proof := sequence.proof(pos - 2, pos + 3, scene, {briefing_speaker, respondent, questioner}):
+        yield [*assignments(briefing_speaker, assessment), *assignments(respondent, explanation, answer)], proof, set()
+
+
+def witnessed_briefing_handoffs(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
+            continue
+        if ASKS_COLLEAGUES.fullmatch(row.words()):
+            yield from hands_briefing_to_colleagues(sequence, pos, scene, row)
+        elif bare(row) and ECHOED_TERM.fullmatch(row.words()):
+            yield from clarifies_the_briefing(sequence, pos, scene, row)

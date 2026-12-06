@@ -14191,3 +14191,46 @@ def test_shared_intention_needs_the_same_named_speaker_on_either_side(smiling):
                  and {'announcement', 'reply', 'encouragement'} <=
                      {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
     assert recovered == (['Arian'] * 3 if smiling == 'Arian' else [])
+
+
+@pytest.mark.parametrize('turns', ['He', 'She'])
+def test_colleague_briefing_carries_the_named_reporter_through_the_handoff(turns):
+    book = Document('Riverside', 'epub', 'briefing-handoff', [
+        Block('setup', '“I set out early,” said Soren. “I rode for three hours.” '
+              'He pointed at the valley. “The town came into view.”', {}),
+        Block('continuation', '“The roads seemed clear.”', {}),
+        Block('assessment', 'He gestured around them. “That is all I saw.” '
+              'He chewed his lips. “The rest I am not sure of.”', {}),
+        Block('asks', f'{turns} turned to his colleagues. “You all know?”', {}),
+        Block('answers', '“I think so,” said Alma.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-487')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'assessment', 'asks'}
+                 and {'setup', 'assessment', 'answers'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert witnessed == (['Soren', 'Soren'] if turns == 'He' else [])
+
+
+@pytest.mark.parametrize('laughs', ['Soren', 'Mika'])
+def test_briefing_clarification_follows_the_repeated_named_respondent(laughs):
+    book = Document('Riverside', 'epub', 'briefing-clarification', [
+        Block('resume', '“Again,” said Alma, “the old bridge has been closed.”', {}),
+        Block('assessment', 'He shook his head. “A river surge would still reach the other bank.”', {}),
+        Block('echo', '“River surge?”', {}),
+        Block('explains', 'Soren blinked at him. “When the water backs up, it rushes over the bank.”', {}),
+        Block('asks', 'Mika considered this in silence. Finally, he asked, “Are the mills…” '
+              'he gestured to them, “…still taking deliveries?”', {}),
+        Block('answers', f'{laughs} let out a deep laugh. “Oh, absolutely not! They shut the gates this morning.”', {}),
+        Block('anchor', '“I can see the gates,” said Mika.', {}),
+        Block('other_anchor', '“The keys are still there,” said Soren.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-487')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'assessment', 'explains', 'answers'}
+                 and {'resume', 'echo', 'answers'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
+    assert witnessed == ({'assessment': 'Alma', 'explains': 'Soren', 'answers': 'Soren'}
+                         if laughs == 'Soren' else {})
