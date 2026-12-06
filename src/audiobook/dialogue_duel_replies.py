@@ -4,6 +4,7 @@ import re
 
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
+from .dialogue_context import addressed_owners
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -122,3 +123,49 @@ def witnessed_duelist_replies(sequence):
                 yield from tries_again_in_tears(sequence,pos,scene,row)
             elif AGREES.fullmatch(row.words(0)) or APOLOGIZES.fullmatch(row.words(0)):
                 yield from names_the_distressed_voice(sequence,pos,scene,row)
+
+
+
+OUTCRY_TURNS_TO_OPPONENT = re.compile(
+    rf'(?:Slowly, )?(?P<name>{REPORT_NAME}) turned\.[ \t]+(?:His|Her) face (?:twisted|contorted)\.'
+    r'[ \t]+If (?:he|she)[’\x27]d been angry before, well[.…]+[ \t]*')
+OUTCRY_GRIEVES = re.compile(
+    rf'(?:After a while, )?(?P<name>{REPORT_NAME}) finished up\.[ \t]+'
+    r'(?:He|She) looked up again, sniffling, eyes red\.')
+OUTCRY_ACCUSATION = re.compile(
+    r'YOU TOOK (?:ALL )?MY (?:BROTHERS|SISTERS|FAMILY|FRIENDS) FROM ME!')
+OUTCRY_ADDRESSEE = re.compile(rf'(?P<name>{REPORT_NAME})!')
+OUTCRY_HEARS_ACCUSATION = re.compile(r'uh[,.!]', re.I)
+OUTCRY_ACKNOWLEDGES = re.compile(r'(?:yeah|yes)[.…]+', re.I)
+OUTCRY_EXPLICIT_REPORT = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:screeched|shrieked|screamed)\b')
+OUTCRY_THREAT = re.compile(r"I(?:[’\x27]LL| WILL) KILL YOU!")
+
+
+def witnessed_grief_outcries(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        address = sequence.row(pos, scene, 1)
+        if not address or address.after.strip() or not address.words().isupper():
+            continue
+        turning = OUTCRY_TURNS_TO_OPPONENT.fullmatch(address.before)
+        if not turning or not (target := OUTCRY_ADDRESSEE.fullmatch(address.words())):
+            continue
+        hesitation, accusation, responds, threat = (sequence.row(pos + step, scene, 1) for step in range(1,5))
+        if not (hesitation and bare(accusation) and responds and threat
+                and OUTCRY_HEARS_ACCUSATION.fullmatch(hesitation.words())
+                and hesitation.quotes[0].get('basis') == 'explicit_reporting_clause'
+                and OUTCRY_ACCUSATION.fullmatch(accusation.words())
+                and OUTCRY_ACKNOWLEDGES.fullmatch(responds.words())
+                and not threat.before.strip() and OUTCRY_THREAT.fullmatch(threat.words())):
+            continue
+        grieves = OUTCRY_GRIEVES.fullmatch(sequence.text(pos - 1) or '')
+        actor = person(sequence, scene, turning)
+        listener = sequence.speaker(hesitation.quotes[0])
+        # The immediately reported reply corroborates the first name in the cry.
+        # The vocative is evidence for the exchange and does not alter either role.
+        addressees = addressed_owners(target['name'].split()[0], sequence.names(scene))
+        if (actor and listener and actor != listener and addressees == {listener}
+                and actor == person(sequence, scene, grieves)
+                and actor == person(sequence, scene, OUTCRY_EXPLICIT_REPORT.match(threat.after))
+                and (proof := sequence.proof(pos - 1, pos + 4, scene, {actor, listener}, narrated_transitions=True))):
+            yield assignments(actor, address, accusation), proof, ()

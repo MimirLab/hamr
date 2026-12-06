@@ -16307,3 +16307,60 @@ def test_named_fighter_owns_the_marked_decision_and_immediately_used_ranked_skil
         assert not fragment['quoted']
     else:
         assert not restored
+
+
+@pytest.mark.parametrize('interruption', [False, True])
+def test_apology_and_reassurance_follow_the_named_sleepers_only_with_uninterrupted_context(interruption):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_arrivals import witnessed_pursuit_and_apology
+
+    lines = [
+        'That evening Pavel and Lina finished their tea, and he fell asleep.',
+        'The pillow began to shift.' if not interruption else '“Good night,” said Iris.',
+        'He woke up to find Lina pinned underneath him.',
+        'Wincing, he got off her.',
+        '“…Sorry.”',
+        '“It’s fine,” she gasped.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Lina', 'Pavel', 'Iris')}
+    quotes = [
+        {'scene': 0, 'speaker': None, 'continued': False,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, quotes)
+    results = list(witnessed_pursuit_and_apology(sequence))
+    if not interruption:
+        assigned, proof, _ = results.pop()
+        assert assigned == [(quotes[0], 'pavel'), (quotes[1], 'lina')]
+        assert [part['block'] for part in proof] == [str(i) for i in range(6)]
+    assert not results
+
+
+@pytest.mark.parametrize('shouter', ['Marek', 'Ansel'])
+def test_grief_outcries_require_the_same_named_shouter_after_the_reply(shouter):
+    lines = [
+        '"I’m ready," said Tomas.',
+        'After a while, Marek finished up. He looked up again, sniffling, eyes red.',
+        'Slowly, Marek turned. His face twisted. If he’d been angry before, well…." TOMAS HALE!"',
+        '"Uh," said Tomas.',
+        '"YOU TOOK MY FRIENDS FROM ME!"',
+        '"Yeah…" He felt helpless.',
+        f'"I’LL KILL YOU!" {shouter} screeched, his hands trembling.',
+    ]
+    doc = Document('The gate', 'epub', 'witnessed-grief-outcry', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    old, new = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                for rule in ('faithful-519', 'faithful-520')]
+    before, after = [{q['parts'][0]['block']:q for q in result['full_cast']['quotation_fragments']
+                      if q['parts'][0]['block'] in {'2', '4'}} for result in (old, new)]
+    assert set(before) == set(after) == {'2', '4'}
+    if shouter == 'Marek':
+        roles = {role['id']: role['label'] for role in new['full_cast']['roles']}
+        assert all(roles.get(q['speaker']) == 'Marek' and q.get('attribution_witness') for q in after.values())
+    else:
+        assert before == after

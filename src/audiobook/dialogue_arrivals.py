@@ -651,3 +651,130 @@ def witnessed_departures_after_praise(sequence):
         question = sequence.row(pos, scene, 1)
         if bare(question) and ASKS_ABOUT_STARING.fullmatch(question.words()):
             yield from praised_visitor_questions_and_leaves(sequence, pos, scene, question)
+
+
+CALLS_FOR_LISTENER = re.compile(
+    rf'(?:hey(?: there)?|hello)![ \t]+(?P<first>{REPORT_NAME})![ \t]+'
+    rf'(?P<full>{REPORT_NAME})![ \t]+(?:wait up|hold on|wait for me)!', re.I)
+RECOGNIZES_VOICE = re.compile(
+    rf'(?P<name>{REPORT_NAME}) recognized (?:that|the) voice\.[ \t]+(?:He|She) kept walking\.')
+VOICE_PERSISTS = re.compile(
+    r'The voice kept (?:shouting|calling)\.[ \t]+(?:He|She) still kept walking\.')
+CALLER_CATCHES_UP = re.compile(
+    rf"It (?:wasn['’]t|was not) until (?P<name>{REPORT_NAME}) "
+    r'(?:skidded to a halt|came to a stop) (?:right )?in front of (?:him|her) that (?:he|she) stopped\.')
+COMPLAINS_ABOUT_COST = re.compile(r'\bhow much (?:this|you)[^.!?]{3,75}\bcost\b', re.I)
+PANTING_REPORT = re.compile(rf'[ \t]+said (?P<name>{REPORT_NAME}), (?:gasping|panting)\b')
+LIMITED_RUNS = re.compile(
+    r'(?:even so[.!][ \t]+)?(?:one|two|three|four|five|\d+) more (?:runs|sessions|attempts) for you, '
+    r'(?:tops|maximum|at most)!', re.I)
+GRUMBLES_BEFORE_LIMIT = re.compile(r'(?:He|She) shook (?:his|her) head, grumbling\.[ \t]*')
+CLEARS_THROAT = re.compile(rf'(?P<name>{REPORT_NAME}) cleared (?:his|her) throat\.[ \t]*')
+RESUMES_COST_COMPLAINT = re.compile(r'\b(?:how expensive|how much)\b[^.!?]{4,110}\b(?:cost|run)\b', re.I)
+ACCEPTS_WITH_RESERVATION = re.compile(r'(?:fine|all right|okay)[.!]', re.I)
+
+APOLOGIZES = re.compile(r'(?:…|\.{3})?[ \t]*sorry[.!]', re.I)
+ACCEPTS_APOLOGY = re.compile(r"(?:(?:it)?['’]s|it is) fine,", re.I)
+WHEEZED_REPLY = re.compile(r'[ \t]+(?P<actor>she|he) (?:gasped|wheezed)\.[ \t]*')
+WAKES_ON_PARTNER = re.compile(
+    rf'(?P<sleeper>He|She) woke up (?:some time later )?to find (?P<name>{REPORT_NAME}) '
+    r'(?:squished|pinned|trapped) (?:flat )?underneath (?P<object>him|her)\.')
+GETS_OFF_PARTNER = re.compile(
+    r'(?:Wincing|Startled|Embarrassed), (?P<actor>he|she) got off (?P<object>him|her)\.')
+NAMED_SLEEPERS = re.compile(
+    rf'(?:That evening|That night),?[ \t]+(?P<first>{REPORT_NAME}) and (?P<second>{REPORT_NAME}) '
+    r'[^“”".!?\n]{3,90}\band (?P<sleeper>he|she) (?:went to sleep|fell asleep)\.')
+OBJECT_OF = {'he': 'him', 'she': 'her'}
+
+
+def caller_pursues_a_listener(sequence, pos, scene, row):
+    call = CALLS_FOR_LISTENER.fullmatch(row.words())
+    if not call or row.after.strip():
+        return
+    listener = person(sequence, scene, RECOGNIZES_VOICE.fullmatch(sequence.text(pos + 1) or ''))
+    caller = person(sequence, scene, CALLER_CATCHES_UP.match(sequence.text(pos + 3) or ''))
+    if (not listener or not caller or listener == caller
+            or not VOICE_PERSISTS.fullmatch(sequence.text(pos + 2) or '')):
+        return
+    names = sequence.names(scene)
+    first, full = (normalize_name(call[key]) for key in ('first', 'full'))
+    if (addressed_owners(call['first'], names) != {listener}
+            or full != first and not full.startswith(first + ' ')
+            or caller in addressed_owners(call['full'], names)):
+        return
+    followup = sequence.row(pos + 4, scene, 2)
+    if (not followup or explicit_owner(followup) != caller or not COMPLAINS_ABOUT_COST.search(followup.words())
+            or person(sequence, scene, PANTING_REPORT.match(gap(followup))) != caller):
+        return
+    if proof := sequence.proof(pos, pos + 4, scene, {caller, listener},
+                               nonparticipants={'another stint'}, narrated_transitions=True):
+        yield assignments(caller, row), proof, set()
+
+
+def listener_accepts_a_limit(sequence, pos, scene, row):
+    question = sequence.row(pos - 3, scene, 1)
+    offer = sequence.row(pos - 2, scene, 1)
+    limit = sequence.row(pos - 1, scene, 1)
+    complaint = sequence.row(pos + 1, scene, 2)
+    if (not bare(row) or not ACCEPTS_WITH_RESERVATION.fullmatch(row.words()) or not limit or not complaint
+            or not offer or not GRUMBLES_BEFORE_LIMIT.fullmatch(limit.before)
+            or not LIMITED_RUNS.match(limit.words()) or not RESUMES_COST_COMPLAINT.search(complaint.words(0))):
+        return
+    listener = explicit_owner(question)
+    caller = person(sequence, scene, CLEARS_THROAT.fullmatch(offer.before))
+    if (not listener or not caller or listener == caller or explicit_owner(complaint) != caller
+            or sequence.speaker(limit.quotes[0]) not in (None, caller)
+            or (offer.quotes[0]['speaker'] not in (None, caller))):
+        return
+    if proof := sequence.proof(pos - 3, pos + 1, scene, {caller, listener}, narrated_transitions=True):
+        yield assignments(listener, row), proof, set()
+
+
+def apologizes_after_waking(sequence, pos, scene, row):
+    if not bare(row) or not APOLOGIZES.fullmatch(row.words()):
+        return
+    waking = WAKES_ON_PARTNER.match(sequence.text(pos - 2) or '')
+    moves = GETS_OFF_PARTNER.fullmatch(sequence.text(pos - 1) or '')
+    reply = sequence.row(pos + 1, scene, 1)
+    if not waking or not moves or not reply or reply.before.strip() or not ACCEPTS_APOLOGY.fullmatch(reply.words()):
+        return
+    tag = WHEEZED_REPLY.fullmatch(reply.after)
+    if not tag:
+        return
+    sleeper, partner = moves['actor'], tag['actor']
+    if (sleeper == partner or waking['sleeper'].casefold() != sleeper
+            or waking['object'] != OBJECT_OF[sleeper] or moves['object'] != OBJECT_OF[partner]):
+        return
+    partner_owner = person(sequence, scene, waking)
+    if not partner_owner or not compatible(sequence.roles[partner_owner], partner):
+        return
+    names = sequence.names(scene)
+    for index in range(pos - 3, max(-1, pos - 12), -1):
+        source = sequence.text(index)
+        block = sequence.blocks[index]
+        if not source or sequence.scenes[block.id] != scene or sequence.positions[block.id]:
+            return
+        if pair := NAMED_SLEEPERS.fullmatch(source):
+            if pair['sleeper'] != sleeper:
+                return
+            first, second = (addressed_owners(pair[key], names) for key in ('first', 'second'))
+            known = first | second
+            if len(first) != 1 or len(second) != 1 or len(known) != 2 or partner_owner not in known:
+                return
+            owner, = known - {partner_owner}
+            if (compatible(sequence.roles[owner], sleeper)
+                    and (proof := sequence.proof(index, pos + 1, scene, known, narrated_transitions=True))):
+                yield [*assignments(owner, row), *assignments(partner_owner, reply)], proof, set()
+            return
+
+
+def witnessed_pursuit_and_apology(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 1:
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, 1)
+        if row and not group[0].get('mixed_delimiters'):
+            yield from caller_pursues_a_listener(sequence, pos, scene, row)
+            yield from listener_accepts_a_limit(sequence, pos, scene, row)
+            yield from apologizes_after_waking(sequence, pos, scene, row)

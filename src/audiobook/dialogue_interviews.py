@@ -2,7 +2,7 @@
 
 import re
 
-from .cast_sequence import assignments, bare
+from .cast_sequence import REPORT, assignments, bare
 from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
@@ -923,3 +923,52 @@ def witnessed_studio_guest_dialogue(sequence):
         opening_proof = _paragraph_proof((opening,))
         if proof := sequence.proof(pos - 1, pos + 6, scene, participants, narrated_transitions=True):
             yield [(greeting.quotes[0], guest), *assignments(host, inquiry)], opening_proof + proof, ()
+
+
+
+ANCHORMAN_LEAD = re.compile(r'breaking news[!.]', re.I)
+ANCHORMAN_IDENTIFIER = r'(?:(?:serious|stern)-looking )?gr[ae]y-haired (?:anchorman|presenter)'
+ANCHORMAN_CREDIT = re.compile(rf'[ \t]*said (?:a|the) {ANCHORMAN_IDENTIFIER}\.')
+ANCHORMAN_FIRST_REPORT = re.compile(r'an evacuation order has been issued\b[^.!?]+!', re.I)
+ANCHORMAN_ACKNOWLEDGMENT = re.compile(rf'that[’\x27]s right, (?P<name>{PERSON_TOKEN}),', re.I)
+ANCHORMAN_CONTINUES_ALERT = re.compile(r'\b(?:Faction Head|regional authorities|authorities)\b[^.!?]+\bas we speak\b')
+ANCHORMAN_INDICATES = re.compile(r'see that\?', re.I)
+ANCHORMAN_IMMEDIATE_GESTURE = re.compile(r'[ \t]+(?:He|She) gestured (?:toward|at)\b')
+ANCHORMAN_IDENTIFIES_THREAT = re.compile(
+    r'those are\b[^.!?]+[—–]all in the (?:Level|rank) \d+s[.!]', re.I)
+ANCHORMAN_DIRECTS_ATTENTION = re.compile(r'look there[—–,.!]\s*one of them\b', re.I)
+
+
+def witnessed_anchorman_updates(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene=fragments[0]['scene']
+        update = sequence.row(pos, scene, 1)
+        if bare(update) and ANCHORMAN_FIRST_REPORT.fullmatch(update.words()):
+            opening, cohost, followup = (sequence.row(pos+offset,scene,count)
+                                        for offset,count in ((-1,1),(1,2),(2,2)))
+            if not (opening and cohost and followup and ANCHORMAN_LEAD.fullmatch(opening.words())
+                    and ANCHORMAN_CREDIT.match(opening.after)
+                    and ANCHORMAN_ACKNOWLEDGMENT.fullmatch(cohost.words(0))
+                    and ANCHORMAN_CREDIT.fullmatch(gap(followup).strip())
+                    and ANCHORMAN_CONTINUES_ALERT.search(followup.words(0))
+                    and all(row.quotes[0].get('basis')=='explicit_reporting_clause'
+                            for row in (opening,cohost,followup))):
+                continue
+            speaker, analyst, later_anchor = (sequence.speaker(row.quotes[0]) for row in (opening,cohost,followup))
+            if speaker and analyst and later_anchor and analyst not in {speaker,later_anchor}:
+                if proof := sequence.proof(pos-1,pos+2,scene,{speaker,analyst,later_anchor},narrated_transitions=True):
+                    yield assignments(speaker, update), proof, ()
+        elif (pair := sequence.row(pos,scene,2)) and ANCHORMAN_IDENTIFIES_THREAT.fullmatch(pair.words(0)):
+            lead = sequence.row(pos-1,scene,1)
+            if not (lead and not pair.before.strip() and not pair.after.strip()
+                    and ANCHORMAN_INDICATES.fullmatch(lead.words())
+                    and (credit := ANCHORMAN_CREDIT.match(lead.after))
+                    and ANCHORMAN_IMMEDIATE_GESTURE.match(lead.after,credit.end())
+                    and ANCHORMAN_DIRECTS_ATTENTION.match(pair.words())
+                    and lead.quotes[0].get('basis')=='explicit_reporting_clause'
+                    and (report := REPORT.fullmatch(gap(pair)))):
+                continue
+            speaker = sequence.speaker(lead.quotes[0])
+            if speaker and compatible(sequence.roles[speaker],report['actor'].casefold()):
+                if proof := sequence.proof(pos-1,pos,scene,{speaker},narrated_transitions=True):
+                    yield assignments(speaker, pair), proof, ()
