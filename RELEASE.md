@@ -8,6 +8,7 @@
 - Full Cast requires a source witness linking a retrieved turning point to the character before adding it to their biography.
 - Speech verification accepts joined and hyphenated spellings of “re-summon” when the surrounding words agree.
 - Full Cast checks claims that a character behaves the same regardless of a condition. An individual scene supports a description of that scene.
+- Full Cast keeps conditional dialogue scoped to what the character said. A biography needs its own source witness before presenting the condition as a fact established by the narrator.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 

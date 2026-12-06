@@ -5305,3 +5305,38 @@ def test_archetype_requires_durable_support_for_behavior_regardless_of_pressure(
     assert unsupported_independence(section,[{**explicit,'statement':section['text'].replace('pressure','weather')}])
     assert unsupported_independence(section,[{**explicit,'statement':section['text'].replace('pressure','pressing needs')}])
     assert not unsupported_independence({**section,'text':'Rae encourages others in the arena.'},[claim])
+
+
+@pytest.mark.parametrize('quote,after,witness,statement,stance,supported',[
+    ('“If the gate is jammed, it hardly shows,”', '', None,
+     'Nora observes that the gate is jammed.', 'asserted', False),
+    ('“If the gate is jammed, it hardly shows,”', '', 'it hardly shows',
+     'Nora observes that the gate is jammed.', 'asserted', False),
+    ('“Unless the gate is jammed, it will open,”', '', None,
+     'Nora observes that the gate is jammed.', 'asserted', False),
+    ('“If the gate is jammed, it hardly shows,”', '', None,
+     'Nora said that a jam would be hard to see.', 'asserted', True),
+    ('“If the gate is jammed, it hardly shows,”', '', None,
+     'Nora considers whether the gate might be jammed.', 'hypothetical', True),
+    ('“If the gate is jammed, it hardly shows,”', ' Nora could see a rock in the hinge.', None,
+     'Nora sees a rock in the hinge.', 'asserted', True),
+    ('“If the gate is jammed, it hardly shows. I checked the hinge,”', '', None,
+     'Nora observes the gate hinge.', 'asserted', True),
+])
+def test_conditional_dialogue_cannot_supply_an_asserted_narrator_claim(
+        quote, after, witness, statement, stance, supported):
+    from audiobook.cast_claims import witness_supports_actor
+
+    reporting = ' said Nora.'
+    text = quote + reporting + after
+    begin = text.index(witness) if witness else 0
+    end = begin+len(witness) if witness else len(text)
+    claim = {'role':'nora','facet':'speech_behavior','scope':'event','basis':'narrator_assertion',
+             'statement':statement,'stance':stance}
+    proof = [{'evidence':'line','start':begin,'end':end}]
+    card = {'source':{'text':text},'mentions':[],
+            'speech':[{'speaker':'nora','basis':'explicit_reporting_clause','start':0,'end':len(quote)}],
+            'reporting':[{'start':len(quote),'end':len(quote)+len(reporting)}]}
+    assert witness_supports_actor(claim,proof,{'line':card},source_roles=True)
+    assert witness_supports_actor(claim,proof,{'line':card},source_roles=True,
+                                  check_conditional_claim_basis=True)==supported

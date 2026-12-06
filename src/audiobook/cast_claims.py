@@ -83,6 +83,7 @@ PREDICATE_FUNCTION_WORDS = frozenset((
 SPOKEN_INTENTION = re.compile(
     r"^\W*(?:i|we|you|he|she|they)\s+(?:will|shall|intend(?:s)?\s+to|plan(?:s)?\s+to|"
     r"(?:am|is|are)\s+going\s+to)\b|^\W*(?:i|we|you|he|she|they)['’]ll\b",re.I)
+SPOKEN_CONDITION = re.compile(r'^\W*(?:if|unless)\b',re.I)
 FRAMED_SPEECH = re.compile(
     r"\b(?:said|says|states?|stated|told|reported|reports?|claimed|claims?|asked|asks?|"
     r"answered|answers?|promised|promises?|warned|warnings?|offered|offers?|"
@@ -563,17 +564,37 @@ def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False):
     return any(witnesses) if one_witness else all(witnesses)
 
 
+def conditional_speech_only(proof, evidence):
+    """Check the complete spoken sentence even when the witness starts after its condition."""
+    found = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        source = row['source']['text']
+        start,end = part['start'],part['end']
+        for mark in row['speech']:
+            first,last = mark['start'],mark['end']
+            if mark['basis'] not in DIRECT or first>=end or start>=last:
+                continue
+            for sentence in sentence_spans(source[first:last]):
+                if first+sentence['start']>=end or start>=first+sentence['end']:
+                    continue
+                if not SPOKEN_CONDITION.match(sentence['text']):
+                    return False
+                found = True
+    return found
+
+
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False,
-                           check_spoken_claim_basis=False, check_turning_point_owner=False):
+                           check_spoken_claim_basis=False, check_turning_point_owner=False,
+                           check_conditional_claim_basis=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
     turning_point = (check_turning_point_owner and claim['facet']=='narrative_change'
                      and claim['scope']=='narrative_phase' and claim['basis']=='narrator_assertion')
-    portrayal = claim['facet'] in ('embodiment','speech_behavior','social_formation')
-    if ((portrayal_owner and portrayal or turning_point)
-            and not retrieved_portrayal_supported(claim,proof,evidence)):
+    portrayal = portrayal_owner and claim['facet'] in ('embodiment','speech_behavior','social_formation')
+    if (portrayal or turning_point) and not retrieved_portrayal_supported(claim,proof,evidence):
         return False
     if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
         return False
@@ -626,8 +647,13 @@ def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portra
                     and predicate_only_in_narration(claim,proof,evidence))
     if basis=='third_party_report':
         return third_party
-    if basis=='narrator_assertion' and claim['scope'] in ('identity','recurring_habit') and not narrative:
-        return False
+    if basis=='narrator_assertion' and not narrative:
+        if claim['scope'] in ('identity','recurring_habit'):
+            return False
+        if (check_conditional_claim_basis and claim['stance']=='asserted'
+                and not FRAMED_SPEECH.search(claim['statement'])
+                and conditional_speech_only(proof,evidence)):
+            return False
     return not foreign or owned
 
 
@@ -1523,7 +1549,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                                                    source_roles=source_roles,
                                                    portrayal_owner=packet.get('check_portrayal_owner',False),
                                                    check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False),
-                                                   check_turning_point_owner=packet.get('check_turning_point_owner',False))):
+                                                   check_turning_point_owner=packet.get('check_turning_point_owner',False),
+                                                   check_conditional_claim_basis=packet.get(
+                                                       'check_conditional_claim_basis',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(
@@ -1906,7 +1934,9 @@ def accepted(packets, ledger):
                                                        source_roles=packet.get('source_role_witnesses',False),
                                                        portrayal_owner=packet.get('check_portrayal_owner',False),
                                                        check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False),
-                                                       check_turning_point_owner=packet.get('check_turning_point_owner',False))):
+                                                       check_turning_point_owner=packet.get('check_turning_point_owner',False),
+                                                       check_conditional_claim_basis=packet.get(
+                                                           'check_conditional_claim_basis',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(
