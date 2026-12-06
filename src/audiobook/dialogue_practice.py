@@ -120,7 +120,7 @@ def explains_a_practice_skill(sequence,pos,scene,advance):
         yield assignments(teacher,example,compare,invite,limits),opening+proof+ending,()
 
 
-def spells_out_the_search_problem(sequence,pos,scene,row):
+def spells_out_the_search_problem(sequence,pos,scene,row, *, scouting_followups=False):
     lead = INTRODUCES_TRACKER.match(sequence.text(pos-4) or '')
     tracker = person(sequence,scene,lead)
     repeats = sequence.row(pos+1,scene,1)
@@ -129,6 +129,8 @@ def spells_out_the_search_problem(sequence,pos,scene,row):
     partner = sequence.names(scene).get(lead['partner'])
     if partner and partner!=tracker and (proof:=sequence.proof(pos-4,pos+1,scene,{tracker,partner})):
         yield assignments(tracker,row,repeats),proof,()
+        if scouting_followups:
+            yield from tracker_finds_the_entrance(sequence,pos+5,scene,tracker,partner)
 
 
 
@@ -261,7 +263,66 @@ def demonstrates_an_illusion(sequence,pos,scene,reaction):
         yield assignments(illusionist,answer),proof,()
 
 
-def witnessed_practice_dialogue(sequence):
+
+FOLLOWS_GAZE = re.compile(rf'(?P<name>{REPORT_NAME}) followed (?:his|her) gaze(?:,? and)?[.… \t]+')
+NOTICES_CLUE = re.compile(r'[.… \t]*wait,', re.I)
+CONNECTS_TREMORS = re.compile(r'\bI should be able to sense the tremors\b', re.I)
+PALMS_FACE = re.compile(r'(?:She|He) groaned, palming (?:her|his) face\.[ \t]*')
+SELF_REPROACH = re.compile(r"\bI[’\x27]m not usually this (?:thick|slow|dense)\b", re.I)
+FOLLOWS_REASONING = re.compile(r'(?:He|She) caught (?:her|his) drift\.[ \t]*')
+INFERS_ANSWER = re.compile(r"wait[.!][ \t]+you[’\x27]re saying[—–]", re.I)
+INDICATES_BELOW = re.compile(r"they[’\x27]re down there[.!]", re.I)
+MOVES_TOGETHER = re.compile(r'[ \t]+They stared at each other\. Then together\b')
+TAKES_FIRST_STEP = re.compile(rf'First thing (?P<name>{REPORT_NAME}) did was\b')
+
+WARNS_DESTRUCTION = re.compile(r'\byou have to (?:destroy|break)\b', re.I)
+ADDRESSES_URGENTLY = re.compile(rf'(?P<name>{REPORT_NAME})[!,]')
+WALKS_BACK = re.compile(r'Then (?:he|she) started walking back to (?:her|him)\.')
+ASKS_TO_HAND_ITEM = re.compile(r'hand me\b', re.I)
+ITEM_REQUEST_REPORT = re.compile(r'[ \t]+he said[,.][ \t]*')
+ADDRESSEE_OBJECTS = re.compile(rf'(?P<name>{REPORT_NAME}),[ \t]+what the hell are you[—–]')
+ASKS_ABOUT_GAMES = re.compile(r'(?:do )?you play video games\?', re.I)
+KNOWS_A_LITTLE = re.compile(r'a little\?', re.I)
+EXPLAINS_FARMING = re.compile(r'have you heard about this thing called farming\?', re.I)
+FACE_IN_HANDS = re.compile(r'[ \t]+(?:She|He) buried (?:her|his) face in (?:her|his) palms\.[ \t]*')
+
+
+def tracker_finds_the_entrance(sequence, pos, scene, tracker, partner):
+    explains, reproach, interruption, conclusion = (
+        sequence.row(pos + offset,scene,count) for offset,count in ((0,2),(1,1),(2,1),(3,1)))
+    gaze = FOLLOWS_GAZE.fullmatch(sequence.text(pos - 1) or '')
+    lead = TAKES_FIRST_STEP.match(sequence.text(pos + 4) or '')
+    if (not explains or person(sequence,scene,gaze) != tracker or person(sequence,scene,lead) != partner
+            or explains.before.strip() or explains.after.strip() or not NOTICES_CLUE.fullmatch(explains.words(0))
+            or not FEMALE_REPORT.fullmatch(gap(explains)) or not CONNECTS_TREMORS.search(explains.words())
+            or not reproach or not PALMS_FACE.fullmatch(reproach.before) or not SELF_REPROACH.search(reproach.words())
+            or not interruption or not FOLLOWS_REASONING.fullmatch(interruption.before)
+            or not INFERS_ANSWER.fullmatch(interruption.words()) or not conclusion or conclusion.before.strip()
+            or not INDICATES_BELOW.fullmatch(conclusion.words()) or not MOVES_TOGETHER.match(conclusion.after)):
+        return
+    if proof := sequence.proof(pos - 1,pos + 4,scene,{tracker,partner}):
+        yield [*assignments(tracker,explains,reproach,conclusion), *assignments(partner,interruption)],proof,()
+
+
+def fighters_consider_farming(sequence,pos,scene,ask):
+    greeting, warning, takes_item, protest, reply, explains, reacts = (
+        sequence.row(pos+offset,scene,count) for offset,count in ((-12,2),(-8,2),(-4,2),(-1,1),(1,1),(2,1),(3,1)))
+    companion = explicit_owner(warning)
+    if (not companion or not greeting or explicit_owner(greeting)!=companion
+            or not WARNS_DESTRUCTION.search(warning.words(0))
+            or not WALKS_BACK.fullmatch(sequence.text(pos-6) or '') or not takes_item
+            or not ASKS_TO_HAND_ITEM.match(takes_item.words(0)) or not ITEM_REQUEST_REPORT.fullmatch(gap(takes_item))
+            or not bare(protest) or not bare(ask) or not bare(reply) or not KNOWS_A_LITTLE.fullmatch(reply.words())
+            or not bare(explains) or not EXPLAINS_FARMING.fullmatch(explains.words())
+            or not reacts or not FACE_IN_HANDS.fullmatch(reacts.after)):
+        return
+    actor = person(sequence,scene,ADDRESSES_URGENTLY.fullmatch(greeting.words(0)))
+    if (actor and actor!=companion and person(sequence,scene,ADDRESSEE_OBJECTS.fullmatch(protest.words()))==actor
+            and (proof:=sequence.proof(pos-12,pos+3,scene,{actor,companion}))):
+        yield [*assignments(actor,ask,explains), *assignments(companion,reply)], proof, ()
+
+
+def witnessed_practice_dialogue(sequence, *, scouting_followups=False):
     for pos,quotes in sequence.turns.items():
         scene = quotes[0]['scene']
         source = sequence.text(pos) or ''
@@ -277,4 +338,6 @@ def witnessed_practice_dialogue(sequence):
             elif FACES_COMPANION.fullmatch(row.before):
                 yield from demonstrates_an_illusion(sequence,pos,scene,row)
             elif SHAKES_HEAD.fullmatch(row.before):
-                yield from spells_out_the_search_problem(sequence,pos,scene,row)
+                yield from spells_out_the_search_problem(sequence,pos,scene,row,scouting_followups=scouting_followups)
+            elif scouting_followups and ASKS_ABOUT_GAMES.fullmatch(row.words()):
+                yield from fighters_consider_farming(sequence,pos,scene,row)

@@ -4407,7 +4407,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=346:
             from .dialogue_practice import witnessed_practice_dialogue
 
-            handoffs = chain(witnessed_practice_dialogue(sequence),handoffs)
+            practice_dialogue = witnessed_practice_dialogue(sequence,scouting_followups=identity_revision>=352)
+            handoffs = chain(practice_dialogue,handoffs)
         if identity_revision>=347:
             from .dialogue_duel_replies import witnessed_duelist_replies
 

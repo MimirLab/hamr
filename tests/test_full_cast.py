@@ -13558,3 +13558,31 @@ def test_safety_lesson_follows_the_named_pupils_reactions(echo,expected):
             for part in new_row['attribution_witness']['parts']:
                 source = lines[int(part['block'])][part['start']:part['end']]
                 assert digest(source.encode())==part['visible_sha256']
+
+
+def test_farming_plan_keeps_the_witnessed_pair_through_the_interruption():
+    result = plan(Document('The ledge', 'epub', 'farming-instead-of-fighting', [
+        Block('warning', '“Dorian!” cried Tess. “Look at the egg!”', {}),
+        Block('glow', 'A glow filled the crevice.', {}),
+        Block('heat', 'The heat spread fast.', {}),
+        Block('surging', 'A thin flame surged upward.', {}),
+        Block('instruction', '“You have to break the shell,” called Tess, “before it opens!”', {}),
+        Block('decision', 'He thought for a moment.', {}),
+        Block('returns', 'Then he started walking back to her.', {}),
+        Block('question', '“What are you doing?”', {}),
+        Block('request', '“Hand me the bucket,” he said, “and stand back.”', {}),
+        Block('surprise', '“What?”', {}),
+        Block('clarification', '“I can do this again later.”', {}),
+        Block('protest', '“Dorian, what the hell are you—”', {}),
+        Block('question_game', '“You play video games?”', {}),
+        Block('reply_game', '“A little?”', {}),
+        Block('followup', '“Have you heard about this thing called farming?”', {}),
+        Block('reaction', '“Oh.” She buried her face in her palms.', {}),
+        Block('says_name', '“One more time,” said Dorian.', {}),
+    ]), {'full_cast': True}, rule_revision='faithful-469')
+    cast = result['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    expected = {'question_game': 'Dorian', 'reply_game': 'Tess', 'followup': 'Dorian'}
+    observed = {q['parts'][0]['block']: roles.get(q['speaker'])
+                for q in cast['quotation_fragments'] if q['parts'][0]['block'] in expected}
+    assert observed == expected
