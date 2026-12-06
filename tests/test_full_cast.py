@@ -11989,3 +11989,40 @@ def test_trailing_caller_rejects_a_change_of_perspective_inside_its_witness(move
     cast = plan(doc, {'full_cast': True}, rule_revision='faithful-431')['full_cast']
     heard = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'call']
     assert all(q.get('basis') != 'verified_cast_report' for q in heard)
+
+
+@pytest.mark.parametrize('address,caregiver,returns,revision,assigned', [
+    ('To Nolan—', 'she', 'him', 'faithful-432', True),
+    ('To Adrian—', 'she', 'him', 'faithful-432', False),
+    ('To Nolan—', 'he', 'him', 'faithful-432', False),
+    ('To Nolan—', 'she', 'her', 'faithful-432', False),
+    ('To Nolan—', 'she', 'him', 'faithful-431', False),
+])
+def test_introduced_companion_keeps_speakers_through_two_changes_of_addressee(
+        address, caregiver, returns, revision, assigned):
+    doc = Document('The garden','epub','introduced-companion-and-return',[
+        Block('known','“Welcome,” said Adrian.',{}),
+        Block('greeter','“Hello,” said Dana. She held out her hand. “I’m Dana.”',{}),
+        Block('child','“I’m Nolan!” said Nolan.',{}),
+        Block('request','She turned back to Adrian. “Can I take him for the day?”',{}),
+        Block('assent','“Sure?”',{}),
+        Block('invite',f'“Great!” Her smile turned playful. {address}“You’re coming with me. We can make a boat.”',{}),
+        Block('observes',f'Adrian sensed {caregiver} wanted to take Nolan under her wing.',{}),
+        Block('consent','Nolan still wasn’t sure what was going on, but he just went with it. “Okay!”',{}),
+        Block('arm','She put an arm over the boy’s shoulder. “All right!”',{}),
+        Block('promises',f'To Adrian—“I’ll bring {returns} back before supper.”',{}),
+        Block('nod','Adrian nodded.',{}),
+        Block('departure','“See you later!” She led Nolan away.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision=revision)
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    targets = ('request','assent','invite','consent','arm','promises','departure')
+    parts = [row for row in cast['quotation_fragments'] if row['parts'][0]['block'] in targets]
+    if assigned:
+        assert [labels.get(row['speaker']) for row in parts]==[
+            'Dana','Adrian','Dana','Dana','Nolan','Dana','Dana','Dana']
+    else:
+        assert not any(row.get('attribution_witness') for row in parts)
+    assert any('She led Nolan away.' in unit['text'] and unit['cast']['label']=='Narrator'
+               for unit in result['utterances'])

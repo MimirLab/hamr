@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows written introductions and explicit changes of addressee through a group conversation. Pronouns and the surrounding actions must agree before it assigns the connected replies.
+
 - Full Cast can retain the voice of an identified actor through an attached pronoun speech tag and immediate continuation. It checks for conflicting tags and changes in perspective.
 
 - Full Cast can recover a malformed quotation before a narrated interruption when the source identifies both the continuing speaker and the person who answers. Named speakers can also retain corroborated continuations through brief reactions.

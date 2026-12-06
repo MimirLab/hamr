@@ -135,6 +135,32 @@ ASKS_ABOUT_ENTRANT = re.compile(
     rf'(?i:[ \t]*(?P<speaker>he|she) (?:looked|glanced) (?:up |back |over )?at )'
     rf'(?P<listener>{NAME})\.[ \t]*')
 WHERE_FROM = re.compile(r"where(?:['’]d| did) you (?:get|find|meet) (?P<other>him|her)\?",re.I)
+TEASES_THE_ENTRANT = re.compile(rf'(?P<subject>He|She) winked (?:back )?at (?P<name>{NAME})\.[ \t]*')
+SELF_INTRODUCES = re.compile(rf'(?i:I[’\x27]m|I am) (?P<name>{NAME})[.!]')
+INTRODUCTORY_GESTURE = re.compile(
+    rf'[ \t]*said (?P<name>{NAME})(?: [a-z]+ly)?\.[ \t]+(?P<subject>He|She) '
+    r'(?:held out|put out|offered|extended) (?P<possessive>a|his|her) hand\.[ \t]*')
+ASKS_TO_BORROW = re.compile(rf'(?P<subject>He|She) turned (?:back )?to (?P<name>{NAME})\.[ \t]*')
+BORROWING_REQUEST = re.compile(r'Can I (?:have|take|borrow) (?P<object>him|her)(?: for (?:a while|the day))?\?',re.I)
+AGREES_TO_BORROWING = re.compile(r'(?:…|\.{3})?(?:sure|okay|all right)[.!?]',re.I)
+TURNS_TO_THE_COMPANION = re.compile(
+    rf'[ \t]*(?P<possessive>His|Her) (?:grin|smile) turned (?:mischievous|playful)\. '
+    rf'To (?P<name>{NAME})[—–][ \t]*')
+INVITES_ALONG = re.compile(r'You[’\x27]re coming with me\.|Why don[’\x27]t you come with me\?',re.I)
+INTENDED_CARE = re.compile(
+    rf'(?P<listener>{NAME}) sensed (?P<subject>he|she) wanted to take (?P<companion>{NAME}) under (?P<possessive>his|her) wing\b')
+UNCERTAIN_CONSENT = re.compile(
+    rf'(?P<name>{NAME}) still wasn[’\x27]t sure what was going on, but (?P<subject>he|she) '
+    r'just went with it\.[ \t]*')
+PUTS_AN_ARM_AROUND = re.compile(
+    r'(?P<subject>He|She) (?:looped|put|wrapped) an arm (?:over|around) '
+    r'the (?:boy|girl|child)[’\x27]s shoulders?\.[ \t]*')
+ADDRESSES_OTHER = re.compile(rf'To (?P<name>{NAME})[—–][ \t]*')
+PROMISES_TO_RETURN = re.compile(r"\bI[’\x27]ll (?:give|bring|take) (?P<object>him|her) back\b",re.I)
+SEES_THEM_OFF = re.compile(rf'(?P<name>{NAME}) (?:shrugged|nodded)\.')
+LEAVES_WITH_COMPANION = re.compile(
+    rf'[ \t]+(?P<subject>He|She) (?:dragged|led|took) (?P<name>{NAME}) (?:off|away)\.')
+PARTING_GREETING = re.compile(r'(?:see ?ya|see you|bye|goodbye)(?: then| later)?[.!]',re.I)
 SURPRISED_ELAPSED = re.compile(r"It(?:['’]s| has) been (?:like |only |just )?[^.!?\n]{4,60}[.!]",re.I)
 RECOGNIZES_CONFUSION = re.compile(r"[ \t]+didn['’]t understand\.[ \t]+[^“”\"\n]{3,90}\bconfusion\.[ \t]*",re.I)
 COST_REPORT = re.compile(
@@ -563,7 +589,7 @@ def questions_after_a_startled_outcry(sequence,pos,scene):
             yield assignments(actor,row),proof,set()
 
 
-def greeting_after_silence(sequence,pos,scene,*,confirm_addressee=False):
+def greeting_after_silence(sequence,pos,scene,*,confirm_addressee=False,continue_introduction=False):
     """Follow the same speaker across the listener's silent beat and answered greeting."""
     row = sequence.row(pos,scene,2)
     if (not row or not bare(row) or not GREETING_INTERJECTION.fullmatch(row.words(0))
@@ -602,10 +628,11 @@ def greeting_after_silence(sequence,pos,scene,*,confirm_addressee=False):
     if proof:=sequence.proof(pos-2,pos+2,scene,actors):
         yield assignments(speaker,continues),[*proof,*verified_parts((sequence.blocks[pos+3],))],set()
     if confirm_addressee and sequence.owner(continues)==speaker:
-        yield from greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction)
+        yield from greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction,
+                                       continue_introduction=continue_introduction)
 
 
-def greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction):
+def greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduction,*,continue_introduction=False):
     """Bind the reply when the focal listener is also the person asked about the entrant."""
     beats = [sequence.text(index) for index in range(pos-5,pos-2)]
     if not all(beats) or any(sequence.turns.get(index) for index in range(pos-5,pos-2)):
@@ -644,6 +671,76 @@ def greeting_addressee(sequence,pos,scene,answer,speaker,entrant,motion,introduc
         return
     if proof:=sequence.proof(first,pos+5,scene,{speaker,listener,entrant}):
         yield assignments(listener,answer),proof,set()
+        if continue_introduction:
+            yield assignments(speaker,looks,asks),proof,()
+            if (tease:=sequence.row(pos+6,scene,1)) and not tease.after.strip():
+                if ((wink:=TEASES_THE_ENTRANT.fullmatch(tease.before)) and names.get(wink['name'])==entrant
+                        and wink['subject'].casefold()==motion['subject'].casefold()
+                        and tease.words().casefold() in ('just kidding.','only kidding.')
+                        and (extra:=sequence.proof(pos+4,pos+6,scene,{speaker,listener,entrant}))):
+                    yield assignments(speaker,tease),[*proof,*extra[-1:]],()
+
+
+def borrows_an_introduced_companion(sequence,pos,scene):
+    """Follow the listener changes specified by a greeting, a request and a promise to return."""
+    request = sequence.row(pos,scene,1)
+    if (not request or request.after.strip() or not (borrowed:=BORROWING_REQUEST.fullmatch(request.words()))
+            or not (address:=ASKS_TO_BORROW.fullmatch(request.before))):
+        return
+    greeter = sequence.row(pos-2,scene,2)
+    companion = sequence.row(pos-1,scene,1)
+    assent = sequence.row(pos+1,scene,1)
+    invitation = sequence.row(pos+2,scene,2)
+    if (not greeter or not companion or not bare(assent) or not invitation or not bare(invitation)
+            or not AGREES_TO_BORROWING.fullmatch(assent.words())
+            or not INVITES_ALONG.match(invitation.words())
+            or invitation.words(0).casefold() not in ('awesome.','great.','perfect.','awesome!','great!','perfect!')
+            or not (greeter_name:=SELF_INTRODUCES.fullmatch(greeter.words()))
+            or not (child_name:=SELF_INTRODUCES.fullmatch(companion.words()))
+            or not (gesture:=INTRODUCTORY_GESTURE.fullmatch(gap(greeter)))
+            or not (turn:=TURNS_TO_THE_COMPANION.fullmatch(gap(invitation)))):
+        return
+    names = sequence.names(scene)
+    borrower = names.get(greeter_name['name'])
+    child = names.get(child_name['name'])
+    listener = names.get(address['name'])
+    subject = address['subject'].casefold()
+    possessive = 'his' if subject=='he' else 'her'
+    companion_pronoun = 'he' if borrowed['object']=='him' else 'she'
+    if (not all((borrower,child,listener)) or len({borrower,child,listener})!=3 or names.get(turn['name'])!=child
+            or names.get(gesture['name'])!=borrower or gesture['subject'].casefold()!=subject
+            or gesture['possessive'] not in ('a',possessive)
+            or not compatible(sequence.roles[borrower],subject)
+            or not compatible(sequence.roles[child],companion_pronoun)
+            or turn['possessive'].casefold()!=possessive
+            or greeter.quotes[0]['speaker']!=borrower or companion.quotes[0]['speaker']!=child
+            or any(row.quotes[0].get('basis')!='explicit_reporting_clause' for row in (greeter,companion))):
+        return
+    care = INTENDED_CARE.match(sequence.text(pos+3) or '')
+    agrees = sequence.row(pos+4,scene,1)
+    arm = sequence.row(pos+5,scene,1)
+    returns = sequence.row(pos+6,scene,1)
+    parting = sequence.row(pos+8,scene,1)
+    if (not care or names.get(care['listener'])!=listener or names.get(care['companion'])!=child
+            or care['subject']!=subject or care['possessive']!=possessive
+            or not agrees or not arm or not returns or not parting
+            or not (consent:=UNCERTAIN_CONSENT.fullmatch(agrees.before)) or names.get(consent['name'])!=child
+            or consent['subject']!=companion_pronoun
+            or agrees.words().casefold() not in ('okay!','okay.','all right!','sure!')
+            or not (contact:=PUTS_AN_ARM_AROUND.fullmatch(arm.before)) or contact['subject'].casefold()!=subject
+            or not (turn_back:=ADDRESSES_OTHER.fullmatch(returns.before)) or names.get(turn_back['name'])!=listener
+            or not (promise:=PROMISES_TO_RETURN.search(returns.words())) or promise['object']!=borrowed['object']
+            or not PARTING_GREETING.fullmatch(parting.words())
+            or any(row.after.strip() for row in (agrees,arm,returns)) or parting.before.strip()
+            or not (depart:=LEAVES_WITH_COMPANION.fullmatch(parting.after)) or names.get(depart['name'])!=child
+            or depart['subject'].casefold()!=subject
+            or not (ack:=SEES_THEM_OFF.fullmatch(sequence.text(pos+7) or '')) or names.get(ack['name'])!=listener):
+        return
+    # The final movement is a departure, so verify its printed paragraph
+    # after checking that the preceding exchange stays within the scene.
+    if proof:=sequence.proof(pos-2,pos+7,scene,{borrower,child,listener}):
+        yield (assignments(borrower,request,invitation,arm,returns,parting)
+               +assignments(listener,assent)+assignments(child,agrees)),[*proof,*verified_parts((parting.block,))],()
 
 
 def price_amount(text):
@@ -916,11 +1013,14 @@ def witnessed_turns(sequence, *, identity_revision=0):
                 yield from answers_between_tagged_turns(sequence,pos,scene)
             if identity_revision>=311:
                 yield from identifies_the_voice_in_pain(sequence,pos,scene)
+            if identity_revision>=315:
+                yield from borrows_an_introduced_companion(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)
             if identity_revision>=243:
-                yield from greeting_after_silence(sequence,pos,scene,confirm_addressee=identity_revision>=247)
+                yield from greeting_after_silence(sequence,pos,scene,confirm_addressee=identity_revision>=247,
+                                                   continue_introduction=identity_revision>=315)
             if identity_revision>=311:
                 yield from calls_out_to_fallen_companions(sequence,pos,scene)
                 yield from injured_supplication(sequence,pos,scene)
