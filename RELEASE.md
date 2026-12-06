@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows named companions through planning, care, and reassurance, and follows named opponents through a negotiation. It recognizes pronoun speech tags after “In the end” without creating a spurious character.
+
 - Full Cast uses separately witnessed actions to assign companions’ celebrations, replies, and observations.
 
 - Full Cast follows a named actor through the actions around a reply, departure, or warning. Array result announcements follow the technician established for the same run.
