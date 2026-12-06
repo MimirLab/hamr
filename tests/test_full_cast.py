@@ -16364,3 +16364,90 @@ def test_grief_outcries_require_the_same_named_shouter_after_the_reply(shouter):
         assert all(roles.get(q['speaker']) == 'Marek' and q.get('attribution_witness') for q in after.values())
     else:
         assert before == after
+
+
+@pytest.mark.parametrize('explained_name', ['Lina', 'Mira'])
+def test_handmade_gift_requires_the_recipient_in_both_the_named_turn_and_the_explanation(explained_name):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_gifts import witnessed_handmade_gifts
+
+    lines = [
+        '“What is this?” said Lina. “Is it a treasure?”',
+        '“It was a treasure,” said Pavel. “I melted it down. And… made this. For you.”',
+        'He melted it down by hand, and molded it by hand.',
+        f'She just stared quietly. He felt he should say something. "You know, \'{explained_name}.\' It means light… right? So…”',
+        'He had spent hours making it.',
+        'He had tried his best to make it pretty.',
+        'The little band glinted.',
+        'She was so quiet, still staring. “Pavel…” she whispered.',
+        '“I put two runes into it,” he said. “It should last, so it should never break.”',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Lina', 'Pavel', 'Mira')}
+    known = {0: 'lina', 1: 'pavel'}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': known.get(pos),
+         'basis': 'explicit_reporting_clause' if pos in known else None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('[“"][^”"]+[”"]', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    found = list(witnessed_handmade_gifts(sequence))
+    if explained_name == 'Lina':
+        assignments, proof, _ = found.pop()
+        assert [(fragment['parts'][0]['block'], speaker) for fragment, speaker in assignments] == [
+            ('3', 'pavel'), ('7', 'lina'), ('8', 'pavel')]
+        assert [part['block'] for part in proof] == list(map(str, range(9)))
+    assert not found
+
+
+@pytest.mark.parametrize('marked', [True, False])
+def test_direct_reluctance_uses_the_explicitly_named_sigh_in_the_same_paragraph(marked):
+    thought = 'Don’t tell me I’ll have to…'
+    passage = f'{thought} Ivo sighed. Oh, well! He was in this deep already.'
+    locator = {'inline_semantics': [
+        {'kind': 'font_style', 'style': 'italic', 'source': thought,
+         'source_start': 0, 'source_end': len(thought)},
+    ]} if marked else {}
+    book = Document('An encounter', 'epub', 'named-sigh-in-combat', [
+        Block('reaction', passage, locator),
+        Block('charge', 'It was coming at him with another Rush, but he probably couldn’t take another blow.', {}),
+    ])
+    policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}
+    result = plan(book, policy, rule_revision='faithful-521')
+    restored = [quote for quote in result['full_cast']['quotation_fragments']
+                if quote['parts'][0]['block'] == 'reaction']
+    if marked:
+        fragment, = restored
+        assert fragment['speaker'] == 'ivo'
+        assert fragment['parts'] == [{'block': 'reaction', 'start': 0, 'end': len(thought)}]
+        assert not fragment['quoted']
+    else:
+        assert not restored
+
+
+@pytest.mark.parametrize('entrant', ['it', 'Mira'])
+def test_marked_defiance_distinguishes_an_opponents_next_pass_from_a_new_arrival(entrant):
+    thought = 'Okay, damn this thing.'
+    book = Document('A clash', 'epub', 'counterattack-and-named-extension', [
+        Block('wound', 'He scrambled up, and the next strike cut a burning line down his chest.', {}),
+        Block('thought', thought, {
+            'inline_semantics': [{'kind': 'font_style', 'style': 'italic', 'source': thought,
+                                  'source_start': 0, 'source_end': len(thought)}],
+        }),
+        Block('retaliates', 'The next time it came in its direct charge, he ducked the spear and hit it in the face.', {}),
+        Block('identified', f'This time {entrant} came in wary. '
+              'It jabbed, and when Ivo grabbed at it, it hastily backed out of range.', {}),
+    ])
+    policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}, 'mira': {'label': 'Mira'}}}}
+    result = plan(book, policy, rule_revision='faithful-521')
+    restored = [quote for quote in result['full_cast']['quotation_fragments']
+                if quote['parts'][0]['block'] == 'thought']
+    if entrant == 'it':
+        fragment, = restored
+        assert fragment['speaker'] == 'ivo'
+        assert fragment['parts'] == [{'block': 'thought', 'start': 0, 'end': len(thought)}]
+    else:
+        assert not restored

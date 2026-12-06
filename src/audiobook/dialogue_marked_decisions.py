@@ -6,7 +6,7 @@ from .core import digest
 from .dialogue_analysis import visible_source
 from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_exchange import VISIT_BREAK
-from .dialogue_explanations import Paragraph, _paragraph_proof, _uninterrupted_proof
+from .dialogue_explanations import Paragraph, _body_source, _paragraph_proof, _uninterrupted_proof
 from .dialogue_identity import heading, person_name
 from .dialogue_self_report import (
     ACTOR, action_ability_title, continuing_thought_subject, part, ranked_invocation_owner, skill_key, usable,
@@ -360,9 +360,21 @@ def carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,names):
     return actor,[*lead,*_paragraph_proof((Paragraph(chapter,title,()),)),*tail]
 
 
+def continuing_combat_proof(blocks):
+    paragraphs = []
+    for block in blocks:
+        source = _body_source(block, None)
+        if (source is None or VISIT_BREAK.search(source)
+                or any(match['actor'].casefold() not in ('the next time it','this time it')
+                       for match in ENTRY.finditer(source))):
+            return None
+        paragraphs.append(Paragraph(block, source, ()))
+    return _paragraph_proof(paragraphs)
+
+
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
-                               direct_reactions=False,applied_skills=None):
-    from .dialogue_direct_reactions import witnessed_direct_reactions
+                               direct_reactions=False,applied_skills=None,combat_reactions=False):
+    from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
     for fragment in fragments:
@@ -396,6 +408,13 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                     reactions[reaction[1]] = reaction
                     skill_witnesses[reaction[1]] = notice
             spans += tuple(span for span in reactions if span not in spans)
+        combat = set()
+        if combat_reactions:
+            for speaker,span,first,last in witnessed_combat_reactions(
+                    blocks,index,scene,scenes,labels[scene],text,marks):
+                if span not in reactions:
+                    reactions[span] = (speaker,span,first,last)
+                    combat.add(span)
         for span in spans:
             found = choice(blocks,index,span,scene,scenes,labels[scene],roles,occupied)
             cued = False
@@ -410,6 +429,8 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if any(scenes[b.id]!=scene for b in scope):
                     continue
                 proof = _uninterrupted_proof(scope,None)
+                if not proof and span in combat:
+                    proof = continuing_combat_proof(scope)
                 if (not proof and last==index+1 and TRIES_AGAIN.fullmatch(text[start:end])
                         and (attack:=MEETS_ATTACK.match(visible_source(scope[-1])))
                         and not ENTRY.search(attack[0]) and not VISIT_BREAK.search(attack[0])
@@ -427,7 +448,7 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if not resumed:
                     continue
                 owner,proof = resumed
-            if cued and any(speaker not in (None,owner) for evidence in proof
+            if (cued or span in combat) and any(speaker not in (None,owner) for evidence in proof
                             for _,speaker in quotations.get(evidence['block'],())):
                 continue
             if (not owner or any(start<p['end'] and p['start']<end for p,_ in quotations.get(block.id,()))

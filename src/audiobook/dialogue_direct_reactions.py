@@ -126,3 +126,83 @@ def witnessed_direct_reactions(blocks,index,scene,scenes,names,text,marked):
     if (questions:=SPEECHLESS_QUESTIONS.fullmatch(text)) and (actor:=owner(questions)):
         if (observer:=owner(OTHER_OBSERVES.match(nearby(1)))) and observer!=actor:
             yield actor,questions.span('thought'),index,index+1
+
+
+REFUSES_TO_BACK_DOWN = re.compile(r"Okay, (?:fuck|damn) this thing\.", re.I)
+RECOVERS_FROM_WOUND = re.compile(
+    r'(?P<actor>He|She) scrambled up, and the next strike cut a burning line down (?:his|her) chest\.')
+DODGES_AND_RETALIATES = re.compile(
+    r'The next time it came in [^.!?]{6,55} charge, (?:he|she) ducked the [a-z]+ and '
+    r'(?:clobbered|struck|hit) it in the face\.')
+COUNTERATTACKER = re.compile(
+    rf'(?:^|[.!?][ \t]+)It (?:jabbed|lunged|struck), and when (?P<name>{NAME}) '
+    r'(?:grabbed|swiped|lunged) at it, it (?:hastily )?backed out of range\.')
+RELUCTANT_FIRST_PERSON = re.compile(r"Don[’\x27]t tell me I(?:[’\x27]ll| will) have to(?:…|\.{3})", re.I)
+SIGH_OF_RESIGNATION = re.compile(
+    rf'[ \t]+(?P<name>{NAME}) sighed\.[ \t]+Oh, well![ \t]+(?:He|She) was in this deep already\.')
+PREPARES_ANOTHER_RESPONSE = re.compile(
+    r'It was coming at (?:him|her) with another [^.!?]{4,65}, but (?:he|she) probably couldn[’\x27]t take another')
+ANTICIPATES_TROUBLE = re.compile(r'This is about to get interesting!', re.I)
+LAUGHS_UNDER_PRESSURE = re.compile(r'(?:He|She) (?:wheezed|let) out a laugh\.[ \t]*')
+RECALLS_OPPONENT_SKILL = re.compile(
+    rf'(?P<name>{NAME}) (?:blinked|frowned), then the thought flooded back to (?:him|her), that skill[—–]')
+SKILL_DISPLAY_HEADLINE = re.compile(r'[A-Z][\w’\x27 -]{2,65} \(Active\) \[[A-Z][a-z]+\]')
+SKILL_EFFECT_DESCRIPTION = re.compile(r'When its health falls below\b')
+REACTS_TO_OPPONENT = re.compile(
+    rf'\b(?:so hard|so violently) (?P<name>{NAME}) was shocked (?:his|her)\b')
+INVITES_ATTACK = re.compile(r'Come (?:and )?get me!', re.I)
+READY_FOR_ATTACK = re.compile(
+    r'(?:He|She) wrapped (?:his|her) [A-Z][a-z]+ around one arm,[^“”"\r\n]{20,165}'
+    r'\b(?:He|She) grinned a challenge at them all\.[ \t]*')
+PLAN_UNDER_PRESSURE = re.compile(
+    rf'(?P<name>{NAME}) was getting dangerously close to \d+%\.[ \t]+This wouldn[’\x27]t do\.')
+TAKES_UP_CHALLENGE = re.compile(r'And like [^.!?]{8,60}, they lunged for (?:him|her)\.')
+CHANGES_TO_A_SIMPLE_PLAN = re.compile(r"Fine\.[ \t]+Let[’\x27]s make this simple\.", re.I)
+BECOMES_ANNOYED = re.compile(r'\b(?:He|She) was starting to get annoyed\.[ \t]*$')
+DISMANTLES_THE_ATTACKER = re.compile(
+    r'The next time it came for (?:him|her), (?:he|she) chopped clean through one of its legs\.')
+GRABS_THE_FIGHTER = re.compile(r'Then its arms clamped down around (?:him|her)\b')
+FIGHTER_FEELS_CRUSHED = re.compile(rf'\b[Aa]nd in that moment, (?P<name>{NAME}) experienced a force like\b')
+
+
+def witnessed_combat_reactions(blocks,index,scene,scenes,names,text,marks):
+    """Use a printed reaction and the named viewpoint before or after the related action."""
+    from .dialogue_self_report import usable
+
+    def nearby(offset):
+        position = index + offset
+        if 0 <= position < len(blocks):
+            block = blocks[position]
+            if scenes[block.id] == scene and usable(block):
+                return visible_source(block)
+        return ''
+
+    def owner(cue):
+        if cue:
+            actors = addressed_owners(cue['name'], names)
+            if len(actors) == 1:
+                return next(iter(actors))
+
+    for start,end in marks:
+        speech = text[start:end]
+        if (not start and end == len(text) and REFUSES_TO_BACK_DOWN.fullmatch(speech)
+                and RECOVERS_FROM_WOUND.fullmatch(nearby(-1)) and DODGES_AND_RETALIATES.match(nearby(1))):
+            if fighter := owner(COUNTERATTACKER.search(nearby(2))):
+                yield fighter,(start,end),index-1,index+2
+        elif (not start and RELUCTANT_FIRST_PERSON.fullmatch(speech)
+                and PREPARES_ANOTHER_RESPONSE.match(nearby(1))):
+            if fighter := owner(SIGH_OF_RESIGNATION.match(text,end)):
+                yield fighter,(start,end),index,index+1
+        elif (ANTICIPATES_TROUBLE.fullmatch(speech) and LAUGHS_UNDER_PRESSURE.fullmatch(text,0,start)
+                and SKILL_DISPLAY_HEADLINE.fullmatch(nearby(-2)) and SKILL_EFFECT_DESCRIPTION.match(nearby(-1))):
+            if ((fighter := owner(RECALLS_OPPONENT_SKILL.fullmatch(nearby(-3))))
+                    and fighter == owner(REACTS_TO_OPPONENT.search(nearby(1)))):
+                yield fighter,(start,end),index-3,index+1
+        elif (INVITES_ATTACK.fullmatch(speech) and READY_FOR_ATTACK.fullmatch(text,0,start)
+                and TAKES_UP_CHALLENGE.match(nearby(1))):
+            if fighter := owner(PLAN_UNDER_PRESSURE.match(nearby(-4))):
+                yield fighter,(start,end),index-4,index+1
+        elif (CHANGES_TO_A_SIMPLE_PLAN.fullmatch(speech) and BECOMES_ANNOYED.search(text,0,start)
+                and DISMANTLES_THE_ATTACKER.match(nearby(1)) and GRABS_THE_FIGHTER.match(nearby(2))):
+            if fighter := owner(FIGHTER_FEELS_CRUSHED.search(nearby(3))):
+                yield fighter,(start,end),index,index+3

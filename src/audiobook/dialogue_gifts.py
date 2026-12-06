@@ -164,3 +164,71 @@ def witnessed_gift_exchanges(sequence):
         if len(group)==2 and (row:=sequence.row(pos,scene,2)):
             if REMEMBERS.fullmatch(row.words(0)) and OWES_HIGH_FIVE.fullmatch(row.words()):
                 yield from farewell_gift(sequence,pos,scene,row)
+
+
+ASKS_ABOUT_GIFT = re.compile(r"what(?:[’\x27]s| is) (?:this|that)\?", re.I)
+NAMES_GIFT_MATERIAL = re.compile(r'it was (?:a|an) [^.!?]{3,38},', re.I)
+MAKES_THE_GIFT = re.compile(
+    r'I (?:melted|cut|shaped) it (?:down|out)\.[ \t]+And(?:\.{3}|…)?[ \t]+'
+    r'made (?:this|it)\.[ \t]+For you\.', re.I)
+WORKS_BY_HAND = re.compile(
+    r'(?:He|She) (?:melted|cut|shaped) it (?:down|out) by hand, and (?:molded|shaped|formed) it by hand\b')
+RECIPIENT_AND_GIVER_WAIT = re.compile(
+    r'(?P<recipient>He|She) (?:just |still )?stared quietly\.[ \t]+'
+    r'(?P<giver>He|She) felt (?:he|she) should say something\.[ \t]*')
+EXPLAINS_RECIPIENT_NAME = re.compile(
+    rf'You know,[ \t]+[\x27‘](?P<name>{REPORT_NAME})[.!]?[\x27’]\s+'
+    r'It means [a-z -]{2,28}(?:…|\.{3})\s+right\?', re.I)
+QUIET_RECIPIENT = re.compile(r'(?P<actor>He|She) was so quiet, still staring\.[ \t]*')
+WHISPERS_NAME = re.compile(rf'(?P<name>{REPORT_NAME})(?:…|\.{{3}})')
+HESITANT_WHISPER = re.compile(r'[ \t]+(?P<actor>he|she) whispered\.[ \t]*')
+EXPLAINS_ENHANCEMENT = re.compile(
+    r'I put (?:[a-z]+|\d+) (?:major |minor )?(?:laws|runes|enchantments) into (?:it|this),', re.I)
+CONTINUES_THE_EXPLANATION = re.compile(r'[ \t]+(?P<actor>he|she) said\.[ \t]*')
+EXPLAINS_DURABILITY = re.compile(r'\bso it should never (?:break|rust|wear out)\b', re.I)
+
+
+def witnessed_handmade_gifts(sequence):
+    from .dialogue_context import compatible
+    from .dialogue_lessons import explicit_owner
+    from .dialogue_reactions import gap
+
+    for pos, group in sequence.turns.items():
+        if len(group) != 1:
+            continue
+        scene = group[0]['scene']
+        explanation = sequence.row(pos, scene, 1)
+        if not explanation or explanation.after.strip():
+            continue
+        name = EXPLAINS_RECIPIENT_NAME.match(explanation.words())
+        pause = RECIPIENT_AND_GIVER_WAIT.fullmatch(explanation.before)
+        if not name or not pause or pause['giver'] == pause['recipient']:
+            continue
+        inquiry, offer, reply, detail = (
+            sequence.row(pos + offset, scene, count)
+            for offset, count in ((-3, 2), (-2, 2), (4, 1), (5, 2))
+        )
+        giver, recipient = explicit_owner(offer), explicit_owner(inquiry)
+        if (not giver or not recipient or giver == recipient or not reply or not detail
+                or not ASKS_ABOUT_GIFT.fullmatch(inquiry.words(0)) or not NAMES_GIFT_MATERIAL.fullmatch(offer.words(0))
+                or not MAKES_THE_GIFT.fullmatch(offer.words(1))
+                or not WORKS_BY_HAND.match(sequence.text(pos - 1) or '')
+                or not EXPLAINS_ENHANCEMENT.fullmatch(detail.words(0))
+                or not EXPLAINS_DURABILITY.search(detail.words(1))):
+            continue
+        names = sequence.names(scene)
+        whispered = WHISPERS_NAME.fullmatch(reply.words())
+        waits = QUIET_RECIPIENT.fullmatch(reply.before)
+        reacts = HESITANT_WHISPER.fullmatch(reply.after)
+        confirms = CONTINUES_THE_EXPLANATION.fullmatch(gap(detail))
+        if not whispered or not waits or not reacts or not confirms:
+            continue
+        if (addressed_owners(name['name'], names) != {recipient}
+                or addressed_owners(whispered['name'], names) != {giver}
+                or waits['actor'] != pause['recipient'] or reacts['actor'] != pause['recipient'].casefold()
+                or confirms['actor'] != pause['giver'].casefold()
+                or not compatible(sequence.roles[giver], confirms['actor'])
+                or not compatible(sequence.roles[recipient], reacts['actor'])):
+            continue
+        if proof := sequence.proof(pos - 3, pos + 5, scene, {giver, recipient}, narrated_transitions=True):
+            yield [*assignments(giver, explanation), *assignments(recipient, reply), (detail.quotes[0], giver)], proof, set()

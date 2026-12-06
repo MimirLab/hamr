@@ -4672,6 +4672,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(witnessed_pursuit_and_apology(sequence), witnessed_grief_outcries(sequence),
                              witnessed_anchorman_updates(sequence), handoffs)
+        if identity_revision>=404:
+            from .dialogue_gifts import witnessed_handmade_gifts
+
+            handoffs = chain(witnessed_handmade_gifts(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
@@ -4769,7 +4773,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 skill_after_companion_instruction=identity_revision>=384,witnessed_thoughts=identity_revision>=392,
                 marked_decisions=identity_revision>=394,cued_reactions=identity_revision>=396,
                 direct_reactions=identity_revision>=397,witnessed_battle_skills=identity_revision>=400,
-                applied_skill_reactions=identity_revision>=402)
+                applied_skill_reactions=identity_revision>=402,combat_reactions=identity_revision>=404)
         creature_turns = set()
         if identity_revision>=307:
             from .dialogue_live_speech import CREATURE_SPEECH_IDENTITY, named_creature_speech
