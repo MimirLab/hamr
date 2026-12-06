@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
+
 - Full Cast carries the speaker through witnessed companion training and check-ins, and uses printed challenges and safety appeals to keep replies with the right people.
 
 - Full Cast follows a printed, named vocal preparation into a matching self-introduction. The reading uses the established role and its confirmed voice.
