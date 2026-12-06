@@ -4,8 +4,10 @@ import re
 
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
+from .dialogue_context import compatible
 from .dialogue_explanations import FIRST_PERSON
 from .dialogue_exchange import SECOND_PERSON
+from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
 
@@ -53,6 +55,39 @@ KEEPS_REBUKING = re.compile(rf'\bBut (?P<name>{REPORT_NAME}) (?:wasn[’\x27]t d
 DEFENSE_FAILS = re.compile(rf'(?P<name>{REPORT_NAME}) couldn[’\x27]t even defend (?:himself|herself)\b')
 PLEADS = re.compile(r'(?:my lord|my lady|captain)[!,.]',re.I)
 I_FAILED = re.compile(r"\bI[’\x27]ve failed you\b",re.I)
+ASKS_WHO_IN_GROUP = re.compile(rf"[Ww]hich one of you (?:[a-z-]+ )?is (?P<name>{REPORT_NAME})[?!]+")
+APPROACHES_GROUP = re.compile(
+    r"(?P<subject>He|She) (?:marched|walked|strode) (?:straight )?(?:over |up )?to the "
+    r"(?:civilians|crowd|group|others)\b[^.!?]{0,75}\.[ \t]*")
+ASKER_REACTS = re.compile(rf"(?P<name>{REPORT_NAME}) (?:stared|frowned|glared) at (?:him|her)\.[ \t]*")
+NAMES_BYSTANDER = re.compile(rf".*[—–-](?P<name>{REPORT_NAME})[—–-][.!?]?[ \t]*")
+APPROACHES_BYSTANDER = re.compile(
+    rf"\b(?P<name>{REPORT_NAME}) (?:remembered|realized)\.[^“”\"\r\n]{{0,120}}?"
+    r"\b(?:He|She) (?:stomped|stepped|walked) (?:right )?up to (?:him|her)\b[^.!?]{0,40}\.[ \t]*$")
+RELAYS_COMPLAINT = re.compile(rf"(?P<name>{REPORT_NAME}) (?:here )?(?:tells|told) me (?:that )?you\b")
+ANGRY_TAG = re.compile(r"[ \t]*(?P<subject>he|she) (?:snarled|growled|snapped)\.[ \t]*")
+ACKNOWLEDGES_SILENCE = re.compile(r"(?:yeah|yes|well)[,.!]",re.I)
+REFUSES_TO_ANSWER = re.compile(
+    r"The [a-z ]{3,25} (?:swallowed|went quiet|hesitated)\b[^“”\"\r\n]{0,210}"
+    r"\bshook (?:his|her) head\.[ \t]*")
+CONTINUES_THE_MARCH = re.compile(r"\bkeep (?:marching|moving|walking)!",re.I)
+PRONOUN_SAID = re.compile(r"[ \t]*(?P<subject>he|she) said\.[ \t]*")
+CATCHES_BREATH = re.compile(
+    rf"(?:^|[.!?][ \t]+)(?P<name>{REPORT_NAME}) was (?:still )?(?:hyperventilating|out of breath|panting)\.[ \t]*$")
+BREATHLESS_TAG = re.compile(r"[ \t]*(?P<subject>he|she) (?:gasped|panted),[ \t]*")
+CALMS_THE_GROUP = re.compile(r"\bcalm (?:down,?[ \t]+everyone|everyone[ \t]+down)\b",re.I)
+NERVOUS_LAUGH = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:swallowed|winced|flinched)\.[ \t]+Then (?P<subject>he|she) "
+    r"(?:laughed|chuckled) nervously\.[ \t]*")
+OFFERS_ITEM = re.compile(r"\b(?:you can (?:have|take) it|you have it|all yours)\b",re.I)
+DESPONDENT_ACTOR = re.compile(rf"All (?P<name>{REPORT_NAME}) could do was (?:stand|sit|stare)\b")
+DECIDES_TO_SPEAK = re.compile(
+    r"Then (?:a|an) (?:great |new )?idea struck (?:him|her), and (?:slowly )?(?:he|she) began to smile\.[ \t]*")
+FOUND_LOCATION = re.compile(r"\bwe (?:found|located) the (?:[a-z-]+[ \t]+){0,4}(?:lair|cave|entrance)\b",re.I)
+CONFIRMS_DISCOVERY = re.compile(r"(?:you have|you did|you found it)\?",re.I)
+LOCATES_DISCOVERY = re.compile(r"\b(?:in|down|through|inside) (?:this|that|the) (?:cave|passage|entrance)\b",re.I)
+GETS_LISTENERS_ATTENTION = re.compile(
+    r"Now (?P<subject>he|she) (?:got|had|caught) (?P<listener>[a-zA-Z -]{2,45})[’\x27]s attention\.")
 
 
 def opens_challenge(sequence,pos,scene,row):
@@ -298,3 +333,79 @@ def witnessed_spar_challenges(sequence):
                 yield from interrupted_departure(sequence, pos, scene, row)
         elif len(quotes) == 2 and (row := sequence.row(pos, scene, 2)) and RECOGNIZES_BOAST.search(row.words(0)):
             yield from questions_challenger(sequence, pos, scene, row)
+
+
+def confronts_a_bystander(sequence, pos, scene, query):
+    addressed = ASKS_WHO_IN_GROUP.fullmatch(query.words())
+    confirms = APPROACHES_GROUP.fullmatch(query.before)
+    if not addressed or not confirms or query.after.strip():
+        return
+    opening,names_bystander,complaint,response = (
+        sequence.row(pos+i,scene,n) for i,n in ((-4,1),(-3,2),(2,2),(3,2)))
+    if not opening or not names_bystander or not bare(complaint) or not response or response.after.strip():
+        return
+    source = NAMES_BYSTANDER.fullmatch(names_bystander.words())
+    witness = names_bystander.quotes[0]
+    named = ASKER_REACTS.fullmatch(opening.before)
+    approach = APPROACHES_BYSTANDER.search(sequence.text(pos+1) or '')
+    role = person(sequence,scene,named)
+    messenger = person(sequence,scene,RELAYS_COMPLAINT.match(complaint.words(0)))
+    tags = [ANGRY_TAG.fullmatch(gap(complaint)),PRONOUN_SAID.fullmatch(gap(response))]
+    if (not role or not messenger or role==messenger or messenger!=witness['speaker']
+            or witness.get('basis')!='explicit_reporting_clause' or not source or source['name']!=addressed['name']
+            or not approach or person(sequence,scene,approach)!=role
+            or not SECOND_PERSON.search(complaint.words())
+            or not ACKNOWLEDGES_SILENCE.fullmatch(response.words(0))
+            or not REFUSES_TO_ANSWER.fullmatch(response.before) or not CONTINUES_THE_MARCH.search(response.words())
+            or not all(tag and compatible(sequence.roles[role],tag['subject'].casefold()) for tag in [confirms,*tags])):
+        return
+    if proof:=sequence.proof(pos-4,pos+3,scene,{role,messenger}):
+        yield [*assignments(role,query,response),(complaint.quotes[1],role)],proof,()
+
+
+def catches_breath_before_a_command(sequence, pos, scene, row):
+    if row.before.strip() or not CALMS_THE_GROUP.search(row.words()) or not (tag:=BREATHLESS_TAG.fullmatch(gap(row))):
+        return
+    role = person(sequence,scene,CATCHES_BREATH.search(sequence.text(pos-1) or ''))
+    if (role and compatible(sequence.roles[role],tag['subject'].casefold())
+            and (proof:=sequence.proof(pos-1,pos,scene,{role}))):
+        yield [(row.quotes[1],role)],proof,()
+
+
+def laughs_before_offering_item(sequence, pos, scene, row):
+    reaction = NERVOUS_LAUGH.fullmatch(row.before)
+    role = person(sequence,scene,reaction)
+    if (role and not row.after.strip() and OFFERS_ITEM.search(row.words())
+            and compatible(sequence.roles[role],reaction['subject'])
+            and (proof:=sequence.proof(pos,pos,scene,{role}))):
+        yield assignments(role,row),proof,()
+
+
+def reveals_a_location_after_deliberating(sequence, pos, scene, row):
+    if row.after.strip() or not DECIDES_TO_SPEAK.fullmatch(row.before) or not FOUND_LOCATION.search(row.words()):
+        return
+    tag = PRONOUN_SAID.fullmatch(gap(row))
+    role = person(sequence,scene,DESPONDENT_ACTOR.match(sequence.text(pos-1) or ''))
+    reaction,followup = (sequence.row(pos+i,scene,n) for i,n in ((1,1),(3,2)))
+    attention = GETS_LISTENERS_ATTENTION.fullmatch(sequence.text(pos+2) or '')
+    if (not role or not tag or not compatible(sequence.roles[role],tag['subject'].casefold())
+            or not bare(reaction) or not CONFIRMS_DISCOVERY.fullmatch(reaction.words()) or not followup
+            or followup.quotes[0]['speaker']!=role or followup.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not LOCATES_DISCOVERY.search(followup.words(0))
+            or not attention or attention['subject']!=tag['subject'].casefold()):
+        return
+    listeners = {owner for start,end,owner in sequence.subjects(pos+2,scene)
+                 if (start,end)==attention.span('listener')}
+    if role not in listeners and (proof:=sequence.proof(pos-1,pos+3,scene,{role,*listeners})):
+        yield assignments(role,row),proof,()
+
+
+def witnessed_group_orders(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if row:=sequence.row(pos,scene,1):
+            yield from confronts_a_bystander(sequence,pos,scene,row)
+            yield from laughs_before_offering_item(sequence,pos,scene,row)
+        elif row:=sequence.row(pos,scene,2):
+            yield from catches_breath_before_a_command(sequence,pos,scene,row)
+            yield from reveals_a_location_after_deliberating(sequence,pos,scene,row)

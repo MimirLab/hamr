@@ -13658,3 +13658,57 @@ def test_a_companions_name_anchors_a_check_in_after_uninterrupted_narration(inte
             assert not rows[block].get('attribution_witness')
         else:
             assert rows[block]['speaker']==speaker and rows[block]['attribution_witness']['kind']=='exchange'
+@pytest.mark.parametrize('reported_name',['Ina','Dana'])
+def test_a_group_leader_confronts_the_bystander_named_by_a_messenger(reported_name):
+    passages = {
+        'leader':'Tomas glared at him. “What did you hear?”',
+        'messenger':f'“Well,” said Greg. “It’s just—{reported_name}—”',
+        'incredulous':'“A stranger,” he breathed.',
+        'reflection':'He took a breath.',
+        'search':'He strode over to the crowd. “Which one of you is Ina?!”',
+        'bystander':'A woman raised her hand. Tomas remembered. He stepped up to her, frowning.',
+        'complaint':'“Greg tells me you want to stop?” he snarled. “Do you have something to say?”',
+        'silence':'The woman hesitated. Then she shook her head. “Yeah,” he said. “Keep moving!”',
+    }
+    document = Document('The column','text','witnessed-bystander',
+                        [Block(block,source,{}) for block,source in passages.items()])
+    roles = {name.casefold():{'label':name} for name in ('Tomas','Greg','Ina','Dana')}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-472')
+    exchanges = {}
+    for fragment in reading['full_cast']['quotation_fragments']:
+        exchanges.setdefault(fragment['parts'][0]['block'],[]).append(fragment)
+    assert exchanges['messenger'][0]['speaker']=='greg'
+    if reported_name=='Ina':
+        assert exchanges['search'][0]['speaker']=='tomas'
+        assert exchanges['complaint'][1]['speaker']=='tomas'
+        assert [fragment['speaker'] for fragment in exchanges['silence']]==['tomas','tomas']
+        assert exchanges['search'][0]['attribution_witness']['kind']=='exchange'
+    else:
+        assert not exchanges['search'][0].get('attribution_witness')
+    prose, = [row for row in reading['utterances'] if 'shook her head' in row['text']]
+    assert prose['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('confirmer',['Tomas','Vera'])
+def test_a_witnessed_discovery_allows_the_listener_to_be_mentioned_between_turns(confirmer):
+    passages = {
+        'listener':'“Well?” said the scout.',
+        'deliberation':'All Tomas could do was stand there. He felt humiliated.',
+        'announcement':'Then a new idea struck him, and slowly he began to smile. “Hey,” he said. “We found the lair.”',
+        'question':'“You have?”',
+        'attention':'Now he caught the scout’s attention.',
+        'confirmation':f'“It’s in this cave,” said {confirmer}. “I can show you.”',
+    }
+    document = Document('The cave','text','witnessed-discovery',
+                        [Block(block,source,{}) for block,source in passages.items()])
+    roles = {name.casefold():{'label':name} for name in ('Tomas','Vera')}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-472')
+    announcement = [row for row in reading['full_cast']['quotation_fragments']
+                    if row['parts'][0]['block']=='announcement']
+    assert len(announcement)==2
+    if confirmer=='Tomas':
+        assert all(row['speaker']=='tomas' and row['attribution_witness']['kind']=='exchange' for row in announcement)
+    else:
+        assert all(not row.get('attribution_witness') for row in announcement)
+    prose, = [row for row in reading['utterances'] if 'scout’s attention' in row['text']]
+    assert prose['cast']['speaker']=='narrator'
