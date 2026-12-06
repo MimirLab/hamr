@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows source cues through contract replies, healing, and a resumed duel. A witnessed faction warning carries the speaker across a scene break.
+
 - Full Cast follows a named speaker through a lesson, a farewell, or an escort. Adjacent reactions retain their separately witnessed speakers.
 
 - Full Cast uses named actions to attribute a cry, a disagreement, and companion dialogue during a demonstration. It keeps the surrounding action in the narrator’s voice.
