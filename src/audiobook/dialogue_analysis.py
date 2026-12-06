@@ -4541,6 +4541,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(witnessed_fan_introductions(sequence), witnessed_assessment_exchanges(sequence),
                              witnessed_timing_questions(sequence), witnessed_family_updates(sequence), handoffs)
+        if identity_revision>=378:
+            from .dialogue_arrivals import witnessed_launch_and_visit
+            from .dialogue_commands import witnessed_nickname_exchanges
+            from .dialogue_report_reading import witnessed_claim_menu_speech
+
+            handoffs = chain(witnessed_launch_and_visit(sequence), witnessed_nickname_exchanges(sequence),
+                             witnessed_claim_menu_speech(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

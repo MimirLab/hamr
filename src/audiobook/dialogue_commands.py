@@ -313,3 +313,46 @@ def witnessed_field_orders(sequence):
                 yield from demands_deployment(sequence, pos, scene, row)
             elif RELENTS.fullmatch(row.words(0)):
                 yield from agrees_to_cover(sequence, pos, scene, row)
+
+
+IDENTIFIES_VOICE = re.compile(rf'It was (?P<name>{REPORT_NAME})\.')
+USES_NICKNAME = re.compile(r"(?P<nickname>[A-Z][\w’\x27-]+),[ \t]+I['’]m talking to you[.!]")
+REJECTS_NICKNAME = re.compile(r"don['’]t call me (?P<nickname>[\w’\x27-]+)[,.!]", re.I)
+PRONOUN_REJOINDER = re.compile(r'[ \t]*(?:he|she) said(?: [a-z]+ly)?\.[ \t]*', re.I)
+FRIGHT_AND_BLUSTER = re.compile(
+    rf'(?P<listener>{REPORT_NAME}) took a step, and (?:he|she) saw a flash of uncertainty in '
+    rf'(?P<name>{REPORT_NAME})[’\x27]s eyes\.[ \t]+Still, (?:he|she) put up a brave face\.[ \t]*')
+REQUESTS_RELEASE = re.compile(r'(?:untie|release|unhand) me (?:this instant|right now)[.!]', re.I)
+INTERRUPTED_THREAT = re.compile(r'I swear[—–]', re.I)
+ACTOR_KNEELS = re.compile(rf'(?:^|(?<=[.!?]))[ \t]*(?:Then )?(?P<name>{REPORT_NAME}) knelt\b')
+CAPTIVE_NODS = re.compile(rf'(?:Sniveling, |Whimpering, )?(?P<name>{REPORT_NAME}) nodded\.')
+
+
+def responds_to_a_nickname(sequence, pos, scene, correction, nickname):
+    warns, demands = (sequence.row(pos + offset,scene,2) for offset in (-4,-3))
+    if (not warns or not demands or correction.before.strip() or not PRONOUN_REJOINDER.fullmatch(correction.after)
+            or not REQUESTS_RELEASE.fullmatch(demands.words(0)) or not INTERRUPTED_THREAT.fullmatch(demands.words())):
+        return
+    address = USES_NICKNAME.search(warns.words())
+    faces = FRIGHT_AND_BLUSTER.fullmatch(demands.before)
+    if not address or address['nickname'].casefold()!=nickname.casefold() or not faces:
+        return
+    captive = person(sequence,scene,IDENTIFIES_VOICE.match(sequence.text(pos - 5) or ''))
+    listener = person(sequence,scene,{'name':faces['listener']})
+    posture = ACTOR_KNEELS.search(sequence.text(pos - 1) or '')
+    if (not captive or not listener or captive==listener or person(sequence,scene,faces)!=captive
+            or person(sequence,scene,posture)!=listener
+            or person(sequence,scene,CAPTIVE_NODS.fullmatch(sequence.text(pos + 1) or ''))!=captive):
+        return
+    if proof := sequence.proof(pos - 5,pos + 1,scene,{captive,listener}):
+        yield [(warns.quotes[1],captive),*assignments(captive,demands),*assignments(listener,correction)],proof,set()
+
+
+def witnessed_nickname_exchanges(sequence):
+    for pos,group in sequence.turns.items():
+        if len(group)!=1:
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(pos,scene,1)
+        if row and (correction := REJECTS_NICKNAME.fullmatch(row.words())):
+            yield from responds_to_a_nickname(sequence,pos,scene,row,correction['nickname'])

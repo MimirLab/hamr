@@ -5,7 +5,7 @@ import re
 from .cast_sequence import assignments, bare
 from .core import digest
 from .dialogue_actions import REPORT_NAME
-from .dialogue_context import addressed_role
+from .dialogue_context import addressed_owners, addressed_role, compatible
 from .dialogue_identity import address, normalize_name
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
@@ -374,3 +374,129 @@ def witnessed_timing_questions(sequence):
         scene = group[0]['scene']
         if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_DURATION.fullmatch(row.words()):
             yield from asks_about_time_limit(sequence, pos, scene, row)
+
+
+CONCEDES_SPECULATION = re.compile(r"\bI(?:['’]m| am) just speculating\b", re.I)
+THINKS_UNSURE = re.compile(rf"(?P<name>{REPORT_NAME}) wasn['’]t really sure what to think\.")
+SPEAKS_AND_GETS_NOD = re.compile(r'He told her so, and she nodded\.[ \t]*$')
+REASSURES_WITH_GESTURE = re.compile(r'[ \t]*she said and took a deep breath\b[^.!?]{2,85}\.[ \t]*')
+NAMED_CONTINUATION = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:went on|continued)\.[ \t]*')
+WILL_RETURN = re.compile(r"we(?:['’]ll| will) be back (?:soon|in a few (?:hours|minutes))[.!]", re.I)
+WAIT_HERE = re.compile(r'(?:stay|wait) here[,.!]', re.I)
+TELLS_CAPTAIN = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) told the (?:Captain|captain), who nodded\.[ \t]*')
+RECOGNIZES_ORDER = re.compile(r'(?:y[-–])?yes[,]? sir[.!]', re.I)
+DEPARTS_WITH_PARTNER = re.compile(rf'(?:He|She) and (?P<name>{REPORT_NAME}) set off\.')
+FIRST_GREETING = re.compile(
+    rf'(?P<name>{REPORT_NAME})![ \t]+(?:It[’\x27]s|It is) (?:so )?(?:good|nice) to see you again[.!]')
+WORE_IT_BEFORE = re.compile(r'\bwas wearing (?:his|her) favorite\b[^.!?]{3,65}\bshirt\b')
+STOPS_TO_SPEAK = re.compile(r'when (?:she|he) stopped and said,[ \t]*$')
+SMILES_AT_GREETING = re.compile(r'[ \t]*(?:She|He) gave (?:him|her) a (?:soft |warm )?smile\.[ \t]*')
+MENTIONS_SHIRT = re.compile(r'\byou (?:really )?like that shirt\b', re.I)
+BLUSHES_NAMED = re.compile(rf'(?P<name>{REPORT_NAME}) blushed\.')
+ENTERS_AND_DRAWS_NOTICE = re.compile(r'came into a room, everyone paid attention\.')
+NAMED_COMPANION = re.compile(rf'\bEveryone knew (?P<name>{REPORT_NAME}) was with (?P<other>{REPORT_NAME})\.')
+WONDERS_ABOUT_ATTENTION = re.compile(r'\bpay attention to (someone|somebody) like (?:him|her)\?')
+TITLE_TO_CAPTAIN = re.compile(
+    rf'[ \t]*the (?P<title>{REPORT_NAME}) (?:rumbled|said|called) to (?:Captain|captain) '
+    rf'(?P<name>{REPORT_NAME})\.[ \t]*')
+PARTNERS_OBSERVED = re.compile(
+    rf'(?P<name>{REPORT_NAME}) and (?P<other>{REPORT_NAME}) just looked right together(?:, side by side)?\.')
+OBSERVES_TITLED_ROOM = re.compile(rf'\bcoming out of the (?P<title>{REPORT_NAME})[’\x27]s room\b')
+ON_PARTNERS_ARM = re.compile(rf'\b(?:she|he) was on (?P<name>{REPORT_NAME})[’\x27]s arm\b')
+NODS_TO_ORDER = re.compile(r'The (?:Captain|captain) snapped to attention[—–]')
+
+
+def qualifies_speculation(sequence, pos, scene, response):
+    prior = sequence.row(pos - 1, scene, 3)
+    listener = person(sequence, scene, THINKS_UNSURE.match(response.before))
+    if not prior or not listener or not SPEAKS_AND_GETS_NOD.search(response.before):
+        return
+    left, right, _ = prior.parts
+    speaker = person(sequence, scene, NAMED_CONTINUATION.fullmatch(prior.text, left['end'], right['start']))
+    if (speaker and speaker != listener and compatible(sequence.roles[speaker], 'she')
+            and REASSURES_WITH_GESTURE.fullmatch(gap(response))
+            and (proof := sequence.proof(pos - 1, pos, scene, {speaker, listener}))):
+        yield assignments(speaker, response), proof, set()
+
+
+def tells_captain_when_returning(sequence, pos, scene, return_time):
+    instruction = sequence.row(pos - 1, scene, 2)
+    companion = person(sequence, scene, DEPARTS_WITH_PARTNER.fullmatch(sequence.text(pos + 1) or ''))
+    if not instruction or not companion or not WAIT_HERE.fullmatch(instruction.words(0)):
+        return
+    speaker = person(sequence, scene, TELLS_CAPTAIN.fullmatch(gap(instruction)))
+    captain = sequence.owner(instruction)
+    if (speaker and speaker != companion and RECOGNIZES_ORDER.fullmatch(instruction.words())
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {speaker, companion, captain}))):
+        yield assignments(speaker, return_time), proof, set()
+
+
+def greets_remembered_deckhand(sequence, pos, scene, greeting):
+    recalled = greeting.before
+    name = FIRST_GREETING.match(greeting.words(0))
+    blush = BLUSHES_NAMED.match(sequence.text(pos - 1) or '')
+    observed = sequence.text(pos - 3) or ''
+    enters = ENTERS_AND_DRAWS_NOTICE.search(observed)
+    if (not name or not blush or name['name'] != blush['name'] or not enters or not WORE_IT_BEFORE.search(recalled)
+            or not STOPS_TO_SPEAK.search(recalled) or not SMILES_AT_GREETING.fullmatch(gap(greeting))
+            or not MENTIONS_SHIRT.search(greeting.words())):
+        return
+    speakers = {role for _, end, role in sequence.subjects(pos - 3, scene) if end <= enters.start()}
+    relationship = NAMED_COMPANION.search(sequence.text(pos + 4) or '')
+    confirmed = person(sequence, scene, relationship)
+    if not confirmed or speakers != {confirmed} or not compatible(sequence.roles[confirmed], 'she'):
+        return
+    listener = person(sequence, scene, blush)
+    partner = person(sequence, scene, {'name': relationship['other']})
+    participants = {confirmed, listener, partner}
+    aside = WONDERS_ABOUT_ATTENTION.search(sequence.text(pos - 1) or '')
+    reference = (aside[1].casefold(),) if aside else ()
+    if ((opening := sequence.proof(pos - 3, pos - 2, scene, participants))
+            and (bridge := sequence.proof(pos - 1, pos - 1, scene, participants, nonparticipants=reference))
+            and (ending := sequence.proof(pos, pos + 4, scene, participants))):
+        yield assignments(confirmed, greeting), [*opening, *bridge, *ending], set()
+
+
+def repeats_titled_departure_order(sequence, pos, scene, order):
+    report = TITLE_TO_CAPTAIN.fullmatch(gap(order))
+    if (not report or not NODS_TO_ORDER.match(sequence.text(pos + 1) or '')
+            or any(sequence.turns.get(index) for index in range(pos - 5, pos))):
+        return
+    together = PARTNERS_OBSERVED.match(sequence.text(pos - 5) or '')
+    glimpse = sequence.text(pos - 4) or ''
+    cabin = OBSERVES_TITLED_ROOM.search(glimpse)
+    partner = ON_PARTNERS_ARM.search(glimpse)
+    if (not together or not cabin or not partner or cabin['title'] != report['title']
+            or partner['name'].split()[0] != together['name']):
+        return
+    speaker = person(sequence, scene, together)
+    companion = person(sequence, scene, {'name': together['other']})
+    captain = person(sequence, scene, report)
+    names = sequence.names(scene)
+    title_roles = addressed_owners(report['title'], names) | addressed_owners('the ' + report['title'], names)
+    if len(title_roles) > 1:
+        return
+    title = next(iter(title_roles), None)
+    on_deck = {role for index in range(pos - 5, pos + 2) for _, _, role in sequence.subjects(index, scene)}
+    if (speaker and companion and speaker != companion
+            and (proof := sequence.proof(pos - 5, pos + 1, scene, {speaker, companion, captain, title} | on_deck))):
+        replacements = {q['id'] for q in order.quotes if q.get('speaker') == title and title is not None}
+        yield assignments(speaker, order), proof, replacements
+
+
+def witnessed_launch_and_visit(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        row = sequence.row(pos, scene, len(group))
+        if not row:
+            continue
+        if len(group) == 1 and bare(row) and WILL_RETURN.fullmatch(row.words()):
+            yield from tells_captain_when_returning(sequence, pos, scene, row)
+        elif len(group) == 2:
+            if CONCEDES_SPECULATION.search(row.words()):
+                yield from qualifies_speculation(sequence, pos, scene, row)
+            elif FIRST_GREETING.match(row.words(0)):
+                yield from greets_remembered_deckhand(sequence, pos, scene, row)
+            elif WAIT_HERE.fullmatch(row.words(0)) and WILL_RETURN.fullmatch(row.words()):
+                yield from repeats_titled_departure_order(sequence, pos, scene, row)

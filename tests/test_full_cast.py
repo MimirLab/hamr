@@ -14557,3 +14557,106 @@ def test_marked_comparison_reaction_before_speech_uses_existing_dialogue_partner
     spoken, = [q for q in cast['quotation_fragments']
                if q['parts'][0]['block'] == 'reaction' and q.get('quoted', True)]
     assert spoken['parts'][0]['start'] == len(thought) + 1
+
+
+@pytest.mark.parametrize('greets', ['Idris', 'Moran'])
+def test_remembered_deckhand_greeting_returns_to_the_named_person(greets):
+    book = Document('After landing', 'epub', 'remembered-deckhand', [
+        Block('arrival', 'When Lysa came into a room, everyone paid attention.', {}),
+        Block('recollection', 'He had seen some of the officers turn quiet at the sight of her.', {}),
+        Block('attention', 'Idris blushed. Why would she pay attention to someone like him?', {}),
+        Block('greeting', f'He was wearing his favorite linen shirt. He had just pulled at the collar '
+              f'when she stopped and said, “{greets}! It’s good to see you again.” '
+              'She gave him a warm smile. “You really like that shirt!”', {}),
+        Block('stammers', 'He stammered.', {}),
+        Block('realizes', 'She remembered him!', {}),
+        Block('relief', 'He hoped that meant she liked him.', {}),
+        Block('relationship', 'As she walked away, he thought better of it. Everyone knew Lysa was with Marlow.', {}),
+        Block('anchor', '“It is time to go,” said Lysa.', {}),
+        Block('partner', '“I am ready,” said Marlow.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-495')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    observed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] == 'greeting'
+                and {'arrival', 'relationship'} <=
+                    {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert observed == (['Lysa', 'Lysa'] if greets == 'Idris' else [])
+
+
+@pytest.mark.parametrize('title', ['Steel Sparrow', 'Golden Eagle'])
+def test_departure_order_uses_the_witnessed_title_and_named_partner(title):
+    book = Document('After landing', 'epub', 'named-partner-in-departure', [
+        Block('together', 'Galen and Dana just looked right together, side by side.', {}),
+        Block('cabin', 'He saw Dana coming out of the Steel Sparrow’s room. Then she was on Galen Reed’s arm.', {}),
+        Block('watching', 'The deckhand turned away.', {}),
+        Block('waiting', 'The boat was still.', {}),
+        Block('later', 'Later—', {}),
+        Block('order', f'“Stay here,” the {title} said to Captain Vale. “We’ll be back soon.”', {}),
+        Block('response', 'The Captain snapped to attention—“Yes, sir!”', {}),
+        Block('names', '“It will take only a moment,” said Galen.', {}),
+        Block('partner', '“I have what I need,” said Dana.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-495')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    observed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] == 'order'
+                and {'together', 'cabin', 'response'} <=
+                    {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert observed == (['Galen', 'Galen'] if title == 'Steel Sparrow' else [])
+
+
+@pytest.mark.parametrize('first_member', ['Lena Dale', 'Mara Dove'])
+def test_beacon_menu_dialogue_stays_with_the_named_claimant(first_member):
+    book = Document('After the claim', 'epub', 'claimant-reading-a-beacon', [
+        Block('nomination', 'Lena frowned at it. “We need a name. For our faction, what would fit?”', {}),
+        Block('chooses', '“Okay, fine,” she said. “Lanterns will do.”', {}),
+        Block('before', 'Then—', {}),
+        Block('claimed', 'Safe Zone claimed!', {}),
+        Block('faction', 'Faction: Lanterns', {}),
+        Block('members', 'Members:', {}),
+        Block('roster', first_member, {}),
+        Block('menu', 'A menu popped up before her:', {}),
+        Block('heading', 'Safe Zone F tier', {}),
+        Block('upgrade', 'Upgrade', {}),
+        Block('shop', 'Shop', {}),
+        Block('map', 'Map', {}),
+        Block('trade', 'Trade in', {}),
+        Block('reads', 'She scratched her head. “It’s giving me a menu,” she said. “Hold on.”', {}),
+        Block('selects', 'She tried ‘Upgrade.’', {}),
+        Block('details', 'Would you like to upgrade this safe zone?', {}),
+        Block('consideration', 'It would cost too much.', {}),
+        Block('questions', 'She went to the next. “There’s a shop here,” she muttered. “Can you all see this?”', {}),
+        Block('reaction', 'They squinted at the Beacon, then let out gasps of surprise.', {}),
+        Block('anchor', '“I will show you,” said Lena.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-495')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    seen = [roles[q['speaker']] for q in cast['quotation_fragments']
+            if q['parts'][0]['block'] in {'reads', 'questions'}
+            and {'nomination', 'menu', 'reaction'} <=
+                {part['block'] for part in q.get('attribution_witness', {}).get('parts', ())}]
+    assert seen == (['Lena'] * 4 if first_member == 'Lena Dale' else [])
+
+
+@pytest.mark.parametrize('repeats', ['Sparks', 'Scout'])
+def test_nickname_rejoinder_keeps_the_two_named_speakers(repeats):
+    book = Document('The shed', 'epub', 'witnessed-nickname-correction', [
+        Block('anchors', '“I will wait,” said Niko. “Just a moment,” said Oren.', {}),
+        Block('voice', 'It was Niko. He leaned forward to see them.', {}),
+        Block('warns', '“Wait,” he growled. Then came closer. “Sparks, I’m talking to you!”', {}),
+        Block('demands', 'Oren took a step, and he saw a flash of uncertainty in Niko’s eyes. '
+              'Still, he put up a brave face. “Untie me right now!” '
+              'He glanced at the door. “I swear—”', {}),
+        Block('response', 'Oren put down the loose rope.', {}),
+        Block('kneels', 'Niko breathed out. Then Oren knelt beside the crate.', {}),
+        Block('rejoinder', f'“Don’t call me {repeats},” he said quietly.', {}),
+        Block('nods', 'Niko nodded.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-495')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    tagged = [roles[q['speaker']] for q in cast['quotation_fragments']
+              if q['parts'][0]['block'] in {'warns', 'demands', 'rejoinder'}
+              and {'voice', 'kneels', 'nods'} <=
+                  {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert tagged == (['Niko', 'Niko', 'Niko', 'Oren'] if repeats == 'Sparks' else [])
