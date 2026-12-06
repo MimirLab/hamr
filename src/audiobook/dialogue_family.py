@@ -45,7 +45,7 @@ def the_same_first_name(full, short):
     return bool(name and normalize_name(short) == name[0])
 
 
-def praised_practice(sequence, pos, scene, thanks):
+def praised_practice(sequence, pos, scene, thanks, *, include_confirmed_leads):
     opening, correction, reaction, encouragement, closing = (
         sequence.row(pos + shift, scene, count)
         for shift, count in ((-1, 1), (1, 1), (2, 1), (3, 2), (4, 1)))
@@ -68,7 +68,8 @@ def praised_practice(sequence, pos, scene, thanks):
             or not CONFIRMS_RELATION.match(closing.after)):
         return
     if proof := sequence.proof(pos - 1, pos + 4, scene, {earlier_parent, parent, child}):
-        yield [*assignments(parent, correction), *assignments(child, reaction, closing)], proof, ()
+        parent_rows = (correction, encouragement) if include_confirmed_leads else (correction,)
+        yield [*assignments(parent, *parent_rows), *assignments(child, reaction, closing)], proof, ()
 
 
 def order_to_repeat(sequence, pos, scene, command):
@@ -96,7 +97,7 @@ def interrupted_reconsideration(sequence, pos, scene, row):
         yield [(third, speaker), (last, speaker)], proof, ()
 
 
-def replies_to_father(sequence, pos, scene, lead):
+def replies_to_father(sequence, pos, scene, lead, *, include_confirmed_leads):
     asks, agrees, report, continues, concludes = (
         sequence.row(pos + shift, scene, 1) for shift in (-1, 1, 2, 4, 5))
     if (not asks or not bare(agrees) or not bare(report) or not bare(continues) or not bare(concludes)
@@ -115,7 +116,8 @@ def replies_to_father(sequence, pos, scene, lead):
     if (parent and child and parent != child and sequence.owner(lead) == parent
             and sequence.owner(report) == sequence.owner(continues) == parent
             and (proof := sequence.proof(pos - 1, pos + 5, scene, {parent, child}))):
-        yield assignments(child, agrees, concludes), earlier + proof, ()
+        child_rows = (asks, agrees, concludes) if include_confirmed_leads else (agrees, concludes)
+        yield assignments(child, *child_rows), earlier + proof, ()
 
 
 def earlier_child(sequence, pos, scene, parent, name):
@@ -135,14 +137,14 @@ def earlier_child(sequence, pos, scene, parent, name):
     return None, []
 
 
-def witnessed_family_dialogue(sequence):
+def witnessed_family_dialogue(sequence, *, include_confirmed_leads=False):
     for pos, fragments in sequence.turns.items():
         scene = fragments[0]['scene']
         if row := sequence.row(pos, scene, 2):
             if THANKS_PARENT.search(row.words()):
-                yield from praised_practice(sequence, pos, scene, row)
+                yield from praised_practice(sequence, pos, scene, row, include_confirmed_leads=include_confirmed_leads)
             elif ADDRESSES_SON.fullmatch(row.words(0)):
-                yield from replies_to_father(sequence, pos, scene, row)
+                yield from replies_to_father(sequence, pos, scene, row, include_confirmed_leads=include_confirmed_leads)
         elif row := sequence.row(pos, scene, 4):
             yield from interrupted_reconsideration(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 1)) and ASKS_TO_REPEAT.fullmatch(row.words()):

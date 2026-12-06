@@ -4510,7 +4510,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=368:
             from .dialogue_family import witnessed_family_dialogue
 
-            handoffs = chain(witnessed_family_dialogue(sequence),handoffs)
+            family_replies = witnessed_family_dialogue(sequence, include_confirmed_leads=identity_revision>=373)
+            handoffs = chain(family_replies,handoffs)
         if identity_revision>=369:
             from .dialogue_arrivals import witnessed_introductions_and_intentions
 

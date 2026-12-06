@@ -14130,14 +14130,20 @@ def test_parental_practice_reply_uses_the_named_participants(relationship, first
     previous, current = [plan(doc, policy, rule_revision=rule) for rule in ('faithful-484', 'faithful-485')]
     before, after = (entry['full_cast']['quotation_fragments'] for entry in (previous, current))
     assert [quote['parts'] for quote in after] == [quote['parts'] for quote in before]
+    with_lead = plan(doc, policy, rule_revision='faithful-490')
+    latest = with_lead['full_cast']['quotation_fragments']
+    assert [quote['parts'] for quote in latest] == [quote['parts'] for quote in after]
     if expected:
         wanted = {'2': 'ada', '3': 'mina', '5': 'mina'}
         assert {quote['parts'][0]['block']: quote['speaker'] for quote in after
                 if quote['parts'][0]['block'] in wanted} == wanted
         assert all(unit['cast']['speaker'] == 'narrator' for unit in current['utterances']
                    if 'sagged' in unit['text'] or 'was smiling' in unit['text'])
+        assert [quote['speaker'] for quote in latest if quote['parts'][0]['block'] == '4'] == ['ada', 'ada']
+        assert all(unit['cast']['speaker'] == 'narrator' for unit in with_lead['utterances']
+                   if 'she sighed' in unit['text'])
     else:
-        assert after == before
+        assert latest == after == before
 
 
 @pytest.mark.parametrize('subject,expected', [('she', 'mina'), ('he', None)])
