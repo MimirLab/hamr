@@ -5,7 +5,7 @@ from dataclasses import dataclass
 import re
 
 from .core import digest
-from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
+from .dialogue_identity import PERSON_TOKEN, address, normalize_name, person_name
 from .pdf_layout import adjacent_native_lines
 
 
@@ -17,6 +17,58 @@ RECALL = re.compile(r"you asked me to\s+([^,;.!?]{1,220})(?=[,;.!?])",re.I)
 ASSENT = re.compile(
     r"(?:^|[.!?]\s+)(?:however,\s+)?(?:have it your own way|as you wish|very well|all right)[.!]",re.I)
 GESTURE = re.compile(r"\s+(?:stretching|nodding|sighing|smiling|yawning|shrugging)[a-z\s-]{0,95}\.\s*")
+ATTACHED_DELIVERY = re.compile(
+    r"(?:(?:nodding|blinking|tutting|laughing|smiling|grinning|sighing|shrugging)(?: [a-z-]+ly)?"
+    r"|nodding (?:next to|beside) (?:him|her|them)(?: in the [a-z’' -]{1,32})?"
+    r"|(?:biting|shaking|rolling|patting|pattering) (?:his|her|their) (?:lip|head|eyes)(?: like a [a-z-]+)?"
+    r"|side-eyeing (?:him|her|them)|eyes (?:shining|widening|watering)|voice (?:cracking|shaking)"
+    r"|wide-eyed|leaning over (?:his|her|the) [a-z-]+ wide-eyed|a little (?:stricken|breathless|shaken)"
+    r"|a (?:[\w-]+ ){0,4}(?:woman|lady|man|gentleman))\.[ \t]*",re.I)
+DELIVERY_MANNER = re.compile(
+    r"(?:(?:a little |rather |much )?(?:too )?[a-z-]+ly|with (?:a|an) (?:grin|smile|sigh|laugh|frown)"
+    r"|over (?:the )?(?:din|noise|cheers)|through gritted teeth"
+    r"|in (?:a|an) [a-z,-]+(?:[ \t]+[a-z,-]+){0,5} (?:voice|tone))\.[ \t]*",re.I)
+DELIVERY_IDENTITY = re.compile(
+    rf'(?:(?:World|National|Regional) )?Rank[ \t]+#?\d+[ \t]+{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{1,2}}'
+    r'\.[ \t]*')
+DELIVERY_RELATIVE = re.compile(r"who (?:was|had been|had become|had [a-z]+ed)\b[^.!?\n“”\"]{1,200}\.[ \t]*",re.I)
+DELIVERY_RELATIVE_HANDOFF = re.compile(
+    r'\b(?:said|asked|replied|answered|spoke|called|left|departed|walked away|turned to speak)\b',re.I)
+DELIVERY_ASIDE = re.compile(r'(?:Very |Quite )?(?:controlled|calm|quiet|measured)\.[ \t]*',re.I)
+DELIVERY_ACTION = re.compile(
+    rf'(?:Then |And )?(?P<subject>He|She) (?:brightened|flushed|blinked|paused|'
+    r'flushed, schooled (?:his|her) expression, cleared (?:his|her) throat|'
+    r'paused, pressed a finger to (?:his|her) ear, frowning|'
+    r'stared up at (?:him|her)(?:, blinked)?|pursed (?:his|her) lips|'
+    r'was still (?:sleepy|tired)(?:, (?:smiley|drowsy))?|'
+    r'was looking at the [a-z-]+(?: again)?|had no clue what was going on|'
+    r'(?:clenched (?:his|her) teeth|pursed (?:his|her) lips)|'
+    rf'(?:used the {PERSON_TOKEN} (?:activation|trigger) words|gave {PERSON_TOKEN} a thumbs up))\.[ \t]*',re.I)
+DELIVERY_VOICE = re.compile(
+    r'(?P<possessive>His|Her) (?:smirk widened|voice (?:drifted over|went (?:all )?shaky(?: again)?|'
+    r'was (?:hoarse|rough|tight) with [a-z-]+))\.[ \t]*'
+    rf'(?:(?:{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?:could barely|could just) (?:hear|make) it out\.[ \t]*)?'
+    r'|The [a-z-]+ (?:went|drained|faded) out of (?P<owner>his|her) (?:eyes|face|voice)\.[ \t]*',re.I)
+DELIVERY_COMPARISON = re.compile(
+    rf'(?P<subject>He|She) sounded like {PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}(?: too)?,'
+    r'[ \t]+(?:only|but) (?P<owner>his|her) voice was [a-z, -]{3,100}\.[ \t]*',re.I)
+INTERRUPTED_DELIVERY = re.compile(r'[ \t]+Then[ \t]*[—–][ \t]*',re.I)
+FOLLOWS_WITH_VOCAL_REPORT = re.compile(
+    r'\n\n(?P<actor>He|She) (?:cried|shouted|exclaimed|said|called) (?:that|the) last '
+    r'(?:bit|word|line|part|remark)(?: after [^.!?\n“”"]{1,115})?\.',re.I)
+ACT_BEFORE_VOCAL_REPORT = re.compile(
+    rf'(?:^|[”"!?.][ \t]+)(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:nodded|smiled|straightened|took a breath|braced (?:himself|herself))\.[ \t]*\n\n\Z')
+CONTINUED_OUTCRY = re.compile(r'(?:h[iaey]+|ah+|oh+|u[ghr]+)[!]+',re.I)
+DECLINES_AN_OFFER = re.compile(r"\b(?:won[’']t be necessary|no need|don[’']t need (?:that|it))\b",re.I)
+RHETORICAL_DELIVERY_ASIDE = re.compile(
+    r"\s*(?:It|This) (?:was|is|would be) (?:just|only) [^,!?\n“”\"]{1,95},"
+    r" (?:wasn[’']t|isn[’']t|wouldn[’']t) it[?]\s*",re.I)
+GROUP_DIRECTIVE = re.compile(r"Let[’']s (?:go|move|leave|head out|start)(?: now)?[.!]",re.I)
+FOLLOWS_WITH_GROUP_ASSENT = re.compile(
+    r'\n\n(?:They all|The others) (?:nodded|agreed)(?: again| once more)?\.',re.I)
+STANDALONE_REFUSAL = re.compile(
+    r"(?:No[,.!][ \t]+)?I (?:will not|won[’']t|cannot|can not|can[’']t|refuse)[.!?…]+",re.I)
 WORD = re.compile(r"[a-z]+(?:'[a-z]+)?")
 POINT_OF_VIEW = frozenset(('you','your','we','us','our','just'))
 WORD_FORMS = {'wishes':'wish','happened':'happen','wherever':'where'}
@@ -102,6 +154,116 @@ def adjacent_blocks(quotes, report, locations, order):
 
 def spoken(text, quote):
     return ' '.join(text[quote['start']+1:quote['end']-1].split()).replace('’',"'")
+
+
+def completed_delivery_beat(gap, report_ending, role):
+    """Recognize a complete delivery modifier or uninterrupted beats of the reporter."""
+    prose = gap.strip()
+    if not prose:
+        return False
+    if report_ending==',':
+        modifier = ATTACHED_DELIVERY.match(prose)
+        if modifier is None:
+            relative = DELIVERY_RELATIVE.match(prose)
+            if relative and prose[relative.end():] and not DELIVERY_RELATIVE_HANDOFF.search(relative[0]):
+                modifier = relative
+    elif report_ending in ('—','–'):
+        modifier = DELIVERY_IDENTITY.fullmatch(prose)
+    elif report_ending!='.':
+        modifier = DELIVERY_MANNER.match(prose)
+    else:
+        modifier = DELIVERY_ASIDE.match(prose)
+    if modifier:
+        prose = prose[modifier.end():]
+    elif report_ending!='.':
+        return False
+    from .dialogue_context import compatible
+
+    subject = None
+    while prose:
+        if action:=DELIVERY_ACTION.match(prose):
+            actor = action['subject'].casefold()
+            end = action.end()
+        elif voice:=DELIVERY_VOICE.match(prose):
+            actor = 'he' if (voice['possessive'] or voice['owner']).casefold()=='his' else 'she'
+            end = voice.end()
+        elif comparison:=DELIVERY_COMPARISON.match(prose):
+            actor = comparison['subject'].casefold()
+            if comparison['owner'].casefold()!=('his' if actor=='he' else 'her'):
+                return False
+            end = comparison.end()
+        else:
+            return False
+        if subject not in (None,actor) or not compatible(role,actor):
+            return False
+        subject = actor
+        prose = prose[end:]
+    return True
+
+
+def continued_delivery_witness(left, right, following, report, text, locations, blocks, roles, next_start):
+    """Find the printed delivery or source action that carries a quote across its interruption."""
+    from .dialogue_context import SHORT_REPLY, compatible, protected_ownership
+
+    first,second = left['fragment'],right['fragment']
+    if (not report or following or not first['speaker'] or second['speaker'] is not None
+            or first['speaker'] in second.get('excluded_speakers',())
+            or report.get('voice_source') or report.get('kinship_report')
+            or any(row['continued'] or row.get('narrative_use') or row.get('spoken_form')
+                   or row.get('shared_dialogue') or row.get('missing_opening') for row in (first,second))
+            or len(first['parts'])!=1 or len(second['parts'])!=1
+            or first['parts'][0]['block']!=second['parts'][0]['block']
+            or text[left['start']] not in '“"' or text[right['start']] not in '“"'
+            or text[left['end']-1] not in '”"' or text[right['end']-1] not in '”"'
+            or first['mixed_delimiters'] and second['mixed_delimiters']
+            or not left['end']<=report['reporting_start']<report['reporting_end']<=right['start']
+            or text[left['end']:report['reporting_start']].strip()
+            or '\n' in text[left['end']:right['start']]
+            or not (role:=roles.get(first['speaker']))):
+        return None
+    stop = report['reporting_end']
+    actor = report['actor'].casefold()
+    start,end = left['start'],right['end']
+    gap = text[stop:right['start']]
+    after = text[end:next_start]
+    tail = after.split('\n\n',1)[0].strip()
+    content = text[right['start']+1:end-1].strip()
+    if not content.endswith(('.', '!', '?', '—', '–', '…', '--')):
+        return None
+    names = {normalize_name(name) for name in (role['label'],*role.get('aliases',()))}
+    if (recipient:=address(content)) and normalize_name(recipient[0]) in names:
+        return None
+    if actor in ('he','she'):
+        before = text[max(0,start-180):start]
+        named = ACT_BEFORE_VOCAL_REPORT.search(before)
+        if (not named or normalize_name(named['actor']) not in names or not compatible(role,actor)
+                or report['verb'] not in ('cried','shouted','yelled','roared','exclaimed')
+                or gap.strip() or tail or text[stop-1]!='.' or not CONTINUED_OUTCRY.fullmatch(content)):
+            return None
+        start = max(0,start-180)+named.start('actor')
+    elif (actor in ('they','it','i','you','we')
+          or first.get('basis') not in ('explicit_reporting_clause','verified_cast_report')):
+        return None
+    elif completed_delivery_beat(gap,text[stop-1],role):
+        if (STANDALONE_REFUSAL.fullmatch(content)
+                or text[left['end']-2]=='?' and SHORT_REPLY.fullmatch(content)
+                or tail not in ('','.','!','?') and not completed_delivery_beat(tail,'.',role)):
+            return None
+    elif (text[stop-1]=='.' and INTERRUPTED_DELIVERY.fullmatch(gap) and content.endswith('!')
+          and (recognized:=FOLLOWS_WITH_VOCAL_REPORT.match(after))
+          and compatible(role,recognized['actor'].casefold())):
+        end += recognized.end()
+    elif (text[stop-1]=='.' and RHETORICAL_DELIVERY_ASIDE.fullmatch(gap)
+          and DECLINES_AN_OFFER.search(text[left['start']+1:left['end']-1])
+          and GROUP_DIRECTIVE.fullmatch(content) and (assent:=FOLLOWS_WITH_GROUP_ASSENT.match(after))):
+        end += assent.end()
+    else:
+        return None
+    parts = source_parts(text,locations,(start,end))
+    if not parts or any(protected_ownership(blocks[part['block']],part) for part in parts):
+        return None
+    return [{**{key:value for key,value in part.items() if key!='sha256'},'visible_sha256':part['sha256']}
+            for part in parts]
 
 
 def attested_continuation(first, following, report, text, locations, order, *, gesture=None):

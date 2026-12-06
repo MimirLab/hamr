@@ -12299,3 +12299,86 @@ def test_repeated_direct_addresses_anchor_an_interrupted_exchange(cutoff_name,cl
             assert digest(text.encode())==part['visible_sha256']
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
                if 'raised a hand' in unit['text'] or 'growing uneasy' in unit['text'])
+
+
+@pytest.mark.parametrize('bridge,tail,continuation',[
+    (' said Dana, nodding thoughtfully. ', '', True),
+    (' said Dana with a grin. ', '', True),
+    (' said Dana, eyes shining. ', '', True),
+    (' said Dana. She paused. Her voice went shaky again. ', '', True),
+    (' said Dana in a low, steady voice. ', ' And she gave Riley a thumbs up.', True),
+    (' said Dana. Riley paused and took a breath. ', '', False),
+    (' said Dana. ', ' said Riley.', False),
+])
+def test_complete_delivery_report_grounds_the_same_paragraph_continuation(bridge,tail,continuation):
+    doc = Document('The harbor','epub','reported-delivery',[
+        Block('talk',f'“The tide is turning,”{bridge}“We can cross now.”{tail}',{}),
+    ])
+    recipe = {'roles':{'dana':{'label':'Dana'},'riley':{'label':'Riley'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-440','faithful-441')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    assert before[0]['speaker']==after[0]['speaker']=='dana'
+    if not continuation:
+        assert before==after
+        return
+    last = after[-1]
+    assert last['speaker']=='dana'
+    assert last['attribution_witness']['kind']=='exchange'
+    narrator = [unit['text'] for unit in new['utterances'] if unit['cast']['speaker']=='narrator']
+    assert any('said Dana' in text for text in narrator)
+
+
+def test_quoted_expression_inside_a_delivery_clause_stays_with_the_narrator():
+    doc = Document('The harbor','epub','printed-expression',[
+        Block('look','“The tide is turning,” said Dana, giving him a ‘what, me?’ look. “We can cross now.”',{}),
+    ])
+    old,new = [plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-440','faithful-441')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert before==after
+    assert any('what, me?' in unit['text'] and unit['cast']['speaker']=='narrator' for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('paragraph,followup,spoken,continues',[
+    ('“Keep clear!” warned Dana. Then—“Watch out!”', 'She shouted that last bit after the bell rang.',
+     '“Watch out!”', True),
+    ('“Keep clear!” warned Dana. Then—“Watch out!”', 'Riley shouted that last bit after the bell rang.',
+     '“Watch out!”', False),
+    ('“Thanks, but that won’t be necessary,” said Dana hastily. It was just a short crossing, wasn’t it? “Let’s go.”',
+     'They all nodded again.', '“Let’s go.”', True),
+    ('“Thanks, but that won’t be necessary,” said Dana hastily. It was just a short crossing, wasn’t it? “Let’s go.”',
+     'Riley pushed past her.', '“Let’s go.”', False),
+])
+def test_continuation_after_an_interruption_has_a_printed_followup(paragraph,followup,spoken,continues):
+    doc = Document('The harbor','epub','delivery-followup',[
+        Block('turn',paragraph,{}),
+        Block('follow',followup,{}),
+    ])
+    recipe = {'roles':{'dana':{'label':'Dana'},'riley':{'label':'Riley'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-440','faithful-441')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not continues:
+        assert before==after
+        return
+    last = after[-1]
+    assert last['speaker']=='dana'
+    start,end = (last['parts'][0][field] for field in ('start','end'))
+    assert paragraph[start:end]==spoken
+    assert {p['block'] for p in last['attribution_witness']['parts']}=={'turn','follow'}
+    assert any(followup in unit['text'] and unit['cast']['speaker']=='narrator' for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('initial,reply',[
+    ('“Let’s move,”','“Dana, this isn’t safe!”'),
+    ('“Should we cross?”','“No.”'),
+])
+def test_delivery_modifiers_leave_an_unmarked_response_unassigned(initial,reply):
+    doc = Document('The harbor','epub','speaker-switch-control',[
+        Block('call',f'{initial} said Dana, nodding. {reply}',{}),
+    ])
+    recipe = {'roles':{'dana':{'label':'Dana'},'riley':{'label':'Riley'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-440','faithful-441')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert before==after
+    assert after[-1]['speaker'] is None

@@ -2070,11 +2070,11 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
                            parenthetical_roles=None, mixed_closing=False, split_report=None,
                            effortful_completion=False,witnessed_restarts=False,named_report_beats=False,
-                           scene_cutoffs=False):
+                           scene_cutoffs=False,completed_delivery_beats=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SHORT_REPLY, compatible,
                                    continues_native_paragraph, protected_ownership)
-    from .dialogue_callbacks import attested_continuation, source_parts
+    from .dialogue_callbacks import attested_continuation, continued_delivery_witness, source_parts
     from .dialogue_actions import parenthetical_pickup
     from .pdf_layout import adjacent_native_lines
 
@@ -2116,6 +2116,13 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']} for part in exact]
                 yield second,first,{**report,'continuation_witness':proof}
                 continue
+            if completed_delivery_beats:
+                next_quote = context[index+2] if index+2<len(context) else None
+                later = next_quote['start'] if next_quote else len(text)
+                if proof:=continued_delivery_witness(left,right,following,report,text,locations,blocks,
+                                                     parenthetical_roles or {},later):
+                    yield second,first,{**report,'continuation_witness':proof}
+                    continue
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
                     or second['speaker'] is not None
                     or not report or report.get('voice_source') or report.get('kinship_report')
@@ -3705,7 +3712,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             parenthetical_roles=roles if identity_revision>=108 else None,
             mixed_closing=identity_revision>=124,split_report=split_report,effortful_completion=identity_revision>=166,
             witnessed_restarts=identity_revision>=283,named_report_beats=identity_revision>=302,
-            scene_cutoffs=identity_revision>=306,
+            scene_cutoffs=identity_revision>=306,completed_delivery_beats=identity_revision>=324,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
