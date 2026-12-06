@@ -13758,3 +13758,25 @@ def test_quiet_visit_keeps_the_witnessed_host_and_named_visitor(interruption):
         assert results == {'opening': ['Rion', 'Rion'], 'address': ['Rion'], 'recalls': ['Rion', 'Rion'],
                            'continues': ['Rion'], 'question': ['Nora'], 'reply': ['Rion'],
                            'assurance': ['Nora', 'Nora']}
+
+
+@pytest.mark.parametrize('last_reactor', ['Bren', 'Inez'])
+def test_reported_contract_questions_share_the_named_interviewers(last_reactor):
+    document = Document('The contract', 'epub', 'named-negotiators-and-repeated-questions', [
+        Block('names', '“I suppose we can bargain,” said Bren. “Fine,” said Nahla.', {}),
+        Block('other', '“Wait outside,” said Inez.', {}),
+        Block('opening', 'It was interesting to watch Nahla work—she asked him to define every single word in his contract.', {}),
+        Block('more', 'All the while, she peppered him with questions.', {}),
+        Block('other_questions', '“Would you sign it with these restrictions in place?”', {}),
+        Block('reaction', f'That last question had {last_reactor} cringing.', {}),
+        Block('interview', 'When she asked him, “What do you project as the maximum in a year?” '
+              'He said instantly, “Three thousand.” And to the question, '
+              '“What do you project as the minimum in a year?” He said, “One hundred.”', {}),
+        Block('penalty', 'More than once she caught him sneaking in a lie. Bren was sent rolling around.', {}),
+    ])
+    cast = plan(document, {'full_cast': True}, rule_revision='faithful-474')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    quotes = [quote for quote in cast['quotation_fragments'] if quote['parts'][0]['block'] == 'interview']
+    witnessed = [roles[quote['speaker']] for quote in quotes
+                 if any(part['block'] == 'reaction' for part in quote.get('attribution_witness', {}).get('parts', ()))]
+    assert witnessed == (['Nahla', 'Bren', 'Nahla', 'Bren'] if last_reactor == 'Bren' else [])

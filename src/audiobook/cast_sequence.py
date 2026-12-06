@@ -4,6 +4,7 @@ import re
 
 from .cast_conversation import NOTICES_CHANGE, _tag
 from .dialogue_context import compatible, named_roles, narration_index, vocative
+from .dialogue_identity import PERSON_TOKEN
 from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
 from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph, _uninterrupted_proof
 from .dialogue_visits import EXIT, narrative
@@ -106,6 +107,19 @@ NOTICES_TENSION = re.compile(r'\byou seem[ .…]+(?:tense|upset|worried)\b',re.I
 REPORTED_INTERVIEW = re.compile(r'(?:(?:When|Once) )?(?P<asker>he|she) asked (?P<respondent>him|her),[ \t]*',re.I)
 REPORTED_ANSWER = re.compile(r'[ \t]*(?P<actor>he|she) (?:said|answered|replied)(?: [a-z]+ly)?,[ \t]*',re.I)
 NEXT_REPORTED_QUESTION = re.compile(r'[ \t]*(?:And )?to the (?:next )?question,[ \t]*',re.I)
+
+NEGOTIATING_DEFINITIONS = re.compile(
+    rf"\bwatch (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) work[—–]"
+    r"(?P<speaker>he|she) asked (?P<other>him|her) to define\b[^.!?]{6,160}\bcontract\b")
+REACTS_TO_LAST_QUESTION = re.compile(
+    rf"That last (?:one|question) had (?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) "
+    r"(?:cringing|wincing)\b")
+EVALUATES_BARGAIN = re.compile(
+    rf"\b(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) thought (?:he|she) would leave\b")
+CAUGHT_IN_A_LIE = re.compile(
+    rf"\b(?:he|she) caught (?:him|her) sneaking in a lie\b[^“”\"\r\n]{{0,240}}"
+    rf"\b(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) was sent rolling around\b")
+
 
 
 class SourceSequence:
@@ -559,7 +573,26 @@ def quiet_conversation(sequence,pos,scene, *, witnessed_pair=None):
             yield assignments(character,concern),proof,set()
 
 
-def parallel_questions(sequence,pos,scene):
+def witnessed_negotiation_questions(sequence,pos,scene):
+    """Name both pronouns in a reported exchange from the surrounding negotiation."""
+    opening = sequence.text(pos-4) or ''
+    definition = NEGOTIATING_DEFINITIONS.search(opening)
+    reaction = REACTS_TO_LAST_QUESTION.match(sequence.text(pos-1) or '')
+    caught = CAUGHT_IN_A_LIE.search(sequence.text(pos+1) or '')
+    if not definition or not reaction or not caught:
+        return
+    names = sequence.names(scene)
+    questioner,answerer,respondent = (names.get(match['name']) for match in (definition,reaction,caught))
+    if not questioner or not answerer or questioner==answerer or respondent!=answerer:
+        return
+    bystander = EVALUATES_BARGAIN.search(opening)
+    viewer = names.get(bystander['name']) if bystander else None
+    pronouns = (definition['speaker'].casefold(), definition['other'].casefold())
+    if proof:=sequence.proof(pos-4,pos+1,scene,{questioner,answerer,viewer}-{None}):
+        yield from parallel_questions(sequence,pos,scene,witnessed=(questioner,answerer,pronouns,proof))
+
+
+def parallel_questions(sequence,pos,scene, *, witnessed=None):
     """Keep the established interview roles through a second matched question and answer."""
     row = sequence.row(pos,scene,4)
     if not row or row.after.strip() or not (intro:=REPORTED_INTERVIEW.fullmatch(row.before)):
@@ -580,6 +613,13 @@ def parallel_questions(sequence,pos,scene):
             or not all(row.words(i).endswith(('.', '!')) for i in (1,3))
             or len(template)!=len(repeated) or len(template)<5
             or sum(a!=b for a,b in zip(template,repeated))>1):
+        return
+    if witnessed:
+        questioner,answerer,pronouns,proof = witnessed
+        if ((asker,intro['respondent'].casefold())==pronouns
+                and compatible(sequence.roles[questioner],asker)
+                and compatible(sequence.roles[answerer],respondent)):
+            yield [(quote,owner) for quote,owner in zip(row.quotes,(questioner,answerer)*2)],proof,set()
         return
     questioner,answerer = (sequence.speaker(q) for q in row.quotes[:2])
     if (questioner and answerer and questioner!=answerer

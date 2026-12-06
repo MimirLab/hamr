@@ -4448,6 +4448,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             visits = (handoff for pos,group in sequence.turns.items() if len(group)==2
                       for handoff in witnessed_quiet_visit(sequence,pos,group[0]['scene']))
             handoffs = chain(visits,handoffs)
+        if identity_revision>=357:
+            from .cast_sequence import witnessed_negotiation_questions
+
+            hearings = (handoff for pos,group in sequence.turns.items() if len(group)==4
+                        for handoff in witnessed_negotiation_questions(sequence,pos,group[0]['scene']))
+            handoffs = chain(hearings,handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
