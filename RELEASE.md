@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses named actions and replies to keep speakers consistent through training, an interrupted reunion, a duel, and reactions during a broadcast.
+
 - Full Cast keeps a witnessed identity across a continued confrontation. It uses a broadcast handoff or companion action to resolve who speaks in the following exchange.
 
 - Full Cast follows the named speakers through quiet visits, paired questions, and warnings that continue after an arrival.
