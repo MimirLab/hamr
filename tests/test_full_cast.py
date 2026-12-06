@@ -17377,3 +17377,20 @@ def test_waking_dialogue_follows_the_named_sleeper_instead_of_the_observer(awake
         assert [part['block'] for part in proof] == ['0', '1', '2', '3']
     else:
         assert witnessed == []
+
+
+@pytest.mark.parametrize('marked', [True, False])
+def test_solo_decision_requires_the_printed_style_and_witnessed_action(marked):
+    text = "Let's even the odds."
+    inline = [{'source_start': 0, 'source_end': len(text), 'kind': 'font_style', 'style': 'italic', 'source': text}]
+    passages = [
+        Block('entry', 'Ivo peered in, scratching his head.', {}),
+        Block('deliberation', 'He was going to save all his Law stuff for one big binge, too.', {}),
+        Block('decision', text, {'inline_semantics': inline} if marked else {}),
+        Block('action', "He took out the two Fire Law Fruit he'd got and downed them.", {}),
+    ]
+    document = Document('The cavern', 'text', 'witnessed-solo-decision', passages)
+    policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}
+    result = plan(document, policy, rule_revision='faithful-532')
+    spoken, = [line for line in result['utterances'] if line['text'] == text]
+    assert spoken['cast']['speaker'] == ('ivo' if marked else 'narrator')

@@ -360,13 +360,14 @@ def carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,names):
     return actor,[*lead,*_paragraph_proof((Paragraph(chapter,title,()),)),*tail]
 
 
-def continuing_combat_proof(blocks):
+def continuing_combat_proof(blocks, *, entry_exceptions=()):
     paragraphs = []
     for block in blocks:
         source = _body_source(block, None)
         if (source is None or VISIT_BREAK.search(source)
                 or any(match['actor'].casefold() not in ('the next time it','this time it')
-                       for match in ENTRY.finditer(source))):
+                       for match in ENTRY.finditer(source))
+                and not any(exception.fullmatch(source) for exception in entry_exceptions)):
             return None
         paragraphs.append(Paragraph(block, source, ()))
     return _paragraph_proof(paragraphs)
@@ -488,9 +489,138 @@ def witnessed_private_reflection(blocks, index, scene, scenes, names, text, mark
                 return speaker, proof
 
 
+
+IDENTIFIES_MISSING_PERSON = re.compile(rf"So there[’\x27]s that (?P<name>{ACTOR}), I guess\.")
+NOTICES_SCOUTING_BLIP = re.compile(r'\bpopped up on the edge of (?:his|her) mini[ -]map[—–](?:he|she) crept closer, into a clearing\.')
+SUSPECTS_MISSING_PERSON_DIED = re.compile(rf'And if (?P<name>{ACTOR}) had died here(?:…|\.{3})')
+PROMISES_TO_BE_CAREFUL = re.compile(rf'[”"][ \t]+said (?P<name>{ACTOR})\.[ \t]+[“"]I[’\x27]ll be careful\.[”"]$')
+DEPARTS_AFTER_A_WAVE = re.compile(r'(?:He|She) gave them all a wave before (?:he|she) set off\.')
+
+IS_SURPRISED_BY_SPEED = re.compile(r"Shit[,]? that thing[’\x27]s fast\.", re.I)
+FREES_SELF_FROM_RESTRAINT = re.compile(r'\b(?:He|She) wriggled out, panting, twitching all over, but free\.')
+FENDS_OFF_ADDITIONAL_LASHES = re.compile(
+    r'[ \t]*Maybe (?:he|she) should have seen it coming, lightning and all\..+\b(?:he|she) fended them off one by one[—–]')
+IS_LASHED_IN_CHEST = re.compile(r'Then a coil slipped right through (?:his|her) web of parries and lashed (?:him|her) in the chest\.')
+OBSERVES_LIGHTNING_CABLES = re.compile(rf"\bFour thick steel cables.+?caught (?P<name>{ACTOR})[’\x27]s attention\.")
+
+EVENS_THE_ODDS = re.compile(r"Let[’\x27]s even the odds\.", re.I)
+SAVES_LAW_TREASURES = re.compile(r'(?:He|She) was going to save all (?:his|her) Law stuff for one big binge(?:, too)?\.')
+CONSUMES_LAW_FRUIT = re.compile(r'(?:He|She) took out the two [A-Z][a-z]+ Law Fruit (?:he|she)[’\x27]d got and downed them\b')
+EXAMINES_THE_CAVERN = re.compile(r'(?P<name>'+ACTOR+r') peered in, scratching (?:his|her) head\.')
+
+CHUCKS_AXE_AT_FLYING_TARGET = re.compile(r'\b(?:He|She) chucked an Axe after it, and another\.[ \t]*$')
+USES_SLASH = re.compile(r'[A-Z][a-z]+ [A-Z][a-z]+ Slash!')
+MISSES_THE_STRIKE = re.compile(r'(?:He|She) missed\.')
+MISSES_AGAIN = re.compile(r'(?:…|\.{3})(?:He|She) missed again\.')
+POCKETS_THE_TREASURE = re.compile(rf'(?P<name>{ACTOR}) pocketed it happily\.')
+LENDS_INSPIRATION = re.compile(rf'Maybe (?:he|she) could take a page out of {ACTOR}[’\x27]s book\.')
+
+WEAPON_CYCLONE = re.compile(r'[A-Z][a-z]+ Cyclone!')
+LETS_AXES_FLY = re.compile(r'[ \t]*(?:He|She) let (?:his|her) axes fly\.[ \t]*$')
+ATTACKED_FROM_FOUR_SIDES = re.compile(r'They had (?:him|her) from four sides at once\..+[—–]$')
+REVOLUTIONS_MAKE_GALE = re.compile(r'The first revolution picked up a strong gust\b.+\bgale\.')
+DUNGEON_JOURNEY_CONTINUES = re.compile(
+    r'(?:[A-Z][a-z]+|\d+) dungeons and (?:[a-z]+|\d+) hours later, (?:he|she) saw the edge of the final dungeon[—–]')
+BRINGS_AXE_BACK = re.compile(rf'\bSo (?P<name>{ACTOR}) brought (?:his|her) Axe back around, looped it wide, and threw\b')
+ENDS_WITH_INTENDED_DESTINATION = re.compile(r'(?:He|She) was ready for [A-Z][^.!?]{4,60}\.')
+TRAVEL_PROOF_ENTRY_EXCEPTIONS = (
+    re.compile(r'Then (?:his|her) other (?:Axe|Blade) came in from the opposite side and finished the job\.'),
+    re.compile(r'You have entered:[ 	]+Dungeon:[ 	]+[^.!?]+ \([A-Z]\)'),
+)
+
+
+def witnessed_marked_solo_action(blocks, index, scene, scenes, names, text, span, quotations):
+    start, end = span
+    words = text[start:end]
+
+    def nearby(offset):
+        position = index + offset
+        if 0 <= position < len(blocks):
+            block = blocks[position]
+            if scenes[block.id] == scene and usable(block):
+                return visible_source(block)
+        return ''
+
+    def prove(owner, first, last, *, referents=None):
+        if not owner or not nearby(first) or not nearby(last):
+            return None
+        scope = blocks[index + first:index + last + 1]
+        if any(scenes[block.id] != scene for block in scope):
+            return None
+        for block in scope:
+            if any(speaker not in (None, owner) for _, speaker in quotations.get(block.id, ())):
+                return None
+            if referents:
+                source = visible_source(block)
+                if not referents.fullmatch(source) and any(
+                        participant != owner for _, _, participant in narration_index(source, (), names)):
+                    return None
+        if proof := _uninterrupted_proof(scope, None):
+            return owner, proof
+
+    if ((missing := IDENTIFIES_MISSING_PERSON.fullmatch(words)) and end == len(text)
+            and text[:start].rstrip().endswith('A bare clearing with nothing around.')
+            and NOTICES_SCOUTING_BLIP.search(nearby(-1))
+            and (speculates := SUSPECTS_MISSING_PERSON_DIED.fullmatch(nearby(1)))
+            and missing['name'] == speculates['name']):
+        for offset in range(-3, -14, -1):
+            cue = PROMISES_TO_BE_CAREFUL.search(nearby(offset))
+            if cue and DEPARTS_AFTER_A_WAVE.match(nearby(offset + 1)):
+                return prove(role(names, cue), offset, 1)
+
+    if (not start and IS_SURPRISED_BY_SPEED.fullmatch(words)
+            and FENDS_OFF_ADDITIONAL_LASHES.match(text, end)
+            and FREES_SELF_FROM_RESTRAINT.search(nearby(-2))
+            and HEALTH_WARNING.fullmatch(nearby(-1)) and IS_LASHED_IN_CHEST.match(nearby(1))
+            and HEALTH_WARNING.fullmatch(nearby(2))):
+        for offset in range(-3, -18, -1):
+            if speaker := role(names, OBSERVES_LIGHTNING_CABLES.search(nearby(offset))):
+                return prove(speaker, offset, 2)
+
+    if (span == (0, len(text)) and EVENS_THE_ODDS.fullmatch(words)
+            and SAVES_LAW_TREASURES.match(nearby(-1)) and CONSUMES_LAW_FRUIT.match(nearby(1))):
+        for offset in range(-2, -17, -1):
+            if speaker := role(names, EXAMINES_THE_CAVERN.match(nearby(offset))):
+                return prove(speaker, offset, 1)
+
+    if (end == len(text) and USES_SLASH.fullmatch(words)
+            and CHUCKS_AXE_AT_FLYING_TARGET.search(text, 0, start)
+            and MISSES_THE_STRIKE.fullmatch(nearby(1)) and MISSES_AGAIN.fullmatch(nearby(2))):
+        for offset in range(-2, -38, -1):
+            if speaker := role(names, POCKETS_THE_TREASURE.match(nearby(offset))):
+                return prove(speaker, offset, 2, referents=LENDS_INSPIRATION)
+
+    if (not start and WEAPON_CYCLONE.fullmatch(words) and LETS_AXES_FLY.fullmatch(text, end)
+            and ATTACKED_FROM_FOUR_SIDES.fullmatch(nearby(-1)) and REVOLUTIONS_MAKE_GALE.match(nearby(1))):
+        return axe_wielder_across_travel_divider(blocks, index, scenes, names, quotations)
+
+
+def axe_wielder_across_travel_divider(blocks, index, scenes, names, quotations):
+    chapter = blocks[index].chapter
+    for split in range(max(index - 34, 1), index - 20):
+        divider = blocks[split]
+        if (divider.chapter != chapter or visible_source(divider) not in ('***', '* * *')
+                or not ENDS_WITH_INTENDED_DESTINATION.fullmatch(visible_source(blocks[split - 1]))
+                or not DUNGEON_JOURNEY_CONTINUES.match(visible_source(blocks[split + 1]))):
+            continue
+        for anchor in range(max(0, split - 11), split):
+            speaker = role(names, BRINGS_AXE_BACK.search(visible_source(blocks[anchor])))
+            lead, tail = blocks[anchor:split], blocks[split + 1:index + 2]
+            if (not speaker or blocks[anchor].chapter != chapter or scenes[blocks[anchor].id] == scenes[blocks[index].id]
+                    or len({scenes[block.id] for block in lead}) != 1 or len({scenes[block.id] for block in tail}) != 1):
+                continue
+            if any(quotations.get(block.id) or any(
+                    participant != speaker for _, _, participant in narration_index(visible_source(block), (), names)
+            ) for block in (*lead, *tail)):
+                continue
+            if ((prior := continuing_combat_proof(lead, entry_exceptions=TRAVEL_PROOF_ENTRY_EXCEPTIONS))
+                    and (after := continuing_combat_proof(tail, entry_exceptions=TRAVEL_PROOF_ENTRY_EXCEPTIONS))):
+                middle = _paragraph_proof((Paragraph(divider, visible_source(divider), ()),))
+                return speaker, [*prior, *middle, *after]
+
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
                                direct_reactions=False,applied_skills=None,combat_reactions=False,
-                               private_reflections=False,encounter_reactions=False):
+                               private_reflections=False,encounter_reactions=False,solo_actions=False):
     from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
@@ -571,6 +701,9 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                     cued = resumed is not None
                 if not resumed and span == full_span:
                     resumed = reflection
+                if not resumed and solo_actions and span in marks:
+                    resumed = witnessed_marked_solo_action(
+                        blocks, index, scene, scenes, labels[scene], text, span, quotations)
                 if not resumed:
                     continue
                 owner,proof = resumed
