@@ -14234,3 +14234,29 @@ def test_briefing_clarification_follows_the_repeated_named_respondent(laughs):
                      {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
     assert witnessed == ({'assessment': 'Alma', 'explains': 'Soren', 'answers': 'Soren'}
                          if laughs == 'Soren' else {})
+@pytest.mark.parametrize('addresses_companion', [True,False])
+def test_manual_label_remains_in_the_named_explorers_spoken_speculation(addresses_companion):
+    reaction = 'Dane was happy with how things were going.' if addresses_companion else 'Nora was happy with how things were going.'
+    texts = [
+        '“A thought,” said Nora. “I wonder what it’s all for. Look…” she pointed at the gate, “It was built.”',
+        '“Maybe.”','“Have you thought about it?”','“No.”','They walked in silence.',
+        '“There has to be a reason, does there not?”',
+        '“Hmm.”',
+        '“The evidence is here. This—” she waved around the B-grade manual—“says Mount Hall. Somebody printed it.”',
+        f'“Eh.” {reaction}',
+        '“You don’t care, do you?” said Nora, looking up at him. “You just want to get out.”',
+        'He shrugged. “Pretty much.”','She grinned, punching him playfully. “You big grouch!”',
+    ]
+    doc = Document('The gate','text','travelling-speculation-witnesses',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'nora':{'label':'Nora'}}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-487','faithful-488')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if addresses_companion:
+        assert [r['speaker'] for r in new if r['parts'][0]['block']=='7'] == ['nora','nora']
+        assert [r['speaker'] for r in new if r['parts'][0]['block'] in {'6','8','10'}] == ['dane'] * 3
+        assert any('she waved around' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
+    else:
+        assert new == old
