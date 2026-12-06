@@ -5508,3 +5508,51 @@ def test_a_description_request_does_not_establish_a_report(source,quote,rejected
     ledger = {'revision':cast_claims.REVISION,'packets':{'interview':{'windows':{'all':window}}}}
     accepted = cast_claims.accepted([packet],ledger)['milo']
     assert set(accepted['claims']) == (set() if rejected else {claim['id']})
+
+
+@pytest.mark.parametrize('source,quoted,scope',[
+    ('At noon Mina flinched when the bell rang. Pavel saw the reaction.',False,'event'),
+    ('Pavel worked at the station for ten years. Mina flinched when the bell rang.',False,'event'),
+    ('Pavel worked at the station for ten years, but Mina flinched when the bell rang.',False,'event'),
+    ('While Pavel worked at the station for ten years, Mina flinched when the bell rang.',False,'event'),
+    ('Mina could start working at the station in the next few days.',False,'event'),
+    ('Mina flinched and then said, “I worked for ten years.”',True,'event'),
+    ('Mina filled in for Pavel throughout the winter.',False,'narrative_phase'),
+    ('From the flood in November until repairs ended in spring, Mina filled in for Pavel.',False,'narrative_phase'),
+    ('For six months Mina filled in for Pavel.',False,'narrative_phase'),
+    ('For six months, Mina filled in for Pavel.',False,'narrative_phase'),
+    ('Mina took care of Pavel throughout his childhood.',False,'narrative_phase'),
+])
+def test_single_scene_portrayal_phase_needs_printed_duration(source, quoted, scope):
+    import re
+
+    from audiobook import cast_claims
+
+    mentions = [{'role':m[0].lower(),'start':m.start(),'end':m.end()}
+                for m in re.finditer(r'\b(?:Mina|Pavel)\b',source)]
+    speech = ([{'speaker':'mina','basis':'manual','start':source.index('“'),'end':source.index('”')+1}]
+              if quoted else [])
+    row = {'id':'e','source':{'text':source},'chapter':'One','scene':1,'mentions':mentions,'speech':speech}
+    statement = ('Mina filled in for Pavel.' if 'filled' in source
+                 else 'Mina reacts to Pavel or the events around him.')
+    claim = {'role':'mina','related_role':'pavel','facet':'relationships','scope':'narrative_phase',
+             'basis':'narrator_assertion','stance':'asserted','support':['e'],'statement':statement}
+    claim['id'] = key(claim)[:24]
+    packet = {'id':'p','role':'mina','labels':{'mina':'Mina','pavel':'Pavel'},'evidence':[row],
+              'check_portrayal_phase':True}
+
+    class Reviewer:
+        def decide(self,messages,schema,budget):
+            fields = schema['properties']['c1']['properties']
+            return {'c1':{'verdict':'supported','scope':'narrative_phase',
+                          'witnesses':fields['witnesses']['items']['enum']}},{}
+
+    verdicts,validity,proof,_ = cast_claims.review(Reviewer,packet,[row],[claim])
+    assert verdicts == {claim['id']:'supported'}
+    assert validity == {claim['id']:scope}
+    saved = {'evidence':['e'],'claims':[claim],'validity':{claim['id']:'narrative_phase'},
+             'witnesses':proof,'verdicts':verdicts}
+    ledger = {'revision':cast_claims.REVISION,'packets':{'p':{'windows':{'all':saved}}}}
+    projected, = cast_claims.accepted([packet],ledger)['mina']['claims'].values()
+    assert projected['scope'] == scope
+    assert projected['witnesses'] == proof[claim['id']]

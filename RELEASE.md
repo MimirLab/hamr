@@ -14,6 +14,7 @@
 - Full Cast checks the cited text for audible behavior before using a physical description as evidence of how a character speaks.
 - A Full Cast biography checks who observed whom before turning a narrated description into a claim about a character’s perception.
 - Full Cast checks who actually gave a description in a reported conversation before adding it to a character’s biography.
+- Full Cast keeps a narrated observation local to its scene when the source gives no duration for a longer character phase.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 
