@@ -13817,3 +13817,68 @@ def test_contract_warning_uses_the_named_response_after_the_instruction(responde
                 if q['parts'][0]['block'] in {'clarification','instruction'}
                 and any(part['block'] == 'confirmation' for part in q.get('attribution_witness', {}).get('parts', ()))}
     assert restored == ({'clarification':'Lea','instruction':'Niko'} if respondent == 'Lea' else {})
+@pytest.mark.parametrize('reporter',['Red Baron','Black Baron'])
+def test_a_witnessed_reply_keeps_a_titled_speakers_question_with_the_same_actor(reporter):
+    passages = [
+        '“I came to answer the challenge,” said Dante. “I accepted it.”',
+        'The Red Baron looked at him. Really looked.',
+        '“No, you didn’t,” he breathed at last. “You’re like me!”',
+        'Dante was silent. Then slowly, he began to smile. “Not quite,” he said. “But close.”',
+        f'“Who sent you, Dante Hale?” purred {reporter}, “Was it the captain?”',
+        '“I’m here on my own.”',
+    ]
+    document = Document('The challenge','text','witnessed-confrontation',
+                        [Block(str(index),source,{}) for index,source in enumerate(passages)])
+    roles = {'dante':{'label':'Dante'},'baron':{'label':'the Red Baron'}}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-477')
+    rows = {}
+    for fragment in reading['full_cast']['quotation_fragments']:
+        rows.setdefault(fragment['parts'][0]['block'],[]).append(fragment)
+    assert [fragment['speaker'] for fragment in rows['2']]==['baron','baron']
+    assert [fragment['speaker'] for fragment in rows['3']]==['dante','dante']
+    if reporter=='Red Baron':
+        assert [fragment['speaker'] for fragment in rows['4']]==['baron','baron']
+        assert rows['5'][0]['speaker']=='dante'
+    else:
+        assert not rows['5'][0].get('attribution_witness')
+
+
+@pytest.mark.parametrize('motion',['charging','looking'])
+def test_the_named_opponent_keeps_one_role_across_the_chapter_break(motion):
+    previous,next_chapter = 'Chapter One','Chapter Two'
+    document = Document('The fight','text','continued-confrontation',[
+        Block('first','“Again!” said the Red Baron.',{},chapter=previous),
+        Block('pause','His eyes narrowed.',{},chapter=previous),
+        Block('closing','He charged Dante for the last time.',{},chapter=previous),
+        Block('heading',next_chapter,{},role='heading',chapter=next_chapter),
+        Block('opening','Dante knew he was running out of time.',{},chapter=next_chapter),
+        Block('resumption',f'As he saw the Red Baron {motion} toward him, he held his ground.',{},chapter=next_chapter),
+        Block('second','“Once more,” said the Red Baron.',{},chapter=next_chapter),
+    ])
+    reading = plan(document,{'full_cast':{}},rule_revision='faithful-477')['full_cast']
+    owners = [row['speaker'] for row in reading['quotation_fragments']]
+    assert len(owners)==2 and all(owners)
+    aliases = [row for row in reading.get('identity_links',()) if row['basis']=='continued_confrontation']
+    if motion=='charging':
+        assert owners[0]==owners[1] and len(aliases)==1
+        assert {part['block'] for part in aliases[0]['evidence']}=={'first','closing','heading','opening','resumption'}
+    else:
+        assert owners[0]!=owners[1] and not aliases
+
+
+def test_a_witnessed_retort_stays_with_the_actor_who_cannot_finish_speaking():
+    texts = [
+        'He blocked one blow after another after another. Slowly, the Red Baron was pushing through.',
+        'The falling beams trapped the Baron in the doorway.',
+        'Then the fire was up to his neck. “You sly one!” He chuckled. “You sly—”',
+        'Then he couldn’t speak. Dante stood there shaking; he imagined the Red Baron was laughing.',
+    ]
+    document = Document('The fight','text','witnessed-broken-retort',
+                        [Block(str(i),text,{}) for i,text in enumerate(texts)])
+    roles = {'dante':{'label':'Dante'},'baron':{'label':'the Red Baron'}}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-477')
+    retort = reading['full_cast']['quotation_fragments']
+    assert len(retort)==2
+    assert all(row['speaker']=='baron' and row['attribution_witness']['kind']=='exchange' for row in retort)
+    aside, = [unit for unit in reading['utterances'] if 'He chuckled.' in unit['text']]
+    assert aside['cast']['speaker']=='narrator'

@@ -3527,6 +3527,19 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         fragment['attribution_witness'] = {'kind':'exchange','parts':[
                             {**{key:value for key,value in part.items() if key!='sha256'},
                              'visible_sha256':part['sha256']} for part in evidence]}
+        if identity_revision>=360:
+            from .dialogue_confrontation import confrontations_continued_at_a_chapter_break
+
+            for title,earlier,later,evidence in confrontations_continued_at_a_chapter_break(
+                    document.blocks,block_scenes,identity_reports,bindings,visible_source):
+                retired = bindings[title,later]
+                if link:=merge_alias(bindings,roles,fixed,title,title,evidence,
+                                     basis='continued_confrontation',redirected=redirected,scope=later,
+                                     preferred_scope=earlier,distinct=distinct,join_scopes=True):
+                    approved.append({**link,'from_role':retired,'scenes':[earlier,later]})
+                    for turn,identifier in narrated_subjects.items():
+                        if identifier==retired:
+                            narrated_subjects[turn] = link['role']
         if identity_revision>=226:
             from .cast_sequence import SourceSequence
             from .character_review import merge_alias
@@ -4462,6 +4475,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_arrivals import witnessed_arrival_warning
 
             handoffs = chain(witnessed_arrival_warning(sequence),handoffs)
+        if identity_revision>=360:
+            from .dialogue_confrontation import witnessed_confrontations
+
+            handoffs = chain(witnessed_confrontations(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
