@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast grounds a field reporter’s lines in her printed credit, separates a daughter’s outcry from her mother’s reply, and follows the named guide and evaluator through their exchanges.
+
 - Full Cast follows the named speakers through a duel and its aftermath. An expedition’s later broadcast credit also restores the reporter’s earlier introduction and profiles.
 
 - Full Cast assigns the quoted auction briefing to the character who brings the funds and delivers the pass. A separately witnessed rescue keeps the injured speaker’s instructions distinct from the companion’s encouragement.
