@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows a trainer and partner through practical feedback, tracks a studio guest’s introduction, and uses independently witnessed actions to assign breakthrough reactions.
+
 - Full Cast uses marked skill text, a named battle action, and the actor’s follow-through to identify battle invocations.
 
 - Full Cast uses visible actions to identify a guest’s congratulations, a listener’s refusal, and a speaker’s brief greetings. Recorded workshop demonstrations use their own participants’ voice cues.
