@@ -70,6 +70,25 @@ RECOGNIZES_BIDDER = re.compile(
     rf'It had to be (?P<name>{REPORT_NAME})\.[ \t]*')
 COUNTERBID = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:countered|bid again)\.[ \t]*')
 ANOTHER_BID = re.compile(r'[ \t]*said another voice\.[ \t]*')
+RETURNS_WITH_FUNDS = re.compile(
+    rf'\b(?P<name>{REPORT_NAME}) (?:was off to|went to|headed to) [^.!?]{{3,65}}\.[ \t]+'
+    r'(?P<actor>She|He) returned with \d')
+BRIEFS_BIDDER = re.compile(
+    r'(?P<actor>She|He) (?:gave (?P<other>him|her) (?:a|the) briefing|briefed (?P<recipient>him|her))'
+    r'\b[^.!?]{0,115}\b(?:[Aa]uction|bidding)\b')
+REPORTS_ENTRY_RULE = re.compile(r'\b(?P<actor>she|he) said\.', re.I)
+HANDS_ENTRY_ITEM = re.compile(
+    r'[ \t]*(?P<actor>she|he) said, and handed (?P<other>him|her) [^.!?]{3,75}\.'
+    r'(?:[ \t]+(?:She|He) had one for (?:herself|himself) too\.)?[ \t]*')
+EXPLAINS_ENTRY = re.compile(r'[ \t]*(?P<actor>she|he) explained\.[ \t]*')
+PASSES_TRADING_FUNDS = re.compile(
+    r'(?P<actor>She|He) (?:pressed|slipped|put) [^.!?]{4,100} into (?P<other>his|her) (?:palm|hand)\.')
+EXPLAINS_EXCHANGE_RATE = re.compile(r'\b(?:converts?|is (?:equal to|worth)|equals)\b[^.!?]{3,85}\.', re.I)
+ESTIMATES_AMOUNT = re.compile(rf'\b(?:sounded|seemed|looked) like (?:a lot|enough) to (?P<name>{REPORT_NAME})\.')
+CONSIDERS_FUNDS = re.compile(r'(?P<actor>She|He) (?:nodded|hesitated)(?:, bit (?:her|his) lip)?\.[ \t]*')
+IS_ENOUGH = re.compile(r'\b(?:should|will|might) be enough[.!]', re.I)
+WORRIES_ABOUT_PREPARATION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:was concerned|looked worried), but (?P<listener>{REPORT_NAME})\b')
 
 
 def calls_a_bid(sequence, pos, scene, bid):
@@ -225,3 +244,40 @@ def witnessed_auction_catalogue(sequence):
                 yield from opens_item_bidding(sequence, pos, scene, row)
             elif words.endswith(',') and BID.fullmatch(words[:-1] + '.'):
                 yield from identifies_bidding_voice(sequence, pos, scene, row)
+
+
+def witnessed_auction_briefings(sequence):
+    """Follow the person who brings the funds through an uninterrupted buyer briefing."""
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        entry = sequence.row(pos, scene, 1)
+        if not entry or not (handoff := HANDS_ENTRY_ITEM.fullmatch(entry.after)):
+            continue
+        if not ((indirect := REPORTS_ENTRY_RULE.search(entry.before))
+                and (funds := RETURNS_WITH_FUNDS.search(sequence.text(pos - 3) or ''))
+                and (briefing := BRIEFS_BIDDER.match(sequence.text(pos - 1) or ''))):
+            continue
+        explanation = sequence.row(pos + 1, scene, 2)
+        terms = sequence.row(pos + 3, scene, 1)
+        closing = sequence.row(pos + 5, scene, 1)
+        if (not explanation or explanation.before.strip() or explanation.after.strip()
+                or not (tag := EXPLAINS_ENTRY.fullmatch(gap(explanation))) or not bare(terms)
+                or not EXPLAINS_EXCHANGE_RATE.search(terms.words()) or not closing or closing.after.strip()
+                or not IS_ENOUGH.search(closing.words())
+                or not (reaction := CONSIDERS_FUNDS.fullmatch(closing.before))
+                or not (transfer := PASSES_TRADING_FUNDS.fullmatch(sequence.text(pos + 2) or ''))):
+            continue
+        actor = person(sequence, scene, funds)
+        listener = person(sequence, scene, ESTIMATES_AMOUNT.search(sequence.text(pos + 4) or ''))
+        ending = WORRIES_ABOUT_PREPARATION.match(sequence.text(pos + 6) or '')
+        if (not actor or not listener or listener == actor or not ending
+                or person(sequence, scene, ending) != actor
+                or person(sequence, scene, {'name': ending['listener']}) != listener):
+            continue
+        cues = (funds, briefing, indirect, handoff, tag, transfer, reaction)
+        pronouns = {cue['actor'].casefold() for cue in cues}
+        other = briefing['other'] or briefing['recipient']
+        if (len(pronouns) == 1 and compatible(sequence.roles[actor], handoff['actor'])
+                and other == handoff['other'] and transfer['other'] == {'him': 'his', 'her': 'her'}[other]
+                and (proof := sequence.proof(pos - 3, pos + 6, scene, {actor, listener}, narrated_transitions=True))):
+            yield assignments(actor, entry, explanation, terms, closing), proof, ()

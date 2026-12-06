@@ -15333,3 +15333,71 @@ def test_arena_reactions_use_the_witnesses_and_the_officials_address(official_ad
         assert ward_question['attribution_witness']['parts'][-1]['block'] == '11'
     else:
         assert ward_question == next(q for q in old if q['parts'][0]['block'] == '10')
+
+
+@pytest.mark.parametrize('delivery_actor,preparer', [('she', 'Celia'), ('he', 'Celia'), ('she', 'Daphne')])
+def test_auction_briefing_keeps_indirect_report_and_actions_in_narration(delivery_actor, preparer):
+    lines = [
+        'After supper, Celia went to the merchant hall. She returned with 30 trade tokens.',
+        'Rolan wondered how she could gather that much.',
+        'She briefed him about the auction.',
+        f'They would start at dusk, she said. “Take this,” {delivery_actor} said, and handed him a paper pass.',
+        '“The sale is private,” she explained. “Use the pass to enter through the side gate.”',
+        'She slipped a leather pouch into his hand.',
+        '“One trade token equals three silver pieces. We can use those to bid.”',
+        'That sounded like a lot to Rolan.',
+        'She nodded, bit her lip. “That should be enough.”',
+        f'{preparer} was concerned, but Rolan had seen her prepare for worse.',
+    ]
+    doc = Document('The briefing', 'epub', 'auction-briefing', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {name.casefold(): {'label': name}
+                                     for name in ('Celia', 'Daphne', 'Rolan')}}}
+    old, new = [plan(doc, policy, rule_revision=rule) for rule in ('faithful-505', 'faithful-506')]
+    previous, current = (item['full_cast']['quotation_fragments'] for item in (old, new))
+    assert len(current) == 5
+    assert [q['parts'] for q in current] == [q['parts'] for q in previous]
+    if (delivery_actor, preparer) == ('she', 'Celia'):
+        assert {q['speaker'] for q in current} == {'celia'}
+        assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in current)
+        assert any(unit['text'].startswith('They would start at dusk')
+                   and unit['cast']['speaker'] == 'narrator' for unit in new['utterances'])
+    else:
+        assert current == previous
+
+
+@pytest.mark.parametrize('brushed_away_tears', ['Mira', 'Kara'])
+def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_away_tears):
+    lines = [
+        'A gap opened in the smoke. There was Mira, panting heavily, looking down.',
+        '“Nooo!” She cried. She cradled Ivo’s head. “Stay with me, Ivo! Please!”',
+        'Ivo tried to sit up. Mira held him steady.',
+        'Flakes of bark settled on the stones.',
+        '“Not… dying,” Ivo croaked. His throat scratched with every word.',
+        '“Oh.”',
+        '“Will be… fine.”',
+        'He pointed at the tree. “You. Stop. The tree. I’ll catch up…”',
+        'He groaned, lying back. “First… rest…”',
+        f'{brushed_away_tears} wiped away tears, sniffling. “Okay…”',
+        '“Counting… on you.”',
+        'Mira nodded very quickly. “Okay!”',
+        '“Go.”',
+        'And Mira jumped up, her hands shaking.',
+    ]
+    doc = Document('Duel rescue', 'epub', 'duel-rescue', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Ivo', 'Mira', 'Kara')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-501', 'faithful-506')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if brushed_away_tears == 'Kara':
+        assert new == old
+        return
+    expected = {'1': ['mira', 'mira'], '7': ['ivo'], '8': ['ivo'], '9': ['mira'], '12': ['ivo']}
+    for block, owners in expected.items():
+        rows = [q for q in new if q['parts'][0]['block'] == block]
+        assert [q['speaker'] for q in rows] == owners
+        assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in rows)

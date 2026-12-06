@@ -4,6 +4,7 @@ import re
 
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -178,3 +179,65 @@ def witnessed_injured_escorts(sequence):
         escort = sequence.row(pos, scene, 2)
         if escort and ENCOURAGES_INJURED.search(escort.words()):
             yield from guide_escorts_injured_companion(sequence, pos, scene, escort)
+
+
+RESCUE_APPEARS_OVER_PATIENT = re.compile(
+    rf'\bThere was (?P<name>{REPORT_NAME}), panting heavily, looking down\.')
+RESCUE_CRIES_OUT = re.compile(r'no{2,}!', re.I)
+RESCUE_CRADLES_PATIENT = re.compile(
+    rf'[ \t]*(?:He|She) cried\.[ \t]+(?:He|She) cradled (?P<name>{REPORT_NAME})[’\x27]s head\.[ \t]*')
+RESCUE_STAY_WITH_ME = re.compile(rf'(?i:stay with me), (?P<name>{REPORT_NAME})[!.]')
+RESCUE_DENIES_DYING = re.compile(r'not[.… \t]+dying[,.!]', re.I)
+RESCUE_PATIENT_CROAKS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) croaked\.[ \t]*')
+RESCUE_POINTS_AT_TARGET = re.compile(r'(?:He|She) pointed at the (?:tree|monster|creature|enemy)\.[ \t]*')
+RESCUE_BREATHLESS_INSTRUCTION = re.compile(r'You\.[ \t]+(?:Kill|Stop|Finish)\.[ \t]+[^.!?]{3,22}\.', re.I)
+RESCUE_NEEDS_REST = re.compile(r'First[.… \t]+rest[.…!]+', re.I)
+RESCUE_LIES_BACK = re.compile(r'(?:He|She) groaned, (?:laying|lying) back\.[ \t]*')
+RESCUE_WIPES_TEARS = re.compile(rf'(?P<name>{REPORT_NAME}) wiped away tears(?:, sniffling)?\.[ \t]*')
+RESCUE_ACKNOWLEDGES = re.compile(r'(?:okay|all right)[.…!]+', re.I)
+RESCUE_COUNTS_ON_HELP = re.compile(r'Counting[.… \t]+on you[.!]', re.I)
+RESCUE_NODS_TO_PATIENT = re.compile(rf'(?P<name>{REPORT_NAME}) nodded very quickly\.')
+RESCUE_SIGNALS_TO_LEAVE = re.compile(r'go[.!]', re.I)
+RESCUE_ACTS = re.compile(rf'(?:And )?(?P<name>{REPORT_NAME}) jumped up\b')
+
+
+def speaks_during_duel_rescue(sequence, pos, scene, denial):
+    comforts, instructs, rests, asks, encouragement, confirms, signal = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-3, 2), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (8, 1)))
+    appeared = sequence.text(pos - 4) or ''
+    patient = person(sequence, scene, RESCUE_PATIENT_CROAKS.match(denial.after))
+    companion = person(sequence, scene, RESCUE_APPEARS_OVER_PATIENT.search(appeared))
+    if (not patient or not companion or patient == companion or denial.before.strip()
+            or not comforts or comforts.before.strip() or comforts.after.strip()
+            or not RESCUE_CRIES_OUT.fullmatch(comforts.words(0))
+            or person(sequence, scene, RESCUE_CRADLES_PATIENT.match(gap(comforts))) != patient
+            or person(sequence, scene, RESCUE_STAY_WITH_ME.match(comforts.words())) != patient
+            or not instructs or not RESCUE_POINTS_AT_TARGET.fullmatch(instructs.before)
+            or not RESCUE_BREATHLESS_INSTRUCTION.match(instructs.words()) or instructs.after.strip()
+            or not rests or not RESCUE_LIES_BACK.fullmatch(rests.before) or rests.after.strip()
+            or not RESCUE_NEEDS_REST.fullmatch(rests.words())
+            or not asks or not RESCUE_ACKNOWLEDGES.fullmatch(asks.words()) or asks.after.strip()
+            or person(sequence, scene, RESCUE_WIPES_TEARS.fullmatch(asks.before)) != companion
+            or not bare(encouragement) or not RESCUE_COUNTS_ON_HELP.fullmatch(encouragement.words())
+            or not confirms or not RESCUE_ACKNOWLEDGES.fullmatch(confirms.words())
+            or person(sequence, scene, RESCUE_NODS_TO_PATIENT.match(confirms.before)) != companion
+            or not bare(signal) or not RESCUE_SIGNALS_TO_LEAVE.fullmatch(signal.words())
+            or person(sequence, scene, RESCUE_ACTS.match(sequence.text(pos + 9) or '')) != companion):
+        return
+    appearance_block = sequence.blocks[pos - 4]
+    if (sequence.scenes.get(appearance_block.id) == scene
+            and not sequence.positions.get(appearance_block.id)
+            and (appearance := _uninterrupted_proof((appearance_block,), sequence.manual))
+            and (proof := sequence.proof(pos - 3, pos + 9, scene, {patient, companion}))):
+        yield [*assignments(companion, comforts, asks), *assignments(patient, instructs, rests, signal)], appearance + proof, ()
+
+
+def witnessed_duel_rescues(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 1:
+            continue
+        scene = group[0]['scene']
+        denial = sequence.row(pos, scene, 1)
+        if denial and RESCUE_DENIES_DYING.fullmatch(denial.words()):
+            yield from speaks_during_duel_rescue(sequence, pos, scene, denial)
