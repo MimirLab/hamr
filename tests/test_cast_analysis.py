@@ -5286,3 +5286,22 @@ def test_retrieved_narrative_turning_point_needs_a_character_witness(anchor, sup
     assert witness_supports_actor(claim,proof,evidence,source_roles=True,portrayal_owner=True)
     assert witness_supports_actor(claim,proof,evidence,source_roles=True,portrayal_owner=True,
                                   check_turning_point_owner=True)==supported
+
+
+def test_archetype_requires_durable_support_for_behavior_regardless_of_pressure():
+    from audiobook.cast_persona import unsupported_independence, verify
+
+    section = {'topic':'archetype',
+               'text':'Rae encourages others and expresses excitement regardless of pressure.',
+               'claims':['encouragement']}
+    claim = {'statement':'Rae encourages others and expresses excitement in the arena.',
+             'scope':'event','stance':'asserted','basis':'observed_behavior','facet':'speech_behavior'}
+    verdicts, evidence = verify(lambda:None,[section],{'encouragement':claim},{})
+    assert verdicts==['unsettled']
+    assert evidence['unwitnessed_unconditional_behavior']==[0]
+    explicit = {**claim,'scope':'recurring_habit','statement':section['text']}
+    assert not unsupported_independence(section,[explicit])
+    assert unsupported_independence(section,[{**explicit,'scope':'event'}])
+    assert unsupported_independence(section,[{**explicit,'statement':section['text'].replace('pressure','weather')}])
+    assert unsupported_independence(section,[{**explicit,'statement':section['text'].replace('pressure','pressing needs')}])
+    assert not unsupported_independence({**section,'text':'Rae encourages others in the arena.'},[claim])

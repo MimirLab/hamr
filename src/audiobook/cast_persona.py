@@ -13,7 +13,7 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 27
+REVISION = 28
 # Later revisions retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
@@ -31,6 +31,7 @@ TOPICS = tuple(TOPIC_FACETS)
 SUPPORTING_TOPICS = tuple(topic for topic in TOPICS if topic!='archetype')
 DURABLE_SCOPE = {'identity', 'recurring_habit'}
 OPPOSITION = re.compile(r'\bdespite\b',re.I)
+INDEPENDENCE = re.compile(r'\b(?:regardless|irrespective)\s+of\b',re.I)
 CLAUSE_BOUNDARY = re.compile(r'[,;]\s*(?:(?:and|but|yet)\s+)?',re.I)
 OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
     'although','despite','however','remained','remains','seems','stayed','stays',
@@ -153,8 +154,8 @@ WRITE = (
 WRITE_ARCHETYPE = (
     'What kind of person would an actor recognize across these scenes? Write one complete sentence, '
     '9 to 30 words, about the distinctive disposition that shapes their choices with other people. '
-    'Start with that disposition. Look at their way of treating people and how it holds or changes '
-    'under pressure. Use an enduring narrated trait or connect separate situations. Look for what this '
+    'Start with that disposition. When the source shows them under pressure, describe how they '
+    'respond in that situation. Use an enduring narrated trait or connect separate situations. Look for what this '
     'person does or expresses in response to what happens to them. An injury, rank, power or incident '
     'alone cannot explain the person. Use the exact evidence to check the claims. '
     'Keep points of view and temporary changes attached to the right people and moments. Cite the '
@@ -362,6 +363,27 @@ def owned_dialogue(claims, evidence, *, limit=4, repeated_sites=None):
 def opposition_words(text):
     return {word[:4] for word in re.findall(r'[^\W\d_]{4,}',text.casefold())
             if word not in OPPOSITION_FUNCTION_WORDS}
+
+
+def independence_conditions(text):
+    for sentence in sentence_spans(text):
+        line = sentence['text']
+        for marker in INDEPENDENCE.finditer(line):
+            condition = CLAUSE_BOUNDARY.split(line[marker.end():],maxsplit=1)[0]
+            yield frozenset(re.findall(r'[^\W_]+',condition.casefold())) - OPPOSITION_FUNCTION_WORDS
+
+
+def unsupported_independence(section, cards):
+    """Require durable evidence for claims that a behavior ignores a condition."""
+    if section['topic'] not in PORTRAYAL_TOPICS | {'speech_behavior'}:
+        return False
+    conditions = set(independence_conditions(section['text']))
+    if not conditions:
+        return False
+    supported = {condition for card in cards
+                 if card['scope'] in DURABLE_SCOPE and card['stance']=='asserted'
+                 for condition in independence_conditions(card['statement'])}
+    return not conditions <= supported
 
 
 def unsupported_opposition(section, cards, evidence):
@@ -634,6 +656,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
     exact = set()
     cited = set()
     unsettled = set()
+    unconditional = set()
     estimated_ages = set()
     projected_adulthood = set()
     body_outcomes = set()
@@ -657,6 +680,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
             continue
         if unsupported_opposition(row,cards,evidence):
             unsettled.add(index)
+            continue
+        if unsupported_independence(row,cards):
+            unconditional.add(index)
             continue
         # The claim stage already verified these words and their source. Keep
         # reported or inferred evidence under review so its stance survives.
@@ -701,6 +727,8 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'exact_claim_restatements':sorted(exact)}
     if unsettled:
         observed = {**(observed or {}),'unlinked_opposition':sorted(unsettled)}
+    if unconditional:
+        observed = {**(observed or {}),'unwitnessed_unconditional_behavior':sorted(unconditional)}
     if estimated_ages:
         observed = {**(observed or {}),'attributed_age_estimates':sorted(estimated_ages)}
     if projected_adulthood:
@@ -709,7 +737,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'episode_body_outcomes':sorted(body_outcomes)}
     if repeated:
         observed = {**(observed or {}),'repeated_occasion':sorted(repeated)}
-    withheld = unsettled | estimated_ages | projected_adulthood | body_outcomes | repeated
+    withheld = unsettled | unconditional | estimated_ages | projected_adulthood | body_outcomes | repeated
     return [('unsettled' if index in withheld else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
@@ -812,6 +840,8 @@ def biographies(results, ledger, *, series=None):
                     verdict = 'unsettled'
                 if (verdict=='supported' and ledger.get('persona_revision',0)>=9
                         and unsupported_opposition(section,cards,row['evidence'])):
+                    verdict = 'unsettled'
+                if verdict=='supported' and revision>=28 and unsupported_independence(section,cards):
                     verdict = 'unsettled'
                 if (verdict=='supported' and revision>=14 and section['topic'] in HABITUAL_TOPICS
                         and any(body_outcome(card,row['evidence'],revision=revision) for card in cards)):

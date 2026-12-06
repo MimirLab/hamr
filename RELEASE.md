@@ -7,6 +7,7 @@
 - Full Cast checks the words a character actually speaks before using a self-report as a lasting characterization. A quoted line beside narration no longer gives that narrator observation the authority of a self-report.
 - Full Cast requires a source witness linking a retrieved turning point to the character before adding it to their biography.
 - Speech verification accepts joined and hyphenated spellings of “re-summon” when the surrounding words agree.
+- Full Cast checks claims that a character behaves the same regardless of a condition. An individual scene supports a description of that scene.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 
