@@ -12259,3 +12259,43 @@ def test_greeting_and_parallel_gestures_ground_the_first_visitors_replies(echo,p
             actual = lines[int(part['block'])][part['start']:part['end']]
             assert digest(actual.encode())==part['visible_sha256']
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'The latch clicked' in unit['text'])
+
+
+@pytest.mark.parametrize('cutoff_name,closing_name,early_actor,expected',[
+    ('Lina','Finn','Finn',{'2','3','4','5','6','7','8','9'}),
+    ('Lina','Finn','Mara',{'5','6','7','8','9'}),
+    ('Mara','Finn','Finn',set()),
+    ('Lina','Mara','Finn',set()),
+])
+def test_repeated_direct_addresses_anchor_an_interrupted_exchange(cutoff_name,closing_name,early_actor,expected):
+    lines = [
+        f'{early_actor} was growing uneasy.',
+        '“I…” she took a breath. “I want to go with you. You shouldn’t have to go alone.”',
+        '“Um—”',
+        '“I told you there was a spare place on the boat. We can still catch the tide.”',
+        '“Uh—”',
+        '“You could use an extra pair of hands,” she went on. “I can mind the ropes while you steer.”',
+        f'“{cutoff_name}—”',
+        '“And besides,” she said. She raised a hand. “What if you run into fog—”',
+        '“Lina—”',
+        '“Finn, let me explain before you decide—”',
+        f'“Lina,” said {closing_name}, impatiently. “Okay.”',
+    ]
+    doc = Document('The tide','epub','interrupted-addresses',[
+        Block(str(index), source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{label.casefold():{'label':label} for label in ('Finn','Lina','Mara')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-439','faithful-440')]
+    before,after = (item['full_cast']['quotation_fragments'] for item in (old,new))
+    changed = [row for prior,row in zip(before,after,strict=True) if prior!=row]
+    assert {row['parts'][0]['block'] for row in changed}==expected
+    for row in changed:
+        index = row['parts'][0]['block']
+        assert row['speaker']==('finn' if index in ('2','4','6','8') else 'lina')
+        proof = row['attribution_witness']
+        assert proof['kind']=='exchange'
+        for part in proof['parts']:
+            text = lines[int(part['block'])][part['start']:part['end']]
+            assert digest(text.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'raised a hand' in unit['text'] or 'growing uneasy' in unit['text'])

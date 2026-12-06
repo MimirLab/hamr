@@ -2,10 +2,10 @@
 
 import re
 
-from .cast_sequence import assignments
+from .cast_sequence import ACKNOWLEDGMENT, assignments, bare
 from .dialogue_context import addressed_owners
-from .dialogue_exchange import ASKING_PURPOSE
-from .dialogue_identity import PERSON_TOKEN
+from .dialogue_exchange import ASKING_PURPOSE, SECOND_PERSON
+from .dialogue_identity import PERSON_TOKEN, address
 from .dialogue_reactions import gap
 
 
@@ -46,6 +46,16 @@ NAMED_REFLECTION = re.compile(
     rf'(?P<possessive>his|her) (?P<relation>{RELATIONSHIP})\b')
 PRONOUNS = {'he':('she','his','her','her'),'she':('he','her','his','him')}
 MAX_EXCHANGE_BLOCKS = 24
+CUTOFF = ('—','–','--')
+HESITANT_CUTOFF = re.compile(r'(?:uh+|um+|ah+|er+)[ \t]*(?:—|–|--)',re.I)
+CONTINUES_POINT = re.compile(r"\bI (?:told|reminded|asked|said to|mentioned to) you\b",re.I)
+RESUMED_REPORT = re.compile(r'[ \t]*(?P<actor>he|she) (?:went on|continued)(?: [a-z]+ly)?\.[ \t]*',re.I)
+HOLDS_TURN = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|continued)\.[ \t]+'
+    r'(?P=actor) (?:held up|raised|lifted) (?:a|one|her|his) (?:finger|hand)\.[ \t]*'
+    r'(?:(?P=actor) was (?:just getting started|not finished)\.[ \t]*)?',re.I)
+STARTS_TO_EXPLAIN = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:let out (?:a|an) (?:[a-z-]+ )?sigh|sighed|took a breath)\.[ \t]*',re.I)
 
 
 def _tag_subject(row):
@@ -140,3 +150,53 @@ def addressed_conversation_turns(sequence):
             rows,last = result
             if proof:=sequence.proof(pos,last,scene,{speaker,*partners}):
                 yield [(row.quotes[1],speaker),*assignments(speaker,*rows)],proof,set()
+
+
+def repeated_address_interruptions(sequence):
+    """Resolve interrupted turns from repeated direct address and a named closing reply."""
+    for pos,group in sequence.turns.items():
+        if len(group)!=2 or group[0].get('basis')!='explicit_reporting_clause':
+            continue
+        scene = group[0]['scene']
+        closing = sequence.row(pos,scene,2)
+        listener = sequence.speaker(group[0])
+        if not listener or not bare(closing) or not ACKNOWLEDGMENT.fullmatch(closing.words()):
+            continue
+        names = sequence.names(scene)
+        addressed = address(closing.words(0))
+        partners = addressed_owners(addressed[0],names) if addressed else set()
+        if len(partners)!=1 or listener in partners:
+            continue
+        interrupted, = partners
+        resumed,first_cutoff,held,second_cutoff,answer = (
+            sequence.row(pos-offset,scene,count) for offset,count in ((5,2),(4,1),(3,2),(2,1),(1,1)))
+        if (not bare(resumed) or not (resume:=RESUMED_REPORT.fullmatch(gap(resumed)))
+                or not bare(held) or not (holding:=HOLDS_TURN.fullmatch(gap(held)))
+                or resume['actor'].casefold()!=holding['actor'].casefold()
+                or not held.words().endswith(CUTOFF) or not SECOND_PERSON.search(held.words())
+                or not bare(answer) or not answer.words().endswith(CUTOFF)
+                or not (recipient:=address(answer.words()))
+                or addressed_owners(recipient[0],names)!={listener}):
+            continue
+        if not all(bare(row) and row.words().endswith(CUTOFF)
+                   and addressed_owners(row.words().rstrip('—–-').rstrip(),names)=={interrupted}
+                   for row in (first_cutoff,second_cutoff)):
+            continue
+        actors = {listener,interrupted}
+        if not (proof:=sequence.proof(pos-5,pos,scene,actors)):
+            continue
+        yield [*assignments(listener,first_cutoff,second_cutoff),
+               *assignments(interrupted,resumed,held,answer)],proof,set()
+
+        opening,stammer,recall,second_stammer = (
+            sequence.row(pos-offset,scene,count) for offset,count in ((9,2),(8,1),(7,1),(6,1)))
+        if (not bare(opening) or not (opens:=STARTS_TO_EXPLAIN.fullmatch(gap(opening)))
+                or opens['actor'].casefold()!=resume['actor'].casefold()
+                or not SECOND_PERSON.search(opening.words())
+                or not bare(recall) or not CONTINUES_POINT.match(recall.words())
+                or not all(bare(row) and HESITANT_CUTOFF.fullmatch(row.words())
+                           for row in (stammer,second_stammer))
+                or not any(start==0 and owner==listener for start,_,owner in sequence.subjects(pos-10,scene))):
+            continue
+        if proof:=sequence.proof(pos-10,pos,scene,actors):
+            yield [*assignments(listener,stammer,second_stammer),*assignments(interrupted,recall)],proof,set()
