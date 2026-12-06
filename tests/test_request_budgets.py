@@ -7,6 +7,7 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
+from audiobook import cuda_speech
 from audiobook.backend import Engine, SpeechProgress
 from audiobook.core import Error,filehash,Store
 
@@ -101,17 +102,31 @@ def test_single_huge_token_is_rejected_before_transport(value):
     assert error.value.code=='speech_input_limit'
 
 
-def test_startup_health_body_has_its_own_total_budget(tmp_path,monkeypatch):
+@pytest.mark.parametrize('cuda',[False,True])
+def test_startup_health_body_has_its_own_total_budget(tmp_path,monkeypatch,cuda):
     script=Path(__file__).with_name('owned_stream_server.py');binary=tmp_path/'fake-backend';model=tmp_path/'model';model.write_text('CPU-only fault control')
-    command = shlex.join([sys.executable,str(script),str(tmp_path/'port'),'body','normal'])
-    binary.write_text(f'#!/bin/sh\nexec {command} "$@"\n')
-    binary.chmod(0o755)
+    binary.write_text('#!'+sys.executable+'\nimport os,sys\nos.execv(sys.executable,[sys.executable,'+repr(str(script))+','+repr(str(tmp_path/'port'))+',"body","normal",*sys.argv[1:]])\n');binary.chmod(0o755)
     identity={'binary':str(binary),'binary_sha256':filehash(binary),'model':str(model),'model_sha256':filehash(model),'settings':{}}
-    monkeypatch.setattr(Engine,'STARTUP_SECONDS',.35);monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)
+    monkeypatch.setattr(Engine,'STARTUP_SECONDS',.1 if cuda else .35)
+    monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)
+    if cuda:
+        observed = {}
+        original = httpx.Client.get
+
+        def track_check(client,url,**kwargs):
+            observed.setdefault('health_timeout',kwargs['timeout'])
+            return original(client,url,**kwargs)
+
+        monkeypatch.setattr(httpx.Client,'get',track_check)
+        monkeypatch.setattr(cuda_speech,'STARTUP_SECONDS',.35)
+        monkeypatch.setattr(cuda_speech,'launch',lambda *args:([str(binary)],{}))
+        identity['adapter']=cuda_speech.ADAPTER
     engine=Engine(Store(tmp_path/'state'),identity);started=time.monotonic()
     with pytest.raises(Error) as error:engine.__enter__()
     assert error.value.code=='backend_timeout' and time.monotonic()-started<1.5
     assert engine.process.poll() is not None and engine.log.closed
+    if cuda:
+        assert observed['health_timeout']==.35
 
 
 def test_dead_worker_is_not_retried_and_deadline_diagnostic_survives():

@@ -1,5 +1,8 @@
 # hamr development
 
+- Official CUDA startup allows up to fifteen minutes for a cold model load. Storage timeouts during environment checks remain distinct from changed assets.
+- Speech review can match verifier spacing inside a printed decimal when the complete reading agrees and the decimal precision is preserved.
+- Speech review can verify stand-alone printed web addresses when a reader varies the spacing but preserves the exact address.
 - Full Cast can identify a reported shout when a character is warned by name and the text shows that same character acknowledging the warning.
 
 - Full Cast uses printed speech tags to separate a reported update from the listener’s reaction when inconsistent quotation marks join the exchange. Intervening prose keeps the narrator.

@@ -949,6 +949,30 @@ def copyright_account_observation(expected, observed):
     return observed
 
 
+DECIMAL_BODY = r'(?P<whole>[+-]?[0-9]{1,12})'
+DECIMAL_END = r'(?![\w]|\.[0-9]|,[0-9])'
+DECIMAL_START = r'(?<![\w.,+-])'
+PRINTED_DECIMAL = re.compile(DECIMAL_START+DECIMAL_BODY+r'\.(?P<fraction>[0-9]{1,12})'+DECIMAL_END)
+SPACED_DECIMAL = re.compile(DECIMAL_START+DECIMAL_BODY+r'[ \t]+\.(?P<fraction>[0-9]{1,12})'+DECIMAL_END)
+
+
+def decimal_spacing_observation(expected, observed):
+    """Join a recognizer's split decimal only when the complete printed reading agrees."""
+    printed = {match[0] for match in PRINTED_DECIMAL.finditer(expected)}
+    if not printed:
+        return observed
+
+    def compact(match):
+        written = f"{match['whole']}.{match['fraction']}"
+        return written if written in printed else match[0]
+
+    revised = SPACED_DECIMAL.sub(compact,observed)
+    if (revised!=observed and comparison_tokens(revised)==comparison_tokens(expected)
+            and mathematical_markers(revised)==mathematical_markers(expected)):
+        return revised
+    return observed
+
+
 def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None, brief_negation_evidence=None):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     from .web_reading import compact_observation
@@ -1005,6 +1029,7 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
              for match in SPOKEN_PADDED_CODE.finditer(expected)}
     if forms:
         observed=PRINTED_PADDED_CODE.sub(lambda match:forms.get(match[0],match[0]),observed)
+    observed=decimal_spacing_observation(expected,observed)
     if 'elapsed time' not in expected.casefold():return observed
 
     def elapsed(match):

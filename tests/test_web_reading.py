@@ -87,3 +87,17 @@ def test_partially_compact_url_matches_only_with_the_same_spoken_components():
                     readback.replace('339', '338'), readback.replace('author339', 'Author339'),
                     readback.replace('slash slash', 'slash'), readback.replace('publisher', 'another')):
         assert comparison_tokens(notation_observation(expected, altered)) != comparison_tokens(expected)
+
+
+def test_complete_numbered_address_preserves_a_split_handle_and_digits():
+    from audiobook.web_reading import compact_observation, spoken_address
+
+    expected = spoken_address('https://www.publisher.invalid/writervale339')
+    observed = 'H -T -T -P -S colon slash slash www .publisher .invalid slash Writer Vale 339.'
+    ordinary = 'HTTPS colon slash slash www dot publisher dot invalid slash writer vale three three nine'
+    assert compact_observation(expected,observed)==expected
+    assert compact_observation(expected,ordinary)==expected
+
+    for changed in (observed.replace('Writer Vale','Writer Vole'),observed.replace('339','349'),
+                    observed.replace('.invalid','.example'),observed+' An extra sentence.'):
+        assert compact_observation(expected,changed)==changed

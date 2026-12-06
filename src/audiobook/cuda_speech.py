@@ -11,6 +11,9 @@ DEVICE = 'CUDA: NVIDIA GeForce RTX 5090'
 PROFILE = 'cuda-bf16-fast-decode'
 # The local 5090 control reserved 24.67 GiB before driver and context overhead.
 DEVICE_BYTES = 27 * 1024**3
+# Cold storage can take several minutes to load and warm the CUDA model.
+STARTUP_SECONDS = 900
+ENVIRONMENT_CHECK_SECONDS = 120
 WORKER = Path(__file__).with_name('cuda_speech_worker.py')
 
 
@@ -66,7 +69,9 @@ def worker_environment(source, cache, environment):
 
 
 def environment_digest(python):
-    return key(subprocess.check_output([str(python), '-Im', 'pip', 'freeze'], text=True, timeout=30).splitlines())
+    packages = subprocess.check_output([str(python), '-Im', 'pip', 'freeze'], text=True,
+                                       timeout=ENVIRONMENT_CHECK_SECONDS)
+    return key(packages.splitlines())
 
 
 def validate(identity):
@@ -99,7 +104,8 @@ def local_identity(directory):
         changes = subprocess.check_output(['git','status','--porcelain'], cwd=source, timeout=10)
         if revision != runtime['revision'] or changes or loadjson(directory/'official-weights-verified.json') != package:
             raise ValueError('The local checkout or checkpoint is not the catalog pin.')
-        subprocess.run([str(python),'-Im','pip','check'], check=True, capture_output=True, timeout=30)
+        subprocess.run([str(python),'-Im','pip','check'], check=True, capture_output=True,
+                       timeout=ENVIRONMENT_CHECK_SECONDS)
         result = {'adapter': ADAPTER, 'profile': PROFILE, 'runtime_revision': revision,
                   'binary': str(python), 'binary_sha256': filehash(python),
                   'model': str(model), 'model_sha256': key(package),
@@ -109,6 +115,9 @@ def local_identity(directory):
                            'cache': str(directory)}}
         validate(result)
         return result
+    except subprocess.TimeoutExpired as exc:
+        raise Error('backend_validation_timeout','Checking the staged CUDA assets timed out.',
+                    'Let storage activity settle and repeat CUDA setup.') from exc
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise Error('backend_changed','The local CUDA checkout, weights or environment could not be verified.',
                     'Restore the pinned trial assets and repeat the local CUDA qualification.') from exc
@@ -117,6 +126,9 @@ def local_identity(directory):
 def launch(identity, port, scratch, env):
     try:
         validate(identity)
+    except subprocess.TimeoutExpired as exc:
+        raise Error('backend_validation_timeout','Checking the pinned CUDA environment timed out.',
+                    'Let storage activity settle and resume with the same staged assets.') from exc
     except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
         raise Error('backend_changed','The pinned CUDA worker, environment or model has changed.',
                     'Restore the exact job assets, or create a new job.') from exc
