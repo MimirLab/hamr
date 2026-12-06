@@ -194,3 +194,107 @@ def witnessed_challenges(sequence):
                 yield from continues_reprimand(sequence,pos,scene,row)
             elif SHRUGS.fullmatch(row.after) and FIRST_PERSON.search(row.words()):
                 yield from interrupted_denial(sequence,pos,scene,row)
+
+
+SPAR_PROMISE = re.compile(r'\bI promised you a spar\b', re.I)
+REFUSES_SPAR = re.compile(r'(?:not today|not this time)[.!]', re.I)
+SHAKES_OFF_SPAR = re.compile(
+    rf'[ \t]+(?P<name>{REPORT_NAME}) (?:pursed (?:his|her) lips|sighed)\. '
+    r'(?:Then )?(?:shook|Shook) (?:his|her) head\.[ \t]*')
+NAMED_SURPRISE = re.compile(rf'(?P<name>{REPORT_NAME}) (?:blinked|stared)\.[ \t]*')
+SURPRISED_QUESTION = re.compile(r'what\?', re.I)
+DECLARES_NO_FIGHT = re.compile(r'\b(?:no longer|not) interested in fighting\b', re.I)
+
+CHALLENGES_DEPARTURE = re.compile(r"\bI think I can beat you[,.!]", re.I)
+STOPS_IN_PLACE = re.compile(rf'(?P<name>{REPORT_NAME}) (?:went very still|stopped short)\.[ \t]*')
+TURNS_BACK = re.compile(r'(?:He|She) frowned\. (?:He|She) turned, eyes narrowed\.', re.I)
+QUESTIONS_BOAST = re.compile(r'(?:do you|you think so)[.?]', re.I)
+CAUGHT_UNPREPARED = re.compile(
+    rf'(?:Honestly, )?(?P<name>{REPORT_NAME}) hadn[’\x27]t thought that would work\.'
+    rf'[^“”"\r\n]{{0,150}}\bwhen (?P<other>{REPORT_NAME}) turned (?:he|she) was caught\b')
+FINDS_REPLY = re.compile(r'\b(?:He|She) ended up saying[—–][ \t]*$')
+AFFIRMS = re.compile(r"(?:[.…]+|(?:uh|um)[,.!][ \t]+)?yes[.!]", re.I)
+
+DRAWS_ATTENTION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) frowned\. (?P<challenger>{REPORT_NAME}) had (?:his|her) attention\.')
+RECOGNIZES_BOAST = re.compile(r"\bnot an empty boast\b", re.I)
+BELIEVES_BOAST = re.compile(r'you (?:truly|really) believe that[.!]', re.I)
+CONSIDERS_OPPONENT = re.compile(rf'(?P<name>{REPORT_NAME}) considered (?:him|her)\.')
+SAW_THE_CONTEST = re.compile(r'you saw my (?:battle|fight|duel)\b', re.I)
+CONFIRMS_SEEING = re.compile(r'I did[.!]', re.I)
+ASKS_ABOUT_FEAR = re.compile(r'and you[.… ]*are not afraid of me[.?!]', re.I)
+INTERESTED_IN_OPPONENT = re.compile(
+    rf'[ \t]*(?:Suddenly )?(?:he|she) was (?:very )?interested in (?P<name>{REPORT_NAME})\.[ \t]*')
+CONSIDERS_DENIAL = re.compile(
+    rf'(?P<name>{REPORT_NAME}) was going to say [‘\x27]No,?[’\x27],? but (?:he|she) paused\.')
+THINKS_OF_EXAMPLE = re.compile(rf'\bwhat might (?P<name>{REPORT_NAME}) say\?[ \t]*$')
+SHRUGS_OFF_FEAR = re.compile(r"(?:what[’\x27]s|what is) there to be afraid of\?", re.I)
+SHRUG_WITHOUT_NAME = re.compile(r'(?:He|She) shrugged\.[ \t]*')
+
+
+def declined_spar(sequence, pos, scene, surprise):
+    refusal, explanation = (sequence.row(pos + offset, scene, 2) for offset in (-1, 1))
+    if (not refusal or not explanation or not SPAR_PROMISE.search(refusal.words(0))
+            or not REFUSES_SPAR.fullmatch(refusal.words()) or not DECLARES_NO_FIGHT.search(explanation.words())
+            or surprise.after.strip() or explanation.quotes[0].get('basis') != 'explicit_reporting_clause'):
+        return
+    left, right = refusal.parts
+    duelist = person(sequence, scene, SHAKES_OFF_SPAR.fullmatch(refusal.text, left['end'], right['start']))
+    opponent = person(sequence, scene, NAMED_SURPRISE.fullmatch(surprise.before))
+    if (duelist and opponent and duelist != opponent and sequence.owner(explanation) == duelist
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {duelist, opponent}))):
+        yield [*assignments(duelist, refusal), *assignments(opponent, surprise)], proof, set()
+
+
+def interrupted_departure(sequence, pos, scene, challenge):
+    if challenge.quotes[0].get('basis') != 'explicit_reporting_clause':
+        return
+    challenger = sequence.owner(challenge)
+    opponent = person(sequence, scene, STOPS_IN_PLACE.fullmatch(sequence.text(pos + 1) or ''))
+    counter, answer = (sequence.row(pos + offset, scene, 1) for offset in (3, 5))
+    reflection = CAUGHT_UNPREPARED.match(sequence.text(pos + 4) or '')
+    if (challenger and opponent and opponent != challenger and TURNS_BACK.match(sequence.text(pos + 2) or '')
+            and bare(counter) and QUESTIONS_BOAST.fullmatch(counter.words()) and answer and not answer.after.strip()
+            and FINDS_REPLY.search(answer.before) and AFFIRMS.fullmatch(answer.words())
+            and person(sequence, scene, reflection) == challenger
+            and person(sequence, scene, {'name': reflection['other']}) == opponent
+            and (proof := sequence.proof(pos, pos + 5, scene, {challenger, opponent}))):
+        yield [*assignments(opponent, counter), *assignments(challenger, answer)], proof, set()
+
+
+def questions_challenger(sequence, pos, scene, boast):
+    attention = DRAWS_ATTENTION.search(sequence.text(pos - 1) or '')
+    listener = person(sequence, scene, attention)
+    if (not listener or not BELIEVES_BOAST.fullmatch(boast.words()) or sequence.owner(boast) != listener
+            or boast.quotes[0].get('basis') != 'explicit_reporting_clause'):
+        return
+    opponent = person(sequence, scene, {'name': attention['challenger']})
+    agreement, asks, confirms, fear, answers = (
+        sequence.row(pos + offset, scene, 1) for offset in (1, 2, 3, 4, 6))
+    reconsideration = sequence.text(pos + 5) or ''
+    if (not opponent or opponent == listener or not bare(agreement) or not AFFIRMS.fullmatch(agreement.words())
+            or not asks or person(sequence, scene, CONSIDERS_OPPONENT.match(asks.before)) != listener
+            or not SAW_THE_CONTEST.match(asks.words()) or not bare(confirms)
+            or not CONFIRMS_SEEING.fullmatch(confirms.words()) or not fear or fear.before.strip()
+            or not ASKS_ABOUT_FEAR.fullmatch(fear.words())
+            or person(sequence, scene, INTERESTED_IN_OPPONENT.fullmatch(fear.after)) != opponent
+            or person(sequence, scene, CONSIDERS_DENIAL.match(reconsideration)) != opponent
+            or not answers or not SHRUG_WITHOUT_NAME.fullmatch(answers.before)
+            or not SHRUGS_OFF_FEAR.fullmatch(answers.words())):
+        return
+    reference = person(sequence, scene, THINKS_OF_EXAMPLE.search(reconsideration))
+    if proof := sequence.proof(pos - 1, pos + 6, scene, {listener, opponent, reference} - {None}):
+        yield [*assignments(listener, asks, fear), *assignments(opponent, agreement, confirms, answers)], proof, set()
+
+
+def witnessed_spar_challenges(sequence):
+    """Resolve speech when a refused spar is reopened by a direct challenge."""
+    for pos, quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if len(quotes) == 1 and (row := sequence.row(pos, scene, 1)):
+            if SURPRISED_QUESTION.fullmatch(row.words()):
+                yield from declined_spar(sequence, pos, scene, row)
+            elif CHALLENGES_DEPARTURE.search(row.words()):
+                yield from interrupted_departure(sequence, pos, scene, row)
+        elif len(quotes) == 2 and (row := sequence.row(pos, scene, 2)) and RECOGNIZES_BOAST.search(row.words(0)):
+            yield from questions_challenger(sequence, pos, scene, row)

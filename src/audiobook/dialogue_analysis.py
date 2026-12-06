@@ -4430,6 +4430,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_lessons import witnessed_safety_lessons
 
             handoffs = chain(witnessed_companion_explanations(sequence),witnessed_safety_lessons(sequence),handoffs)
+        if identity_revision>=353:
+            from .dialogue_challenges import witnessed_spar_challenges
+
+            handoffs = chain(witnessed_spar_challenges(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

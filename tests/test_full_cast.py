@@ -13586,3 +13586,30 @@ def test_farming_plan_keeps_the_witnessed_pair_through_the_interruption():
     observed = {q['parts'][0]['block']: roles.get(q['speaker'])
                 for q in cast['quotation_fragments'] if q['parts'][0]['block'] in expected}
     assert observed == expected
+
+
+@pytest.mark.parametrize('intervention', [False, True])
+def test_returning_duelist_answers_when_the_challenger_confirms_the_turn(intervention):
+    interruption = (
+        'He frowned. Reina walked up and turned, eyes narrowed.' if intervention
+        else 'He frowned. He turned, eyes narrowed.'
+    )
+    result = plan(Document('The ring', 'epub', 'unwilling-duelist', [
+        Block('promise', '“I promised you a spar.” Anton sighed. Then shook his head. “Not today.”', {}),
+        Block('surprise', 'Clara blinked. “What?”', {}),
+        Block('refusal', '“You heard me,” said Anton. “I am no longer interested in fighting.”', {}),
+        Block('offer', 'He breathed in. “I think I can beat you,” Clara called.', {}),
+        Block('still', 'Anton went very still.', {}),
+        Block('turn', interruption, {}),
+        Block('question', '“Do you.”', {}),
+        Block('reaction', 'Honestly, Clara hadn’t thought that would work. So when Anton turned she was caught off-guard.', {}),
+        Block('answer', 'She thought about trying again. She ended up saying—“Uh. Yes.”', {}),
+    ]), {'full_cast': True}, rule_revision='faithful-470')
+    cast = result['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    owners = {
+        q['parts'][0]['block']: roles.get(q['speaker'])
+        for q in cast['quotation_fragments'] if q['parts'][0]['block'] in {'surprise', 'answer', 'question'}
+    }
+    assert owners == {'surprise': 'Clara', 'question': None if intervention else 'Anton',
+                      'answer': None if intervention else 'Clara'}
