@@ -241,3 +241,62 @@ def witnessed_duel_rescues(sequence):
         denial = sequence.row(pos, scene, 1)
         if denial and RESCUE_DENIES_DYING.fullmatch(denial.words()):
             yield from speaks_during_duel_rescue(sequence, pos, scene, denial)
+
+
+RECOVERY_COMPANION_APPEARS = re.compile(
+    rf'\b[Tt]here was (?P<name>{REPORT_NAME}), looking (?:a little )?pale[—–]but also ready\.')
+RECOVERY_OFFERS_COVER = re.compile(r"\bwe[’\x27]ve got your back\b", re.I)
+RECOVERY_THUMBS_UP = re.compile(r'[ \t]*(?:she|he) said, giving (?:him|her) a thumbs-up(?:on)?\.[ \t]*')
+RECOVERY_RECOMMENDS_HEALING = re.compile(r'you just focus on healing up[.!]', re.I)
+RECOVERY_COMPANIONS_ATTACK = re.compile(r'And the two of them ganged up on\b')
+RECOVERY_ALLY_CRY = re.compile(rf'[ \t]*cried (?P<name>{REPORT_NAME})\.')
+RECOVERY_PATIENT_READY = re.compile(r"I(?:[’\x27]m| am) ready[,.!]", re.I)
+RECOVERY_PATIENT_RASPS = re.compile(r'[ \t]*(?:he|she) rasped\.[ \t]*')
+RECOVERY_HEALER_HOLDS = re.compile(
+    rf'(?:^|(?<=[.!?]) And )(?P<name>{REPORT_NAME}) was pouring all (?:her|his) powers on (?:him|her), holding\b')
+RECOVERY_PATIENT_NAMED = re.compile(rf'Soon (?P<name>{REPORT_NAME}) had all (?:he|she) needed\.')
+RECOVERY_HEALER_DOUBTS = re.compile(r'are you sure\?', re.I)
+RECOVERY_HEALER_HESITATES = re.compile(
+    r'[ \t]*(?:she|he) bit (?:her|his) lip\.[ \t]+(?:She|He) didn[’\x27]t want to let (?:him|her) go\.')
+RECOVERY_PATIENT_INSISTS = re.compile(r'let me finish (?:the job|it)[,.!]', re.I)
+RECOVERY_PATIENT_TELLS = re.compile(r'[ \t]*(?:he|she) told (?:her|him)\.[ \t]*')
+RECOVERY_PATIENT_RETURNS = re.compile(r'(?:She|He) did\.[ \t]+(?:He|She) limped toward the fight\.')
+
+
+def covers_the_patient(sequence, pos, scene, row):
+    ally = sequence.row(pos + 3, scene, 1)
+    helper = person(sequence, scene, RECOVERY_COMPANION_APPEARS.search(sequence.text(pos - 1) or ''))
+    other_fighter = ally and person(sequence, scene, RECOVERY_ALLY_CRY.match(ally.after))
+    if (not helper or not other_fighter or helper == other_fighter or row.before.strip() or row.after.strip()
+            or not RECOVERY_THUMBS_UP.fullmatch(gap(row)) or not RECOVERY_RECOMMENDS_HEALING.fullmatch(row.words())
+            or not RECOVERY_COMPANIONS_ATTACK.match(sequence.text(pos + 1) or '')
+            or any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[pos - 1:pos + 4])):
+        return
+    if proof := _uninterrupted_proof(sequence.blocks[pos - 1:pos + 4], sequence.manual,
+                                     dialogue_parts=sequence.positions):
+        yield assignments(helper, row), proof, ()
+
+
+def returns_to_the_fight(sequence, pos, scene, ready):
+    doubt, insists = (sequence.row(pos + offset, scene, 1) for offset in (1, 2))
+    healer = person(sequence, scene, RECOVERY_HEALER_HOLDS.search(sequence.text(pos - 3) or ''))
+    patient = person(sequence, scene, RECOVERY_PATIENT_NAMED.fullmatch(sequence.text(pos - 2) or ''))
+    if (not healer or not patient or healer == patient or ready.before.strip()
+            or not RECOVERY_PATIENT_RASPS.fullmatch(ready.after)
+            or not doubt or doubt.before.strip() or not RECOVERY_HEALER_DOUBTS.fullmatch(doubt.words())
+            or not RECOVERY_HEALER_HESITATES.match(doubt.after)
+            or not insists or insists.before.strip() or not RECOVERY_PATIENT_INSISTS.fullmatch(insists.words())
+            or not RECOVERY_PATIENT_TELLS.fullmatch(insists.after)
+            or not RECOVERY_PATIENT_RETURNS.fullmatch(sequence.text(pos + 3) or '')):
+        return
+    if proof := sequence.proof(pos - 3, pos + 3, scene, {healer, patient}):
+        yield [*assignments(patient, ready, insists), *assignments(healer, doubt)], proof, ()
+
+
+def witnessed_recovery_dialogue(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 2)) and RECOVERY_OFFERS_COVER.search(row.words(0)):
+            yield from covers_the_patient(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 1)) and RECOVERY_PATIENT_READY.fullmatch(row.words()):
+            yield from returns_to_the_fight(sequence, pos, scene, row)

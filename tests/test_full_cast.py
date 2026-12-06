@@ -15977,3 +15977,140 @@ def test_an_unquoted_cry_requires_emphasis_and_the_same_named_silent_reaction(ma
     result = plan(doc,{'full_cast':{'roles':roles}},rule_revision='faithful-514')
     actor, = [unit['cast']['speaker'] for unit in result['utterances'] if unit['text']=='NO!']
     assert actor == owner
+@pytest.mark.parametrize('returns', [True, False])
+def test_recovery_dialogue_keeps_the_named_patient_healer_and_companion(returns):
+    lines = [
+        'And there was Nell, looking a little pale—but also ready.',
+        '“We’ve got your back,” she said, giving him a thumbs-up. “You just focus on healing up!”',
+        'And the two of them ganged up on the monster.',
+        'The creature backed toward the wall.',
+        '“Raah!” cried Orr. The torch flashed.',
+        'The creature went still. And Mira was pouring all her powers on him, holding him tight.',
+        'Soon Galen had all he needed.',
+        'His legs still shook.',
+        '“I’m ready,” he rasped.',
+        '“Are you sure?” she bit her lip. She didn’t want to let him go.',
+        '“Let me finish the job,” he told her.',
+        'She did. He limped toward the fight.' if returns else 'He stayed where he was.',
+    ]
+    doc = Document('The recovery', 'epub', 'named-recovery-dialogue', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Galen', 'Mira', 'Nell', 'Orr')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-508', 'faithful-515')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    cover = [q for q in new if q['parts'][0]['block'] == '1']
+    assert len(cover) == 2 and all(q['speaker'] == 'nell' and q.get('attribution_witness') for q in cover)
+    exchange = [q for q in new if q['parts'][0]['block'] in {'8', '9', '10'}]
+    if returns:
+        assert [q['speaker'] for q in exchange] == ['galen', 'mira', 'galen']
+        assert all(q.get('attribution_witness') for q in exchange)
+    else:
+        assert exchange == [q for q in old if q['parts'][0]['block'] in {'8', '9', '10'}]
+@pytest.mark.parametrize('healer', ['Mira', 'Galen'])
+def test_witnessed_rescue_and_departure_keep_the_named_leader(healer):
+    lines = [
+        'Just enough time for Galen to get there, and throw his body in front of the blast.',
+        *(['The water kept rising.'] * 12),
+        '“You came back for me,” she said softly. “You saved me.”',
+        '“Yeah,” he grunted, still tracking the serpent’s limbs.',
+        'A tense silence followed.',
+        '“You could have finished it,” she said. “Why didn’t you?”',
+        '“I don’t know. Heal me, and let me focus on tracking this thing.”',
+        'She did, thankfully. Soon she gathered enough essence to throw another spell on him.',
+        'Health increased.',
+        'The serpent could no longer reach them.',
+        'They waited until he was nearly full health again.',
+        '“All right,” he said. “I’m going for it. Stay behind me.”',
+        f'“Got it,” said {healer}.',
+        '***',
+        '“By the way,” said Galen casually, “This is the last time I justify myself to the group.”',
+        'Mira blushed. The others did not speak.',
+        '“All right,” he said. “We’re going north to meet up with the others.”',
+        'He gestured. “We’ll need to haul that chest with us.”',
+        'They hesitated, then got on with it when Mira commanded them.',
+    ]
+    doc = Document('The cavern', 'epub', 'witnessed-rescue-and-departure', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Galen', 'Mira')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-508', 'faithful-515')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    for block in ('27', '28'):
+        reading = [q for q in new if q['parts'][0]['block'] == block][-1]
+        assert reading['speaker'] == 'galen' and reading.get('attribution_witness')
+    rescue = [q for q in new if q['parts'][0]['block'] in {'14', '17'}]
+    rescue.append(next(q for q in new if q['parts'][0]['block'] == '22'))
+    if healer == 'Mira':
+        assert len(rescue) == 3 and all(q['speaker'] == 'galen' and q.get('attribution_witness') for q in rescue)
+    else:
+        old_by_id = {q['id']: q for q in old}
+        assert rescue == [old_by_id[q['id']] for q in rescue]
+@pytest.mark.parametrize('second_reporter', ['Baldy', 'Mustache'])
+def test_commentary_descriptions_follow_the_later_printed_nicknames(second_reporter):
+    lines = [
+        'It flickered to two reporters at a desk. Behind them stood a giant projector.',
+        '“Heavens!” cried one of the men, a mustached guy. “Look at him go! He’s getting close to the record.”',
+        'The fighter cleared the first room.',
+        'The camera followed him down a long corridor.',
+        'He reached the next room.',
+        '“He’s setting a blistering pace,” went the other reporter, a short bald guy. '
+        '“Much faster than the champion’s pace last time!”',
+        '“It could be a record!” said Mustache. “Look—here comes the boss!”',
+        'The creature moved over the stones.',
+        'The fighter stepped forward.',
+        'The creature fell.',
+        'The judge signaled to the booth.',
+        f'“That’s six rounds in thirty-five minutes!” roared {second_reporter}, voice strangled. “Incredible!”',
+        '“What a finish!” said Mustache.',
+    ]
+    doc = Document('The commentators', 'epub', 'commentator-appearance-and-nicknames', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Mustache', 'Baldy')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-509', 'faithful-515')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if second_reporter != 'Baldy':
+        assert new == old
+        return
+    exclamations = [q for q in new if q['parts'][0]['block'] == '1']
+    assert exclamations[0] == next(q for q in old if q['parts'][0]['block'] == '1')
+    pace = [q for q in new if q['parts'][0]['block'] == '5']
+    assert exclamations[1]['speaker'] == 'mustache'
+    assert [q['speaker'] for q in pace] == ['baldy', 'baldy']
+    assert all(q.get('attribution_witness') for q in [exclamations[1], *pace])
+
+
+@pytest.mark.parametrize('questioner', ['She','He'])
+def test_rejection_uses_the_named_recipient_and_consistent_action(questioner):
+    lines = [
+        '“You’re Ari, aren’t you? Ari,” Nolan purred. “Pleased to meet you.”',
+        'He thought his opening had gone well.',
+        f'{questioner} started frowning. “What do you want?”',
+        '“I have a spare pass,” he said.',
+        '“Would you like to go?” he asked.',
+        'He gave her a roguish wink.',
+        '“I have a girlfriend,” she replied coldly. “I’m waiting for her right now.”',
+        '“But you don’t have a famous girlfriend, do you?” he said, grinning.',
+        'To his shock she didn’t even bother responding. She turned up her chin and walked away.',
+    ]
+    doc = Document('A rejection','epub','witnessed-rejection',[
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label':name} for name in ('Ari','Nolan')}
+    before,after = [plan(doc,{'full_cast':{'roles':roles}},rule_revision=revision)
+                    for revision in ('faithful-514','faithful-515')]
+    old,new = (item['full_cast']['quotation_fragments'] for item in (before,after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if questioner == 'He':
+        assert new == old
+        return
+    readings = [q for q in new if q['parts'][0]['block'] in {'2','6'}]
+    assert len(readings)==3 and {q['speaker'] for q in readings} == {'ari'}
+    assert all(q['attribution_witness']['parts'][0]['block']=='0' for q in readings)

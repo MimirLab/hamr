@@ -5,6 +5,7 @@ import re
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_role_exchanges import person
 from .core import digest
 from .dialogue_reactions import gap
@@ -414,3 +415,74 @@ def witnessed_encouraged_commands(sequence):
         row = sequence.row(pos, scene, 2)
         if row and REFERS_TO_PRIOR_EQUIPMENT.fullmatch(row.words()):
             yield from command_with_encouragement(sequence, pos, scene, row)
+
+
+PROTECTS_PARTNER = re.compile(
+    rf'\b[Jj]ust enough time for (?P<name>{REPORT_NAME}) to get there, and throw (?:his|her) body in front of\b')
+RETURNS_FOR_PARTNER = re.compile(r'you came back for me[,.!]', re.I)
+TRACKS_OPPONENT = re.compile(
+    r'[ \t]*(?:he|she) grunted, still tracking (?:its|the [\w’\x27 -]{2,45}) limbs\.[ \t]*')
+ASKS_FOR_HEALING_IN_COMBAT = re.compile(r'\bheal me,? and let me focus on tracking (?:this thing|it)\b', re.I)
+PARTNER_HEALS = re.compile(
+    r'(?:She|He) did(?:, [a-z]+)?\.[ \t]+Soon (?:she|he) gathered enough essence to throw another spell on\b')
+PATIENT_NEARLY_RESTORED = re.compile(r'\buntil (?:he|she) was nearly full health again\.')
+COMMAND_READY = re.compile(r'(?:all right|alright)[,.!]', re.I)
+PATIENT_SAYS = re.compile(r'[ \t]*(?:he|she) said\.[ \t]*')
+ADVISES_STAYING_BEHIND = re.compile(r'\bstay behind me\b', re.I)
+PARTNER_UNDERSTANDS = re.compile(r'got it[,.!]', re.I)
+PARTNER_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+COMMANDER_PREVIOUS_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})(?: casually)?[,.][ \t]*')
+COMMANDER_REFUSES_TO_JUSTIFY = re.compile(r'\b(?:last|final) time I justify myself\b', re.I)
+COMMANDER_SUGGESTS_JOINING = re.compile(r"\bwe[’\x27]re going\b.+\bto meet up with the others\b", re.I)
+COMMANDER_GESTURES = re.compile(r'(?:He|She) gestured\.[ \t]*')
+COMMANDER_REQUESTS_CARRYING = re.compile(r"\bwe[’\x27]ll need to haul (?:that|the) chest with us\b", re.I)
+GROUP_HEEDS_OTHER_COMMANDER = re.compile(rf'\bwhen (?P<name>{REPORT_NAME}) commanded them\.')
+
+
+def resumes_after_shielding_a_partner(sequence, pos, scene, response):
+    thanks, request, decision, agrees = (sequence.row(pos + i, scene, count)
+                                         for i, count in ((-1, 2), (3, 1), (8, 2), (9, 1)))
+    if (response.before.strip() or not thanks or not RETURNS_FOR_PARTNER.fullmatch(thanks.words(0))
+            or not bare(request) or not ASKS_FOR_HEALING_IN_COMBAT.search(request.words())
+            or not PARTNER_HEALS.match(sequence.text(pos + 4) or '')
+            or not PATIENT_NEARLY_RESTORED.search(sequence.text(pos + 7) or '')
+            or not decision or not COMMAND_READY.fullmatch(decision.words(0))
+            or not PATIENT_SAYS.fullmatch(gap(decision)) or not ADVISES_STAYING_BEHIND.search(decision.words())
+            or not agrees or not PARTNER_UNDERSTANDS.fullmatch(agrees.words())):
+        return
+    partner = person(sequence, scene, PARTNER_REPORT.fullmatch(agrees.after))
+    protectors = []
+    for index in range(max(0, pos - 22), pos - 7):
+        protection = PROTECTS_PARTNER.search(sequence.text(index) or '')
+        if (protection and sequence.scenes.get(sequence.blocks[index].id) == scene
+                and (protector := person(sequence, scene, protection))):
+            protectors.append((sequence.blocks[index], protector))
+    if partner and len(protectors) == 1:
+        (source, patient), = protectors
+        blocks = [source, *sequence.blocks[pos - 1:pos + 5], *sequence.blocks[pos + 7:pos + 10]]
+        if (patient != partner and all(sequence.scenes.get(block.id) == scene for block in blocks)
+                and (proof := _uninterrupted_proof(blocks, sequence.manual, dialogue_parts=sequence.positions))):
+            yield [*assignments(patient, response, request), (decision.quotes[0], patient)], proof, ()
+
+
+def directs_the_group_to_leave(sequence, pos, scene, directions):
+    rebuke, haul = sequence.row(pos - 2, scene, 2), sequence.row(pos + 1, scene, 1)
+    if (not rebuke or not haul or not COMMANDER_REFUSES_TO_JUSTIFY.search(rebuke.words())
+            or not COMMAND_READY.fullmatch(directions.words(0)) or not PATIENT_SAYS.fullmatch(gap(directions))
+            or not COMMANDER_GESTURES.fullmatch(haul.before) or not COMMANDER_REQUESTS_CARRYING.search(haul.words())):
+        return
+    leader = person(sequence, scene, COMMANDER_PREVIOUS_REPORT.fullmatch(gap(rebuke)))
+    other = person(sequence, scene, GROUP_HEEDS_OTHER_COMMANDER.search(sequence.text(pos + 2) or ''))
+    if (leader and other and leader != other and rebuke.quotes[0].get('basis') == 'explicit_reporting_clause'
+            and sequence.speaker(rebuke.quotes[0]) == leader
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {leader, other}))):
+        yield [(directions.quotes[1], leader), *assignments(leader, haul)], proof, ()
+
+
+def witnessed_protection_and_departure(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and TRACKS_OPPONENT.fullmatch(row.after):
+            yield from resumes_after_shielding_a_partner(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)) and COMMANDER_SUGGESTS_JOINING.search(row.words()):
+            yield from directs_the_group_to_leave(sequence, pos, scene, row)

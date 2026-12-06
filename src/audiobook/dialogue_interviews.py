@@ -772,6 +772,56 @@ def witnessed_expedition_broadcasts(sequence):
             yield from introduces_the_expedition(sequence, pos, scene, row)
 
 
+COMMENTATORS_APPEAR = re.compile(r'\bflickered to two reporters\b.*\bprojector\b', re.I)
+COMMENTATOR_EXCLAIMS = re.compile(r'heavens[.!]', re.I)
+COMMENTATOR_HAS_MUSTACHE = re.compile(
+    r'[ \t]*cried one of the men, a (?:mustached|moustached) (?:guy|man)\.[ \t]*')
+COMMENTATOR_CITES_MOMENTUM = re.compile(r'look at (?:him|her) go[!.]', re.I)
+COMMENTATOR_ASSESSES_PACE = re.compile(r'\bsetting a blistering pace\b', re.I)
+COMMENTATOR_HAS_NO_HAIR = re.compile(
+    r'[ \t]*went the other reporter, a (?:short )?bald (?:guy|man)\.[ \t]*')
+COMMENTATOR_COMPARES_TIMES = re.compile(r'\bmuch faster than\b.+\bpace last time\b', re.I)
+COMMENTATOR_CALLS_THE_BOSS = re.compile(r'\bhere comes the boss[.!]', re.I)
+COMMENTATOR_IS_NAMED = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+COMMENTATOR_ANNOUNCES_DURATION = re.compile(r'\b(?:layers|rounds|laps) in [\w -]+ minutes[!.]', re.I)
+COMMENTATOR_ROARS = re.compile(rf'[ \t]*roared (?P<name>{REPORT_NAME}), voice strangled\.')
+
+
+def recognizes_commentators_by_appearance(sequence, pos, scene, enthusiasm):
+    pace, boss, time, summary = (sequence.row(pos + i, scene, count) for i, count in ((4, 2), (5, 2), (10, 2), (11, 1)))
+    if (enthusiasm.before.strip() or enthusiasm.after.strip()
+            or not COMMENTATORS_APPEAR.search(sequence.text(pos - 1) or '')
+            or not COMMENTATOR_HAS_MUSTACHE.fullmatch(gap(enthusiasm))
+            or not COMMENTATOR_CITES_MOMENTUM.match(enthusiasm.words())
+            or not pace or pace.before.strip() or pace.after.strip()
+            or not COMMENTATOR_ASSESSES_PACE.search(pace.words(0)) or not COMMENTATOR_HAS_NO_HAIR.fullmatch(gap(pace))
+            or not COMMENTATOR_COMPARES_TIMES.search(pace.words())
+            or not boss or not COMMENTATOR_CALLS_THE_BOSS.search(boss.words())
+            or not time or not COMMENTATOR_ANNOUNCES_DURATION.search(time.words(0)) or not summary):
+        return
+    mustached = COMMENTATOR_IS_NAMED.fullmatch(gap(boss))
+    bald = COMMENTATOR_ROARS.match(gap(time))
+    mustache_speaker = person(sequence, scene, mustached)
+    bald_speaker = person(sequence, scene, bald)
+    if (not mustache_speaker or not bald_speaker or mustache_speaker == bald_speaker
+            or normalize_name(mustached['name']) not in ('mustache', 'moustache')
+            or normalize_name(bald['name']) != 'baldy'
+            or mustache_speaker != person(sequence, scene, COMMENTATOR_IS_NAMED.fullmatch(summary.after))
+            or any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[pos - 1:pos + 12])):
+        return
+    blocks = [*sequence.blocks[pos - 1:pos + 1], *sequence.blocks[pos + 4:pos + 6],
+              *sequence.blocks[pos + 10:pos + 12]]
+    if proof := _uninterrupted_proof(blocks, sequence.manual, dialogue_parts=sequence.positions):
+        yield [(enthusiasm.quotes[1], mustache_speaker), *assignments(bald_speaker, pace)], proof, ()
+
+
+def witnessed_commentator_nicknames(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 2)) and COMMENTATOR_EXCLAIMS.fullmatch(row.words(0)):
+            yield from recognizes_commentators_by_appearance(sequence, pos, scene, row)
+
+
 FIELD_REPORTING_NAME = re.compile(
     rf'\b(?:[Ff]ield|[Ll]ocal) reporter (?P<given>{REPORT_NAME}) (?P<family>[A-Z][\w’\x27-]+),'
     r'[ \t]+(?:who was covering|covering|reporting on)\b')

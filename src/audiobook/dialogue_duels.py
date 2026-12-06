@@ -419,3 +419,38 @@ def witnessed_duel_challenges(sequence):
             yield from asks_whether_opponent_meant_the_boast(sequence, pos, scene, row)
         elif RECOMMENDS_DUEL_WEAPON.match(row.words()):
             yield from explains_opponents_mistake(sequence, pos, scene, row)
+
+
+ACCEPTS_DUEL_CHALLENGE = re.compile(r'I accept your challenge[.!]', re.I)
+NAMES_DUEL_CHALLENGER = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME})(?: in a [a-z, ]{{4,55}} voice)?\.[ \t]*')
+RECALLS_SPAR = re.compile(r'about a (?:spar|duel|fight)\?', re.I)
+OPPONENT_LEFT_SPEECHLESS = re.compile(rf'(?P<name>{REPORT_NAME})[’\x27]s eyes bulged\.[ \t]+(?:His|Her) mouth dropped open\.')
+OPPONENT_ONLY_MAKES_SOUND = re.compile(r'Then there was a [a-z-]+ sound\b')
+OPPONENT_IS_HIT = re.compile(
+    rf'Then [^.!?]{{3,55}} (?:sank|crashed|drove) (?:deep )?into (?P<name>{REPORT_NAME})[’\x27]s face\.')
+REJOINS_DUEL_CHALLENGER = re.compile(
+    rf'\b(?:he|she) saw (?P<observer>{REPORT_NAME})[’\x27]s face light up[^.!?]{{2,55}}\.'
+    rf'[ \t]+(?:He|She) flung (?:himself|herself) at (?P<name>{REPORT_NAME})[;,.]')
+
+
+def accepts_a_speechless_opponents_challenge(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        row = sequence.row(pos, scene, 1)
+        if not bare(row) or not ACCEPTS_DUEL_CHALLENGE.fullmatch(row.words()):
+            continue
+        lead = sequence.row(pos - 4, scene, 2)
+        if (not lead or not RECALLS_SPAR.fullmatch(lead.words())
+                or sequence.text(pos - 2) != 'Nothing came out.'
+                or not OPPONENT_ONLY_MAKES_SOUND.match(sequence.text(pos - 1) or '')):
+            continue
+        challenger = participant(sequence, scene, NAMES_DUEL_CHALLENGER.fullmatch(gap(lead)))
+        opponent = participant(sequence, scene, OPPONENT_LEFT_SPEECHLESS.fullmatch(sequence.text(pos - 3) or ''))
+        reunites = REJOINS_DUEL_CHALLENGER.search(sequence.text(pos + 3) or '')
+        observer = participant(sequence, scene, {'name': reunites['observer']}) if reunites else None
+        if (challenger and opponent and observer and len({challenger, opponent, observer})==3
+                and opponent == participant(sequence, scene, OPPONENT_IS_HIT.match(sequence.text(pos + 1) or ''))
+                and challenger == participant(sequence, scene, reunites)
+                and (proof := sequence.proof(pos - 4, pos + 3, scene, {challenger, opponent, observer}))):
+            yield assignments(challenger, row), proof, ()

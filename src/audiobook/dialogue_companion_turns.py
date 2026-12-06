@@ -654,3 +654,75 @@ def witnessed_battle_partners(sequence):
                 yield from brings_the_fighter_back(sequence, pos, scene, row, address)
         elif len(group) == 2 and (row := sequence.row(pos, scene, 2)) and COMPANION_PLAN.fullmatch(row.words(0)):
             yield from proposes_a_battle_plan(sequence, pos, scene, row)
+
+
+ASKS_WHAT_VISITOR_WANTS = re.compile(r'what do you want\?', re.I)
+STARTS_TO_FROWN = re.compile(r'(?P<actor>He|She) (?:started frowning|frowned)\.[ \t]*')
+NAMES_AT_GATHERING = re.compile(rf"you[’\x27]re (?P<name>{REPORT_NAME}), aren[’\x27]t you\?", re.I)
+FLIRTS_AFTER_ADDRESS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:purred|drawled|said)\b')
+DECLINES_FLIRT = re.compile(r'I have a (?:boyfriend|girlfriend|partner),', re.I)
+WAITS_FOR_PARTNER = re.compile(r"I[’\x27]m waiting for (?:him|her|them) right now(?:, actually)?[.!]", re.I)
+GIVES_A_WINK = re.compile(
+    r'(?P<actor>He|She) gave (?P<other>him|her) (?:a|an) (?:roguish |playful |suggestive )?wink\.')
+DISMISSES_DECLINED_FLIRT = re.compile(r"[ \t]*(?:he|she) said, grinning\.[ \t]*", re.I)
+FLIRT_DISBELIEVES = re.compile(r"\byou don[’\x27]t have a\b[^.!?]{4,55}\b(?:boyfriend|girlfriend|partner)\b", re.I)
+REPLIES_COLDLY = re.compile(r'[ \t]*(?P<actor>he|she) (?:said|replied) coldly\.[ \t]*')
+WATCHES_FLIRT_LEAVE = re.compile(
+    r'To (?:his|her) shock (?:he|she) didn[’\x27]t even bother responding\.[ \t]+'
+    r'(?:He|She) turned up (?:his|her) chin\b')
+EXPLAINS_OPPONENT_TACTICS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) was telling (?P<target>him|her) the kinds of tricks '
+    rf'(?P<rival>{REPORT_NAME}) would go for\.')
+SITS_SILENT_BEFORE_MATCH = re.compile(rf'\b(?P<name>{REPORT_NAME}) sat there silent\.')
+GIVES_COMPANION_CONFIDENCE = re.compile(r'just be you[,.!]', re.I)
+CONFIRMS_COMPANION_CONFIDENCE = re.compile(r"you[’\x27]ve got this(?:, okay)?[?.!]", re.I)
+HOLDS_HAND_DURING_ASSURANCE = re.compile(r'[ \t]*(?P<actor>he|she) said, holding (?P<other>his|her) hand\.[ \t]*')
+NAMED_COMPANION_NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
+
+
+def declines_the_named_galas_invitation(sequence, pos, scene, question):
+    address, decline, pressure = (sequence.row(pos + step, scene, count)
+                                  for step, count in ((-2,2), (4,2), (5,1)))
+    questioner = STARTS_TO_FROWN.fullmatch(question.before)
+    if (not address or not decline or not pressure or not questioner or question.after.strip()
+            or not DECLINES_FLIRT.fullmatch(decline.words(0)) or not WAITS_FOR_PARTNER.fullmatch(decline.words())
+            or decline.before.strip() or decline.after.strip()
+            or not DISMISSES_DECLINED_FLIRT.fullmatch(pressure.after) or not FLIRT_DISBELIEVES.search(pressure.words())
+            or not WATCHES_FLIRT_LEAVE.match(sequence.text(pos + 6) or '')):
+        return
+    visitor = person(sequence, scene, FLIRTS_AFTER_ADDRESS.match(gap(address)))
+    recipient = person(sequence, scene, NAMES_AT_GATHERING.match(address.words(0)))
+    reaction = REPLIES_COLDLY.fullmatch(gap(decline))
+    wink = GIVES_A_WINK.fullmatch(sequence.text(pos + 3) or '')
+    if (visitor and recipient and visitor != recipient and reaction and wink
+            and reaction['actor'] == questioner['actor'].casefold() == {'him':'he','her':'she'}[wink['other']]
+            and reaction['actor'] != wink['actor'].casefold()
+            and compatible(sequence.roles[recipient], reaction['actor'])
+            and (proof := sequence.proof(pos - 2, pos + 6, scene, {visitor, recipient}))):
+        yield assignments(recipient, question, decline), proof, ()
+
+
+def reassures_a_fighter_during_preparation(sequence, pos, scene, encouragement):
+    tactics = EXPLAINS_OPPONENT_TACTICS.match(sequence.text(pos - 1) or '')
+    hand = HOLDS_HAND_DURING_ASSURANCE.fullmatch(gap(encouragement))
+    if (not tactics or not hand or encouragement.before.strip() or encouragement.after.strip()
+            or not CONFIRMS_COMPANION_CONFIDENCE.fullmatch(encouragement.words())
+            or hand['other'] != {'him':'his','her':'her'}[tactics['target']]):
+        return
+    speaker = person(sequence, scene, tactics)
+    fighter = person(sequence, scene, SITS_SILENT_BEFORE_MATCH.search(sequence.text(pos - 3) or ''))
+    rival = person(sequence, scene, {'name': tactics['rival']})
+    if (speaker and fighter and rival and len({speaker, fighter, rival}) == 3
+            and fighter == person(sequence, scene, NAMED_COMPANION_NODS.fullmatch(sequence.text(pos + 1) or ''))
+            and compatible(sequence.roles[speaker], hand['actor'])
+            and (proof := sequence.proof(pos - 3, pos + 1, scene, {speaker, fighter, rival}))):
+        yield assignments(speaker, encouragement), proof, ()
+
+
+def witnessed_gala_and_match_partners(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and ASKS_WHAT_VISITOR_WANTS.fullmatch(row.words()):
+            yield from declines_the_named_galas_invitation(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)) and GIVES_COMPANION_CONFIDENCE.fullmatch(row.words(0)):
+            yield from reassures_a_fighter_during_preparation(sequence, pos, scene, row)
