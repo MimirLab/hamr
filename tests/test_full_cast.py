@@ -13613,3 +13613,48 @@ def test_returning_duelist_answers_when_the_challenger_confirms_the_turn(interve
     }
     assert owners == {'surprise': 'Clara', 'question': None if intervention else 'Anton',
                       'answer': None if intervention else 'Clara'}
+@pytest.mark.parametrize('speaker',['She','He'])
+def test_a_named_reader_keeps_the_reflection_if_the_reporting_pronouns_agree(speaker):
+    prose = {
+        'handoff':'Leo handed the notebook to Sana. She leafed through the pages, reading closely.',
+        'thinking':f'After a moment—“That’s interesting,” {speaker.lower()} said at last. '
+                   f'{speaker} sounded thoughtful. {speaker} bit {"her" if speaker=="She" else "his"} lip. '
+                   '“I need to think about it.”',
+    }
+    document = Document('The notebook','text','witnessed-reading',
+                        [Block(block,source,{}) for block,source in prose.items()])
+    roles = {name.casefold():{'label':name} for name in ('Leo','Sana')}
+    result = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-471')
+    remarks = [row for row in result['full_cast']['quotation_fragments'] if row['parts'][0]['block']=='thinking']
+    assert len(remarks)==2
+    if speaker=='She':
+        assert all(row['speaker']=='sana' and row['attribution_witness']['kind']=='exchange' for row in remarks)
+    else:
+        assert all(not row.get('attribution_witness') for row in remarks)
+    report = [row for row in result['utterances'] if 'sounded thoughtful' in row['text']]
+    assert report and all(row['cast']['speaker']=='narrator' for row in report)
+
+
+@pytest.mark.parametrize('interruption',[False,True])
+def test_a_companions_name_anchors_a_check_in_after_uninterrupted_narration(interruption):
+    passages = {
+        'address':'He looked up at Sana, who was staring at him, eyes wide. “…Leo?”',
+        'pause':'The wind was settling.',
+    }
+    if interruption:
+        passages['another_voice']='“Can you hear me?” asked Mira.'
+    passages.update({
+        'approach':'Sana hurried up to him, held him by the shoulders. “Are you all right?”',
+        'answer':'He nodded. “Yeah. I’m fine.”',
+        'response':'“Oh.” Sana felt a flush of warmth at that.',
+    })
+    document = Document('The ruins','text','witnessed-check-in',
+                        [Block(block,source,{}) for block,source in passages.items()])
+    roles = {name.casefold():{'label':name} for name in ('Sana','Leo','Mira')}
+    reading = plan(document,{'full_cast':{'roles':roles}},rule_revision='faithful-471')
+    rows = {row['parts'][0]['block']:row for row in reading['full_cast']['quotation_fragments']}
+    for block,speaker in (('approach','sana'),('answer','leo'),('response','sana')):
+        if interruption:
+            assert not rows[block].get('attribution_witness')
+        else:
+            assert rows[block]['speaker']==speaker and rows[block]['attribution_witness']['kind']=='exchange'
