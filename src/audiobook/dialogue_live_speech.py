@@ -1,6 +1,7 @@
 """Printed names and reporting clauses for live comments and calls."""
 
 import re
+from itertools import pairwise
 
 from .core import digest
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
@@ -35,6 +36,32 @@ CREATURE_LAUGHS = re.compile(
     r'The (?P<kind>[a-z-]+) laughed\.(?:[ \t]+It [^"“”\r\n.!?]{4,80}\.)?',re.I)
 CREATURE_EXPRESSION = re.compile(r'It (?:smiled|grinned)(?: [a-z]+ly)?\.[ \t]+')
 CAPITAL_SPEECH = re.compile(r"[A-Z][A-Z0-9'’—–,;: .!?-]{7,420}[.!?]")
+AUCTION_BID_CONTINUATION = re.compile(
+    rf'[ \t]+(?P<verb>roared|called|announced) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]+'
+    r'(?P<quote>Would anyone like to (?:match|raise|beat) (?:it|that)\?[ \t]+'
+    r'I[’\x27]m hearing (?P<bid>[0-9][0-9,]*)[—–](?P=bid),? from [Bb]ooth [0-9]+!)'
+    r'(?=”[ \t]*(?:\n\n|\Z))')
+INVERTED_WEAPON_REPORT = re.compile(
+    r'[ \t]+(?P<verb>laughed|cried|shouted) the (?P<weapon>[a-z]+)-(?:wielder|bearer)\.'
+    r'[ \t]+(?:He|She|They) (?:was|were|had|looked)\b')
+CHAMPION_ATTACK = re.compile(
+    rf'\b(?:as|while) (?P<name>{PERSON_TOKEN}) (?:stabbed|slashed|thrust|struck|swung)\b[^"“”\r\n]{{0,85}}\.')
+DEFEATED_CHALLENGER = re.compile(
+    rf'Challenger: (?P<loser>{NAME}), (?:World |National |City )?Rank #\d+, has been defeated!')
+CHAMPION_APPLAUSE = re.compile(
+    rf'The challenger [^"“”\r\n]{{12,110}}(?:left|ducked out of|walked out of) the (?:ring|arena)\.'
+    rf'[ \t]+The crowd [^"“”\r\n.!?]{{3,60}}(?:applause|cheers)\.'
+    rf'[ \t]+(?P<name>{PERSON_TOKEN}) (?:soaked in it|took it in|bowed)\b[^"“”\r\n]{{0,75}}\.')
+SPEAKER_VOICE_PICKUP = re.compile(r'[ \t]+(?P<report>he|she) said\.[ \t]+'
+                                  r'(?:He|She) had a [a-z ,]{3,45} voice\.[ \t]+')
+THANKS = re.compile(r'(?i:Thank you|Thanks)(?:[,.!][ \t]*| everyone[,.!][ \t]*)')
+PRONOUN_OUTCRY = re.compile(r'[ \t]+(?P<actor>he|she) (?P<verb>cried|cried out|shouted|exclaimed)\.')
+ECHOED_REMARK = re.compile(
+    rf'(?:"…|“…)\s*(?P<words>[^"“”\r\n]{{18,145}})[.!?]["”]'
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
+    r'(?:harrumphed|muttered|said|grumbled)\.')
+ECHO_PERSPECTIVE = {'he':'i','she':'i','his':'my','her':'my','took':'take','got':'get','won':'win',
+                    'held':'hold','could':'can','was':'am','would':'will'}
 
 CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OUR|YOU|YOUR)\b')
 
@@ -42,6 +69,104 @@ CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OU
 def paragraph_start(text, offset):
     boundary = text.rfind('\n\n',0,offset)
     return boundary+2 if boundary>=0 else 0
+
+
+def repaired_public_speech(text,quotes,observations,witness):
+    """Corroborate recovered turns with a named bid caller or a named contestant."""
+    reports = {row['quote']:row for row in observations}
+    outer = [quote for quote in quotes if not quote.depth]
+
+    def assign(quote,name,mention,tag,verb,proof,pronouns=()):
+        prior = reports.get(quote)
+        if prior and normalize_name(prior['actor']) not in (normalize_name(name),*pronouns):
+            return
+        if not prior or prior['actor'].casefold() in pronouns:
+            reports[quote] = {'actor':name,'verb':verb,'basis':'verified_cast_report','quote':quote,
+                              'mention_start':mention[0],'mention_end':mention[1],
+                              'reporting_start':tag[0],'reporting_end':tag[1],
+                              'introduction_witness':proof}
+
+    for first,last in pairwise(outer):
+        if (last.missing_opening and not first.continued_at
+                and (bid:=AUCTION_BID_CONTINUATION.match(text,first.end))
+                and bid.span('quote')==(last.start,last.end-1)
+                and (name:=person_name(bid['actor']))
+                and (first not in reports or normalize_name(reports[first]['actor'])==normalize_name(name))
+                and len(proof:=witness(first.start,last.end))==1):
+            assign(first,name,bid.span('actor'),(bid.start('verb'),last.start),bid['verb'],proof)
+            assign(last,name,bid.span('actor'),(last.end,last.end),bid['verb'],proof)
+
+    for first,thanks,last in zip(outer,outer[1:],outer[2:]):
+        if (not first.mixed_delimiters or first.continued_at or first.start!=paragraph_start(text,first.start)
+                or not (weapon:=INVERTED_WEAPON_REPORT.match(text,first.end))
+                or thanks.start!=paragraph_start(text,thanks.start)
+                or not THANKS.fullmatch(text,thanks.start+1,thanks.end-1)
+                or not THANKS.match(text,last.start+1,last.end-1)
+                or not (voice:=SPEAKER_VOICE_PICKUP.fullmatch(text,thanks.end,last.start))):
+            continue
+        paragraph = text[paragraph_start(text,thanks.start-2):thanks.start-2]
+        if not (crowd:=CHAMPION_APPLAUSE.fullmatch(paragraph)):
+            continue
+        last_challenger = paragraph_start(text,first.start-2)
+        if not (defeat:=DEFEATED_CHALLENGER.fullmatch(text,last_challenger,first.start-2)):
+            continue
+        preceding = paragraph_start(text,last_challenger-2)
+        start = paragraph_start(text,max(0,preceding-2))
+        attack = CHAMPION_ATTACK.search(text,start,last_challenger)
+        if (not attack or crowd['name']!=attack['name'] or attack['name'] in defeat['loser'].split()
+                or last_challenger-start>450 or any(mark in text[start:last_challenger] for mark in '"“”')
+                or not re.search(rf'\b{re.escape(weapon["weapon"])}\b',text[start:attack.start()],re.I)
+                or not (name:=person_name(attack['name'])) or not (proof:=witness(start,last.end))):
+            continue
+        assign(first,name,attack.span('name'),(weapon.start('verb'),text.index('.',weapon.start('verb'))+1),
+               weapon['verb'],proof)
+        assign(thanks,name,attack.span('name'),(voice.start('report'),text.index('.',voice.start('report'))+1),
+               'said',proof,('he','she'))
+        assign(last,name,attack.span('name'),(last.end,last.end),'said',proof)
+    return sorted(reports.values(),key=lambda row:row['quote'].start)
+
+
+def echoed_outcry_report(text,quotes,observations,witness,following):
+    """Link a pronoun outcry to its speaker's near-verbatim remark after a divider."""
+    from .dialogue_context import protected_ownership
+
+    if not quotes:
+        return
+    visible = following.source
+    echo = ECHOED_REMARK.fullmatch(visible)
+    next_part = {'block':following.id,'start':0,'end':len(visible)}
+    if not echo or not (name:=person_name(echo['actor'])) or protected_ownership(following,next_part):
+        return
+    quote = quotes[-1]
+    if (quote.depth or quote.continued_at or quote.mixed_delimiters or quote.missing_opening
+            or '\n' in text[quote.start:] or not (report:=PRONOUN_OUTCRY.match(text,quote.end))):
+        return
+    raw = re.findall(r"[a-z]+(?:['’][a-z]+)?",text[report.end():].casefold())
+    words = re.findall(r"[a-z]+(?:['’][a-z]+)?",echo['words'].casefold())
+    tail = raw[-len(words):]
+    actor = report['actor']
+    possessive = 'his' if actor=='he' else 'her'
+    other = {'she','her'} if actor=='he' else {'he','his'}
+    if (len(words)<8 or not {'i','my'}<=set(words) or not {actor,possessive}<=set(tail)
+            or other.intersection(tail)
+            or [ECHO_PERSPECTIVE.get(word,word) for word in tail]!=words
+            or not (proof:=witness(quote.start,len(text)))):
+        return
+    name_match = re.compile(rf'\b{re.escape(name)}(?: {PERSON_TOKEN}){{0,2}}(?=[.!?])')
+    local_name = next((match for match in reversed(tuple(name_match.finditer(text,max(0,quote.start-1400),quote.start)))
+                       if not any(q.start<=match.start()<q.end for q in quotes)),None)
+    if not local_name or not (context:=witness(local_name.start(),local_name.end())):
+        return
+    prior = next((row for row in observations if row['quote']==quote),None)
+    if prior and prior['actor'].casefold()!=report['actor']:
+        return
+    if prior:
+        observations.remove(prior)
+    observations.append({'actor':name,'verb':report['verb'],'basis':'verified_cast_report','quote':quote,
+                         'mention_start':local_name.start(),'mention_end':local_name.start()+len(name),
+                         'reporting_start':quote.end+1,'reporting_end':report.end(),
+                         'introduction_witness':[*context,*proof,{**next_part,
+                             'visible_sha256':digest(visible.encode())}]})
 
 
 def radio_paragraph(text, start):

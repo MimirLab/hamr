@@ -182,6 +182,11 @@ WRITTEN_PRONOUN = re.compile(
 LETTERED_WORDS = re.compile(
     r'\b(?:spelled out|written|printed|painted|engraved) (?:on|across|along|above|into) '
     r'[^.;:!?“”"\n]{1,52}? (?:was|were|read|reads)\s*[:,]?\s*$',re.I)
+INSCRIPTION_LABEL = re.compile(
+    r"\b(?:paint|letters|writing) (?:off|on|from) the (?:wall|door|sign|plaque)[—–]"
+    r"(?P<label>‘[A-Z][A-Z0-9 ,.!?—–]{8,160}[.!?]')(?=[ \t]+[A-Z])")
+AUDIBLE_INSCRIPTION_LEAD = re.compile(
+    r'\b(?:read|reading|spelled|spelling) (?:aloud|out loud)\b[^.!?\n]{0,100}$',re.I)
 AUDIBLE_TAG_AFTER_TEXT = re.compile(
     rf'[ \t]*(?:(?:said|read aloud|read out loud|called|shouted|asked) [\w’\x27-]+|'
     rf'(?:he|she|they|{PERSON_TOKEN}) (?:said|read aloud|read out loud|called|shouted|asked)\b)')
@@ -212,13 +217,23 @@ SCHEDULE_PERSON = re.compile(rf'(?:[A-Z][a-z]+ )?Rank #?\d+ {PERSON_TOKEN}(?: {P
 SCHEDULE_TIME = re.compile(r'[ \t]+at (?:noon|midnight|\d{1,2}(?::\d{2})?(?:[ \t]*(?:a\.?m\.?|p\.?m\.?))?)\b',re.I)
 
 
-def printed_quotation(text, start, end):
+def inscription_label(text,start,end):
+    for match in INSCRIPTION_LABEL.finditer(text,max(0,start-40),end+8):
+        if match.span('label')==(start,end):
+            return match
+    return None
+
+
+def printed_quotation(text, start, end, *, mixed_inscriptions=False):
     """Recognize quoted print or cited wording from its grammatical source cue."""
     left = text[max(0,start-220):start].rsplit('\n\n',1)[-1]
     right = text[end:end+85].split('\n\n',1)[0]
     offset = start-len(left)
     if AUDIBLE_TAG_AFTER_TEXT.match(right):
         return None
+    if mixed_inscriptions and text[start]=='‘' and text[end-1]=="'":
+        if (label:=inscription_label(text,start,end)) and not AUDIBLE_INSCRIPTION_LEAD.search(left):
+            return 'quoted_label',label.start(),end
     for cue in (WRITTEN_REPORT, WRITTEN_PRONOUN, LETTERED_WORDS):
         if match:=cue.search(left):
             return 'quoted_label',offset+match.start(),end

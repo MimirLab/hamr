@@ -11614,3 +11614,80 @@ def test_unquoted_caps_require_a_named_creature_and_a_spoken_reentry(greeting,cu
                                         'end':len(expression)+1+len(second)}]
         assert any(expression in unit['text'] and unit['cast']['label']=='Narrator'
                    for unit in result['utterances'])
+
+
+def test_mixed_inscription_delimiters_leave_later_speech_independent():
+    from audiobook.cast_quotation_use import printed_quotation
+    from audiobook.dialogue_analysis import quotations
+
+    label = "‘NO TRAVELLERS MAY ENTER!'"
+    spoken = '“Come over here!”'
+    text = f'The wind peeled the paint off the sign—{label} Underneath it was bare wood.\n\n{spoken} said Dana.'
+    old = quotations(text)
+    new = quotations(text,printed_quote_boundaries=True)
+    assert old.quotations and all(row.depth for row in old.quotations)
+    assert [(text[row.start:row.end],row.depth) for row in new.quotations]==[(label,0),(spoken,0)]
+    assert not new.unresolved
+    audible = f'Dana read aloud the letters on the sign—{label} She turned.'
+    start = audible.index(label)
+    assert printed_quotation(audible,start,start+len(label),mixed_inscriptions=True) is None
+    result = plan(Document('The gate','epub','painted-inscription',[
+        Block('inscription',text.split('\n\n')[0],{}),
+        Block('speech',text.split('\n\n')[1],{}),
+    ]),{'full_cast':True},rule_revision='faithful-426')
+    label_quote,spoken_quote = result['full_cast']['quotation_fragments']
+    assert label_quote['narrative_use']['kind']=='quoted_label'
+    assert any(unit['cast']['label']=='Dana' and 'Come over here!' in unit['text']
+               for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('bid,recovered',[('340',True),('350',False)])
+def test_unopened_auction_call_requires_a_reported_bid_and_matching_numbers(bid,recovered):
+    from audiobook.dialogue_analysis import quotations
+
+    call = '“320, from the front row!”'
+    next_call = f'Would anyone like to match it? I’m hearing 340—{bid}, from Booth 26!”'
+    text = f'{call} called Dana. {next_call}'
+    scan = quotations(text,printed_quote_boundaries=True)
+    assert [text[row.start:row.end] for row in scan.quotations]==(
+        [call,next_call] if recovered else [call])
+    if recovered:
+        assert scan.quotations[-1].missing_opening
+        result = plan(Document('The auction','epub','continued-bid',[
+            Block('bid',text,{}),
+        ]),{'full_cast':True},rule_revision='faithful-426')
+        assert [unit['cast']['label'] for unit in result['utterances']]==['Dana','Narrator','Dana']
+
+
+@pytest.mark.parametrize('victor,owned',[('Dana',True),('Liana',False)])
+def test_mixed_champion_speech_follows_the_named_weapon_user_and_crowd_reaction(victor,owned):
+    result = plan(Document('The arena','epub','champion-speech',[
+        Block('attack','A spear cut through the air as Dana stabbed out.',{}),
+        Block('cry','There was a cry.',{}),
+        Block('defeat','Challenger: Lyra Quinn, World Rank #95, has been defeated!',{}),
+        Block('opening','"A fine fight!” laughed the spear-wielder. She looked triumphant.',{}),
+        Block('crowd',f'The challenger lowered her hands and ducked out of the arena. '
+              f'The crowd erupted into thunderous applause. {victor} soaked in it, bowing.',{}),
+        Block('thanks','"Thank you!” she said. She had a strong voice. "Thank you, everyone!”',{}),
+    ]),{'full_cast':True},rule_revision='faithful-426')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    assert [roles.get(q['speaker']) for q in cast['quotation_fragments']]==(['Dana']*3 if owned else [None]*3)
+
+
+@pytest.mark.parametrize('echo,pronoun,possessive,owned',[
+    ('castle','she','her',True),
+    ('keep','she','her',False),
+    ('castle','he','his',False),
+])
+def test_vocal_outcry_keeps_the_named_speaker_from_the_echo(echo,pronoun,possessive,owned):
+    result = plan(Document('The road','epub','echoed-outcry',[
+        Block('identity','He could never return without giving them all an answer, thought Dana.',{}),
+        Block('outcry',f'She stood up. “Never!” she cried. It would be so much easier when {pronoun} took back {possessive} castle.',{}),
+        Block('divider','***',{}),
+        Block('echo',f'"…So much easier when I take back my {echo}!" Dana harrumphed.',{}),
+    ]),{'full_cast':True},rule_revision='faithful-426')
+    cast = result['full_cast']
+    roles = {role['id']:role['label'] for role in cast['roles']}
+    outcry = next(q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='outcry')
+    assert roles.get(outcry['speaker'])==('Dana' if owned else None)

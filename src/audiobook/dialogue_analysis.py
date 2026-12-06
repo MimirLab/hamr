@@ -9,6 +9,7 @@ from .boundaries import DAYS
 from .core import digest, key
 from .dialogue_anonymous import ANONYMOUS_REPLY
 from .dialogue_identity import PERSON_TOKEN, TITLES, normalize_name, person_name
+from .dialogue_live_speech import AUCTION_BID_CONTINUATION, INVERTED_WEAPON_REPORT
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -461,7 +462,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
-               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False):
+               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
+               printed_quote_boundaries=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -488,7 +490,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            live_speech=live_speech,office_replies=office_replies,
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                            vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                           scene_cutoffs=scene_cutoffs)
+                           scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -524,7 +526,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 live_speech=live_speech,office_replies=office_replies,
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                                 vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                                scene_cutoffs=scene_cutoffs)
+                                scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -828,12 +830,15 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
-                    vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False):
+                    vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
+                    printed_quote_boundaries=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
     if live_speech:
         from .dialogue_live_speech import radio_handoff
+    if printed_quote_boundaries:
+        from .cast_quotation_use import inscription_label
 
     result = QuoteScan()
     stack = []
@@ -865,6 +870,12 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         if (office_replies and not stack and character=='“'
                 and (end:=unclosed_office_reply(text,position))):
             result.quotations.append(Quotation(position,end,0,None,mixed_delimiters=True))
+            continue
+        if (printed_quote_boundaries and character=='”' and not stack and result.quotations
+                and not (last:=result.quotations[-1]).depth
+                and (bid:=AUCTION_BID_CONTINUATION.match(text,last.end)) and bid.end()==position
+                and person_name(bid['actor'])):
+            result.quotations.append(Quotation(bid.start('quote'),position+1,0,None,missing_opening=True))
             continue
         if orphaned_double_marks and not stack:
             if (character in ('"','”') and before=='?' and result.quotations
@@ -938,6 +949,13 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and stack[-2]['closing']==after and '\n' not in text[stack[-1]['start']:position]
               and (before.isalnum() or before in '.!?,;:…—–')):
             # The following delimiter closes the surrounding quotation.
+            closes = mixed = True
+        elif (printed_quote_boundaries and len(stack)==1 and before in '.!?'
+              and ((stack[-1]['opening'],character)==('‘',"'")
+                   and inscription_label(text,stack[-1]['start'],position+1)
+                   or (stack[-1]['opening'],character)==('"','”')
+                   and '\n' not in text[stack[-1]['start']:position]
+                   and INVERTED_WEAPON_REPORT.match(text,position+1))):
             closes = mixed = True
         elif (audible_quote_asides and len(stack)==1 and stack[-1]['opening']=='"'
               and '\n' not in text[stack[-1]['start']:position]
@@ -2439,7 +2457,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           office_replies=identity_revision>=281,witnessed_restarts=identity_revision>=283,
                           silent_restarts=identity_revision>=290,vocal_restarts=identity_revision>=294,
                           named_voice_restarts=identity_revision>=305,
-                          scene_cutoffs=identity_revision>=306)
+                          scene_cutoffs=identity_revision>=306,
+                          printed_quote_boundaries=identity_revision>=309)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2605,6 +2624,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             def exchange_source(first,last):
                 return exchange_witnesses(text,locations,offsets,source_positions,first,last)
 
+            if identity_revision>=309:
+                from .dialogue_live_speech import echoed_outcry_report, repaired_public_speech
+
+                direct = repaired_public_speech(text,scan.quotations,direct,exchange_source)
+                if len(after:=document.blocks[source_positions[blocks[-1].id]+1:][:2])==2:
+                    divider,following = after
+                    if (re.fullmatch(r'(?:\*\s*){3,}',divider.source.strip()) and following.role=='body'
+                            and not following.issue and frames_by_scene[block_scenes[following.id]]==frames_by_scene[scene]):
+                        echoed_outcry_report(text,scan.quotations,direct,exchange_source,following)
+                        direct.sort(key=lambda row:row['quote'].start)
             direct = observe_interjections(text,scan.quotations,direct,exchange_source,
                                            appositive_cues=cue_pattern if identity_revision>=132 else None,
                                            named_reactions=identity_revision>=134,startled=identity_revision>=140,
@@ -2647,7 +2676,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if (fragment['id'] in group_turns or len(fragment['parts'])!=1
                         or fragment.get('narrative_use')):
                     continue
-                use = printed_quotation(text,first,last) if identity_revision>=282 else None
+                use = (printed_quotation(text,first,last,mixed_inscriptions=identity_revision>=309)
+                       if identity_revision>=282 else None)
                 if not use and identity_revision>=200:
                     use = embedded_prose(text,first,last)
                 if not use and (first,last) not in spoken:
