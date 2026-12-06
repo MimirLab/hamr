@@ -9,7 +9,7 @@ from .dialogue_actions import NAMED_VOICE, REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, protected_ownership
 from .dialogue_continuity import verified_parts
 from .dialogue_explanations import _uninterrupted_proof
-from .dialogue_identity import normalize_name
+from .dialogue_identity import PERSON_TOKEN, normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 from .spoken_forms import ONES, TENS
@@ -357,3 +357,65 @@ def witnessed_stronghold_guides(sequence):
         if ((row := sequence.row(pos, scene, 2)) and DIRECTIONS_AGREES.fullmatch(row.words(0))
                 and (appearance := DIRECTIONS_DESCRIBES_GUIDE.search(sequence.text(pos - 1) or ''))):
             yield from guide_answers_about_the_stronghold(sequence, pos, scene, row, appearance)
+
+
+CHALLENGER_CHECKS_NAILS = re.compile(rf'(?P<name>{REPORT_NAME}) checked (?:his|her) nails, smiling\.[ \t]*')
+CHALLENGER_PLEASED = re.compile(r'(?:ah+[.…, ]+)?much better[.!]', re.I)
+CHALLENGER_SAYS = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+CHALLENGER_FROWNS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) frowned at (?:him|her)\.[ \t]+Then snorted\.[ \t]*')
+CHALLENGER_DIRECTS_COMPANION = re.compile(
+    r'[ \t]*(?:he|she) told (?:his|her) (?:big )?(?:lackey|guard|companion)\.[ \t]*')
+CHALLENGER_DEMONSTRATES = re.compile(r'\bwatch and learn\.[ \t]+this is how you make an example\b', re.I)
+CHALLENGER_DRAWS_WEAPON = re.compile(
+    r'(?:Then )?(?:[Hh]e|[Ss]he) smiled\.[ \t]+(?:He|She) held out (?:his|her) hands;'
+    r'[^.!?]{3,55}\b(?P<weapons>knives|blades) flickered into being\b')
+CHALLENGER_THREAT = re.compile(r'\bhow many (?:cuts|strikes|blows) will it take\b[^?]+\?', re.I)
+CHALLENGER_FOLLOWS_THROUGH = re.compile(
+    r'(?:His|Her) (?P<weapons>knives|blades) started twirling\.[ \t]*')
+CHALLENGER_ASKS_TO_FIND_OUT = re.compile(r"let[’\x27]s find out together, shall we\?", re.I)
+CHALLENGER_INTERRUPTED = re.compile(r'But before (?:he|she) could take another step[—–]')
+CHALLENGER_ORDERED_TO_STOP = re.compile(r'(?:hold it|stop) right there[.!]', re.I)
+INTERRUPTER_WALKS_UP = re.compile(
+    rf'Someone was (?:marching|walking|running) up next to (?P<name>{REPORT_NAME})[—–.,]')
+INTERRUPTER_NAMED = re.compile(
+    rf'\b(?P<name>{PERSON_TOKEN}) {PERSON_TOKEN}\.[ \t]+(?P=name) (?:grinned|smiled)\b')
+CHALLENGER_RECOGNIZES_INTERRUPTER = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME}), (?:frowning|scowling)\.')
+
+
+def demonstrates_then_gets_interrupted(sequence, pos, scene, warning):
+    appraisal, calls_out, threat, followthrough, stop, greeting = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-5, 1), (-3, 2), (2, 1), (3, 1), (5, 1), (8, 1)))
+    if (not appraisal or not calls_out or not bare(threat) or not followthrough
+            or not bare(stop) or not greeting or not CHALLENGER_PLEASED.fullmatch(appraisal.words())
+            or not CHALLENGER_DIRECTS_COMPANION.fullmatch(gap(warning))
+            or not CHALLENGER_THREAT.search(threat.words())
+            or not CHALLENGER_ASKS_TO_FIND_OUT.fullmatch(followthrough.words()) or followthrough.after.strip()
+            or not CHALLENGER_INTERRUPTED.fullmatch(sequence.text(pos + 4) or '')
+            or not CHALLENGER_ORDERED_TO_STOP.fullmatch(stop.words())
+            or not (weapons := CHALLENGER_DRAWS_WEAPON.match(sequence.text(pos + 1) or ''))
+            or not (gesture := CHALLENGER_FOLLOWS_THROUGH.fullmatch(followthrough.before))
+            or weapons['weapons'] != gesture['weapons']):
+        return
+    challenger = person(sequence, scene, CHALLENGER_FROWNS.fullmatch(warning.before))
+    newcomer = person(sequence, scene, INTERRUPTER_NAMED.search(sequence.text(pos + 7) or ''))
+    listener = person(sequence, scene, INTERRUPTER_WALKS_UP.match(sequence.text(pos + 6) or ''))
+    if (not challenger or not newcomer or not listener or len({challenger, newcomer, listener}) != 3
+            or challenger != person(sequence, scene, CHALLENGER_CHECKS_NAILS.fullmatch(appraisal.before))
+            or challenger != person(sequence, scene, CHALLENGER_SAYS.fullmatch(gap(calls_out)))
+            or challenger != person(sequence, scene, CHALLENGER_RECOGNIZES_INTERRUPTER.match(greeting.after))
+            or any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[pos - 5:pos + 9])):
+        return
+    if proof := _uninterrupted_proof(sequence.blocks[pos - 5:pos + 9], sequence.manual,
+                                     dialogue_parts=sequence.positions):
+        yield [*assignments(challenger, appraisal, threat, followthrough),
+               (warning.quotes[1], challenger), *assignments(newcomer, stop)], proof, ()
+
+
+def witnessed_interrupted_demonstrations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 2)) and CHALLENGER_DEMONSTRATES.search(row.words()):
+            yield from demonstrates_then_gets_interrupted(sequence, pos, scene, row)

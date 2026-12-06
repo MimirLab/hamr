@@ -15641,3 +15641,88 @@ def test_questions_about_a_marker_share_the_explicitly_retained_viewpoint(observ
     result = plan(document, policy, rule_revision='faithful-509')
     questions = {'An Officer?', 'Were they the same person?'}
     assert [unit['cast']['speaker'] for unit in result['utterances'] if unit['text'] in questions] == [owner, owner]
+@pytest.mark.parametrize('weapons', ['blades', 'knives'])
+def test_interrupted_demonstration_follows_the_challenger_and_newcomer(weapons):
+    lines = [
+        'Orin checked his nails, smiling. “Ahh… much better.”',
+        'The crowd took a step back.',
+        '“So!” said Orin. “Who wants to go next?”',
+        'Rook stayed in the clearing.',
+        '“I’d rather get past you.”',
+        'Orin frowned at him. Then snorted. “Well,” he told his big guard. '
+        '“Watch and learn. This is how you make an example.”',
+        'Then he smiled. He held out his hands; silver blades flickered into being.',
+        '“Tell me, how many cuts will it take to make you move?”',
+        f'His {weapons} started twirling. “Let’s find out together, shall we?”',
+        'But before he could take another step—',
+        '“Hold it right there!”',
+        'Someone was marching up next to Rook.',
+        'It was the companion from the clearing. Lena Voss. Lena grinned.',
+        '“Bright Star,” said Orin, frowning. His shoulders tightened.',
+    ]
+    doc = Document('The clearing', 'epub', 'interrupted-demonstration', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Orin', 'Rook', 'Lena')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-505', 'faithful-510')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if weapons != 'blades':
+        assert new == old
+        return
+    expected = {'0': 'orin', '5': 'orin', '7': 'orin', '8': 'orin', '10': 'lena'}
+    for block, owner in expected.items():
+        reading = [q for q in new if q['parts'][0]['block'] == block][-1]
+        assert reading['speaker'] == owner
+        assert reading['attribution_witness']['parts'][-1]['block'] == '13'
+
+
+@pytest.mark.parametrize('winner,confirmed', [('9', True), ('8', False)])
+def test_a_numbered_booth_across_a_scene_break_requires_a_repeated_sale_witness(winner, confirmed):
+    lines = [
+        '“12,” said Booth 6 instantly.',
+        '“20 Credits, from Booth 9!” cried Auctioneer Sara. “Any takers? Going once, going twice… sold!”',
+        '***',
+        'Then— “17!” came the low voice from booth 6.',
+        f'“Sold!” said Sara. “Once again to the party in booth {winner}! Congratulations.”',
+    ]
+    doc = Document('The auction', 'epub', 'numbered-auction-booth', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    old, new = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                for rule in ('faithful-509', 'faithful-510')]
+    previous, current = (item['full_cast']['quotation_fragments'] for item in (old, new))
+    assert [q['parts'] for q in current] == [q['parts'] for q in previous]
+    target, = [q for q in current if q['parts'][0]['block'] == '3']
+    if confirmed:
+        leader, = [q['speaker'] for q in current if q['parts'][0]['block'] == '0']
+        assert leader and target['speaker'] == leader
+        assert [part['block'] for part in target['attribution_witness']['parts']] == ['0','1','3','4']
+    else:
+        assert current == previous
+
+
+@pytest.mark.parametrize('phrase', ['all of the dangers that a failing city can endure', 'the gates'])
+def test_auction_warning_is_repeated_by_the_named_reacting_listener(phrase):
+    lines = [
+        '“There are precautions,” said Auctioneer Sara. “Listen carefully.”',
+        'She paused. “You must withstand all of the dangers that a failing city can endure.”',
+        'This was news to Rolan. Celia stiffened.',
+        f'“‘{phrase}’?” she said. “What’s that supposed to—”',
+        '“And lastly,” continued Auctioneer Sara. “Remember to return your passes before you leave.”',
+    ]
+    doc = Document('The auction', 'epub', 'auction-warning-repeated', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.casefold(): {'label': name} for name in ('Auctioneer Sara','Celia','Rolan')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-509', 'faithful-510')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if phrase == 'the gates':
+        assert new == old
+        return
+    target = [q for q in new if q['parts'][0]['block'] == '3']
+    assert len(target) == 2 and {q['speaker'] for q in target} == {'celia'}
+    assert all(q['attribution_witness']['parts'][0]['block'] == '1' for q in target)

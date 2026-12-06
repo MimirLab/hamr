@@ -4624,6 +4624,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             parent_fragments.update(identifier for _, _, identifiers in reactions for identifier in identifiers)
             handoffs = chain(reactions, witnessed_stronghold_guides(sequence), witnessed_named_field_reports(sequence),
                              witnessed_array_assessments(sequence), handoffs)
+        if identity_revision>=393:
+            from .dialogue_auction import witnessed_anonymous_auction_bidders, witnessed_auction_partner_replies
+            from .dialogue_confrontation import witnessed_interrupted_demonstrations
+
+            handoffs = chain(witnessed_anonymous_auction_bidders(sequence), witnessed_auction_partner_replies(sequence),
+                             witnessed_interrupted_demonstrations(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

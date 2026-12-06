@@ -2,9 +2,10 @@
 
 import re
 
-from .cast_sequence import assignments, bare
+from .cast_sequence import REPORT, assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_role, compatible
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import in_scene, normalize_name, scene_scope
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
@@ -281,3 +282,144 @@ def witnessed_auction_briefings(sequence):
                 and other == handoff['other'] and transfer['other'] == {'him': 'his', 'her': 'her'}[other]
                 and (proof := sequence.proof(pos - 3, pos + 6, scene, {actor, listener}, narrated_transitions=True))):
             yield assignments(actor, entry, explanation, terms, closing), proof, ()
+
+
+AUCTION_REACTION = re.compile(
+    rf'This was news to (?P<partner>{REPORT_NAME})\.[ \t]+(?P<name>{REPORT_NAME}) (?:stiffened|froze)\.')
+QUERIES_AUCTION_WARNING = re.compile(r"(?:what(?:[’\x27]s| is) that supposed to|what does that)\b[^.!?]*[—–]", re.I)
+RESUMES_ANNOUNCEMENTS = re.compile(r'(?:and )?(?:lastly|finally)[,.!]', re.I)
+AUCTIONEER_CONTINUES = re.compile(rf'[ \t]*(?:continued|said) (?P<name>{REPORT_NAME})\.[ \t]*')
+REASSURES_AUCTION_PARTNER = re.compile(
+    rf'(?P<name>{REPORT_NAME}) was still [^.!?—–]{{8,125}}[—–](?P<partner>{REPORT_NAME}) '
+    r'reached out, held (?:her|his) hand\.[ \t]*')
+REFLECTS_ON_ANNOUNCEMENT = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:wasn[’\x27]t|was not) sure what to make of (?:it|any of it)\.")
+REGAINS_FOCUS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) hesitated\.[ \t]+(?:He|She) met (?:his|her) eyes\.[ \t]+'
+    r'(?:He|She) felt (?:him|her) settle(?: a little)?\.[ \t]+(?:He|She) nodded, took a deep breath\.[ \t]*')
+TURNS_TOWARD_PODIUM = re.compile(r'(?:He|She) turned (?:toward|towards|to) the podium\.')
+
+
+def questions_the_auction_warning(sequence, pos, scene, reaction):
+    announcement, continuation = sequence.row(pos - 2, scene, 1), sequence.row(pos + 1, scene, 2)
+    action = AUCTION_REACTION.fullmatch(sequence.text(pos - 1) or '')
+    tag = REPORT.fullmatch(gap(reaction))
+    if (not announcement or not continuation or not action or not tag
+            or reaction.before.strip() or reaction.after.strip() or not QUERIES_AUCTION_WARNING.fullmatch(reaction.words())
+            or not RESUMES_ANNOUNCEMENTS.fullmatch(continuation.words(0))):
+        return
+    repeated = reaction.words(0).strip("‘’'\x22“”?,.! ")
+    if len(repeated) < 15 or repeated.casefold() not in announcement.words().casefold():
+        return
+    actor = person(sequence, scene, action)
+    partner = person(sequence, scene, {'name': action['partner']})
+    host = person(sequence, scene, AUCTIONEER_CONTINUES.fullmatch(gap(continuation)))
+    if (actor and partner and host and len({actor, partner, host}) == 3
+            and compatible(sequence.roles[actor], tag['actor'].casefold())
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {actor, partner, host}))):
+        yield assignments(actor, reaction), proof, ()
+
+
+def echoes_auction_partners_focus(sequence, pos, scene, acknowledgment):
+    encouragement = sequence.row(pos - 2, scene, 2)
+    steadies = encouragement and REASSURES_AUCTION_PARTNER.fullmatch(encouragement.before)
+    resumes = REGAINS_FOCUS.fullmatch(acknowledgment.before)
+    if (not steadies or not resumes or not (tag := REPORT.fullmatch(acknowledgment.after))
+            or acknowledgment.words() != encouragement.words(0) or not TURNS_TOWARD_PODIUM.match(sequence.text(pos + 1) or '')):
+        return
+    actor = person(sequence, scene, resumes)
+    partner = person(sequence, scene, {'name': steadies['partner']})
+    if (actor and partner and actor != partner and actor == person(sequence, scene, steadies)
+            and partner == person(sequence, scene, REFLECTS_ON_ANNOUNCEMENT.match(sequence.text(pos - 1) or ''))
+            and compatible(sequence.roles[actor], tag['actor'].casefold())
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {actor, partner}))):
+        yield assignments(actor, acknowledgment), proof, ()
+
+
+def witnessed_auction_partner_replies(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if (row := sequence.row(pos, scene, 2)) and QUERIES_AUCTION_WARNING.fullmatch(row.words()):
+            yield from questions_the_auction_warning(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 1)) and REGAINS_FOCUS.fullmatch(row.before):
+            yield from echoes_auction_partners_focus(sequence, pos, scene, row)
+
+
+NUMBERED_BID = re.compile(r'[0-9][0-9,]*(?: credits?)?[,.!]', re.I)
+NUMBERED_BOOTH_TAG = re.compile(r'[ \t]*said [Bb]ooth (?P<number>\d+)(?: [a-z]+ly)?\.[ \t]*')
+VOICE_FROM_BOOTH = re.compile(
+    r'[ \t]*came the (?:deep |low |familiar )?voice from [Bb]ooth (?P<number>\d+)'
+    r'(?:, but it sounded [a-z ]{2,35})?\.[ \t]*')
+NAMES_BOOTH_WINNER = re.compile(r'\b(?:from|to the party in) booth (?P<number>\d+)\b', re.I)
+COMPLETES_ANOTHER_SALE = re.compile(r'\bonce again to the party in booth\b', re.I)
+AUCTIONEER_CLOSES_SALE = re.compile(
+    rf'[ \t]*(?:said|cried|called) (?P<title>Auctioneer )?(?P<name>{REPORT_NAME})\.[ \t]*')
+CAT_EARED_BIDDER = re.compile(r'[ \t]*the (?:boy|lad) with the cat ears\.[ \t]*')
+CAT_BOY_BID = re.compile(r'[ \t]*said the cat-boy\.[ \t]*')
+WITHDRAWS_BID = re.compile(r'The boy gave them a look\b[^.!?]{3,70}\.[ \t]+But he cut off his bid\.')
+
+
+def numbered_booth_seller(sequence, start, stop, *, repeat=False):
+    for pos in range(start, min(stop, len(sequence.blocks))):
+        quotes = sequence.turns.get(pos, ())
+        if len(quotes) != 2:
+            continue
+        row = sequence.row(pos, quotes[0]['scene'], 2)
+        if not row or not (host := AUCTIONEER_CLOSES_SALE.fullmatch(gap(row))):
+            continue
+        if repeat:
+            winner = NAMES_BOOTH_WINNER.search(row.words())
+            if winner and row.words(0).casefold() == 'sold!' and COMPLETES_ANOTHER_SALE.match(row.words()):
+                return row, normalize_name(host['name']), winner['number']
+        elif host['title'] and (winner := NAMES_BOOTH_WINNER.search(row.words(0))):
+            if re.search(r'\bsold!', row.words(), re.I):
+                return row, normalize_name(host['name']), winner['number']
+
+
+def reprises_numbered_booth_bid(sequence, pos, scene, row, number):
+    for start in range(pos - 1, max(-1, pos - 90), -1):
+        quotes = sequence.turns.get(start, ())
+        if len(quotes) != 1:
+            continue
+        original = sequence.row(start, quotes[0]['scene'], 1)
+        if not original or not (report := NUMBERED_BOOTH_TAG.fullmatch(original.after)):
+            continue
+        owner = explicit_owner(original)
+        if (not owner or report['number'] != number or not NUMBERED_BID.fullmatch(original.words())
+                or normalize_name(sequence.roles[owner]['label']) not in ('booth', f'booth {number}')):
+            continue
+        witnesses = (original.block, row.block)
+        if quotes[0]['scene'] != scene:
+            sold = numbered_booth_seller(sequence, start + 1, pos)
+            repeated = numbered_booth_seller(sequence, pos + 1, pos + 12, repeat=True)
+            if not sold or not repeated or sold[1:] != repeated[1:]:
+                return
+            witnesses = (original.block, sold[0].block, row.block, repeated[0].block)
+        if proof := _uninterrupted_proof(witnesses, sequence.manual, dialogue_parts=sequence.positions):
+            yield assignments(owner, row), proof, ()
+        return
+
+
+def recognizes_cat_eared_bidder(sequence, pos, scene, row):
+    credited = sequence.row(pos + 4, scene, 1)
+    opponent = sequence.row(pos + 3, scene, 1)
+    speaker, rival = explicit_owner(credited), explicit_owner(opponent)
+    if (speaker and rival and speaker != rival and not row.before.strip()
+            and normalize_name(sequence.roles[speaker]['label']) == 'the cat-boy'
+            and CAT_BOY_BID.fullmatch(credited.after) and NUMBERED_BID.fullmatch(credited.words())
+            and all(bare(bid := sequence.row(pos + offset, scene, 1)) and NUMBERED_BID.fullmatch(bid.words())
+                    for offset in (1, 2))
+            and WITHDRAWS_BID.fullmatch(sequence.text(pos + 6) or '')
+            and (proof := sequence.proof(pos, pos + 6, scene, {speaker, rival}, narrated_transitions=True))):
+        yield assignments(speaker, row), proof, ()
+
+
+def witnessed_anonymous_auction_bidders(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if not (row := sequence.row(pos, scene, 1)) or not NUMBERED_BID.fullmatch(row.words()):
+            continue
+        if (report := VOICE_FROM_BOOTH.fullmatch(row.after)) and row.before.strip() in ('', 'Then—', 'Then–'):
+            yield from reprises_numbered_booth_bid(sequence, pos, scene, row, report['number'])
+        elif CAT_EARED_BIDDER.fullmatch(row.after):
+            yield from recognizes_cat_eared_bidder(sequence, pos, scene, row)
