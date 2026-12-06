@@ -7,6 +7,7 @@ from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
 from .dialogue_exchange import NEW_PARTICIPANT
 from .dialogue_explanations import _uninterrupted_proof
+from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
 
@@ -213,3 +214,65 @@ def witnessed_interviews(sequence):
                 yield from ends_interview(sequence,pos,scene,row)
             elif YOU_AGREE.fullmatch(row.words(0)):
                 yield from resumes_commentary(sequence,pos,scene,row)
+
+
+
+REQUESTS_MICROPHONE = re.compile(r'\b(?:hand|pass|give) (?:over[ \t]+)?(?:me[ \t]+)?the (?:mic|microphone)\b',re.I)
+REPORTER_HANDS_IT_OVER = re.compile(r'The reporter did(?:,[ \t]+[a-z]+ing)?\.')
+FACES_CAMERA = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:grabbed|took|caught) it\.[ \t]+(?:And |He |She )?looked '
+    r'straight into the (?:recording crystal|camera|lens)\.')
+GRINS_TO_AUDIENCE = re.compile(
+    r'[ \t]+(?:he|she) said, and grinned[^.!?]*\.[ \t]*(?:Baring [^.!?]+\.[ \t]*)?')
+GREETS_RELATIVE = re.compile(r'(?:brother|sister)[.!][ \t]+how are you\?',re.I)
+VIEWER_REACTS = re.compile(rf'(?P<name>{REPORT_NAME}) (?:went very still|sat very still|froze)\.')
+VIEWER_SILENT = re.compile(rf'(?P<name>{REPORT_NAME}) (?:stayed|remained) silent\.')
+SPEAKER_LOOK = re.compile(rf'(?P<name>{REPORT_NAME})[’\x27]s eyes (?:stayed|looked|were) [^.!?]+\.[ \t]*')
+CONTINUES_TO_CAMERA = re.compile(rf'[ \t]+continued (?P<name>{REPORT_NAME})\.[ \t]+(?:He|She) [^.!?]+\.[ \t]*')
+TILTS_HEAD = re.compile(r'(?:He|She) (?:cocked|tilted) (?:his|her) head\.[ \t]*')
+RAISES_FINGER = re.compile(r'(?:He|She) held up (?:one|a) finger\.[ \t]*')
+GRIN_WIDENS = re.compile(r'(?:His|Her) grin widened(?:,[ \t]+[^.!?]+)?\.[ \t]*')
+WINKS_TO_VIEWER = re.compile(r'(?:He|She) winked\.[ \t]*')
+HANDS_BACK_CAMERA = re.compile(
+    r'(?:He|She) (?:tossed|handed|passed) (?:the )?(?:crystal|mic|microphone) (?:back )?to the reporter\b')
+
+
+def addresses_a_viewer(sequence,pos,scene,row):
+    speaker = row.quotes[0]['speaker']
+    if (not speaker or row.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not REPORTER_HANDS_IT_OVER.fullmatch(sequence.text(pos+1) or '')
+            or person(sequence,scene,FACES_CAMERA.fullmatch(sequence.text(pos+2) or ''))!=speaker):
+        return
+    greeting,followup,continues = (sequence.row(pos+i,scene,n) for i,n in ((3,2),(5,1),(7,2)))
+    if (not greeting or not followup or not continues or not GREETS_RELATIVE.match(greeting.words())
+            or not greeting.words(0).endswith('!') or greeting.before.strip() or greeting.after.strip()
+            or not GRINS_TO_AUDIENCE.fullmatch(gap(greeting))
+            or person(sequence,scene,SPEAKER_LOOK.fullmatch(followup.before))!=speaker
+            or person(sequence,scene,CONTINUES_TO_CAMERA.fullmatch(gap(continues)))!=speaker):
+        return
+    audience = addressed_owners(greeting.words(0).rstrip('!'),sequence.names(scene))
+    if (len(audience)!=1 or speaker in audience
+            or audience!={person(sequence,scene,VIEWER_REACTS.match(sequence.text(pos+4) or ''))}
+            or audience!={person(sequence,scene,VIEWER_SILENT.match(sequence.text(pos+6) or ''))}
+            or sequence.turns.get(pos+4) or sequence.turns.get(pos+6)):
+        return
+    thinking,makes_offer,waits,concludes = (sequence.row(pos+i,scene,1) for i in range(8,12))
+    if (not all((thinking,makes_offer,waits,concludes)) or not all(
+            pattern.fullmatch(current.before) and not current.after.strip()
+            for pattern,current in ((TILTS_HEAD,thinking),(RAISES_FINGER,makes_offer),
+                                    (GRIN_WIDENS,waits),(WINKS_TO_VIEWER,concludes)))):
+        return
+    returns = pos+12
+    if (not HANDS_BACK_CAMERA.match(sequence.text(returns) or '') or sequence.turns.get(returns)
+            or sequence.scenes.get(sequence.blocks[returns].id)!=scene
+            or not (end:=_uninterrupted_proof((sequence.blocks[returns],),sequence.manual))
+            or not (proof:=sequence.proof(pos,pos+11,scene,{speaker}|audience))):
+        return
+    yield assignments(speaker,greeting,followup,thinking,makes_offer,waits,concludes),proof+end,()
+
+
+def witnessed_camera_handoffs(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if (row:=sequence.row(pos,scene,2)) and REQUESTS_MICROPHONE.search(row.words()):
+            yield from addresses_a_viewer(sequence,pos,scene,row)

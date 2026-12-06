@@ -13369,3 +13369,43 @@ def test_interrupted_replies_belong_to_the_identified_duelist(named,extends_resp
         else:
             assert current and all(row['speaker']=='arun' for row in current)
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if unit['text']=='Slap.')
+
+
+@pytest.mark.parametrize('return_line,keeps_camera', [
+    ('He passed the microphone back to the reporter. Ned collected his notes.',True),
+    ('Ned was holding the microphone the whole time.',False),
+])
+def test_a_witnessed_microphone_transfer_keeps_the_addressed_viewer_silent(return_line,keeps_camera):
+    lines = [
+        '“Take a breath,” said Ren. “Hand over the microphone, please.”',
+        'The reporter did, trembling.',
+        'Ren grabbed it. And looked straight into the camera.',
+        '“June!” he said, and grinned broadly. “Sister! How are you? It’s been years.”',
+        'June froze. She lowered the remote.',
+        'Ren’s eyes stayed bright. “I’ve been waiting for you to see this.”',
+        'June remained silent.',
+        '“We have much to talk about,” continued Ren. He tapped the table. “Let’s settle this with a race.”',
+        'He tilted his head. “Where should we meet?”',
+        'He held up one finger. “Let’s run to the top of the hill first.”',
+        'His grin widened. “I’ll wait for your answer.”',
+        'He winked. “You know where to find me.”',
+        return_line,
+        '“There you have it,” said Ned.',
+    ]
+    doc = Document('The studio','epub','microphone-address',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{name.lower():{'label':name} for name in ('Ren','June','Ned')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-464','faithful-465')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if keeps_camera:
+        relevant = [row for row in after if row['parts'][0]['block'] in ('3','5','8','9','10','11')]
+        assert len(relevant)==7 and all(row['speaker']=='ren' for row in relevant)
+        for row in relevant:
+            assert row['attribution_witness']['kind']=='exchange'
+            assert row['attribution_witness']['parts'][-1]['block']=='12'
+    else:
+        assert before==after
+    assert after[-1]['speaker']=='ned'
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'June remained silent' in unit['text'])
