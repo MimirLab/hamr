@@ -115,6 +115,49 @@ def test_offer_introduction_uses_the_named_visitors_own_words(interrupts):
         assert any('eyes twinkled' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
 
 
+@pytest.mark.parametrize('echo', ['For the watch!', 'Hold the gate!'])
+def test_duel_initiation_distinguishes_the_challenger_from_the_chorus(echo):
+    texts = [
+        'A few things stood out to Dane. The other fighter held his ground.',
+        'He expected the man to attack him while he was inspecting. But Ivo just waited by the door. Then—“All right. I’m good.”',
+        'Ivo nodded. “Then let us begin.” He turned his head skyward. “For Leon,” he whispered. “For the watch!”',
+        f'“{echo}” roared the Watch.',
+    ]
+    doc = Document('The gate','text','duel-chorus-witness',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Ivo','Dane','Watch')}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-461','faithful-462')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if echo == 'For the watch!':
+        assert [r['speaker'] for r in new[:-1]] == ['dane','ivo','ivo','ivo']
+        assert new[-1] == old[-1]
+        assert all(u['cast']['speaker']=='narrator' for u in after['utterances']
+                   if 'turned his head' in u['text'] or 'he whispered' in u['text'])
+    else:
+        assert new == old
+
+
+def test_duel_replies_use_the_narrated_speaker_with_a_separate_formal_name():
+    texts = [
+        '“We must duel to the death, Dane Lowell.”',
+        'This wasn’t really how Dane thought things would go down.',
+        '“Uh,” he said, scratching his head. “We don’t have to duel.” Which were words he never thought he’d say. “We can all go home.”',
+        'He felt he should give him a way out.',
+        'But at that Ivo’s anger spiked.',
+        '“No. This will end only one way.” His men nodded behind him. “They are like family,” he started choking up. “You cannot ask me to forget.”',
+    ]
+    doc = Document('The gate','text','duel-reply-with-formal-address',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    roles = {'dane':{'label':'Dane'},'formal':{'label':'Dane Lowell'},'ivo':{'label':'Ivo'}}
+    result = plan(doc,{'full_cast':{'roles':roles}},rule_revision='faithful-462')
+    quotes = result['full_cast']['quotation_fragments']
+    assert [r['speaker'] for r in quotes if r['parts'][0]['block']=='2'] == ['dane'] * 3
+    assert [r['speaker'] for r in quotes if r['parts'][0]['block']=='5'] == ['ivo'] * 3
+    assert any(role['id']=='formal' for role in result['full_cast']['roles'])
+
+
 def test_reviewed_span_uses_the_discovered_role_without_changing_neighboring_ownership():
     from audiobook.dialogue_identity import source_role_id
 
