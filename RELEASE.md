@@ -10,6 +10,7 @@
 - Full Cast checks claims that a character behaves the same regardless of a condition. An individual scene supports a description of that scene.
 - Full Cast keeps conditional dialogue scoped to what the character said. A biography needs its own source witness before presenting the condition as a fact established by the narrator.
 - Full Cast uses a credited expedition correspondent’s later reports to identify their tagged remarks in the same broadcast. The surrounding reporting prose stays with the narrator.
+- Full Cast excludes bare replies from character biographies when the claim leaves out what a character agreed to, confirmed, or denied. A reply with a concrete subject or a supported manner of speaking can still inform casting.
 
 - Full Cast uses exact printed emphasis, a witnessed viewpoint and the ensuing action to assign scouting decisions and skill calls.
 

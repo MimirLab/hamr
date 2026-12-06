@@ -5340,3 +5340,19 @@ def test_conditional_dialogue_cannot_supply_an_asserted_narrator_claim(
     assert witness_supports_actor(claim,proof,{'line':card},source_roles=True)
     assert witness_supports_actor(claim,proof,{'line':card},source_roles=True,
                                   check_conditional_claim_basis=True)==supported
+
+
+@pytest.mark.parametrize('statement,scope,rejected',[
+    ('Nora confirmed that it was not the case.', 'event', True),
+    ('Nora denied it.', 'event', True),
+    ('Nora agreed.', 'event', True),
+    ('Nora agreed to lead the patrol.', 'event', False),
+    ('Nora agreed reluctantly.', 'event', False),
+    ('Nora confirmed that the bell was silent.', 'event', False),
+    ('Nora agreed.', 'recurring_habit', False),
+])
+def test_unspecified_replies_are_not_used_as_character_observations(statement, scope, rejected):
+    from audiobook.cast_claims import unspecified_reply
+
+    claim = {'role':'nora','facet':'speech_behavior','scope':scope,'statement':statement}
+    assert unspecified_reply(claim,{'nora':'Nora'}) == rejected

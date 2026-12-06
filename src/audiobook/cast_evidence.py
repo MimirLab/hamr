@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 42
+ROLE_EVIDENCE_REVISION = 43
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1173,4 +1173,5 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                        **({'check_turning_point_owner':True} if role_evidence_revision>=41
                            and 'narrative_change' in wanted and boundary.get('check_portrayal_owner') else {}),
                        **({'check_conditional_claim_basis':True} if role_evidence_revision>=42 else {}),
+                       **({'check_reply_content':True} if role_evidence_revision>=43 else {}),
                        **({'described_actions':observed} if observed else {})}

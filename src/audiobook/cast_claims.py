@@ -84,6 +84,10 @@ SPOKEN_INTENTION = re.compile(
     r"^\W*(?:i|we|you|he|she|they)\s+(?:will|shall|intend(?:s)?\s+to|plan(?:s)?\s+to|"
     r"(?:am|is|are)\s+going\s+to)\b|^\W*(?:i|we|you|he|she|they)['’]ll\b",re.I)
 SPOKEN_CONDITION = re.compile(r'^\W*(?:if|unless)\b',re.I)
+UNSPECIFIED_REPLY = re.compile(
+    r"\s+(?:confirm(?:ed|s)?|den(?:y|ies|ied)|agree(?:d|s)?|disagree(?:d|s)?)"
+    r"(?:\s+(?:that\s+)?(?:it|this|that)(?:\s+(?:is|was|isn['’]t|wasn['’]t)\s+"
+    r"(?:not\s+)?(?:true|correct|the case))?)?\s*[.!?]?\s*$",re.I)
 FRAMED_SPEECH = re.compile(
     r"\b(?:said|says|states?|stated|told|reported|reports?|claimed|claims?|asked|asks?|"
     r"answered|answers?|promised|promises?|warned|warnings?|offered|offers?|"
@@ -418,6 +422,8 @@ def validate(packet, slots, relationships, fields, reply, *, maximum=4):
                  'statement':' '.join(row['statement'].split()),'role':packet['role'],
                  'support':[node['id'] for node in evidence],
                  'related_role':relationships.get(row['related'])}
+        if not rejection and packet.get('check_reply_content') and unspecified_reply(claim,packet['labels']):
+            rejection = 'unspecified_reply'
         identifier = key(claim)[:24]
         claims[identifier] = {**claim,'id':identifier,**({'rejection':rejection} if rejection else {})}
     return list(claims.values())
@@ -907,6 +913,15 @@ def printed_subject(text, names):
         if re.match(re.escape(name)+r'(?!\w|[\'’]s\b)',text[start:],re.I):
             return names[name],start+len(name)
     return None,0
+
+
+def unspecified_reply(claim, labels):
+    if claim['facet']!='speech_behavior' or claim['scope']!='event':
+        return False
+    role = claim['role']
+    statement = claim['statement']
+    subject,offset = printed_subject(statement,{labels[role]:role})
+    return subject==role and bool(UNSPECIFIED_REPLY.fullmatch(statement,offset))
 
 
 def explicit_subject_participation(row, start, end, role):
@@ -1924,6 +1939,9 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
+                if (verdict=='supported' and packet.get('check_reply_content')
+                        and unspecified_reply({**claim,'scope':scope},packet['labels'])):
+                    verdict = 'unsupported'
                 if verdict=='supported' and another_characters_motive(claim,packet,reason_clause=persona_revision>=27):
                     verdict = 'unsupported'
                 if verdict=='supported' and any(part['evidence'] in packet.get('reported_formation',{})
