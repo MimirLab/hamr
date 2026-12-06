@@ -17257,3 +17257,123 @@ def test_prepared_self_introduction_uses_its_already_named_speaker(actor, given,
     assert after['speaker'] == ('mira' if matched else before['speaker'])
     assert all(unit['cast']['speaker'] != 'mira' for unit in new['utterances']
                if any(part['start'] == 0 for part in unit['cast']['reading_parts']))
+
+
+@pytest.mark.parametrize('actor', ['She', 'He'])
+def test_waiting_companion_uses_consistent_pronouns_for_the_nap_reply(actor):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_cavern_and_training_dialogue
+
+    lines = [
+        '“Oh dear,” said Mara. “What am I supposed to do?”',
+        'He shrugged. “Wait?”',
+        f'{actor} made a face. “I’ll take a nap,” she said. She sat down against the cave wall, drew up the cords of her hoodie.',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {'mara': {'label': 'Mara'}}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'mara' if index == 0 else None,
+         'basis': 'explicit_reporting_clause' if index == 0 else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_cavern_and_training_dialogue(sequence))
+    if actor == 'She':
+        (assignment, proof, _), = witnessed
+        assert assignment == [(fragments[-1], 'mara')]
+        assert [part['block'] for part in proof] == ['0', '1', '2']
+    else:
+        assert witnessed == []
+
+
+@pytest.mark.parametrize('respondent', ['Eli', 'Mira'])
+def test_destination_reply_keeps_the_inviter_when_the_listener_is_distinct(respondent):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_confrontation import witnessed_confrontation_with_onlookers
+
+    lines = [
+        '“Then come with me.”',
+        '“What?”',
+        '“Into the tunnel.”',
+        f'In the silence that followed, you could hear {respondent} swallow. '
+        'He choked out a laugh. “You’re joking.”',
+        '“It’s clear,” said Mira, “according to you. Put your money where your mouth is.”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Eli', 'Mira')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'mira' if index == 4 else None,
+         'basis': 'explicit_reporting_clause' if index == 4 else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_confrontation_with_onlookers(sequence))
+    if respondent == 'Eli':
+        (assigned, proof, _), = witnessed
+        assert assigned == [(fragments[2], 'mira')]
+        assert [part['block'] for part in proof] == ['0', '1', '2', '3', '4']
+    else:
+        assert witnessed == []
+
+
+@pytest.mark.parametrize('laugher', ['the Iron Crow', 'Ivo'])
+def test_named_laughter_after_a_nod_assigns_the_remark_to_the_opponent(laugher):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_confrontation import witnessed_threats_and_safety_appeals
+
+    lines = [
+        '“That’s right,” said Ivo.',
+        '“And you’re alone. All alone!”',
+        'Ivo nodded.',
+        f'Then {laugher} started to giggle, to his surprise. Giggles turned to laughter, rather loud. “That is incredible!”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {'ivo': {'label': 'Ivo'}, 'iron-crow': {'label': 'the Iron Crow'}}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'ivo' if index == 0 else None,
+         'basis': 'explicit_reporting_clause' if index == 0 else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_threats_and_safety_appeals(sequence))
+    if laugher == 'the Iron Crow':
+        (assigned, proof, _), = witnessed
+        assert assigned == [(fragments[1], 'iron-crow')]
+        assert [part['block'] for part in proof] == ['0', '1', '2', '3']
+    else:
+        assert witnessed == []
+
+
+@pytest.mark.parametrize('awakened', ['Nora', 'Ivo'])
+def test_waking_dialogue_follows_the_named_sleeper_instead_of_the_observer(awakened):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_companion_check_ins
+
+    lines = [
+        f'Ivo was sitting against the cabin wall, thinking about his choices, when {awakened} woke.',
+        'He heard her groan. She rubbed her eyes, blinking at the light.',
+        '“What happened?” she croaked. “I feel awful.”',
+        '“You’re awake.” Relief flooded him.',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Nora', 'Ivo')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {block.id: index for index, block in enumerate(blocks)},
+                              {block.id: 0 for block in blocks}, roles, fragments)
+    witnessed = list(witnessed_companion_check_ins(sequence))
+    if awakened == 'Nora':
+        (assigned, proof, _), = witnessed
+        assert assigned == [(fragment, 'nora') for fragment in fragments[:2]]
+        assert [part['block'] for part in proof] == ['0', '1', '2', '3']
+    else:
+        assert witnessed == []

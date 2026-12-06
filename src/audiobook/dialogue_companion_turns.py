@@ -4,8 +4,9 @@ import re
 
 from .cast_conversation import (ASKS_FOR_DETAILS, _decline_after, _opening_before,
                                 reciprocal_reply)
-from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REACTS_TO_PERSON, REPORT,
-                            RISING_QUESTION, assignments, bare, tagged, warning_sequence)
+from .cast_sequence import (ACKNOWLEDGMENT, AWAKE_ACKNOWLEDGMENT, DIRECTIVE, EMERGES_FROM_SLEEP, INTENT,
+                            MOVES_TO_ACT, REACTS_TO_PERSON, REPORT, RISING_QUESTION, WAKING_QUESTION,
+                            assignments, bare, tagged, warning_sequence)
 from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, vocative
@@ -1142,3 +1143,200 @@ def witnessed_companion_questions(sequence):
             yield from offers_supplies_to_a_companion(sequence, pos, scene, row)
         elif row := sequence.row(pos, scene, 2):
             yield from repeats_the_shirt_tug(sequence, pos, scene, row)
+
+
+ASKS_WHAT_TO_DO_NOW = re.compile(r"What am I supposed to do\?$", re.I)
+SUGGESTS_WAITING = re.compile(r'Wait\?', re.I)
+SHRUGS_AT_THE_QUESTION = re.compile(r'(?:He|She) shrugged\.[ \t]*')
+MAKES_A_FACE = re.compile(r'(?P<actor>He|She) made a face\.[ \t]*')
+TAKES_A_NAP = re.compile(r"I(?:[’\x27]ll| will) take a nap[,.!]", re.I)
+SETTLES_TO_NAP = re.compile(
+    r'[ \t]*(?P<actor>he|she) said\.[ \t]+(?:He|She) sat down against the cave wall, drew up the cords of (?:her|his) hoodie\b')
+RETURNS_WITH_BURNED_HOOD = re.compile(
+    rf"(?P<name>{REPORT_NAME}) wasn[’\x27]t there, so (?:he|she) waited by the entrance\.[ \t]+"
+    r'About an hour later (?P<actor>he|she) came back, looking cranky\.[ \t]+The top of (?:her|his) hoodie was singed black\b')
+ASKS_WHAT_HAPPENED_TO_HOOD = re.compile(r'What happened\?', re.I)
+WAS_BORED = re.compile(r'I got bored[,.!]', re.I)
+GOES_TO_LAVA = re.compile(r'\bI found this patch of lava\b', re.I)
+OFFERS_TO_ACCOMPANY = re.compile(r'Do you want someone to go with you\?', re.I)
+NEAT_RIGHT = re.compile(r'Neat, right\?', re.I)
+AGREES_IT_IS_NEAT = re.compile(r'That is neat[.!]', re.I)
+CHALLENGES_COMPANION = re.compile(r'\bone day I[’\x27]ll beat you up\.[ \t]+You just wait[.!]$', re.I)
+HESITATES_TO_AGREE = re.compile(r'(?:…|\.{3})[ \t]*Sure[.!]', re.I)
+SEES_THE_OTHER_AROUND = re.compile(r'\bguess I[’\x27]ll see you around, you [a-z-]+ [a-z-]+[.!]', re.I)
+
+
+def decides_to_wait_by_napping(sequence, pos, scene, row):
+    reaction = MAKES_A_FACE.fullmatch(row.before)
+    followthrough = SETTLES_TO_NAP.match(row.after)
+    if (not reaction or not followthrough or reaction['actor'].casefold() != followthrough['actor']
+            or not TAKES_A_NAP.fullmatch(row.words())):
+        return
+    question = sequence.row(pos - 2, scene, 2)
+    suggestion = sequence.row(pos - 1, scene, 1)
+    speaker = explicit_owner(question)
+    if (not speaker or not suggestion or not ASKS_WHAT_TO_DO_NOW.search(question.words())
+            or not SUGGESTS_WAITING.fullmatch(suggestion.words()) or not SHRUGS_AT_THE_QUESTION.fullmatch(suggestion.before)):
+        return
+    if (compatible(sequence.roles[speaker], followthrough['actor'])
+            and (proof := sequence.proof(pos - 2, pos, scene, {speaker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def explains_the_scorched_hoodie(sequence, pos, scene, row):
+    report = REPORT.fullmatch(gap(row))
+    if (not bare(row) or not report or not WAS_BORED.fullmatch(row.words(0))
+            or not GOES_TO_LAVA.search(row.words())):
+        return
+    entrance = RETURNS_WITH_BURNED_HOOD.match(sequence.text(pos - 2) or '')
+    question = sequence.row(pos - 1, scene, 1)
+    inquiry = REPORT.fullmatch(question.after) if question else None
+    if (not entrance or entrance['actor'] != report['actor'] or not inquiry or inquiry['actor'] == report['actor']
+            or not ASKS_WHAT_HAPPENED_TO_HOOD.fullmatch(question.words())):
+        return
+    speaker = person(sequence, scene, entrance)
+    if (speaker and compatible(sequence.roles[speaker], report['actor'])
+            and (proof := sequence.proof(pos - 2, pos, scene, {speaker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def responds_to_the_companions_demonstration(sequence, pos, scene, row):
+    if not AGREES_IT_IS_NEAT.fullmatch(row.words()) or row.before.strip() != 'Huh.' or row.after.strip():
+        return
+    offer, demonstration, challenge, agreement, departure = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-7, 1), (-1, 2), (1, 2), (2, 1), (3, 2)))
+    speaker, demonstrator = explicit_owner(offer), explicit_owner(challenge)
+    if (not speaker or not demonstrator or speaker == demonstrator or not demonstration
+            or not bare(agreement) or demonstrator != explicit_owner(departure)
+            or not OFFERS_TO_ACCOMPANY.fullmatch(offer.words()) or not NEAT_RIGHT.fullmatch(demonstration.words(0))
+            or not CHALLENGES_COMPANION.search(challenge.words()) or not HESITATES_TO_AGREE.fullmatch(agreement.words())
+            or not SEES_THE_OTHER_AROUND.search(departure.words())):
+        return
+    if proof := sequence.proof(pos - 7, pos + 3, scene, {speaker, demonstrator}):
+        yield assignments(speaker, row, agreement), proof, ()
+
+
+def witnessed_cavern_and_training_dialogue(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from decides_to_wait_by_napping(sequence, pos, scene, row)
+            yield from responds_to_the_companions_demonstration(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 2):
+            yield from explains_the_scorched_hoodie(sequence, pos, scene, row)
+
+
+
+ASKS_AFTER_THE_OTHER = re.compile(r'you (?:all right|alright|okay)\?', re.I)
+BOTH_EXHAUSTED_BY_HEAT = re.compile(
+    rf'(?:He|She) came out sweating and panting\.[ \t]+(?:He|She) felt a little dizzy\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) was in pretty much the same shape[—–]')
+FIRST_PERSON_RECOVERY = re.compile(r"I(?:[’\x27]m| am) good![ \t]+Just[.… ]+a little tender[.!]", re.I)
+LOOKS_AT_THE_FLOW = re.compile(r'(?:He|She) looked out at the (?:lava )?falls? pouring over [^.!?]+\.[ \t]*')
+INVITES_TO_TRY_FIRST = re.compile(r'(?:Do you )?want to try it first\?', re.I)
+STOPS_AFTER_BURN = re.compile(r"\bI(?:[’\x27]m| am) done getting burnt\b", re.I)
+AGREES_TO_LEAVE_COMPANION = re.compile(r'Suit yourself[.!]', re.I)
+SHRUGS_AFTER_THE_OTHER_PREPARES = re.compile(
+    r'[ \t]*(?:She|He) plucked out a handful of [^.!?]+\.[ \t]+(?P<actor>He|She) shrugged,[ \t]*')
+GOES_ON_ALONE = re.compile(r'Which left (?:him|her) to try the (?:lava[- ]falls?|waterfall)\.')
+STRUGGLES_TO_HOLD_THE_ATTACK = re.compile(
+    rf'\b(?P<name>{REPORT_NAME}) was flailing a little\.[ \t]+(?:He|She) could hardly distinguish\b')
+
+WAITS_FOR_OTHER_TO_WAKE = re.compile(
+    rf'(?P<name>{REPORT_NAME}) was sitting against [^.!?]+ when '
+    rf'(?P<patient>{REPORT_NAME}) (?:woke(?: up)?|awoke|stirred)\.')
+RELIEF_AT_AWAKENING = re.compile(r'[ \t]*Relief flooded (?P<patient>him|her)\.')
+REQUESTS_ROOM_FOR_OTHERS = re.compile(r'\bCan we (?:absorb|take in|accommodate) everyone who wants to come\?', re.I)
+NODS_FIRMLY = re.compile(rf'(?P<name>{REPORT_NAME}) nodded firmly\.')
+RESPONDS_TO_REASSURING_NOD = re.compile(r'[ \t]*(?P<actor>he|she) said\.[ \t]+(?:He|She) sighed\.')
+EXPRESSES_BRIEF_APPROVAL = re.compile(r'Good[,.!]', re.I)
+ASKS_TO_STAND_BESIDE_HER = re.compile(
+    rf'(?P<name>{REPORT_NAME}) asked (?:him|her) to stand beside (?:her|him) as [^.!?]+\.[ \t]+'
+    r'(?:She|He) said (?:he|she) didn[’\x27]t need to do anything[—–]just stand there\.')
+PURSES_LIPS_BEFORE_GUIDANCE = re.compile(
+    rf'(?P<name>{REPORT_NAME}) pursed (?:her|his) lips, considering (?:him|her)\.[ \t]*')
+ADVISES_TO_LOOK_NATURAL = re.compile(r'^try to look\b.*\bjust look like yourself[.!]', re.I)
+CLARIFIES_LOOK = re.compile(r'Like what\?', re.I)
+
+
+def checks_a_companion_after_both_are_hurt(sequence, pos, scene, row):
+    report = tagged(row)
+    if not report or row.before.strip() or not ASKS_AFTER_THE_OTHER.fullmatch(row.words()):
+        return
+    tired = BOTH_EXHAUSTED_BY_HEAT.match(sequence.text(pos - 1) or '')
+    companion = person(sequence, scene, tired)
+    recovery, invitation, reluctance = (sequence.row(pos+i, scene, count) for i, count in ((1, 1), (2, 1), (3, 3)))
+    if (not companion or not bare(recovery) or not invitation or not bare(reluctance)
+            or not FIRST_PERSON_RECOVERY.fullmatch(recovery.words())
+            or not LOOKS_AT_THE_FLOW.fullmatch(invitation.before)
+            or invitation.after.strip() or not INVITES_TO_TRY_FIRST.fullmatch(invitation.words())
+            or not STOPS_AFTER_BURN.search(reluctance.words(1)) or not AGREES_TO_LEAVE_COMPANION.fullmatch(reluctance.words(2))
+            or not GOES_ON_ALONE.match(sequence.text(pos + 5) or '')):
+        return
+    previous, last = reluctance.parts[1:]
+    shrug = SHRUGS_AFTER_THE_OTHER_PREPARES.fullmatch(reluctance.text[previous['end']:last['start']])
+    if not shrug or report['actor'].casefold() != shrug['actor'].casefold():
+        return
+    for index in range(pos - 2, max(-1, pos - 17), -1):
+        actor = person(sequence, scene, STRUGGLES_TO_HOLD_THE_ATTACK.search(sequence.text(index) or ''))
+        if actor and actor != companion:
+            # A clump of the attacking swarm is part of the same fight.
+            proof = sequence.proof(index, pos + 5, scene, {actor, companion}, nonparticipants={'another clump'})
+            if proof:
+                yield assignments(actor, row, invitation) + [(reluctance.quotes[2], actor)], proof, ()
+            return
+
+
+def wakes_to_a_watching_companion(sequence, pos, scene, row):
+    if not bare(row) or not WAKING_QUESTION.fullmatch(row.words(0)) or not FIRST_PERSON.search(row.words(1)):
+        return
+    report = REPORT.fullmatch(gap(row))
+    action = EMERGES_FROM_SLEEP.search(sequence.text(pos - 1) or '')
+    bedside = WAITS_FOR_OTHER_TO_WAKE.fullmatch(sequence.text(pos - 2) or '')
+    observed = sequence.row(pos + 1, scene, 1)
+    if (not report or not action or not bedside or not observed or observed.before.strip()
+            or not action[0].casefold().startswith(report['actor'].casefold() + ' ')
+            or not AWAKE_ACKNOWLEDGMENT.fullmatch(observed.words())
+            or not RELIEF_AT_AWAKENING.fullmatch(observed.after)):
+        return
+    observer = person(sequence, scene, bedside)
+    awakened = addressed_owners(bedside['patient'], sequence.names(scene))
+    if observer and len(awakened) == 1 and observer not in awakened:
+        if proof := sequence.proof(pos - 2, pos + 1, scene, {observer, *awakened}):
+            yield assignments(next(iter(awakened)), row), proof, ()
+
+
+def accepts_a_companions_reassuring_nod(sequence, pos, scene, row):
+    if row.before.strip() or not EXPRESSES_BRIEF_APPROVAL.fullmatch(row.words()):
+        return
+    report = RESPONDS_TO_REASSURING_NOD.match(row.after)
+    question = sequence.row(pos - 2, scene, 1)
+    asker = explicit_owner(question)
+    nodder = person(sequence, scene, NODS_FIRMLY.fullmatch(sequence.text(pos - 1) or ''))
+    if (report and asker and nodder and asker != nodder and REQUESTS_ROOM_FOR_OTHERS.fullmatch(question.words())
+            and compatible(sequence.roles[asker], report['actor'])
+            and (proof := sequence.proof(pos - 2, pos, scene, {asker, nodder}))):
+        yield assignments(asker, row), proof, ()
+
+
+def coaches_a_companion_before_a_reception(sequence, pos, scene, row):
+    if row.after.strip() or not ADVISES_TO_LOOK_NATURAL.fullmatch(row.words()):
+        return
+    speaker = person(sequence, scene, PURSES_LIPS_BEFORE_GUIDANCE.fullmatch(row.before))
+    setup = person(sequence, scene, ASKS_TO_STAND_BESIDE_HER.fullmatch(sequence.text(pos - 2) or ''))
+    clarification = sequence.row(pos + 1, scene, 1)
+    if (speaker and setup == speaker and bare(clarification) and CLARIFIES_LOOK.fullmatch(clarification.words())
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {speaker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def witnessed_companion_check_ins(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from checks_a_companion_after_both_are_hurt(sequence, pos, scene, row)
+            yield from accepts_a_companions_reassuring_nod(sequence, pos, scene, row)
+            yield from coaches_a_companion_before_a_reception(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 2):
+            yield from wakes_to_a_watching_companion(sequence, pos, scene, row)

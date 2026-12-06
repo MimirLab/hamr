@@ -3,7 +3,7 @@
 from collections import defaultdict
 import re
 
-from .cast_sequence import assignments, bare
+from .cast_sequence import REPORT, assignments, bare
 from .core import digest
 from .dialogue_actions import NAMED_VOICE, REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, protected_ownership
@@ -719,3 +719,227 @@ def witnessed_encounter_dialogue(sequence):
         elif row := sequence.row(position, scene, 2):
             yield from asks_the_other_fighter_about_the_boss(sequence, position, scene, row)
             yield from congratulates_after_clapping_someones_back(sequence, position, scene, row)
+
+
+
+TURNS_ON_BACKPEDALING_PERSON = re.compile(
+    rf'(?:He|She) turned on (?P<name>{REPORT_NAME}), who was (?:quickly )?backpedaling\.[ \t]*')
+REPEATS_DENIAL = re.compile(r'no, no, no[,.!]', re.I)
+DENIES_ACCUSATION = re.compile(
+    r"(?:it(?:[’\x27]s| is) not like that|that(?:[’\x27]s| is) not true)[.!]", re.I)
+ACCUSES_OF_LYING = re.compile(r"\b(?:he|she)(?:[’\x27]s| is) lying[.!]", re.I)
+REFUSES_AGE_ASSUMPTION = re.compile(r"(?:I[’\x27]m|I am) (?:[a-z]+|\d+)[,!]", re.I)
+
+REQUESTS_COMPANY = re.compile(r'Then come with me[.!]', re.I)
+UNCERTAIN_REPLY = re.compile(r'What\?', re.I)
+SPECIFIES_DESTINATION = re.compile(r'(?:Into|Inside) the [a-z]+[.!]', re.I)
+SWALLOWS_AND_LAUGHS = re.compile(
+    rf'In the silence that followed, (?:you could hear )?(?P<name>{REPORT_NAME}) swallow(?:ed)?\.[ \t]+'
+    r'(?:He|She) choked out a laugh\.[ \t]*')
+DISBELIEVES_PROPOSAL = re.compile(r"You(?:[’\x27]re| are) joking[.!]", re.I)
+CHALLENGES_TO_BACK_UP_CLAIM = re.compile(r'\bput your money where your mouth is[.!]$', re.I)
+
+CROWD_EXPECTS_A_LEADER = re.compile(
+    r'\bthey (?:kept looking|looked) at (?:him|her) expectantly\.[ \t]+'
+    r'Like they expected (?:him|her) to lead them\.[ \t]+(?:He|She) sighed\.$', re.I)
+DISCLAIMS_LEADERSHIP = re.compile(r"I don[’\x27]t want to lead you(?: people)?[.!]", re.I)
+CROWD_STARES = re.compile(r'They stared at (?:him|her) like (?:he|she) was speaking an alien language\.')
+CONTINUES_ADDRESS = re.compile(r'[ \t]*(?:he|she) continued,[ \t]*')
+NODS_TOWARD_FORMER_LEADER = re.compile(
+    rf'[ \t]*(?:he|she) nodded at (?P<name>{REPORT_NAME}) and (?:his|her) (?:bunch|group),[ \t]*')
+PERMITS_COMPANY = re.compile(r'\byou can (?:tag along|come) with me\b', re.I)
+DELEGATES_SELECTION = re.compile(r'you can select a new leader amongst yourselves[,.!]', re.I)
+APPOINTS_NEW_LEADER = re.compile(
+    rf'[ \t]*(?:he|she) said, waving absently\.[ \t]+'
+    rf'It was quickly decided (?P<leader>{REPORT_NAME}) would be the new leader\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) (?:suspected|figured) because (?:he|she) seemed the opposite of (?P<former>{REPORT_NAME})\.')
+
+
+def replies_to_being_accused(sequence, pos, scene, row):
+    named = TURNS_ON_BACKPEDALING_PERSON.fullmatch(row.before)
+    if (not named or row.after.strip() or not REPORT.fullmatch(gap(row))
+            or not REPEATS_DENIAL.fullmatch(row.words(0)) or not DENIES_ACCUSATION.match(row.words(1))):
+        return
+    accusation = sequence.row(pos - 2, scene, 3)
+    challenger = explicit_owner(sequence.row(pos - 1, scene, 2))
+    correction = sequence.row(pos + 1, scene, 1)
+    accuser = explicit_owner(correction)
+    respondent = person(sequence, scene, named)
+    if (not respondent or not challenger or not accuser or len({respondent, challenger, accuser}) != 3
+            or not accusation or not ACCUSES_OF_LYING.fullmatch(accusation.words(0))
+            or accusation.quotes[1]['speaker'] != accuser or not REFUSES_AGE_ASSUMPTION.match(correction.words())):
+        return
+    if proof := sequence.proof(pos - 1, pos + 1, scene, {respondent, challenger, accuser}):
+        yield [(row.quotes[1], respondent)], proof, ()
+
+
+def specifies_where_the_companion_should_go(sequence, pos, scene, row):
+    if not bare(row) or not SPECIFIES_DESTINATION.fullmatch(row.words()):
+        return
+    invitation, confusion, disbelief, terms = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-2, 1), (-1, 1), (1, 1), (2, 2)))
+    speaker = explicit_owner(terms)
+    respondent = person(sequence, scene, SWALLOWS_AND_LAUGHS.fullmatch(disbelief.before)) if disbelief else None
+    if (not speaker or not respondent or speaker == respondent or not bare(invitation) or not bare(confusion)
+            or disbelief.after.strip() or not REQUESTS_COMPANY.fullmatch(invitation.words())
+            or not UNCERTAIN_REPLY.fullmatch(confusion.words())
+            or not DISBELIEVES_PROPOSAL.fullmatch(disbelief.words())
+            or not CHALLENGES_TO_BACK_UP_CLAIM.search(terms.words())):
+        return
+    if proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, respondent}):
+        yield assignments(speaker, row), proof, ()
+
+
+def declines_leading_the_crowd(sequence, pos, scene, row):
+    if (not bare(row) or not REPORT.fullmatch(gap(row)) or not DISCLAIMS_LEADERSHIP.match(row.words(1))
+            or not CROWD_EXPECTS_A_LEADER.search(sequence.text(pos - 1) or '')):
+        return
+    continuation = sequence.row(pos + 2, scene, 3)
+    appointment = sequence.row(pos + 4, scene, 1)
+    if (not bare(continuation) or not appointment or appointment.before.strip()
+            or not CROWD_STARES.fullmatch(sequence.text(pos + 1) or '')
+            or not CONTINUES_ADDRESS.fullmatch(gap(continuation))
+            or not PERMITS_COMPANY.search(continuation.words(2))
+            or not DELEGATES_SELECTION.fullmatch(appointment.words())):
+        return
+    first, second = continuation.parts[1:]
+    nod = NODS_TOWARD_FORMER_LEADER.fullmatch(continuation.text[first['end']:second['start']])
+    named = APPOINTS_NEW_LEADER.fullmatch(appointment.after)
+    if not nod or not named or normalize_name(named['former']) != normalize_name(nod['name']):
+        return
+    speaker = person(sequence, scene, named)
+    roles = sequence.names(scene)
+    leader = addressed_owners(named['leader'], roles)
+    former = addressed_owners(named['former'], roles)
+    if (speaker and len(leader) == len(former) == 1 and len({speaker, *leader, *former}) == 3
+            and (proof := sequence.proof(pos - 1, pos + 4, scene, {speaker, *leader, *former}))):
+        yield [(row.quotes[1], speaker), (continuation.quotes[0], speaker)], proof, ()
+
+
+def witnessed_confrontation_with_onlookers(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 2):
+            yield from replies_to_being_accused(sequence, pos, scene, row)
+            yield from declines_leading_the_crowd(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 1):
+            yield from specifies_where_the_companion_should_go(sequence, pos, scene, row)
+
+
+
+MOCKS_GENEROSITY = re.compile(r'How generous[,.!]', re.I)
+AGREES_BEFORE_DEMAND = re.compile(r"Isn[’\x27]t it\?", re.I)
+DEMANDS_A_PERSON = re.compile(r'\bI want that one[.!]$', re.I)
+POINTS_AT_TARGET = re.compile(rf'[ \t]*(?:He|She) pointed (?:straight )?at (?P<name>{REPORT_NAME})\.')
+MAKES_ULTIMATUM = re.compile(r'\b(?:a |three[- ]day )?grace period\b', re.I)
+ENJOYS_RESISTANCE = re.compile(r'\bmore fun when they have some fight\b', re.I)
+
+OFFERS_TO_GO_ALONG = re.compile(r"I[’\x27]ll go with you[,.!]", re.I)
+REFUSES_ON_DANGER = re.compile(r'Too dangerous[.!]', re.I)
+QUESTIONS_RELATIVE_DANGER = re.compile(r"this is too dangerous, but (?:an? )?[^?]+isn[’\x27]t\?", re.I)
+SIGHS_IN_RESPONSE = re.compile(rf'(?P<name>{REPORT_NAME}) sighed\.[ \t]*')
+SAYS_THEY_ARE_BOTH_NEEDED = re.compile(r"\bwe[’\x27]re the two strongest here\b", re.I)
+
+EXPRESSES_CONCERN = re.compile(r'\bI worry about you[,.!]$', re.I)
+WORRIED_ABOUT_SAFETY = re.compile(r'\bwant you to be safe[.!]$', re.I)
+WORRY_AND_FIDGET = re.compile(
+    rf'[ \t]*mumbled (?P<name>{REPORT_NAME})\.[ \t]+(?:He|She) sensed (?:she|he) was about to get [^.!?]+\.'
+    r'[ \t]+(?:She|He) had this tell[—–][^.!?]*fidgeting,[^.!?]+\.[ \t]*')
+URGES_COMPANION_TO_STAY = re.compile(r'[ \t]*(?:she|he) urged (?:him|her)\.[ \t]*')
+REFUSES_TO_LET_THE_OTHER_GO = re.compile(r"Don[’\x27]t go[,.!]", re.I)
+ASKS_TO_STAY_TOGETHER = re.compile(r'\bstay with me\b', re.I)
+OPPONENT_MUST_LEAVE = re.compile(r'\bI have to go[.!]$', re.I)
+INSTRUCTIONS_IF_LATE = re.compile(r"If I[’\x27]m not back after (?:[a-z]+|\d+) hours[,.]", re.I)
+ACCEPTS_WITH_ARMS_CROSSED = re.compile(r'[ \t]*(?:she|he) said, crossing (?:her|his) arms\.')
+BRIEF_AGREEMENT = re.compile(r'Fine[,.!]', re.I)
+
+COMMENTS_ON_ISOLATION = re.compile(r"And you[’\x27]re alone\.[ \t]+All alone!", re.I)
+ACKNOWLEDGES_OUTLOUD = re.compile(r"That[’\x27]s right[,.!]", re.I)
+NODS_TO_CONFIRM = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
+LAUGHING_AT_ISOLATION = re.compile(
+    rf'Then (?P<name>(?:the )?{REPORT_NAME}) started to giggle,[^.!?]+\.[ \t]+'
+    r'Giggles turned to laughter,[^.!?]+\.[ \t]*')
+
+
+def reiterates_a_threat_after_sarcastic_thanks(sequence, pos, scene, row):
+    if row.before.strip() or not AGREES_BEFORE_DEMAND.match(row.words()) or not DEMANDS_A_PERSON.search(row.words()):
+        return
+    threat, thanks, outcry, reply = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-2, 2), (-1, 1), (1, 1), (2, 2)))
+    threatener, addressee, target = explicit_owner(threat), explicit_owner(thanks), explicit_owner(outcry)
+    if (not threatener or not addressee or not target or len({threatener, addressee, target}) != 3
+            or explicit_owner(reply) != threatener
+            or not MAKES_ULTIMATUM.search(threat.words()) or not MOCKS_GENEROSITY.fullmatch(thanks.words())
+            or not ENJOYS_RESISTANCE.search(reply.words()) or not outcry.words().endswith('!')
+            or person(sequence, scene, POINTS_AT_TARGET.fullmatch(row.after)) != target):
+        return
+    if proof := sequence.proof(pos - 2, pos + 2, scene, {threatener, addressee, target}):
+        yield assignments(threatener, row), proof, ()
+
+
+def declines_an_offer_of_company(sequence, pos, scene, row):
+    if (not bare(row) or not REPORT.fullmatch(gap(row)) or row.words(0).casefold() not in {'no,', 'no.'}
+            or not REFUSES_ON_DANGER.fullmatch(row.words(1))):
+        return
+    offer = sequence.row(pos - 1, scene, 1)
+    objection = sequence.row(pos + 1, scene, 1)
+    explanation = sequence.row(pos + 2, scene, 1)
+    companion = explicit_owner(offer)
+    if (not companion or not bare(objection) or not explanation or explanation.after.strip()
+            or not OFFERS_TO_GO_ALONG.fullmatch(offer.words()) or not QUESTIONS_RELATIVE_DANGER.fullmatch(objection.words())
+            or not SAYS_THEY_ARE_BOTH_NEEDED.search(explanation.words())):
+        return
+    speaker = person(sequence, scene, SIGHS_IN_RESPONSE.fullmatch(explanation.before))
+    if (speaker and speaker != companion and (proof := sequence.proof(pos - 1, pos + 2, scene, {speaker, companion}))):
+        yield [(row.quotes[0], speaker)], proof, ()
+
+
+def worried_companion_continues_the_appeal(sequence, pos, scene, row):
+    if (not bare(row) or not EXPRESSES_CONCERN.search(row.words(0)) or not WORRIED_ABOUT_SAFETY.search(row.words(1))):
+        return
+    companion = person(sequence, scene, WORRY_AND_FIDGET.fullmatch(gap(row)))
+    earlier = sequence.row(pos - 3, scene, 1)
+    listener = person(sequence, scene, SIGHS_IN_RESPONSE.fullmatch(earlier.before)) if earlier else None
+    if not companion or not listener or companion == listener or not SAYS_THEY_ARE_BOTH_NEEDED.search(earlier.words()):
+        return
+    if proof := sequence.proof(pos - 3, pos, scene, {companion, listener}):
+        yield [(row.quotes[1], companion)], proof, ()
+    plea, refusal = (sequence.row(pos + offset, scene, 2) for offset in (2, 3))
+    if (not bare(plea) or not bare(refusal) or not URGES_COMPANION_TO_STAY.fullmatch(gap(plea))
+            or not REFUSES_TO_LET_THE_OTHER_GO.fullmatch(plea.words(0)) or not ASKS_TO_STAY_TOGETHER.match(plea.words(1))
+            or not REPORT.fullmatch(gap(refusal)) or not OPPONENT_MUST_LEAVE.search(refusal.words(1))):
+        return
+    if proof := sequence.proof(pos - 3, pos + 3, scene, {companion, listener}):
+        yield [(plea.quotes[0], companion)], proof, ()
+    instructions = sequence.row(pos + 8, scene, 2)
+    acceptance = sequence.row(pos + 9, scene, 1)
+    if (not instructions or not acceptance or acceptance.before.strip()
+            or not INSTRUCTIONS_IF_LATE.fullmatch(instructions.words(0)) or not REPORT.fullmatch(gap(instructions))
+            or not BRIEF_AGREEMENT.fullmatch(acceptance.words()) or not ACCEPTS_WITH_ARMS_CROSSED.fullmatch(acceptance.after)):
+        return
+    if proof := sequence.proof(pos - 3, pos + 9, scene, {companion, listener}):
+        yield assignments(companion, acceptance), proof, ()
+
+
+def laughs_at_the_lone_challenger(sequence, pos, scene, row):
+    if not bare(row) or not COMMENTS_ON_ISOLATION.fullmatch(row.words()):
+        return
+    answer, laugh = (sequence.row(pos + offset, scene, 1) for offset in (-1, 2))
+    addressee = explicit_owner(answer)
+    if (not addressee or not laugh or laugh.after.strip() or not ACKNOWLEDGES_OUTLOUD.fullmatch(answer.words())
+            or person(sequence, scene, NODS_TO_CONFIRM.fullmatch(sequence.text(pos + 1) or '')) != addressee):
+        return
+    speaker = person(sequence, scene, LAUGHING_AT_ISOLATION.fullmatch(laugh.before))
+    if (speaker and speaker != addressee and (proof := sequence.proof(pos - 1, pos + 2, scene, {speaker, addressee}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def witnessed_threats_and_safety_appeals(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 2):
+            yield from declines_an_offer_of_company(sequence, pos, scene, row)
+            yield from worried_companion_continues_the_appeal(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 1):
+            yield from reiterates_a_threat_after_sarcastic_thanks(sequence, pos, scene, row)
+            yield from laughs_at_the_lone_challenger(sequence, pos, scene, row)
