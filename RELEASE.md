@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can read a directly cued character thought when the source establishes who is thinking. Stage action and conflicting viewpoint cues retain narrator ownership.
+
 - Full Cast grounds a field reporter’s lines in her printed credit, separates a daughter’s outcry from her mother’s reply, and follows the named guide and evaluator through their exchanges.
 
 - Full Cast follows the named speakers through a duel and its aftermath. An expedition’s later broadcast credit also restores the reporter’s earlier introduction and profiles.
