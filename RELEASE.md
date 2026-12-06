@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses nearby printed evidence to resolve a first name or full name across a family exchange. It keeps the confirmed question and continuation with the speaker established by that evidence.
+
 - Full Cast uses named actions and replies to keep speakers consistent through training, an interrupted reunion, a duel, and reactions during a broadcast.
 
 - Full Cast keeps a witnessed identity across a continued confrontation. It uses a broadcast handoff or companion action to resolve who speaks in the following exchange.
