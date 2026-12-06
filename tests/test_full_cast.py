@@ -17391,6 +17391,6 @@ def test_solo_decision_requires_the_printed_style_and_witnessed_action(marked):
     ]
     document = Document('The cavern', 'text', 'witnessed-solo-decision', passages)
     policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}
-    result = plan(document, policy, rule_revision='faithful-532')
+    result = plan(document, policy, rule_revision='faithful-535')
     spoken, = [line for line in result['utterances'] if line['text'] == text]
     assert spoken['cast']['speaker'] == ('ivo' if marked else 'narrator')
