@@ -14660,3 +14660,49 @@ def test_nickname_rejoinder_keeps_the_two_named_speakers(repeats):
               and {'voice', 'kneels', 'nods'} <=
                   {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
     assert tagged == (['Niko', 'Niko', 'Niko', 'Oren'] if repeats == 'Sparks' else [])
+
+
+@pytest.mark.parametrize('echo', ['Lina', 'Iris'])
+def test_auction_bid_needs_matching_voice_witness(echo):
+    document = Document('Sale', 'epub', 'auction-bid-witness', [
+        Block('bid', 'Then Lina chimed in. “80 coins!” she called clearly.', {}),
+        Block('audience', 'The crowd could hear their bids, Ravi noticed.', {}),
+        Block('echo', f'{echo}’s voice rang across the room.', {}),
+    ])
+    cast = {'roles': {name.casefold(): {'label': name} for name in ('Ravi', 'Iris', 'Lina')}}
+    old, current = [plan(document, {'full_cast': cast}, rule_revision=rule)
+                    for rule in ('faithful-495', 'faithful-496')]
+    before, after = [item['full_cast']['quotation_fragments'] for item in (old, current)]
+    assert [row['parts'] for row in before] == [row['parts'] for row in after]
+    if echo == 'Lina':
+        assert after[0]['speaker'] == 'lina' and after[0]['basis'] == 'verified_cast_report'
+        witness = after[0]['attribution_witness']['parts']
+        assert [part['block'] for part in witness] == ['bid', 'audience', 'echo']
+        assert any('Ravi noticed' in row['text'] and row['cast']['speaker'] == 'narrator'
+                   for row in current['utterances'])
+    else:
+        assert after == before
+
+
+@pytest.mark.parametrize('reporter', ['Marek', 'Ravi'])
+def test_auction_host_opens_the_first_item_with_matching_reports(reporter):
+    document = Document('Sale', 'epub', 'first-item-witness', [
+        Block('set', '“Look at this two-item set!” boomed Marek.', {}),
+        Block('spectator', 'Ravi watched the crowd crane its neck.', {}),
+        Block('opening', '“First up…”', {}),
+        Block('item', 'A red jewel materialized above the podium.', {}),
+        Block('appearance', 'The cut stone caught light.', {}),
+        Block('resumed', f'“A rare garnet!” cried {reporter}. “It glows in the dark.”', {}),
+    ])
+    cast = {'roles': {name.casefold(): {'label': name} for name in ('Ravi', 'Marek')}}
+    old, current = [plan(document, {'full_cast': cast}, rule_revision=rule)
+                    for rule in ('faithful-495', 'faithful-496')]
+    before, after = [item['full_cast']['quotation_fragments'] for item in (old, current)]
+    assert [row['parts'] for row in before] == [row['parts'] for row in after]
+    if reporter == 'Marek':
+        opening, = [row for row in after if row['parts'][0]['block'] == 'opening']
+        assert opening['speaker'] == 'marek' and opening['basis'] == 'verified_cast_report'
+        assert any('red jewel' in row['text'] and row['cast']['speaker'] == 'narrator'
+                   for row in current['utterances'])
+    else:
+        assert after == before
