@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can retain the voice of an identified actor through an attached pronoun speech tag and immediate continuation. It checks for conflicting tags and changes in perspective.
+
 - Full Cast can recover a malformed quotation before a narrated interruption when the source identifies both the continuing speaker and the person who answers. Named speakers can also retain corroborated continuations through brief reactions.
 
 - Full Cast can attribute additional unquoted skill invocations when a printed skill notice and nearby action establish who used the skill. The action and any Game Interface notice retain their own readings.

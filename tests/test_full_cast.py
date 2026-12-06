@@ -11926,3 +11926,66 @@ def test_named_resume_survives_its_own_uncertain_gesture():
     assert [labels.get(q['speaker']) for q in cast['quotation_fragments']]==['Dana']*3
     assert any('She shook her head.' in unit['text'] and unit['cast']['label']=='Narrator'
                for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('tag,basis,expected',[
+    ('he gasped, scrambling to catch up.','verified_cast_report','Dorian'),
+    ('Marek gasped, scrambling to catch up.','explicit_reporting_clause','Marek'),
+])
+def test_trailing_caller_owns_a_confirmed_attempt_to_catch_up(tag,basis,expected):
+    lead = 'She kept walking; she heard Dorian wheeze behind her.'
+    doc = Document('The road','epub','witnessed-trailing-caller',[
+        Block('first','“Go ahead,” said Dorian.',{}),
+        Block('second','“I’ll wait,” said Marek.',{}),
+        Block('call',f'{lead} “Wait, wait!” {tag} “I need to ask about the crossing.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-431')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    q = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='call']
+    assert labels[q[0]['speaker']]==expected and q[0]['basis']==basis
+    if expected=='Dorian':
+        assert labels[q[1]['speaker']]=='Dorian'
+    assert any(lead in u['text'] and u['cast']['label']=='Narrator' for u in result['utterances'])
+
+
+def test_the_last_named_actor_can_own_a_pronoun_report_after_another_character_acts():
+    lead = 'It seemed like a good idea to Marek, but Dana shook her head.'
+    doc = Document('The crossing','epub','pronoun-report-with-a-new-subject',[
+        Block('first','“We should go now,” said Dana.',{}),
+        Block('decision',f'{lead} “We should hear them out first,” she said. “I don’t want to guess.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-431')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    q = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='decision']
+    assert [labels.get(row['speaker']) for row in q]==['Dana','Dana']
+    assert any(lead in u['text'] and u['cast']['label']=='Narrator' for u in result['utterances'])
+
+
+def test_intercepting_speaker_owns_the_imperative_without_a_printed_you():
+    doc = Document('The crossing','epub','intercepted-runner',[
+        Block('known','“I will stay out here,” said Dana.',{}),
+        Block('action','Adrian gasped. He was just reaching for the key when Dana grabbed him by the sleeve. '
+              '“Whoa there!” she said. “Not so fast.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-431')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    q = [row for row in cast['quotation_fragments'] if row['parts'][0]['block']=='action']
+    assert [labels.get(row['speaker']) for row in q]==['Dana','Dana']
+
+
+@pytest.mark.parametrize('movement', [
+    'She kept walking; he heard Dorian wheeze behind him.',
+    'She kept walking; she heard Dorian wheeze behind him.',
+])
+def test_trailing_caller_rejects_a_change_of_perspective_inside_its_witness(movement):
+    doc = Document('The road', 'epub', 'changed-hearing-perspective', [
+        Block('known', '“Go ahead,” said Dorian.', {}),
+        Block('call', f'{movement} “Wait, wait!” he gasped, scrambling to catch up. '
+              '“I need to ask about the crossing.”', {}),
+    ])
+    cast = plan(doc, {'full_cast': True}, rule_revision='faithful-431')['full_cast']
+    heard = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'call']
+    assert all(q.get('basis') != 'verified_cast_report' for q in heard)

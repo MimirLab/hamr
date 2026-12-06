@@ -535,6 +535,42 @@ SAME_SPEAKER_ACCEPTANCE = re.compile(
     r'(?:, eyes [a-z]+ing)?\.[ \t]*')
 ACCEPTS_CHALLENGE = re.compile(
     rf'{REPORT_PERSON}, I accept your (?:challenge|offer|invitation)[.!]')
+LOCAL_VOCAL_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?P<verb>said|breathed|croaked|explained|gasped)'
+    r'(?: (?:at last|[a-z]+ly)|(?P<catching>, scrambling to catch up))?\.[ \t]*')
+TURNING_TO_SOMEONE = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) (?:blinked|sighed|shrugged), (?:shrugged|sighed|smiled), and '
+    rf'turned (?:back )?to (?P<listener>{REPORT_PERSON})\.[ \t]*')
+VOICE_WITH_GRIN = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) shook (?P<possessive>his|her) head, (?:sighed|coughed)\.[ \t]+'
+    r'A (?:wry|weak|faint) (?:grin|smile) came on (?P=possessive) (?:pale |tired )?face\.[ \t]*')
+CONSIDERS_AND_NODS = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) (?:chewed|thought|mulled) it over\.[ \t]+'
+    r'Then(?:, [a-z]+ly,)? (?P<subject>he|she) nodded[—–][ \t]*')
+RECOGNIZES_THE_SITUATION = re.compile(
+    rf'[A-Z][^.!?"“”\r\n]{{9,110}}\.[ \t]+(?:Even |Then )?(?P<name>{REPORT_PERSON}) '
+    r'took a moment to (?:clock|place|recognize|understand) it[—–][ \t]*')
+REACHES_FOR_THE_LISTENER = re.compile(
+    rf'[A-Z][^.!?"“”\r\n]{{10,95}}\.[ \t]+(?P<receiver>He|She) was (?:just )?(?:running|reaching|leaning) '
+    rf'[^.!?"“”\r\n]{{5,65}}\bwhen (?P<name>{REPORT_PERSON}) grabbed (?P<object>him|her) by '
+    r'(?:the back of (?:the|his|her) shirt|the (?:arm|shoulder|sleeve))\.[ \t]*')
+HEARS_THE_TRAILING_CALLER = re.compile(
+    rf'(?P<receiver>He|She) kept (?:walking|moving); (?P<heard>he|she) heard (?P<name>{REPORT_PERSON}) '
+    r'(?:wheeze|pant|gasp) behind (?P<object>him|her)\.[ \t]*')
+CALLER_REQUEST = re.compile(r'(?:wait(?:, wait)?|hold on)!',re.I)
+INTERCEPTS_WITH_WORDS = re.compile(r'(?:not so fast|hold on|wait|slow down|stop)[.!]',re.I)
+INTERVIEW_INSTRUCTION = re.compile(r'(?:^|[.!?][ \t]+)(?:just |please )?answer\b',re.I)
+OFFERS_MORE_HELP = re.compile(
+    rf'{REPORT_PERSON} started struggling again, so (?P<name>{REPORT_PERSON}) '
+    r'tried to (?:give a bit more|explain it again|explain a little more)[—–][ \t]*')
+REFUSES_THE_SUGGESTION = re.compile(
+    rf'[A-Z][^.!?"“”\r\n]{{10,105}}, but (?P<name>{REPORT_PERSON}) shook (?P<possessive>his|her) head\.[ \t]*')
+ASSESSMENT_ASIDE = re.compile(
+    rf'[ \t]*{REPORT_PERSON} sensed (?:his|her) (?:disappointment|surprise|unease)\.[ \t]+'
+    rf'(?P<name>{REPORT_PERSON}) thought (?:it[’\x27]d|it would) be (?:higher|lower|better|worse)\.[ \t]*')
+ATTACHED_PRONOUN_ACTIONS = (TURNING_TO_SOMEONE,VOICE_WITH_GRIN,CONSIDERS_AND_NODS,
+                            RECOGNIZES_THE_SITUATION,REACHES_FOR_THE_LISTENER,HEARS_THE_TRAILING_CALLER,
+                            OFFERS_MORE_HELP,REFUSES_THE_SUGGESTION,ASSESSMENT_ASIDE)
 
 
 @dataclass(frozen=True)
@@ -831,6 +867,58 @@ def witnessed_vocal_actions(sequence,reports):
                 continue
             proof.append(Paragraph(following,response,()))
         yield [(q,owner) for q in selected],_paragraph_proof(proof),()
+
+
+def witnessed_attached_pronoun_actions(sequence,reports):
+    """Retain a pronoun report and its continuation after a single identified action."""
+    for index,group in sequence.turns.items():
+        if len(group)<2:
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(index,scene,len(group))
+        if not row or row.after.strip() or any(q.get('mixed_delimiters') or q.get('missing_opening') for q in group):
+            continue
+        first,last = row.parts[-2:]
+        tag = LOCAL_VOCAL_TAG.fullmatch(row.text,first['end'],last['start'])
+        if not tag:
+            continue
+        opening = 0 if len(group)==2 else row.parts[-3]['end']
+        lead = next((hit for pattern in ATTACHED_PRONOUN_ACTIONS
+                     if (hit:=pattern.fullmatch(row.text,opening,first['start']))),None)
+        if not lead:
+            continue
+        words = row.words()
+        if not (FIRST_PERSON.search(words) or SECOND_PERSON.search(words)
+                or lead.re is REACHES_FOR_THE_LISTENER and tag['verb']=='said' and INTERCEPTS_WITH_WORDS.fullmatch(words)
+                or lead.re is RECOGNIZES_THE_SITUATION and tag['verb']=='explained' and INTERVIEW_INSTRUCTION.search(words)):
+            continue
+        pronoun = tag['actor']
+        cue = lead.groupdict()
+        if (cue.get('possessive',POSSESSIVE[pronoun])!=POSSESSIVE[pronoun]
+                or cue.get('subject',pronoun)!=pronoun):
+            continue
+        if receiver := cue.get('receiver'):
+            receiver = receiver.casefold()
+            object_pronoun = 'him' if receiver == 'he' else 'her'
+            if cue['object'] != object_pronoun or cue.get('heard', receiver) != receiver:
+                continue
+        names = sequence.names(scene)
+        owners = addressed_owners(lead['name'],names)
+        if len(owners)!=1:
+            continue
+        owner, = owners
+        if (not compatible(sequence.roles[owner],pronoun)
+                or cue.get('listener') and addressed_owners(cue['listener'],names)&owners
+                or tag['catching'] and lead.re is not HEARS_THE_TRAILING_CALLER
+                or lead.re is HEARS_THE_TRAILING_CALLER and (
+                    not tag['catching'] or tag['verb']!='gasped' or not CALLER_REQUEST.fullmatch(row.words(-2)))
+                or lead.re is ASSESSMENT_ASIDE and not any(
+                    q['speaker']==owner and q.get('basis')=='explicit_reporting_clause' for q in group[:-2])
+                or any(vocative(row.words(i),names)==owner for i in (-2,-1))):
+            continue
+        if any((observed:=reports.get(q['id'])) and observed['actor'].casefold()!=pronoun for q in group[-2:]):
+            continue
+        yield [(q,owner) for q in group[-2:]],_paragraph_proof((row,)),()
 
 
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
