@@ -1,5 +1,6 @@
 # hamr development
 
+- Full Cast can keep speech with a named actor when their physical or vocal action and the surrounding source support the continuation.
 - Full Cast repairs certain mixed quotation marks around written signs and witnessed dialogue. It can recover a missing quotation opener when a named auctioneer repeats the bid.
 - A source-verified creature voice now carries its narrated form and durable voice description into the casting dossier and Breeze direction.
 - Full Cast can identify unquoted capitalized dialogue from a named creature’s vocal action and spoken wording. Status announcements retain their existing reading.

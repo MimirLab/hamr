@@ -503,6 +503,38 @@ NAMED_REPORT_LEAD = re.compile(
     rf'[ \t]*(?P<name>{REPORT_PERSON}) (?:paused|hesitated|nodded|sighed|'
     r'took (?:a|another) breath|looked (?:up|down|away|back|over (?P<possessive>his|her) shoulder))'
     r'\.[ \t]*')
+PHYSICAL_SPEECH_ONSET = re.compile(
+    rf'(?:Then )?(?P<name>{REPORT_PERSON}) opened (?P<possessive>his|her) mouth\.[ \t]*')
+DELIVERY_DESCRIPTION = re.compile(
+    r'(?:Each|Every) word (?:came out|was spoken|was enunciated) [a-z ,]{6,95}\.[ \t]+'
+    r'(?:Carefully enunciated(?:, with [a-z ]{4,50})?\.[ \t]+)?')
+VOCAL_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?P<verb>said|mused|murmured|whispered|shrieked|screamed|yelled|cried)'
+    r'(?: [a-z]+ly)?[,.][ \t]*')
+NAMED_ADVANCE = re.compile(
+    rf'(?:Before (?:he|she) could (?:think|react|move)(?: [a-z]+){{0,4}} )?'
+    rf'(?P<name>{REPORT_PERSON}) (?:came at (?:him|her) like (?:a|an) [a-z ]{{4,35}}'
+    r'|came (?:roaring|shouting|screaming) out of [a-z ]{3,65}(?:, frothing at the mouth)?)\.[ \t]*')
+ADVANCE_CRY = re.compile(r'(?P<actor>He|She) (?:screamed|yelled|shouted) with each (?:slash|strike|blow)[—–][ \t]*')
+LOUD_TAGS = frozenset(('shrieked','screamed','yelled','cried'))
+NAMED_SIZING_UP = re.compile(rf'(?P<name>{REPORT_PERSON}) (?:studied|eyed|sized up) (?P<listener>him|her)\.[ \t]*')
+NAMED_RECIPROCAL_REPLY = re.compile(
+    rf'(?P<name>{REPORT_PERSON}) (?:grunted|nodded|sighed|smiled|shrugged)\.[ \t]+'
+    r'(?P=name) (?:could|would) say (?:much )?the same (?:of|about) (?:him|her)\.')
+NAMED_EXPRESSION = re.compile(
+    rf"(?P<name>{REPORT_PERSON})['’]s expression (?:turned|grew) [a-z]+\. "
+    r'(?P<subject>He|She) felt [a-z ]{3,48}\.[ \t]*')
+SAME_SPEAKER_CHUCKLE = re.compile(
+    rf'(?:^|[.!?][ \t]+)(?:But )?(?P<name>{REPORT_PERSON}) (?:stared|looked|glanced) [a-z ]{{0,16}}'
+    r'at (?P<possessive>his|her) (?:hands?|fingers?|face)(?:…|\.\.\.)[ \t]*'
+    r'and then (?:he|she) (?:began|started) to (?:smile|laugh|chuckle)\.[ \t]+'
+    r'(?P<subject>He|She) (?:began|started) (?:laughing|chuckling)\.[ \t]*$')
+SAME_SPEAKER_ACCEPTANCE = re.compile(
+    rf'[ \t]+said (?P<name>{REPORT_PERSON}) [a-z]+ly\.[ \t]+'
+    r'(?:And )?(?P<subject>he|she) (?:walked|stepped) (?:back )?in(?:to)? the (?:ring|arena)'
+    r'(?:, eyes [a-z]+ing)?\.[ \t]*')
+ACCEPTS_CHALLENGE = re.compile(
+    rf'{REPORT_PERSON}, I accept your (?:challenge|offer|invitation)[.!]')
 
 
 @dataclass(frozen=True)
@@ -724,6 +756,81 @@ def witnessed_local_reporting_subjects(sequence, reports):
                 or not compatible(sequence.roles[owner],pronoun) or vocative(row.words(0),names)==owner):
             continue
         yield [(first,owner)],_paragraph_proof((row,)),()
+
+
+def witnessed_vocal_actions(sequence,reports):
+    """Keep attached speech with the named actor who physically starts the turn."""
+    for index,group in sequence.turns.items():
+        if len(group) not in (1,2):
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(index,scene,len(group))
+        if not row or any(q.get('mixed_delimiters') or q.get('missing_opening') for q in group):
+            continue
+        first = row.parts[0]
+        report_end = row.parts[1]['start'] if len(group)==2 else len(row.text)
+        tag = VOCAL_TAG.match(row.text,first['end'],report_end)
+        previous = sequence.text(index-1) if index else None
+        if index and sequence.scenes.get(sequence.blocks[index-1].id)!=scene:
+            previous = None
+        lead, pronoun, preceding = None, tag['actor'] if tag else None, False
+        reciprocal = None
+        selected = list(group)
+        if (advance:=NAMED_ADVANCE.match(row.before)):
+            cue = ADVANCE_CRY.fullmatch(row.before,advance.end())
+            if (row.words(0).isupper() and row.words(0).endswith('!') and len(group)==1
+                    and (cue and not row.after.strip()
+                         or tag and tag['verb'] in LOUD_TAGS and tag.end()==report_end
+                         and advance.end()==len(row.before))):
+                lead = advance
+                pronoun = cue['actor'].casefold() if cue else pronoun
+        elif (tag and tag.end()==report_end and len(group)==2 and not row.after.strip()
+              and (SECOND_PERSON.search(row.words()) or FIRST_PERSON.search(row.words()))):
+            if size_up:=NAMED_SIZING_UP.fullmatch(row.before):
+                if index+1<len(sequence.blocks):
+                    following = sequence.blocks[index+1]
+                    if (sequence.scenes[following.id]==scene and not sequence.positions[following.id]
+                            and (response:=sequence.text(index+1))
+                            and (reciprocal:=NAMED_RECIPROCAL_REPLY.match(response))):
+                        lead = size_up
+            elif ((expression:=NAMED_EXPRESSION.fullmatch(row.before)) and tag['verb']=='mused'
+                  and expression['subject'].casefold()==pronoun):
+                lead = expression
+            elif previous and not row.before.strip():
+                chuckle = SAME_SPEAKER_CHUCKLE.search(previous)
+                if (chuckle and tag['verb'] in ('said','murmured','whispered')
+                        and chuckle['subject'].casefold()==pronoun
+                        and chuckle['possessive']==POSSESSIVE[pronoun]):
+                    lead, preceding = chuckle, True
+        elif (tag and previous and len(group)==2 and not row.before.strip() and not row.after.strip()
+              and tag['verb']=='said' and DELIVERY_DESCRIPTION.fullmatch(row.text,tag.end(),report_end)
+              and (mouth:=PHYSICAL_SPEECH_ONSET.fullmatch(previous))
+              and mouth['possessive']==POSSESSIVE[pronoun]):
+            lead, preceding = mouth, True
+        elif (len(group)==2 and not row.before.strip() and not row.after.strip()
+              and ACCEPTS_CHALLENGE.fullmatch(row.words())
+              and (acceptance:=SAME_SPEAKER_ACCEPTANCE.fullmatch(row.text,first['end'],report_end))):
+            lead, pronoun, selected = acceptance, acceptance['subject'], [group[1]]
+        if not lead or not pronoun:
+            continue
+        names = sequence.names(scene)
+        owners = addressed_owners(lead['name'],names)
+        if len(owners)!=1:
+            continue
+        owner, = owners
+        if (not compatible(sequence.roles[owner],pronoun)
+                or lead.re is SAME_SPEAKER_ACCEPTANCE and group[0]['speaker']!=owner
+                or any(vocative(row.words(i),names)==owner for i in range(len(group)))
+                or any((observed:=reports.get(q['id'])) and observed['actor'].casefold()!=pronoun
+                       for q in selected)):
+            continue
+        proof = ([Paragraph(sequence.blocks[index-1],previous,())] if preceding else [])+[row]
+        if reciprocal:
+            listeners = addressed_owners(reciprocal['name'],names)
+            if len(listeners)!=1 or owner in listeners:
+                continue
+            proof.append(Paragraph(following,response,()))
+        yield [(q,owner) for q in selected],_paragraph_proof(proof),()
 
 
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):

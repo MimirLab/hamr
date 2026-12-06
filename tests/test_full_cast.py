@@ -11691,3 +11691,60 @@ def test_vocal_outcry_keeps_the_named_speaker_from_the_echo(echo,pronoun,possess
     roles = {role['id']:role['label'] for role in cast['roles']}
     outcry = next(q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='outcry')
     assert roles.get(outcry['speaker'])==('Dana' if owned else None)
+
+
+@pytest.mark.parametrize('lead,expected',[
+    ('Then Dana opened her mouth.',True),
+    ('Then Dana watched him open his mouth.',False),
+])
+def test_reported_delivery_follows_the_actor_who_opens_her_mouth(lead,expected):
+    doc = Document('The gate','epub','named-speech-onset',[
+        Block('intro','“I shall wait here,” said Dana.',{}),
+        Block('lead',lead,{}),
+        Block('speech','“Captain Adrian,” she said slowly. Each word was enunciated very carefully. '
+              '“The people at the station sent me to speak with you.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-427')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='speech']
+    assert [labels.get(q['speaker']) for q in quotes]==(['Dana','Dana'] if expected else [None,None])
+
+
+@pytest.mark.parametrize('actor,tag,expected',[
+    ('Dorian','he shrieked.','Dorian'),
+    ('Dorian','Adrian shrieked.','Adrian'),
+])
+def test_the_advancing_actor_owns_only_his_own_explicit_outcry(actor,tag,expected):
+    doc = Document('The gate','epub','named-advance-speech',[
+        Block('first','“Stop,” said Dorian.',{}),
+        Block('second','“Wait,” said Adrian.',{}),
+        Block('outcry',f'{actor} came at him like a rabid animal. “TURN BACK!” {tag}',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-427')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    outcry = next(q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='outcry')
+    assert labels.get(outcry['speaker'])==expected
+
+
+@pytest.mark.parametrize('reflection,expected',[
+    ('Adrian grunted. Adrian could say the same of him.',True),
+    ('Adrian grunted. He thought about the station.',False),
+    ('Dorian grunted. Dorian could say the same of him.',False),
+])
+def test_a_named_observer_needs_a_distinct_reaction_before_owning_the_reply(reflection,expected):
+    doc = Document('The gate','epub','reciprocal-named-action',[
+        Block('first','“Stop,” said Dorian.',{}),
+        Block('second','“Wait,” said Adrian.',{}),
+        Block('speech','Dorian studied him. “You take it well,” he said. “I thought you would leave.”',{}),
+        Block('response',reflection,{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-427')
+    quotes = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='speech']
+    proven = [q for q in quotes if any(p['block']=='response'
+              for p in q.get('attribution_witness',{}).get('parts',()))]
+    assert bool(proven)==expected
+    if expected:
+        roles = {role['id']:role['label'] for role in result['full_cast']['roles']}
+        assert [roles[q['speaker']] for q in proven]==['Dorian','Dorian']
