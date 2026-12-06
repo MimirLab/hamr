@@ -14025,3 +14025,21 @@ def test_reacting_to_a_topic_preserves_the_quoted_word_in_narration(subject):
         assert reaction['speaker']=='leo' and reaction['attribution_witness']['kind']=='exchange'
     else:
         assert not reaction.get('attribution_witness')
+
+
+@pytest.mark.parametrize('reacts', ['Niko', 'Lea'])
+def test_observer_reacts_to_the_named_demonstrators_new_mirage(reacts):
+    doc = Document('The practice field', 'epub', 'observer-of-a-mirage', [
+        Block('overview', '“Looks like an image,” said Lea. “This one’s a field mirage.”', {}),
+        Block('question', '“What’s the difference?” said Niko.', {}),
+        Block('example', '“I can keep it in place much longer,” she said. “It will cover the entire field.”', {}),
+        Block('reaction', f'{reacts} blinked. “Neat.”', {}),
+        Block('limits', '“And you can’t break out of this by striking it,” said Lea. “You must walk past the boundary.”', {}),
+    ])
+    cast = plan(doc, {'full_cast': True}, rule_revision='faithful-481')['full_cast']
+    quote, = (q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'reaction')
+    roles = {r['id']: r['label'] for r in cast['roles']}
+    proof = quote.get('attribution_witness', {}).get('parts', ())
+    assert any(part['block'] == 'overview' for part in proof) == (reacts == 'Niko')
+    if reacts == 'Niko':
+        assert roles[quote['speaker']] == 'Niko'
