@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can follow a shy greeting through a confirmed self-introduction and resolve speakers in a witnessed assessment, family update, or timed session.
+
 - Full Cast follows trainees and instructors through witnessed lessons. It can carry a locally identified captain through a series of ship orders while preserving intervening narration.
 
 - Full Cast uses nearby printed evidence to resolve a first name or full name across a family exchange. It keeps the confirmed question and continuation with the speaker established by that evidence.
