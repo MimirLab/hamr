@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses marked skill text, a named battle action, and the actor’s follow-through to identify battle invocations.
+
 - Full Cast uses visible actions to identify a guest’s congratulations, a listener’s refusal, and a speaker’s brief greetings. Recorded workshop demonstrations use their own participants’ voice cues.
 
 - Full Cast follows named speakers through an invitation, a challenge, a rescue, and a reunion. Printed commentator nicknames also identify their earlier voices in the same broadcast.
