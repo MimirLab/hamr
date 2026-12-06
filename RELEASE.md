@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast keeps an auction bidder’s voice across numbered booth reports and uses the surrounding action to ground the companion’s replies and a challenger’s interrupted demonstration.
+
 - Full Cast can read a directly cued character thought when the source establishes who is thinking. Stage action and conflicting viewpoint cues retain narrator ownership.
 
 - Full Cast grounds a field reporter’s lines in her printed credit, separates a daughter’s outcry from her mother’s reply, and follows the named guide and evaluator through their exchanges.
