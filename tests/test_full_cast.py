@@ -15128,3 +15128,133 @@ def test_learning_explanation_keeps_the_two_speakers_through_their_repeated_ques
                    if q.get('basis') == 'verified_cast_report')
     else:
         assert new == old
+
+
+
+@pytest.mark.parametrize('reported_faction', ['Alpine Faction', 'Harbor Faction'])
+def test_strangers_responses_require_a_matching_faction_after_the_scene_break(reported_faction):
+    lines = [
+        '“Stay there!” said Tomas. He raised his axe. “No weapons.”',
+        'He looked amused. “No weapons,” he agreed. “I’m not here for a fight.”',
+        '“You with the Ember Circle?” said Tomas.',
+        'The man blinked. “Right. The cult. No.”',
+        '“Then who are you?” whispered Lina.',
+        '“I’m from the north. The Alpine Faction. I run a Safe Zone there,” said the man. '
+        'He held up his hands. “Do you know the road?”',
+        'The two exchanged a look.',
+        '“Hey,” said Tomas, sounding faint, “Mira Holt’s trying to summon a demon!”',
+        '“Mira Holt?” The man sounded baffled.',
+        '“The leader,” said Tomas.',
+        'The man weighed the answer.',
+        '“They seized the roads,” said Tomas.',
+        '“They gave away dangerous tools,” said Lina, fists clenched. “Tools they use to terrorize the rest of us.”',
+        '“I see.”',
+        '“They came through the gate,” said Tomas.',
+        'Tomas finished breathlessly. The man looked skeptical. “…A demon?”',
+        '“Yes,” said Tomas.',
+        'They fell silent.',
+        '“Just please,” begged Lina, “at least pass on the warning.”',
+        '***',
+        'He took a breath.',
+        'There was a lot to take in.',
+        'He pictured the road to the north.',
+        'He would need to leave soon.',
+        f'“Look,” he said gently. “I’ll let the {reported_faction} leaders know.”',
+        'He thought it over. “But I can’t get distracted by this right now.”',
+        'Just then, a boy burst through the trees. “Incoming!” he screamed. “The road!”',
+        'Dara heard a low hum from the other side of the road.',
+    ]
+    doc = Document('The warning', 'epub', 'stranger-returns-to-the-warning', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        name.casefold(): {'label': name} for name in ('Dara', 'Lina', 'Tomas')
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-499', 'faithful-504')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if reported_faction == 'Alpine Faction':
+        replies = [q for q in new if q['parts'][0]['block'] in {'1', '3', '8', '13', '15'}]
+        assert [q['speaker'] for q in replies] == ['dara'] * 6
+        assert [q['speaker'] for q in new if q['parts'][0]['block'] == '12'] == ['lina', 'lina']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '27' for q in replies)
+    else:
+        assert new == old
+
+
+
+@pytest.mark.parametrize('challenger', ['Fen', 'Oren'])
+def test_witnessed_duelist_keeps_his_reflection_and_resumption(challenger):
+    lines = [
+        'Oren grunted. “It wasn’t enough.”',
+        'Fen stared. Then shook his head. “Remarkable,” he muttered. He kept staring at Oren, studying him. '
+        '“There is something strange about your armor.”',
+        'For a while, they just stood there.',
+        'Oren could hardly remain upright. Fen was unsteady too.',
+        f'“Well then.” {challenger} pursed his lips. “Shall we have one last round?”',
+    ]
+    doc = Document('The duel', 'epub', 'witnessed-survival-and-resumption', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'fen': {'label': 'Fen'}, 'oren': {'label': 'Oren'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-500', 'faithful-504')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if challenger == 'Fen':
+        reflection = [q for q in new if q['parts'][0]['block'] == '1'][1]
+        resumption = [q for q in new if q['parts'][0]['block'] == '4'][0]
+        assert [q['speaker'] for q in (reflection, resumption)] == ['fen', 'fen']
+        assert {part['block'] for part in reflection['attribution_witness']['parts']} == {
+            '0', '1', '2', '3', '4'
+        }
+    else:
+        assert new == old
+
+
+@pytest.mark.parametrize('seller', ['Miles','Jon'])
+def test_a_bargaining_reply_needs_two_matching_reports_from_the_seller(seller):
+    doc = Document('The trade', 'epub', 'witnessed-bargaining-reply', [
+        Block('income', '“You must earn ten coins a day,” said June.', {}),
+        Block('correction', '“Three dozen,” Miles corrected. “Carry on.”', {}),
+        Block('question', '“And you’re haggling this hard over a map.”', {}),
+        Block('answer', f'“It’s not about the money,” said {seller}.', {}),
+    ])
+    roles = {name.casefold():{'label':name} for name in ('June','Miles','Jon')}
+    first, second = [plan(doc,{'full_cast':{'roles':roles}},rule_revision=rule)
+                     for rule in ('faithful-503','faithful-504')]
+    old, new = [item['full_cast']['quotation_fragments'] for item in (first,second)]
+    assert [quote['parts'] for quote in old] == [quote['parts'] for quote in new]
+    if seller=='Miles':
+        quote, = [quote for quote in new if quote['parts'][0]['block']=='question']
+        assert quote['speaker']=='june' and quote['basis']=='verified_cast_report'
+        assert [p['block'] for p in quote['attribution_witness']['parts']]==['income','correction','question','answer']
+    else:
+        assert new==old
+
+
+@pytest.mark.parametrize('subject', ['Lina','She'])
+def test_a_patient_gives_both_halves_of_the_same_reassurance_to_the_healer(subject):
+    lines = [
+        f'{subject} raised her shield. And finished it off at last.',
+        'The room had gone silent.',
+        'Dust clung to the wall.',
+        'By the time Dane hurried over to heal her, she was already standing.',
+        '“I feel fine,” she assured him. “Great, actually.”',
+        'He checked over her body and found a small scrape.',
+    ]
+    doc = Document('The hall','epub','witnessed-patient-reassurance',[
+        Block(str(pos),text,{}) for pos,text in enumerate(lines)
+    ])
+    roles = {'lina':{'label':'Lina'},'dane':{'label':'Dane'}}
+    first, second = [plan(doc,{'full_cast':{'roles':roles}},rule_revision=rule)
+                     for rule in ('faithful-503','faithful-504')]
+    old, new = [item['full_cast']['quotation_fragments'] for item in (first,second)]
+    assert [quote['parts'] for quote in old] == [quote['parts'] for quote in new]
+    if subject=='Lina':
+        assert [quote['speaker'] for quote in new] == ['lina','lina']
+        assert any('she assured him' in line['text'] and line['cast']['speaker']=='narrator'
+                   for line in second['utterances'])
+    else:
+        assert new==old

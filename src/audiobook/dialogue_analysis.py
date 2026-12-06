@@ -4416,7 +4416,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=345:
             from .dialogue_duels import witnessed_duel_dialogue
 
-            handoffs = chain(witnessed_duel_dialogue(sequence),handoffs)
+            duel_turns = witnessed_duel_dialogue(sequence, recognizes_survival=identity_revision>=387)
+            handoffs = chain(duel_turns, handoffs)
         if identity_revision>=346:
             from .dialogue_practice import witnessed_practice_dialogue
 
@@ -4593,6 +4594,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             handoffs = chain(witnessed_departures_after_praise(sequence), witnessed_learning_explanations(sequence),
                              witnessed_injured_escorts(sequence), handoffs)
+        if identity_revision>=387:
+            from .dialogue_confrontation import witnessed_cult_warnings
+            from .dialogue_reassurance import witnessed_contract_and_healing_replies
+
+            handoffs = chain(witnessed_cult_warnings(sequence), witnessed_contract_and_healing_replies(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

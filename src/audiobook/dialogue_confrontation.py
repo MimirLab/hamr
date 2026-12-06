@@ -7,8 +7,10 @@ from .cast_sequence import assignments, bare
 from .core import digest
 from .dialogue_actions import NAMED_VOICE, REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, protected_ownership
+from .dialogue_continuity import verified_parts
 from .dialogue_identity import normalize_name
 from .dialogue_reactions import gap
+from .dialogue_role_exchanges import person
 
 
 SIZES_UP_VISITOR = re.compile(rf"{NAMED_VOICE} looked at (?:him|her)\. Really looked\.")
@@ -167,3 +169,101 @@ def confrontations_continued_at_a_chapter_break(blocks, scenes, reports, binding
             else:
                 yield name,old_scene,new_scene,evidence
             break
+
+
+WARNING_NAMES_FACTION = re.compile(rf'\bThe (?P<faction>{REPORT_NAME} Faction)\.')
+WARNING_RUNS_SAFE_ZONE = re.compile(r'\bI run a Safe Zone\b', re.I)
+WARNING_DESCRIBED_SPEAKER = re.compile(
+    r'[ \t]*said (?P<label>the (?:man|woman|stranger))\.[ \t]+(?:He|She) held up (?:his|her) hands\.[ \t]*')
+WARNING_RETURNS_TO_FACTS = re.compile(
+    rf"\bI[’\x27]ll let the (?P<faction>{REPORT_NAME} Faction) leaders know\.", re.I)
+WARNING_DELAYS_DISTRACTION = re.compile(r"\bI can[’\x27]t get distracted by this right now\b", re.I)
+WARNING_NEW_THREAT = re.compile(r'Just then, (?:a boy|a girl|someone) burst through the trees\.[ \t]*')
+WARNING_NAMED_REACTION = re.compile(rf'(?P<name>{REPORT_NAME}) heard a low hum\b')
+WARNING_REPEATS_NO_WEAPONS = re.compile(r'No weapons[,.!]', re.I)
+WARNING_REFUSES_FIGHT = re.compile(r"I(?:[’\x27]m| am) not here for a fight[.!]", re.I)
+WARNING_ASKS_IF_ALIGNED = re.compile(r'You with the (?P<group>[\w -]{3,40})\?', re.I)
+WARNING_DENIAL = re.compile(r'(?:Right|Oh)\.[ \t]+The cult\.[ \t]+No[.!]', re.I)
+WARNING_REPORTS_SUMMONING = re.compile(rf"(?P<name>{REPORT_NAME})[’\x27]s trying to summon a demon[!.]")
+WARNING_DESCRIBES_BAFFLEMENT = re.compile(r'[ \t]*The (?:man|woman|stranger) sounded baffled\.[ \t]*')
+WARNING_DESCRIBES_SKEPTICISM = re.compile(r'\bThe (?:man|woman|stranger) looked skeptical\.[ \t]*$')
+WARNING_REPEATS_THE_THREAT = re.compile(r'[….\t ]*A demon\?', re.I)
+WARNING_SPEAKER_ADDS_DETAIL = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME}), fists clenched\.[ \t]*')
+WARNING_PLEADS_FOR_ACTION = re.compile(rf'[ \t]*begged (?P<name>{REPORT_NAME}),[ \t]*')
+WARNING_FEARFUL_DETAILS = re.compile(r'\b(?:terrorize|terrorise|threaten) the rest of us\b', re.I)
+WARNING_ACKNOWLEDGES = re.compile(r'(?:I see|I understand)[.!]', re.I)
+
+
+def visitor_returns_to_warning(sequence, pos, allegiance):
+    divider = pos + 14
+    if (sequence.text(divider) not in ('***', '**')
+            or sequence.blocks[divider].chapter != sequence.blocks[pos].chapter):
+        return None
+    response = sequence.turns.get(pos + 19, ())
+    if len(response) != 2:
+        return None
+    next_scene = response[0]['scene']
+    promise = sequence.row(pos + 19, next_scene, 2)
+    continued = sequence.row(pos + 20, next_scene, 1)
+    interruption = sequence.row(pos + 21, next_scene, 2)
+    named = WARNING_NAMED_REACTION.match(sequence.text(pos + 22) or '')
+    visitor = person(sequence, next_scene, named)
+    if (not visitor or not promise or not (returns := WARNING_RETURNS_TO_FACTS.search(promise.words()))
+            or allegiance['faction'].casefold() != returns['faction'].casefold()
+            or not continued or not WARNING_DELAYS_DISTRACTION.search(continued.words())
+            or not interruption or not WARNING_NEW_THREAT.fullmatch(interruption.before)):
+        return None
+    companions = {owner for offset in (20,21) for _,_,owner in sequence.subjects(pos + offset,next_scene)}
+    if proof := sequence.proof(pos + 19, pos + 22, next_scene, {visitor, *companions}):
+        return visitor, verified_parts(sequence.blocks[divider:divider + 1]) + proof
+    return None
+
+
+def answers_the_cult_warning(sequence, pos, scene, introduction, allegiance):
+    guard, agreement, asks, denial, warns, question, account, acknowledgment, threat, plea = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-5,2),(-4,2),(-3,1),(-2,1),(2,2),(3,1),(7,2),(8,1),(10,1),(13,2)))
+    description = WARNING_DESCRIBED_SPEAKER.fullmatch(gap(introduction))
+    if (not description or not WARNING_RUNS_SAFE_ZONE.search(introduction.words(0))
+            or not guard or not WARNING_REPEATS_NO_WEAPONS.fullmatch(guard.words())
+            or not agreement or not WARNING_REPEATS_NO_WEAPONS.fullmatch(agreement.words(0))
+            or not WARNING_REFUSES_FIGHT.fullmatch(agreement.words())
+            or not asks or not WARNING_ASKS_IF_ALIGNED.fullmatch(asks.words())
+            or not denial or not WARNING_DENIAL.fullmatch(denial.words())
+            or not warns or not (warning := WARNING_REPORTS_SUMMONING.search(warns.words()))
+            or not question or question.words().rstrip('?') != warning['name']
+            or not WARNING_DESCRIBES_BAFFLEMENT.fullmatch(question.after)
+            or not account or not WARNING_FEARFUL_DETAILS.search(account.words())
+            or not bare(acknowledgment) or not WARNING_ACKNOWLEDGES.fullmatch(acknowledgment.words())
+            or not threat or not WARNING_REPEATS_THE_THREAT.fullmatch(threat.words())
+            or not WARNING_DESCRIBES_SKEPTICISM.search(threat.before)
+            or not plea):
+        return
+    challenger = guard.quotes[0]['speaker']
+    reporter = person(sequence, scene, WARNING_SPEAKER_ADDS_DETAIL.fullmatch(gap(account)))
+    if (not challenger or guard.quotes[0].get('basis') != 'explicit_reporting_clause'
+            or asks.quotes[0].get('basis') != 'explicit_reporting_clause' or asks.quotes[0]['speaker'] != challenger
+            or not reporter or reporter == challenger
+            or reporter != person(sequence, scene, WARNING_PLEADS_FOR_ACTION.fullmatch(gap(plea)))):
+        return
+    if not (identified := visitor_returns_to_warning(sequence, pos, allegiance)):
+        return
+    visitor, later_proof = identified
+    if visitor in (challenger, reporter):
+        return
+    provisional = {owner for owner in addressed_owners(description['label'],sequence.names(scene))
+                   if sequence.roles[owner].get('scope_scene') == scene}
+    if proof := sequence.proof(pos - 5, pos + 13, scene, {visitor, challenger, reporter, *provisional}):
+        replies = assignments(visitor, agreement, denial, question, acknowledgment, threat)
+        replaceable = {q['id'] for q,_ in replies if q['speaker'] in provisional}
+        yield [*replies,(account.quotes[1],reporter)], proof + later_proof, replaceable
+
+
+def witnessed_cult_warnings(sequence):
+    for pos, group in sequence.turns.items():
+        if len(group) != 2:
+            continue
+        scene = group[0]['scene']
+        introduction = sequence.row(pos, scene, 2)
+        if introduction and (allegiance := WARNING_NAMES_FACTION.search(introduction.words(0))):
+            yield from answers_the_cult_warning(sequence, pos, scene, introduction, allegiance)

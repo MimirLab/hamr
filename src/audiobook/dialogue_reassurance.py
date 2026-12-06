@@ -7,6 +7,7 @@ from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_identity import SELF_NAME
+from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -153,3 +154,102 @@ def witnessed_reassurance_introductions(sequence):
         row = sequence.row(pos, scene, 2)
         if row and OFFERS_SAFETY.search(row.words()):
             yield from reassurance_before_introductions(sequence, pos, scene, row)
+
+
+BARGAINING = re.compile(r"and you[’\x27]re (?:fighting|bargaining|haggling) this hard over\b", re.I)
+DAILY_INCOME = re.compile(r"you must (?:make|earn)\b[^.!?]{4,110}\ba day[,.!]", re.I)
+CORRECTS_INCOME = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) corrected\.[ \t]*')
+DENIES_MOTIVE = re.compile(rf'^[“"]It[’\x27]s not about the money,[”"][ \t]+said (?P<name>{REPORT_NAME})(?=[,.])')
+LOOKS_FOR_ABSENT_PERSON = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:suddenly )?froze,[ \t]+paled,[ \t]+looked over (?:his|her) shoulder\.[ \t]*')
+ASKS_IF_PRESENT = re.compile(r"(?:…|\.{3})?[ \t]*(?:she|he)[’\x27]s not here, is (?:she|he)\?", re.I)
+BREATHES_WITH_RELIEF = re.compile(rf'(?P<name>{REPORT_NAME}) let out a relieved breath\.')
+NOTICES_RELIEF = re.compile(
+    rf'It was (?:kind of |rather )?funny to (?P<name>{REPORT_NAME}) how (?:he|she) treated '
+    rf'(?P<subject>{REPORT_NAME}) like\b')
+REQUESTS_IMPACT = re.compile(r'let it hit me[,.!]', re.I)
+REQUESTS_HEALING = re.compile(r"\bI (?:want|need) to see your healing[.!]", re.I)
+SHIELD_ABSORBS = re.compile(rf"(?P<name>{REPORT_NAME})[’\x27]s shield (?:could barely hold|was barely holding) it off\.")
+LOWERS_SHIELD = re.compile(r'(?:He|She) hesitated but nodded\.[ \t]+The shield (?:fell|dropped|went down)[.—–]')
+TAKES_IMPACT = re.compile(r'(?:He|She) took it point[- ]blank\b')
+HEALER_USES_SKILL = re.compile(rf"\bIt was (?P<name>{REPORT_NAME})[’\x27]s (?:Signature )?Skill\b")
+EXPERIMENT_ENDS = re.compile(r'(?:That was that|The) experiment (?:was )?over\.')
+LATER_NAMED_PATIENT = re.compile(rf'(?P<name>{REPORT_NAME}) had (?:seen|noticed)\b')
+LEAVE_TOGETHER = re.compile(rf'(?:He|She) and (?P<name>{REPORT_NAME}) went on\b')
+FEELS_WELL = re.compile(r'I feel (?:good|fine|all right|okay)[,.!]', re.I)
+REVISES_HEALTH = re.compile(r'(?:great|fine), actually[.!]', re.I)
+FINISHES_OPPONENT = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:raised|lifted) (?:his|her) [a-z -]{{3,35}}\.[ \t]+'
+    r'And (?:laid waste to it|finished it off)\b')
+RUSHES_TO_HEAL = re.compile(
+    rf'(?:By the time )?(?P<name>{REPORT_NAME}) (?:rushed|hurried) over to heal (?:him|her)\b')
+CHECKS_WOUNDS = re.compile(r'(?:He|She) checked over (?:his|her) body\b')
+
+
+def questions_the_bargain(sequence, pos, scene, comment):
+    introduction, correction = sequence.row(pos - 2, scene, 1), sequence.row(pos - 1, scene, 2)
+    buyer = explicit_owner(introduction)
+    broker = person(sequence, scene, CORRECTS_INCOME.fullmatch(gap(correction))) if correction else None
+    if (buyer and broker and buyer != broker and bare(comment) and DAILY_INCOME.match(introduction.words())
+            and person(sequence, scene, DENIES_MOTIVE.match(sequence.text(pos + 1) or '')) == broker
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {buyer, broker}, narrated_transitions=True))):
+        yield assignments(buyer, comment), proof, ()
+
+
+def reassures_about_presence(sequence, pos, scene, answer):
+    earlier, question = sequence.row(pos - 2, scene, 1), sequence.row(pos - 1, scene, 1)
+    listener = explicit_owner(earlier)
+    asks = person(sequence, scene, LOOKS_FOR_ABSENT_PERSON.fullmatch(question.before)) if question else None
+    aftermath = sequence.text(pos + 1) or ''
+    reaction = NOTICES_RELIEF.search(aftermath)
+    if (listener and asks and asks != listener and reaction and bare(answer)
+            and ASKS_IF_PRESENT.fullmatch(question.words())
+            and asks == person(sequence, scene, BREATHES_WITH_RELIEF.match(aftermath))
+            and listener == person(sequence, scene, reaction)):
+        mentioned = person(sequence, scene, {'name': reaction['subject']})
+        if proof := sequence.proof(pos - 2, pos + 1, scene, {listener, asks, mentioned} - {None},
+                                   narrated_transitions=True):
+            yield assignments(listener, answer), proof, ()
+
+
+def requests_a_healing_demonstration(sequence, pos, scene, request):
+    healer = person(sequence, scene, SHIELD_ABSORBS.match(sequence.text(pos - 2) or ''))
+    patient = person(sequence, scene, LATER_NAMED_PATIENT.match(sequence.text(pos + 12) or ''))
+    report = _tag(request)
+    if (healer and patient and healer != patient and report
+            and compatible(sequence.roles[patient], report['actor'].casefold())
+            and not request.before.strip() and not request.after.strip() and REQUESTS_HEALING.search(request.words())
+            and LOWERS_SHIELD.match(sequence.text(pos + 1) or '') and TAKES_IMPACT.match(sequence.text(pos + 2) or '')
+            and person(sequence, scene, HEALER_USES_SKILL.search(sequence.text(pos + 3) or '')) == healer
+            and EXPERIMENT_ENDS.match(sequence.text(pos + 8) or '')
+            and person(sequence, scene, LEAVE_TOGETHER.match(sequence.text(pos + 13) or '')) == healer
+            and (proof := sequence.proof(pos - 2, pos + 13, scene, {healer, patient}, narrated_transitions=True))):
+        yield assignments(patient, request), proof, ()
+
+
+def reports_feeling_well(sequence, pos, scene, reply):
+    patient = person(sequence, scene, FINISHES_OPPONENT.match(sequence.text(pos - 4) or ''))
+    healer = person(sequence, scene, RUSHES_TO_HEAL.match(sequence.text(pos - 1) or ''))
+    assurance = ASSURES.fullmatch(gap(reply))
+    if (patient and healer and patient != healer and assurance
+            and compatible(sequence.roles[patient], assurance['actor'])
+            and compatible(sequence.roles[healer], {'him': 'he', 'her': 'she'}[assurance['listener']])
+            and not reply.before.strip() and not reply.after.strip() and REVISES_HEALTH.fullmatch(reply.words())
+            and CHECKS_WOUNDS.match(sequence.text(pos + 1) or '')
+            and (proof := sequence.proof(pos - 4, pos + 1, scene, {patient, healer}, narrated_transitions=True))):
+        yield assignments(patient, reply), proof, ()
+
+
+def witnessed_contract_and_healing_replies(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2 and (row := sequence.row(pos, scene, 2)):
+            if REQUESTS_IMPACT.fullmatch(row.words(0)):
+                yield from requests_a_healing_demonstration(sequence, pos, scene, row)
+            elif FEELS_WELL.fullmatch(row.words(0)):
+                yield from reports_feeling_well(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 1):
+            if BARGAINING.match(row.words()):
+                yield from questions_the_bargain(sequence, pos, scene, row)
+            elif row.words().casefold() == 'no.':
+                yield from reassures_about_presence(sequence, pos, scene, row)

@@ -125,7 +125,40 @@ def begins_the_duel(sequence, pos, scene, opening):
         yield [(ready.quotes[0], opponent), *((row, challenger) for row in opening.quotes[1:])], proof + echo, ()
 
 
-def witnessed_duel_dialogue(sequence):
+WEARIED_DUELIST = re.compile(
+    rf'(?P<name>{REPORT_NAME}) stared\.[ \t]+Then shook (?:his|her) head\.[ \t]*')
+MUTTERS_WHILE_STUDYING = re.compile(
+    rf'[ \t]*(?:he|she) muttered\.[ \t]+(?:He|She) kept staring at (?P<name>{REPORT_NAME}),'
+    r' studying (?:him|her)\.[ \t]*')
+IMPRESSED_BY_SURVIVAL = re.compile(r'(?:extraordinary|incredible|remarkable)[,.!]', re.I)
+COMMENTS_ON_SURVIVAL = re.compile(r'\bsomething strange about your (?:soul|body|defense|armor)\b', re.I)
+SURVIVOR_GRUNTS = re.compile(rf'(?P<name>{REPORT_NAME}) (?:grunted|groaned)\.[ \t]*')
+DUELISTS_PAUSE = re.compile(r'For a while, they just stood there\.')
+GATHERS_FOR_LAST_DUEL = re.compile(r'(?:well then|very well)[.!]', re.I)
+PROPOSES_LAST_DUEL = re.compile(r'(?:shall we have|are you ready for) one last (?:dance|round|bout)\?', re.I)
+PURSES_LIPS_BEFORE_RENEWING = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) pursed (?:his|her) lips\.[ \t]*')
+
+
+def reflects_after_survival(sequence, pos, scene, reflection):
+    survivor_reply = sequence.row(pos - 1, scene, 1)
+    renews = sequence.row(pos + 3, scene, 2)
+    if (not survivor_reply or not renews or not COMMENTS_ON_SURVIVAL.search(reflection.words())
+            or reflection.after.strip() or not DUELISTS_PAUSE.fullmatch(sequence.text(pos + 1) or '')
+            or sequence.turns.get(pos + 2) or renews.before.strip() or renews.after.strip()
+            or not GATHERS_FOR_LAST_DUEL.fullmatch(renews.words(0))
+            or not PROPOSES_LAST_DUEL.fullmatch(renews.words())):
+        return
+    duelist = participant(sequence, scene, WEARIED_DUELIST.fullmatch(reflection.before))
+    survivor = participant(sequence, scene, SURVIVOR_GRUNTS.fullmatch(survivor_reply.before))
+    if (not duelist or not survivor or duelist == survivor
+            or survivor != participant(sequence, scene, MUTTERS_WHILE_STUDYING.fullmatch(gap(reflection)))
+            or duelist != participant(sequence, scene, PURSES_LIPS_BEFORE_RENEWING.fullmatch(gap(renews)))):
+        return
+    if proof := sequence.proof(pos - 1, pos + 3, scene, {duelist, survivor}):
+        yield [(reflection.quotes[1],duelist),(renews.quotes[0],duelist)], proof, ()
+
+
+def witnessed_duel_dialogue(sequence, *, recognizes_survival=False):
     for pos, fragments in sequence.turns.items():
         scene = fragments[0]['scene']
         if (row := sequence.row(pos, scene, 2)):
@@ -133,6 +166,8 @@ def witnessed_duel_dialogue(sequence):
                 yield from hears_an_account(sequence, pos, scene, row)
             elif ASKS_ABOUT_PEACE.fullmatch(row.words(0)):
                 yield from asks_for_readiness(sequence, pos, scene, row)
+            elif recognizes_survival and IMPRESSED_BY_SURVIVAL.fullmatch(row.words(0)):
+                yield from reflects_after_survival(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 3)):
             if HESITATES.fullmatch(row.words(0)):
                 yield from rejects_a_way_out(sequence, pos, scene, row)
