@@ -6,7 +6,7 @@ from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
-from .dialogue_explanations import _uninterrupted_proof
+from .dialogue_explanations import _paragraph_proof, _uninterrupted_proof
 from .dialogue_identity import normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -449,3 +449,116 @@ def interviews_after_a_return(sequence):
                 yield from reassures_a_reporter(sequence,pos,scene,row)
         elif row:=sequence.row(pos,scene,3):
             yield from assesses_own_contribution(sequence,pos,scene,row)
+
+
+SIGN_OFF = re.compile(r"stay safe(?:,[ \t]*(?:okay|all right))?[.!?]",re.I)
+SAW_OFF = re.compile(r"She saw him off(?: (?:at|in|by) (?:the )?[a-z ]{2,45})?\.")
+ARRANGED_TRANSPORT = re.compile(
+    rf"(?P<name>{REPORT_NAME}) had (?:gotten|arranged|secured) (?:him|her) (?:transportation|a passage|a ride)\b")
+ARRANGES_PASSAGE = re.compile(
+    rf"(?P<name>{REPORT_NAME}) was to take\b[^.!?]+\.[ \t]+From there, she[’\x27]d (?:gotten|arranged)\b")
+MURMURED_GOODBYE = re.compile(r"[ \t]+she (?:murmured|whispered)\.")
+LIVE_INTRO = re.compile(
+    rf"This is (?P<name>{REPORT_NAME}) from [A-Z][A-Za-z0-9 &'’-]+?,[ \t]+(?:coming at you |reporting )live from\b")
+REPORTING_ON_LOCATION = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:had to shout|shouted|spoke up)\b[^.!?]{{0,130}}"
+    r"\b(?:recording crystal|microphone|camera)\b")
+REPORTER_POINTS = re.compile(rf"(?P<name>{REPORT_NAME}) pointed (?:down below|down|ahead|toward)\b[^.!?]+\.[ \t]*")
+LOOK_CLOSER = re.compile(r"\blet[’\x27]s (?:get|take) a closer look\b",re.I)
+DESCENDS_FOR_REPORT = re.compile(r"The [A-Za-z -]{2,40} (?:swooped|dipped|descended) down\b[^.!?]*\.[ \t]*")
+SHUDDERED = re.compile(rf"[ \t]+(?P<name>{REPORT_NAME}) (?:shuddered|shivered)\.[ \t]*")
+COHOST_COMMENT = re.compile(r"She pursed her lips\.[ \t]*")
+REPORTER_ADDRESS = re.compile(rf"\b(?P<name>{REPORT_NAME})[—–,!.]")
+NARRATED_SHAKE = re.compile(r"He shook his head\.[ \t]*")
+REPORTS_DANGER = re.compile(r"\b(?:dungeon|rank|danger|threat|minions?|monsters?)\b",re.I)
+COHOST_GASPS = re.compile(r"She (?:frantically )?scanned her (?:mini[- ]map|monitor|screen)\. Then gasped\.[ \t]*")
+ON_AIR_ASIDE = re.compile(r"for (?:the )?(?:viewers|listeners) at home,",re.I)
+FIELD_REPORT = re.compile(
+    rf"[ \t]+said (?P<name>{REPORT_NAME})(?:,[ \t]+sounding (?:a little |rather )?"
+    r"(?:strangled|breathless|shaken|dazed)|,[ \t]+nodding)?\.[ \t]*")
+
+
+def interposed_speaker(sequence,scene,row):
+    if row:
+        first,second = row.parts
+        name = FIELD_REPORT.fullmatch(row.text,first['end'],second['start'])
+        return person(sequence,scene,name)
+
+
+def goodbyes_before_departure(sequence,pos,scene,row):
+    witness = sequence.text(pos-4) or ''
+    arranger = person(sequence,scene,ARRANGED_TRANSPORT.search(witness))
+    traveler = person(sequence,scene,ARRANGES_PASSAGE.search(sequence.text(pos-2) or ''))
+    if (arranger and traveler and arranger!=traveler and not row.before.strip()
+            and SAW_OFF.fullmatch(sequence.text(pos-1) or '') and MURMURED_GOODBYE.match(row.after)
+            and (proof:=sequence.proof(pos-4,pos,scene,{arranger,traveler}))):
+        yield assignments(arranger,row),proof,()
+
+
+def follows_live_introduction(sequence,pos,scene,row):
+    introduction = LIVE_INTRO.match(row.words())
+    reporter = person(sequence,scene,introduction)
+    if (not reporter or not bare(row)
+            or reporter!=person(sequence,scene,REPORTING_ON_LOCATION.match(sequence.text(pos+1) or ''))):
+        return
+    if proof:=sequence.proof(pos,pos+1,scene,{reporter}):
+        yield assignments(reporter,row),proof,()
+
+    points,report = sequence.row(pos+4,scene,1),sequence.row(pos+5,scene,2)
+    if (not points or not report or not LOOK_CLOSER.search(points.words())
+            or person(sequence,scene,REPORTER_POINTS.fullmatch(points.before))!=reporter
+            or not DESCENDS_FOR_REPORT.fullmatch(report.before)):
+        return
+    first,second = report.parts
+    reaction = SHUDDERED.fullmatch(report.text,first['end'],second['start'])
+    if person(sequence,scene,reaction)==reporter:
+        if proof:=sequence.proof(pos+4,pos+5,scene,{reporter}):
+            yield assignments(reporter,points,report),proof,()
+
+
+def continues_field_reporting(sequence,pos,scene,row):
+    previous = sequence.row(pos-1,scene,2)
+    reporter = interposed_speaker(sequence,scene,previous)
+    if not reporter or row.after.strip():
+        return
+    if NARRATED_SHAKE.fullmatch(row.before):
+        if not REPORTS_DANGER.search(previous.words()) or not REPORTS_DANGER.search(row.words()):
+            return
+        actors = {reporter}
+    elif COHOST_COMMENT.fullmatch(row.before):
+        addressed = person(sequence,scene,REPORTER_ADDRESS.search(row.words()))
+        if not addressed or addressed==reporter:
+            return
+        actors = {reporter,addressed}
+    elif (COHOST_GASPS.fullmatch(row.before) and row.words().casefold() in ('look!','look there!')
+          and not previous.before.strip() and not previous.after.strip()):
+        if proof:=sequence.proof(pos,pos,scene,{reporter}):
+            # The previous quoted report may describe the arrival of people in
+            # the shot. Its only narration is the host's interposed name.
+            yield assignments(reporter,row),_paragraph_proof((previous,))+proof,()
+        return
+    else:
+        return
+    if proof:=sequence.proof(pos-1,pos,scene,actors):
+        yield assignments(reporter,row),proof,()
+
+
+def completes_live_update(sequence,pos,scene,row):
+    reporter = interposed_speaker(sequence,scene,row)
+    if (reporter and not row.before.strip() and not row.after.strip()
+            and (proof:=sequence.proof(pos,pos,scene,{reporter}))):
+        yield [(row.quotes[1],reporter)],proof,()
+
+
+def witnessed_field_reports(sequence):
+    for pos,quotes in sequence.turns.items():
+        scene = quotes[0]['scene']
+        if len(quotes)==1 and (row:=sequence.row(pos,scene,1)):
+            if SIGN_OFF.fullmatch(row.words()):
+                yield from goodbyes_before_departure(sequence,pos,scene,row)
+            elif LIVE_INTRO.match(row.words()):
+                yield from follows_live_introduction(sequence,pos,scene,row)
+            elif row.before.startswith(('He shook','She pursed','She scanned','She frantically scanned')):
+                yield from continues_field_reporting(sequence,pos,scene,row)
+        elif len(quotes)==2 and (row:=sequence.row(pos,scene,2)) and ON_AIR_ASIDE.fullmatch(row.words(0)):
+            yield from completes_live_update(sequence,pos,scene,row)

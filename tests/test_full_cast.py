@@ -13915,3 +13915,71 @@ def test_an_interview_uses_the_broadcast_handoff_to_name_the_reporter(recipient)
         assert not rows['offer'][0].get('attribution_witness')
     prose, = [unit for unit in result['utterances'] if 'didn’t seem to expect' in unit['text']]
     assert prose['cast']['speaker']=='narrator'
+
+
+@pytest.mark.parametrize('camera_owner,expected', [('Cal','cal'), ('Ari',None)])
+def test_live_field_introduction_needs_the_named_person_at_the_camera(camera_owner,expected):
+    lines = [
+        '“This is Cal from Channel Nine, reporting live from the harbor!”',
+        f'{camera_owner} had to shout over the crowd with the microphone close to his face.',
+        'The boat held steady above the waves.',
+        '“That’s right, Cal!” said Ari. “We’re watching the boats from here.”',
+        'Cal pointed down, where the boats were gathering. “Let’s take a closer look…”',
+        'The helicopter swooped down for a better view. “They’ve reached the breakwater!” Cal shivered. “Luckily the wind is dying down!”',
+        '“They’re turning!” said Ari. “They’ve caught the wind…”',
+        'She pursed her lips. “I think they’re stalling, Cal—they may need help!”',
+        '“Look at the ranks,” said Cal. “There are monsters below!”',
+        'He shook his head. “That dungeon is more dangerous than it looks.”',
+        '“Another team has joined!” said Ari. “Can you see anyone?”',
+        'She scanned her monitor. Then gasped. “Look!”',
+        '“For the viewers at home,” said Cal, sounding rather shaken. “We can see one person.”',
+    ]
+    doc = Document('The harbor','epub','field-reporter',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'cal':{'label':'Cal'},'ari':{'label':'Ari'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-478','faithful-479')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    expected_roles = {'0':[expected],'4':[expected],'5':[expected,expected],'7':['ari'],
+                      '9':['cal'],'11':['ari'],'12':['cal','cal']}
+    for key,owners in expected_roles.items():
+        witnessed = [row for row in after if row['parts'][0]['block']==key]
+        if expected is None and key in ('0','4','5'):
+            assert witnessed==[row for row in before if row['parts'][0]['block']==key]
+        else:
+            assert [row['speaker'] for row in witnessed]==owners
+    for row in (row for row in after if row.get('attribution_witness',{}).get('kind')=='exchange'):
+        for part in row['attribution_witness']['parts']:
+            source = lines[int(part['block'])][part['start']:part['end']]
+            assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'swooped down' in unit['text'] or 'pursed her lips' in unit['text'])
+
+
+@pytest.mark.parametrize('sendoff,expected', [
+    ('She saw him off at the station.', 'june'),
+    ('They watched him from the station.', None),
+])
+def test_departure_wish_belongs_to_the_witnessed_travel_arranger(sendoff,expected):
+    lines = [
+        'He was almost ready. June had arranged him a ride out of town.',
+        'June said the bus would leave soon.',
+        'This time Dale was to take the early train. From there, she’d arranged a bus for him.',
+        sendoff,
+        '“Stay safe, all right?” she whispered. She gave him a hug.',
+        'He took his seat on the train.',
+    ]
+    doc = Document('The station','epub','departure-wish',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'dale':{'label':'Dale'},'june':{'label':'June'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-478','faithful-479')]
+    before,after = (entry['full_cast']['quotation_fragments'][0] for entry in (old,new))
+    assert before['parts']==after['parts']
+    if expected:
+        assert after['speaker']==expected
+        assert after['attribution_witness']['kind']=='exchange'
+    else:
+        assert before==after
+    assert any(unit['cast']['speaker']=='narrator' and 'she whispered' in unit['text'] for unit in new['utterances'])
