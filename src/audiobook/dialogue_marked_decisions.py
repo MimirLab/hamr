@@ -4,11 +4,13 @@ import re
 
 from .core import digest
 from .dialogue_analysis import visible_source
-from .dialogue_context import addressed_owners, named_roles, narration_index, protected_ownership
+from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_exchange import VISIT_BREAK
 from .dialogue_explanations import Paragraph, _paragraph_proof, _uninterrupted_proof
 from .dialogue_identity import heading, person_name
-from .dialogue_self_report import ACTOR, continuing_thought_subject, part, ranked_invocation_owner, usable
+from .dialogue_self_report import (
+    ACTOR, action_ability_title, continuing_thought_subject, part, ranked_invocation_owner, skill_key, usable,
+)
 from .dialogue_visits import ENTRY
 
 
@@ -95,6 +97,95 @@ SELF_REMINDER = re.compile(
 LOOKS_AT_OTHER = re.compile(rf'(?:^|[.…!?] )(?P<name>{ACTOR}) looked at her\.')
 FEELS_TORN = re.compile(r'He stood there, torn\.')
 RESTLESS = re.compile(r'He was getting a little itchy, which was a bad sign\.')
+
+
+TRIES_NEW_SKILL = re.compile(r"let[’\x27]s try (?:out )?(?:the|this) new (?:thing|skill|move)\.",re.I)
+SKILL_TITLE_AFTER_DECISION = re.compile(r'[ \t]+(?P<title>[A-Z][\w’\x27-]*(?: [A-Z][\w’\x27-]*){0,4})\.')
+THROWS_THE_WEAPON = re.compile(
+    r'[ \t]*(?P<actor>He|She) (?:grabbed|gripped|took up) (?P<possessive>his|her) '
+    r'(?:[Cc]hains|[Aa]xes|[Ss]word|[Ss]pear) and threw\b')
+READIES_THE_WEAPON = re.compile(
+    r'(?P<actor>He|She) (?:summoned|readied) (?P<possessive>his|her) (?:[Cc]hains|[Aa]xes|[Ss]word|[Ss]pear)\.')
+CONFIRMED_TURN = re.compile(
+    rf'[”"][ \t]+(?:repeated|answered|replied|said|grunted) (?P<name>{ACTOR})\b|'
+    rf'[”"][ \t]+(?P<speaker>{ACTOR}) (?:repeated|answered|replied|said|grunted)\b')
+SUFFOCATES_IN_SWARM = re.compile(
+    r'^They were getting in (?P<possessive>his|her) nose\. They were getting in (?P=possessive) eyes, '
+    r'(?P=possessive) ears,[^“”"\r\n]{5,150}\b(?P<actor>He|She) started to gag\.[ \t]*$')
+CUTS_THROUGH_SWARM = re.compile(r'[ \t]*It (?:ripped|tore|burned|cut) out a chunk of them\.')
+URGENT_SWARM = re.compile(r'Then they (?:rushed|swarmed) (?:him|her) all at once\.')
+NAMED_SKILL_ELEMENT = re.compile(r'[ \t]*(?P<title>[A-Z][a-z]+)\.[ \t]*$')
+SINGULAR_ACTOR = re.compile(r'\b(?:he|she)\b', re.I)
+SOURCE_QUOTES = re.compile(r'["“”]')
+
+
+def skill_dialogue_actor(text,names):
+    if match := CONFIRMED_TURN.search(text):
+        owners = addressed_owners(match['name'] or match['speaker'],names)
+        if len(owners)==1:
+            return next(iter(owners))
+
+
+def applied_skill_cue(blocks,index,span,scene,scenes,names,roles,occupied,skill_notices):
+    """Keep a visibly marked decision or call with the fighter whose action produces it."""
+    start,end = span
+    text = visible_source(blocks[index])
+    cue = text[start:end]
+    prefix,tail = text[:start],text[end:]
+
+    def nearby(offset):
+        n = index+offset
+        if 0<=n<len(blocks) and scenes[blocks[n].id]==scene and usable(blocks[n]):
+            return visible_source(blocks[n])
+        return ''
+
+    if not prefix and TRIES_NEW_SKILL.fullmatch(cue):
+        skill = SKILL_TITLE_AFTER_DECISION.match(tail)
+        action = THROWS_THE_WEAPON.match(tail,skill.end()) if skill else None
+        ready = READIES_THE_WEAPON.match(nearby(-3))
+        notice = skill_notices.get(skill_key(skill['title'])) if skill else None
+        if not (notice and notice[1]<index and action and ready
+                and action['actor']==ready['actor'] and action['possessive']==ready['possessive']):
+            return None
+        owner = skill_dialogue_actor(nearby(-5),names)
+        first = index-5
+        selected = (start,end+skill.end())
+        pronoun = action['actor'].casefold()
+    elif cue.endswith('!'):
+        notice = skill_notices.get(skill_key(cue[:-1]))
+        swarm = SUFFOCATES_IN_SWARM.fullmatch(prefix)
+        if (not notice or notice[1]>=index or not swarm or not CUTS_THROUGH_SWARM.match(tail)
+                or not URGENT_SWARM.match(nearby(-1))):
+            return None
+        owner = skill_dialogue_actor(nearby(-8),names)
+        first = index-8
+        selected = span
+        pronoun = swarm['actor'].casefold()
+        if swarm['possessive'] != ('his' if pronoun=='he' else 'her'):
+            return None
+    elif LET_GO.fullmatch(cue) and MARCHES.fullmatch(prefix):
+        ignites = LIGHTS_FISTS.match(tail)
+        element = NAMED_SKILL_ELEMENT.fullmatch(tail,ignites.end()) if ignites else None
+        learned = action_ability_title(nearby(1),nearby(2))
+        if not element or not learned or not learned.startswith(element['title']+' '):
+            return None
+        if not HESITATION.fullmatch(nearby(-1)):
+            return None
+        if owner := role(names,LEADS.match(nearby(-2))):
+            return (owner,(end+element.start('title'),end+element.end()),index-2,index+2),()
+        return None
+    else:
+        return None
+
+    if not owner or not compatible(roles[owner],pronoun):
+        return None
+    for row in blocks[first+1:index]:
+        source = visible_source(row)
+        if (row.id in occupied or scenes[row.id]!=scene or not usable(row) or SOURCE_QUOTES.search(source)
+                or any(match[0].casefold()!=pronoun for match in SINGULAR_ACTOR.finditer(source))
+                or any(actor!=owner for _,_,actor in narration_index(source,(),names,protect_titles=True))):
+            return None
+    return (owner,selected,first,index),notice
 
 
 def role(sequence,match):
@@ -269,7 +360,8 @@ def carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,names):
     return actor,[*lead,*_paragraph_proof((Paragraph(chapter,title,()),)),*tail]
 
 
-def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,direct_reactions=False):
+def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
+                               direct_reactions=False,applied_skills=None):
     from .dialogue_direct_reactions import witnessed_direct_reactions
 
     quotations = {}
@@ -294,6 +386,15 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
         if direct_reactions:
             reactions = {span:(speaker,span,first,last) for speaker,span,first,last in
                          witnessed_direct_reactions(blocks,index,scene,scenes,labels[scene],text,marks)}
+            spans += tuple(span for span in reactions if span not in spans)
+        skill_witnesses = {}
+        if applied_skills is not None:
+            for marked in marks:
+                if applied := applied_skill_cue(
+                        blocks,index,marked,scene,scenes,labels[scene],roles,occupied,applied_skills):
+                    reaction,notice = applied
+                    reactions[reaction[1]] = reaction
+                    skill_witnesses[reaction[1]] = notice
             spans += tuple(span for span in reactions if span not in spans)
         for span in spans:
             found = choice(blocks,index,span,scene,scenes,labels[scene],roles,occupied)
@@ -333,4 +434,6 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                     or any(start<right and left<end for left,right in seen.get(block.id,()))
                     or any(speaker not in (None,owner) for _,speaker in quotations.get(block.id,()))):
                 continue
-            yield scene,owner,[part(block,start,end)],None,proof
+            notice = _paragraph_proof(Paragraph(blocks[pos],visible_source(blocks[pos]),())
+                                      for pos in skill_witnesses.get(span,()))
+            yield scene,owner,[part(block,start,end)],None,[*notice,*proof]

@@ -16275,3 +16275,35 @@ def test_breakthrough_exclamation_keeps_the_character_introduced_to_act_next(oth
         assert assignments == [(quote, 'pavel') for quote in quotes]
         assert [part['block'] for part in proof] == ['0', '1', '2', '3']
     assert not handoffs
+
+
+@pytest.mark.parametrize('learned', ['Gale Lash I (Active) [Rare]', 'Gale Lash I (Passive) [Rare]'])
+def test_named_fighter_owns_the_marked_decision_and_immediately_used_ranked_skill(learned):
+    cue = 'Let’s try out the new thing.'
+    call = 'Gale Lash.'
+    lines = [
+        'Skill Learned:', learned,
+        '“Soon,” Ivo repeated without looking back. He kept walking.',
+        'He was going in blind. He had to make his first shot count.',
+        'He summoned his Chains. He breathed out.',
+        'The guards had spotted him. No going back.',
+        'Even for him, that was a lot of enemies.',
+        f'{cue} {call} He grabbed his Chains and threw them as hard as he could.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    blocks[-1].locator['inline_semantics'] = [
+        {'kind': 'font_style', 'style': 'italic', 'source': cue,
+         'source_start': 0, 'source_end': len(cue)},
+    ]
+    book = Document('An assault', 'epub', 'applied-ranked-skill', blocks)
+    policy = {'full_cast': {'roles': {'ivo': {'label': 'Ivo'}}}}
+    result = plan(book, policy, rule_revision='faithful-519')
+    restored = [quote for quote in result['full_cast']['quotation_fragments']
+                if quote['parts'][0]['block'] == '7']
+    if '(Active)' in learned:
+        fragment, = restored
+        assert fragment['speaker'] == 'ivo'
+        assert fragment['parts'] == [{'block': '7', 'start': 0, 'end': len(f'{cue} {call}')}]
+        assert not fragment['quoted']
+    else:
+        assert not restored

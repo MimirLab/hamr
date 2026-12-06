@@ -1100,7 +1100,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                          pronoun_thought_introductions=False, action_invocations=False,
                          witnessed_skill_invocations=False,unquoted_vocal_reports=False,mixed_thoughts=False,
                          unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False,
-                         marked_decisions=False,cued_reactions=False,direct_reactions=False,witnessed_battle_skills=False):
+                         marked_decisions=False,cued_reactions=False,direct_reactions=False,witnessed_battle_skills=False,
+                         applied_skill_reactions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1108,6 +1109,7 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
     ranked_skills = {}
     action_skill_notices = {}
     skill_evidence = {}
+    applied_skill_notices = {}
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
@@ -1156,12 +1158,23 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                     if witnessed_skill_invocations:
                         for printed in (title,extended):
                             if printed:
-                                skill_evidence[skill_key(printed)] = proof
+                                key = skill_key(printed)
+                                skill_evidence[key] = proof
+                                if applied_skill_reactions:
+                                    applied_skill_notices.setdefault(key,(index-1,index))
+                if applied_skill_reactions and introduction.casefold()=='skill learned:':
+                    announced = ability_title(introduction[:-1]+'!',text.strip())
+                    if announced:
+                        base,_,rank = announced.rpartition(' ')
+                        if base and roman(rank) is not None:
+                            applied_skill_notices.setdefault(skill_key(base),(index-1,index))
                 if witnessed_skill_invocations:
                     evolved = evolved_skill_title(introduction,text.strip())
                     if evolved:
-                        skill_evidence[skill_key(evolved)] = (
-                            part(previous,0,len(previous.source)),part(block,0,len(text)))
+                        key = skill_key(evolved)
+                        skill_evidence[key] = (part(previous,0,len(previous.source)),part(block,0,len(text)))
+                        if applied_skill_reactions:
+                            applied_skill_notices.setdefault(key,(index-1,index))
         echo = SELF_ECHO.fullmatch(text)
         tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
         pronoun_tag = (PRONOUN_THOUGHT_TAG.match(text) or SEPARATE_REMINDER.match(text)) if pronoun_thought_tags else None
@@ -1383,4 +1396,5 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
         from .dialogue_marked_decisions import witnessed_marked_decisions
 
         yield from witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,
-                                              cued_reactions=cued_reactions,direct_reactions=direct_reactions)
+                                              cued_reactions=cued_reactions,direct_reactions=direct_reactions,
+                                              applied_skills=applied_skill_notices if applied_skill_reactions else None)
