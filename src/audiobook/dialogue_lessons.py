@@ -2,7 +2,7 @@
 
 import re
 
-from .cast_sequence import assignments, bare
+from .cast_sequence import ACKNOWLEDGMENT, assignments, bare, tagged
 from .dialogue_context import compatible
 from .dialogue_identity import PERSON_TOKEN
 from .dialogue_reactions import gap
@@ -61,6 +61,41 @@ PUPIL_REJOICES = re.compile(
     rf'(?P<name>{NAME}) gasped\.[ \t]+Then (?:his|her) eyes started shining\.[ \t]+'
     r'(?:All )?(?:his|her) sadness washed away; suddenly (?:he|she) was [a-z ]{6,60}\.[ \t]*')
 AFFIRMS_MENTORSHIP = re.compile(r"That[’\x27]s right![^\r\n]{8,130}\bI[’\x27]ll be your [a-z ]*mentor\b",re.I)
+APPROVES_PERFORMANCE = re.compile(r'\bI must congratulate you\b',re.I)
+BUSY = re.compile(r'are you busy(?:, by chance)?\?',re.I)
+INVITES_TO_SIT = re.compile(r'shall we sit\b',re.I)
+REACTS_BRIEFLY = re.compile(rf'(?P<name>{NAME}) (?:grunted|nodded|shrugged)\.[ \t]*')
+GESTURES_TO_SEAT = re.compile(rf'(?P<name>{NAME}) gestured over to [^.!?]{{5,125}}\.[ \t]*')
+SITS = re.compile(rf'(?P<name>{NAME}) made it look effortless\b[^.!?]{{5,105}}\.[ \t]+(?:He|She) crossed\b')
+ASSUMES = re.compile(r'I assume[,!.]',re.I)
+ASKS_ABOUT_TECHNIQUE = re.compile(r'tell me[—–:,][ \t]*what\b[^!?]{4,110}\byou seek\b',re.I)
+EXPLAINS_NAME = re.compile(rf'(?P<name>{NAME}) saw no harm in telling (?:him|her)\.[ \t]*')
+PRESENTS_EXAMPLE = re.compile(r'\btake, for instance\b',re.I)
+MUSES_OVER_EXAMPLE = re.compile(
+    rf'[ \t]*(?:mused|said) (?P<name>{NAME})\.[ \t]+(?:He|She) tapped a finger to (?:his|her) lip\.[ \t]*')
+ANOTHER_EXAMPLE = re.compile(r'or (?:say|take)[—–:,][ \t]*\S',re.I)
+STUDY_REACTION = re.compile(r'(?:huh|hm+|oh|ah)[.!?]',re.I)
+ASKS_KNOWLEDGE = re.compile(r'how do you know all this\?',re.I)
+DESCRIBES_RESEARCH = re.compile(r'I (?:research|study|read)[,.!]',re.I)
+KNOWS_NAMES = re.compile(r"you(?:[’\x27]ve| have) seen the names[.!]",re.I)
+NODS = re.compile(rf'(?P<name>{NAME}) (?:just )?nodded\.[ \t]*')
+DESCRIBES_TOME = re.compile(r'\bI have the advantage of an Inheritance\b',re.I)
+SIPS = re.compile(r'(?:He|She) took a sip of [a-z -]{3,36}\.')
+TOME_REFERENCE = re.compile(r'this first tome alone makes reference to\b',re.I)
+LISTENS = re.compile(rf'(?P<name>{NAME}) (?:just )?listened and nodded\b[^.!?]{{0,75}}\.')
+TOME_CLAIMS = re.compile(r'the tome claims[,!.]',re.I)
+NAMES_TECHNIQUE = re.compile(r"it[’\x27]s called\b.{2,50}\byes\?",re.I)
+SHAKES_HEAD = re.compile(rf'[ \t]*(?P<name>{NAME}) shook (?:his|her) head\.[ \t]*')
+ASKS_HOW = re.compile(r'[.… \t]*how\?',re.I)
+LUCK = re.compile(r'luck[.!]',re.I)
+SHRUGS = re.compile(rf'[ \t]*(?P<name>{NAME}) shrugged\.[ \t]*')
+STANDS_SMILING = re.compile(rf'(?P<name>{NAME}) stood, gave a little smile\.[ \t]*')
+PREPARES_NEXT = re.compile(r'on that note[.!][ \t]+I have\b',re.I)
+PAUSES = re.compile(r'(?P<actor>He|She) paused\.')
+SUSPECTS = re.compile(r'I suspect[,!.]',re.I)
+WARNS_COMPLACENCY = re.compile(r"don[’\x27]t (?:get|be) complacent\b",re.I)
+PROMISES = re.compile(r"don[’\x27]t worry[.!][ \t]+I won[’\x27]t be[.!]",re.I)
+DEPARTS = re.compile(rf'(?:Then )?(?P<name>{NAME}) left, and (?P<listener>{NAME}) sat there\.')
 
 
 def explicit_owner(row):
@@ -213,3 +248,132 @@ def lessons(sequence):
             yield from checks_a_lesson(sequence,pos,scene)
             yield from tests_a_pupils_judgment(sequence,pos,scene)
             yield from confirms_the_mentorship(sequence,pos,scene)
+
+
+def study_owner(sequence,scene,source):
+    if source:
+        return sequence.names(scene).get(source['name'])
+
+
+def accepts_study_invitation(sequence,pos,scene,congratulates):
+    previous = sequence.row(pos-1,scene,1)
+    thanks,question,answer,invite = (sequence.row(pos+i,scene,1) for i in range(1,5))
+    if (not previous or not invite or not bare(thanks) or thanks.words().casefold()!='thanks.'
+            or not bare(question) or not BUSY.fullmatch(question.words())
+            or not bare(answer) or answer.words().casefold()!='no.' or not INVITES_TO_SIT.match(invite.words())):
+        return
+    learner = study_owner(sequence,scene,REACTS_BRIEFLY.fullmatch(previous.before))
+    tutor = study_owner(sequence,scene,REACTS_BRIEFLY.fullmatch(congratulates.before))
+    if (learner and tutor and learner!=tutor and tutor==study_owner(sequence,scene,GESTURES_TO_SEAT.fullmatch(invite.before))
+            and (proof:=sequence.proof(pos-1,pos+4,scene,{learner,tutor}))):
+        yield assignments(learner,thanks,answer),proof,()
+
+
+def names_the_technique(sequence,pos,scene,assumes):
+    invites = sequence.row(pos-2,scene,1)
+    question,answer = (sequence.row(pos+i,scene,1) for i in (2,3))
+    echo = sequence.row(pos+4,scene,2)
+    if (not invites or not INVITES_TO_SIT.match(invites.words()) or not bare(question)
+            or not ASKS_ABOUT_TECHNIQUE.match(question.words()) or not answer or not echo
+            or answer.words().casefold().rstrip(',!.')!=echo.words(0).casefold().rstrip(',!.')
+            or not tagged(assumes)):
+        return
+    tutor = explicit_owner(echo)
+    learner = study_owner(sequence,scene,REACTS_BRIEFLY.fullmatch(sequence.text(pos+1) or ''))
+    if (tutor and learner and tutor!=learner
+            and tutor==study_owner(sequence,scene,GESTURES_TO_SEAT.fullmatch(invites.before))
+            and tutor==study_owner(sequence,scene,SITS.search(sequence.text(pos-1) or ''))
+            and learner==study_owner(sequence,scene,EXPLAINS_NAME.fullmatch(answer.before))
+            and (proof:=sequence.proof(pos-2,pos+4,scene,{learner,tutor}))):
+        yield [*assignments(tutor,assumes,question),*assignments(learner,answer)],proof,()
+
+
+def continues_the_example(sequence,pos,scene,example):
+    prior = sequence.row(pos-2,scene,2)
+    reacts = sequence.row(pos-1,scene,1)
+    asks = sequence.row(pos+1,scene,2)
+    tutoring = MUSES_OVER_EXAMPLE.fullmatch(gap(prior)) if prior else None
+    tutor = explicit_owner(prior) or study_owner(sequence,scene,tutoring)
+    learner = explicit_owner(asks)
+    if (tutor and learner and tutor!=learner and prior.quotes[0]['speaker'] in (tutor,None)
+            and PRESENTS_EXAMPLE.search(prior.words())
+            and bare(reacts) and (ACKNOWLEDGMENT.fullmatch(reacts.words()) or STUDY_REACTION.fullmatch(reacts.words()))
+            and ASKS_KNOWLEDGE.fullmatch(asks.words())
+            and (proof:=sequence.proof(pos-2,pos+1,scene,{tutor,learner}))):
+        yield assignments(tutor,example),proof,()
+
+
+def echoes_subject(sequence,pos,scene,research):
+    echo,names = (sequence.row(pos+i,scene,1) for i in (1,2))
+    tutor = explicit_owner(research)
+    asked = sequence.row(pos-1,scene,2)
+    learner = explicit_owner(asked)
+    if (tutor and learner and tutor!=learner and bare(echo) and bare(names)
+            and KNOWS_NAMES.match(names.words()) and echo.words().rstrip('.!?').casefold() in research.words().casefold()
+            and learner==study_owner(sequence,scene,NODS.fullmatch(sequence.text(pos+3) or ''))
+            and (proof:=sequence.proof(pos-1,pos+3,scene,{tutor,learner}))):
+        yield [*assignments(learner,echo),*assignments(tutor,names)],proof,()
+
+
+def describes_the_tome(sequence,pos,scene,line):
+    source = sequence.row(pos-3,scene,2)
+    earlier = sequence.row(pos-2,scene,1)
+    closes = sequence.row(pos+2,scene,2)
+    tutor = explicit_owner(source)
+    learner = study_owner(sequence,scene,LISTENS.fullmatch(sequence.text(pos+1) or ''))
+    if (earlier and tutor and learner and tutor!=learner and tutor==explicit_owner(closes)
+            and DESCRIBES_TOME.search(earlier.words()) and SIPS.fullmatch(sequence.text(pos-1) or '')
+            and TOME_CLAIMS.fullmatch(closes.words(0)) and (proof:=sequence.proof(pos-3,pos+2,scene,{tutor,learner}))):
+        yield assignments(tutor,line),proof,()
+
+
+def confirms_and_asks(sequence,pos,scene,asks):
+    confirms = sequence.row(pos-2,scene,1)
+    earlier = sequence.row(pos-3,scene,2)
+    nods = sequence.row(pos-1,scene,1)
+    reply = sequence.row(pos+1,scene,2)
+    learner = explicit_owner(asks)
+    tutor = study_owner(sequence,scene,NODS.fullmatch(nods.before)) if nods else None
+    if (learner and tutor and learner!=tutor and bare(confirms) and CONFIRMS_REASON.fullmatch(confirms.words())
+            and earlier and NAMES_TECHNIQUE.search(earlier.words()) and reply and LUCK.fullmatch(reply.words(0))
+            and tutor==study_owner(sequence,scene,SHAKES_HEAD.fullmatch(gap(earlier)))
+            and tutor==study_owner(sequence,scene,SHRUGS.fullmatch(gap(reply)))
+            and (proof:=sequence.proof(pos-3,pos+1,scene,{learner,tutor}))):
+        yield [*assignments(learner,confirms),*assignments(tutor,reply)],proof,()
+
+
+def prepares_to_leave(sequence,pos,scene,pledge):
+    final = sequence.row(pos+2,scene,2)
+    reassurance = sequence.row(pos+3,scene,1)
+    departure = DEPARTS.match(sequence.text(pos+5) or '')
+    tutor = study_owner(sequence,scene,STANDS_SMILING.fullmatch(pledge.before))
+    pause = PAUSES.fullmatch(sequence.text(pos+1) or '')
+    if (not tutor or not departure or not final or not bare(reassurance) or not pause
+            or tutor!=study_owner(sequence,scene,departure) or not (report:=tagged(final))
+            or report['actor'].casefold()!=pause['actor'].casefold() or not SUSPECTS.fullmatch(final.words(0))
+            or not WARNS_COMPLACENCY.search(final.words()) or not PROMISES.fullmatch(reassurance.words())):
+        return
+    learner = sequence.names(scene).get(departure['listener'])
+    if learner and learner!=tutor and (proof:=sequence.proof(pos,pos+5,scene,{tutor,learner})):
+        yield [*assignments(tutor,pledge,final),*assignments(learner,reassurance)],proof,()
+
+
+def study_conversations(sequence):
+    for pos,group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row:=sequence.row(pos,scene,1)):
+            if APPROVES_PERFORMANCE.search(row.words()):
+                yield from accepts_study_invitation(sequence,pos,scene,row)
+            elif ANOTHER_EXAMPLE.match(row.words()):
+                yield from continues_the_example(sequence,pos,scene,row)
+            elif TOME_REFERENCE.match(row.words()):
+                yield from describes_the_tome(sequence,pos,scene,row)
+            elif PREPARES_NEXT.match(row.words()):
+                yield from prepares_to_leave(sequence,pos,scene,row)
+        elif (row:=sequence.row(pos,scene,2)):
+            if ASSUMES.fullmatch(row.words(0)):
+                yield from names_the_technique(sequence,pos,scene,row)
+            elif DESCRIBES_RESEARCH.fullmatch(row.words(0)):
+                yield from echoes_subject(sequence,pos,scene,row)
+            elif ASKS_HOW.fullmatch(row.words()):
+                yield from confirms_and_asks(sequence,pos,scene,row)

@@ -13027,3 +13027,27 @@ def test_witnessed_outcry_preserves_the_speakers_interrupted_retraction(ending,o
             assert digest(source.encode())==span['visible_sha256']
     else:
         assert before==after
+
+
+@pytest.mark.parametrize('delimiter,interrupts',[('—',False),('— ',False),('— ',True)])
+def test_additional_example_keeps_the_named_tutor_after_a_short_reaction(delimiter,interrupts):
+    rows = {
+        'example':'“Think about the angles,” mused Rosa. She tapped a finger to her lip. '
+                  '“Take, for instance, a triangle.”',
+        'reaction':'“Huh.”',
+        'next':f'“Or say{delimiter}a square. Start by looking at its sides.”',
+        'question':'“I see,” said Chen. “How do you know all this?”',
+    }
+    if interrupts:
+        rows['reaction'] += ' “Did you call?” asked Eli.'
+    document = Document('The shapes','text','additional-example',
+                        [Block(block,text,{}) for block,text in rows.items()])
+    roles = {name.casefold():{'label':name} for name in ('Rosa','Chen','Eli')}
+    before,after = (plan(document,{'full_cast':{'roles':roles}},rule_revision=rule)
+                    for rule in ('faithful-457','faithful-458'))
+    old,quote = (next(fragment for fragment in result['full_cast']['quotation_fragments']
+                      if fragment['parts'][0]['block']=='next') for result in (before,after))
+    if interrupts:
+        assert quote==old and quote['speaker']!='rosa'
+    else:
+        assert quote['speaker']=='rosa' and quote['attribution_witness']['kind']=='exchange'
