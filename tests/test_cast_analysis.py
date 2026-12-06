@@ -5307,6 +5307,60 @@ def test_archetype_requires_durable_support_for_behavior_regardless_of_pressure(
     assert not unsupported_independence({**section,'text':'Rae encourages others in the arena.'},[claim])
 
 
+@pytest.mark.parametrize('text,second_scene,second_scope,withheld',[
+    ('Rae urges Miko to perform well while asking about the match origins.',2,'event',True),
+    ('While asking about the match origins, Rae urges Miko to perform well.',2,'event',True),
+    ('Rae encourages Miko to perform well at the same time as asking about the match origins.',2,'event',True),
+    ('Rae urges Miko to perform well while asking about the match origins.',1,'event',False),
+    ('Rae urges Miko to perform well while asking about the match origins.',2,'recurring_habit',False),
+    ('Rae urges Miko to perform well in one scene and asks about the match origins in another.',2,'event',False),
+    ('Rae urges Miko to perform well, while Miko disputes the match origins.',2,'event',False),
+])
+def test_biography_concurrent_actions_need_a_shared_source_occasion(text,second_scene,second_scope,withheld):
+    from audiobook.cast_persona import unsupported_simultaneity
+
+    proof = {'facet':'speech_behavior','scope':'event','stance':'asserted','basis':'observed_behavior'}
+    cards = [
+        {**proof,'statement':'Rae encourages Miko to perform well.','witnesses':[{'evidence':'first'}]},
+        {**proof,'statement':'Rae asks about the origin of a match.','scope':second_scope,
+         'witnesses':[{'evidence':'second'}]},
+    ]
+    evidence = {'first':{'chapter':'a','scene':1},'second':{'chapter':'a','scene':second_scene}}
+    section = {'topic':'archetype','text':text}
+    assert unsupported_simultaneity(section,cards,evidence,character='Rae')==withheld
+    assert not unsupported_simultaneity(section,cards,evidence,character='Rae',
+                                        repeated_sites={'second':('a',1)})
+
+
+def test_biography_replays_a_saved_false_concurrent_action_without_rewriting_the_evidence():
+    from audiobook import cast_persona
+
+    proof = {'facet':'speech_behavior','scope':'event','stance':'asserted','basis':'observed_behavior'}
+    statements = {'first':'Rae encourages Miko to perform well.',
+                  'second':'Rae asks about the origin of a match.'}
+    evidence = {identifier:{'id':identifier,'chapter':'a','scene':index,
+                            'source':{'block':identifier,'start':0,'text':statement}}
+                for index,(identifier,statement) in enumerate(statements.items())}
+    claims = {identifier:{**proof,'id':identifier,'statement':statement,'support':[identifier],
+                          'witnesses':[{'evidence':identifier,'start':0,'end':len(statement)}]}
+              for identifier,statement in statements.items()}
+    section = {'topic':'archetype','text':'Rae urges Miko to perform well while asking about the match origins.',
+               'claims':list(claims)}
+    verdicts,receipt = cast_persona.verify(lambda:pytest.fail('The source witnesses disprove simultaneity.'),
+                                           [section],claims,evidence,character='Rae')
+    assert verdicts==['unsettled']
+    assert receipt=={'unlinked_simultaneous_actions':[0]}
+    saved = {'sections':[section],'verdicts':['supported'],'claims':list(claims),'character':'Rae'}
+    results = {'rae':{'claims':claims,'evidence':evidence,'review':{},'unresolved':[]}}
+    ledger = {'personas':{'rae':{'old':saved}}}
+    old = dict(cast_persona.biographies(results,{**ledger,'persona_revision':28}))['rae']
+    current = dict(cast_persona.biographies(results,{**ledger,'persona_revision':29}))['rae']
+    assert old['sections']==[section]
+    assert current['sections']==[]
+    assert current['claims']==old['claims']
+    assert saved['verdicts']==['supported']
+
+
 @pytest.mark.parametrize('quote,after,witness,statement,stance,supported',[
     ('“If the gate is jammed, it hardly shows,”', '', None,
      'Nora observes that the gate is jammed.', 'asserted', False),

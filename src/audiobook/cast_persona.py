@@ -13,7 +13,7 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 28
+REVISION = 29
 # Later revisions retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
 CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
@@ -32,6 +32,7 @@ SUPPORTING_TOPICS = tuple(topic for topic in TOPICS if topic!='archetype')
 DURABLE_SCOPE = {'identity', 'recurring_habit'}
 OPPOSITION = re.compile(r'\bdespite\b',re.I)
 INDEPENDENCE = re.compile(r'\b(?:regardless|irrespective)\s+of\b',re.I)
+SIMULTANEOUS_ACTIONS = re.compile(r'\b(?:at the same time as|while(?=\s+[^\W\d_]+ing\b))\s+',re.I)
 CLAUSE_BOUNDARY = re.compile(r'[,;]\s*(?:(?:and|but|yet)\s+)?',re.I)
 OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
     'although','despite','however','remained','remains','seems','stayed','stays',
@@ -421,6 +422,40 @@ def unsupported_opposition(section, cards, evidence):
     return False
 
 
+def unsupported_simultaneity(section, cards, evidence, *, character=None, repeated_sites=None):
+    """Withhold a concurrent action tied to two separately witnessed events."""
+    if not evidence or len(cards)<2 or section.get('series_observations'):
+        return False
+    if not SIMULTANEOUS_ACTIONS.search(section['text']):
+        return False
+    excluded = opposition_words(character or '') | {'abou','afte','befo','duri','whil'}
+    sources = [(opposition_words(card['statement'])-excluded,card) for card in cards
+               if card['stance']=='asserted']
+    for sentence in sentence_spans(section['text']):
+        line = sentence['text']
+        for marker in SIMULTANEOUS_ACTIONS.finditer(line):
+            before,after = line[:marker.start()],line[marker.end():]
+            if before.strip():
+                first,second = CLAUSE_BOUNDARY.split(before)[-1],CLAUSE_BOUNDARY.split(after)[0]
+            else:
+                first,_,second = after.partition(',')
+            first,second = (opposition_words(clause)-excluded for clause in (first,second))
+            occasions = []
+            for anchors in (first-second,second-first):
+                matches = [card for words,card in sources
+                           if (overlap:=len(anchors & words))>=2 and 2*overlap>=len(anchors)]
+                if not matches or any(card['scope'] not in ('event','temporary_state')
+                                      or not card.get('witnesses') for card in matches):
+                    break
+                sites = [evidence_sites(card,evidence,repeated_sites=repeated_sites) for card in matches]
+                if not all(sites):
+                    break
+                occasions.append({site for witness_sites in sites for site in witness_sites})
+            if len(occasions)==2 and occasions[0].isdisjoint(occasions[1]):
+                return True
+    return False
+
+
 def incoming_contact(card, evidence):
     """Recognize a bare incoming blow with both roles anchored to the source."""
     role,other = card.get('role'),card.get('related_role')
@@ -657,6 +692,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
     cited = set()
     unsettled = set()
     unconditional = set()
+    simultaneous = set()
     estimated_ages = set()
     projected_adulthood = set()
     body_outcomes = set()
@@ -683,6 +719,9 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
             continue
         if unsupported_independence(row,cards):
             unconditional.add(index)
+            continue
+        if unsupported_simultaneity(row,cards,evidence,character=character,repeated_sites=repeated_sites):
+            simultaneous.add(index)
             continue
         # The claim stage already verified these words and their source. Keep
         # reported or inferred evidence under review so its stance survives.
@@ -729,6 +768,8 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'unlinked_opposition':sorted(unsettled)}
     if unconditional:
         observed = {**(observed or {}),'unwitnessed_unconditional_behavior':sorted(unconditional)}
+    if simultaneous:
+        observed = {**(observed or {}),'unlinked_simultaneous_actions':sorted(simultaneous)}
     if estimated_ages:
         observed = {**(observed or {}),'attributed_age_estimates':sorted(estimated_ages)}
     if projected_adulthood:
@@ -737,7 +778,7 @@ def verify(acquire, sections, claims, evidence=None, *, character=None, series=(
         observed = {**(observed or {}),'episode_body_outcomes':sorted(body_outcomes)}
     if repeated:
         observed = {**(observed or {}),'repeated_occasion':sorted(repeated)}
-    withheld = unsettled | unconditional | estimated_ages | projected_adulthood | body_outcomes | repeated
+    withheld = unsettled | unconditional | simultaneous | estimated_ages | projected_adulthood | body_outcomes | repeated
     return [('unsettled' if index in withheld else 'supported' if index in exact else reply[f's{index+1}'])
             for index in range(len(sections))],observed
 
@@ -842,6 +883,10 @@ def biographies(results, ledger, *, series=None):
                         and unsupported_opposition(section,cards,row['evidence'])):
                     verdict = 'unsettled'
                 if verdict=='supported' and revision>=28 and unsupported_independence(section,cards):
+                    verdict = 'unsettled'
+                if verdict=='supported' and revision>=29 and unsupported_simultaneity(
+                        section,cards,row['evidence'],character=item.get('character'),
+                        repeated_sites=row.get('repeated_sites')):
                     verdict = 'unsettled'
                 if (verdict=='supported' and revision>=14 and section['topic'] in HABITUAL_TOPICS
                         and any(body_outcome(card,row['evidence'],revision=revision) for card in cards)):
