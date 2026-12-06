@@ -13,7 +13,7 @@ from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
 from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
-from .dialogue_identity import PERSON_TOKEN, person_name
+from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
 
 REVISION = 1
 UNCERTAIN = {'adjacent_action','local_reporting_subject','local_reported_turn','nearby_name',
@@ -243,6 +243,70 @@ def saved_progress(path, source_sha256, *, binding=None):
 def weak_context(fragment):
     return (fragment.get('basis')=='contextual_speaker' and bool(fragment.get('candidates'))
             and all(row['kind'] in UNCERTAIN for row in fragment['candidates'][0]['evidence']))
+
+
+def local_actor_evidence(fragment):
+    """Find the printed action that supplies the speaker for one paragraph."""
+    if fragment.get('basis') != 'contextual_speaker' or len(fragment['parts']) != 1:
+        return None
+    candidates = fragment.get('candidates', ())
+    if not candidates or candidates[0]['speaker'] != fragment['speaker']:
+        return None
+    part, = fragment['parts']
+    evidence = candidates[0]['evidence']
+    if evidence and all(row['kind'] == 'adjacent_action' and row.get('source', {}).get('block') == part['block']
+                        for row in evidence):
+        return evidence
+    return None
+
+
+def unwitnessed_abstention(fragment, review):
+    """Recognize when a model abstention leaves the locally supported speaker intact."""
+    return (review['verdict'] in ('tentative', 'unclear', 'conflict')
+            and not (review.get('witness') or review.get('family_report'))
+            and review.get('reason') in (None, '', 'disagrees_with_source_candidate')
+            and bool(local_actor_evidence(fragment)))
+
+
+def restore_source_fallbacks(analysis, fragments, dialogue, fallbacks):
+    """Restore unresolved turns only when independent discovery agrees."""
+    pending = {identifier: row for identifier, row in fallbacks.items()
+               if fragments[identifier]['speaker'] is None}
+    if not pending:
+        return
+    reviewed = defaultdict(list)
+    for span in analysis.config.get('spans', ()):
+        if span.get('reviewed') is True:
+            block, start, end = analysis.checked_span(span)
+            reviewed[block.id].append((start, end))
+    pending = {identifier: row for identifier, row in pending.items() if not any(
+        start < part['end'] and part['start'] < end
+        for part in row[0]['parts'] for start, end in reviewed[part['block']])}
+    if not pending:
+        return
+
+    from .full_cast import Analysis
+
+    labels = {identifier: normalize_name(role['label']) for identifier, role in analysis.roles.items()}
+    names = set(labels.values())
+    # A longer name may still point to an unresolved duplicate cast role.
+    ambiguous = {identifier for identifier, name in labels.items()
+                 if any(name[:stop] in names for stop, mark in enumerate(name) if mark == ' ')}
+    config = {field: value for field, value in analysis.config.items() if field != 'analysis'}
+    independent = Analysis(analysis.document, config, identity_revision=analysis.discovery['identity_revision'],
+                           source_voice_fit=analysis.source_voice_fit, shared_speech=analysis.shared_speech,
+                           name_actor_forms=analysis.name_actor_forms, defer_role_merges=True)
+    matches = {row['id']: row for row in independent.discovery['quotation_fragments'] if row['id'] in pending}
+    for identifier, (source, turn, source_spans) in pending.items():
+        match = matches.get(identifier)
+        if (not match or match['speaker'] != source['speaker'] or match['parts'] != source['parts']
+                or source['speaker'] in ambiguous
+                or local_actor_evidence(match) != local_actor_evidence(source)):
+            continue
+        fragments[identifier].update(source)
+        dialogue[turn['id']] = turn
+        for block, spans in source_spans.items():
+            analysis.discovery['spans'].setdefault(block, []).extend(spans)
 
 
 def mode(store, policy, requested=None):
@@ -1728,6 +1792,7 @@ def apply(analysis, receipt=None):
     resolved_parts = set()
     paragraph_turns = {}
     verified = {}
+    source_fallbacks = {}
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if isinstance(choice,dict):
@@ -1773,11 +1838,19 @@ def apply(analysis, receipt=None):
                     witness = None
             if speaker is None and (review['verdict'] in ('prose','conflict')
                                     or review.get('reason') or review.get('witness')):
-                if original['turn']:
-                    dialogue.pop(original['turn'],None)
-                for part in original['parts']:
-                    bucket = analysis.discovery['spans'].get(part['block'],[])
+                turn = dialogue.pop(original['turn'], None) if original['turn'] else None
+                keep_source = (analysis.discovery['identity_revision'] >= 317 and turn
+                               and original['speaker'] in target['roles']
+                               and choice['request_sha256'] not in altered_windows
+                               and unwitnessed_abstention(original, review))
+                source_spans = {}
+                for block in {part['block'] for part in original['parts']}:
+                    bucket = analysis.discovery['spans'].get(block, [])
+                    if keep_source:
+                        source_spans[block] = [row for row in bucket if row.get('fragment') == identifier]
                     bucket[:] = [row for row in bucket if row.get('fragment')!=identifier]
+                if keep_source:
+                    source_fallbacks[identifier] = (dict(original), turn, source_spans)
                 original.update(kind='quotation',speaker=None,basis=None,turn=None)
                 continue
         else:
@@ -2237,6 +2310,7 @@ def apply(analysis, receipt=None):
                 row['turn'] = turn
         spans[:] = [row for row in spans if row not in reports]
         spans.append({**max(reports,key=lambda row:row['end']),'reported_turns':[turn]})
+    restore_source_fallbacks(analysis, fragments, dialogue, source_fallbacks)
     analysis.discovery['dialogue_turns'] = [dialogue[row['turn']]
         for row in analysis.discovery['quotation_fragments']
         if row.get('turn') and dialogue[row['turn']]['fragments'][0]==row['id']]

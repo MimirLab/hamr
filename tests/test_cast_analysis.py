@@ -31,6 +31,67 @@ def test_reference_direction_keeps_a_low_register_clear_of_a_pitch_lift(register
     assert new['reference_direction']==expected
 
 
+@pytest.mark.parametrize('case,owner', [
+    ('unwitnessed_conflict', 'nora'),
+    ('unwitnessed_disagreement', 'nora'),
+    ('witnessed_conflict', None),
+    ('prose', None),
+    ('changed_window', None),
+    ('partially_reviewed', None),
+    ('ambiguous_name', None),
+])
+def test_abstention_without_a_witness_keeps_the_local_speaker_and_review_flag(case, owner):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    name = 'Nora Black' if case == 'ambiguous_name' else 'Nora'
+    text = f'{name} smiled. “I have time for another round.”'
+    doc = Document('The bank', 'text', 'unwitnessed-speaker-abstention', [
+        Block('known', '“Ready,” said Nora.', {}),
+        Block('other', '“We can start,” said Mina.', {}),
+        Block('line', text, {}),
+    ])
+    config = {'roles': {'nora': {'label': 'Nora'}, 'mina': {'label': 'Mina'}}}
+    candidate = 'nora_black' if case == 'ambiguous_name' else 'nora'
+    if case == 'ambiguous_name':
+        config['roles'][candidate] = {'label': name}
+    analysis = Analysis(doc, config, shared_speech=True, identity_revision=for_rules('faithful-434'))
+    target, = [q for q in cast_analysis.targets(analysis) if q['parts'][0]['block'] == 'line']
+    assert target['basis'] == 'contextual_speaker' and target['speaker'] == candidate
+    part = {'block': 'line', 'start': 0, 'end': len(text), 'visible_sha256': digest(text.encode())}
+    review = {'verdict': 'conflict', 'proposed_speaker': candidate, 'reviewed_speaker': 'mina'}
+    if case == 'unwitnessed_disagreement':
+        review.update(verdict='tentative', reason='disagrees_with_source_candidate')
+    elif case == 'witnessed_conflict':
+        review['witness'] = {'kind': 'exchange', 'parts': [part]}
+    elif case == 'prose':
+        review['verdict'] = 'prose'
+    window = {**part, 'visible_sha256': digest(b'older wording')} if case == 'changed_window' else part
+    choice = {'parts': target['proof'], 'speaker': None, 'request_sha256': 'line', 'attribution_review': review}
+    receipt = {'revision': cast_analysis.REVISION, 'profile': None, 'source_sha256': doc.source_sha256,
+               'runs': [{'request_sha256': 'line', 'targets': [target['id']], 'source': [window]}],
+               'decisions': {target['id']: choice}, 'oversized': []}
+    if case == 'partially_reviewed':
+        start = text.index('another')
+        config.update(source_sha256=doc.source_sha256, spans=[{
+            'block': 'line', 'start': start, 'end': len(text), 'speaker': 'mina', 'reviewed': True,
+            'expected_source_sha256': digest(text[start:].encode()), 'reason': 'Saved listener assignment',
+        }])
+    policy = {'full_cast': {**config, 'analysis': {**receipt, 'sha256': key(receipt)}}}
+    before, after = [plan(doc, policy, rule_revision=rev) for rev in ('faithful-433', 'faithful-434')]
+    old, new = [next(q for q in row['full_cast']['quotation_fragments'] if q['id'] == target['id'])
+                for row in (before, after)]
+    assert old['speaker'] is None and new['speaker'] == owner
+    assert old['parts'] == new['parts']
+    assert any(flag['fragment'] == target['id'] and flag['verdict'] == review['verdict']
+               for flag in after['full_cast']['analysis']['attribution_flags'])
+    assert any(u['text'].startswith(f'{name} smiled.') and u['cast']['speaker'] == 'narrator'
+               for u in after['utterances'])
+    if case == 'partially_reviewed':
+        assert after['utterances'] == before['utterances']
+
+
 @pytest.fixture
 def source(tmp_path):
     path = tmp_path/'beacon.txt'
