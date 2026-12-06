@@ -104,6 +104,65 @@ def test_origin_witness_ignores_conditional_self_description():
     assert 'Inland Northwest' in witness['direction']
 
 
+@pytest.mark.parametrize(('quote','reply','departure','recall','expected'),[
+    ('The defeat our Nigerian friend wrought upon me taught me a lesson.', '“All right,” said Mira.',
+     '“Take care,” said Jonah. He waved and left.', 'Oh. Right. This was the guy who Kelechi beat up.', True),
+    ('If our Nigerian friend beat me, I would leave.', '',
+     '“Take care,” said Jonah. He waved and left.', 'This was the guy who Kelechi beat up.', False),
+    ('Our Nigerian friend beat me.', '',
+     '“Take care,” said Mira. She waved and left.', 'This was the guy who Kelechi beat up.', False),
+    ('The defeat our Nigerian friend wrought upon me taught me a lesson.', '',
+     '“Take care,” said Jonah. He waved and left.', 'This was the guy who Jonah beat up.', False),
+    ('The defeat our Nigerian friend wrought upon me taught me a lesson.', '',
+     '“Take care,” said Jonah. He waved and left.', 'This was the guy who Kelechi rescued.', False),
+])
+def test_recalled_opponent_origin_requires_the_same_reporter_and_witnessed_event(
+        quote,reply,departure,recall,expected):
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import RULES
+
+    doc = Document('The match','text','recalled-opponent-origin',[
+        Block('rival','“Ready for the tournament?” said Kelechi.',{}),
+        Block('speaker','“I learned something,” said Jonah.',{}),
+        Block('report',f'He spread his hands. “{quote}”',{}),
+        *([Block('reply',reply,{})] if reply else []),
+        Block('departure',departure,{}),
+        Block('pause','Wait.',{}),
+        Block('recognition',recall,{}),
+    ])
+    roles = {'roles':{'fighter':{'label':'Kelechi'},'visitor':{'label':'Jonah'},'guest':{'label':'Mira'}}}
+    analysis = Analysis(doc,roles,identity_revision=for_rules(RULES))
+    evaluated = analysis.reviewed_source_pronunciation
+    if not expected:
+        assert not evaluated
+        return
+    witness, = evaluated['fighter']
+    assert set(evaluated)=={'fighter'}
+    exact = 'our Nigerian friend wrought upon me'
+    start = f'He spread his hands. “{quote}”'.index(exact)
+    assert witness['source']=={'block':'report','start':start,'end':start+len(exact),'text':exact}
+    assert [row['block'] for row in witness['support']]==['speaker','departure','recognition']
+    assert witness['basis']=='third_party_report'
+    legacy = Analysis(doc,roles,identity_revision=for_rules('faithful-538'))
+    assert not legacy.reviewed_source_pronunciation
+    role = analysis.roles['fighter']
+    biography = {'claims':[],'sections':[]}
+    projection,_ = cast_actor.project(role,biography,pronunciation_witnesses=[witness])
+    profile,observation = cast_actor.pronunciation(None,projection)
+    assert profile=={'accent':'Use light Nigerian English pronunciation.','accent_authority':'cultural_default',
+                     'accent_claims':[witness['id']]}
+    assert observation[0]['source_witness']==witness['source']
+    voice = cast_actor.validate({**acoustic_reply(),**profile,'habits':[]},projection)
+    direction = cast_actor.compile_direction(voice)
+    routed = cast_actor.reference_direction(voice,None,direction)
+    assert routed['voice_routes']=={'pronunciation':'nigerian-english'}
+    assert routed['reference_direction']==direction
+    ledger = {'revision':cast_actor.REVISION,'profiles':{role['id']:{
+        'input_sha256':key(projection),'design':voice,'pronunciation_observation':observation}}}
+    proposal = cast_actor.inspect(role,biography,ledger,pronunciation_witnesses=[witness])
+    assert proposal['pronunciation_evidence']['support']==witness['support']
+
+
 def test_pronunciation_reads_the_description_after_an_exact_reporting_tag():
     role = {'id':'presenter','label':'the presenter'}
     text = '“Good evening,” said the presenter. He had a slight Spanish accent.'

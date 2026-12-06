@@ -62,6 +62,7 @@ PRONUNCIATION = {
         'Keep each syllable clear and give selected t and d sounds a light tongue-tip curl.'),
     'mexican-english': PronunciationRoute(('mexican spanish', 'mexican english', 'mexican accent', 'mexico'),
         'Keep the vowels clear and steady, with a light single tap on selected r sounds.'),
+    'nigerian-english': PronunciationRoute(('nigerian english', 'nigerian accent', 'nigeria'), ''),
 }
 
 

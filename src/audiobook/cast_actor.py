@@ -492,7 +492,8 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
         result['printed_pronunciation'] = list(pronunciation_witnesses)
         result['durable_facts'].update({
             witness['id']:{'statement':witness['source']['text'],'scope':'identity','stance':'asserted',
-                           'basis':'self_report' if witness['authority']=='cultural_default' else 'narrator_assertion',
+                           'basis':witness.get('basis','self_report' if witness['authority']=='cultural_default'
+                                               else 'narrator_assertion'),
                            'facet':'social_formation'} for witness in pronunciation_witnesses})
     if source_voice_fit>=21 and revision>=4 and not context:
         observations = defaultdict(dict)
@@ -1094,8 +1095,8 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
                     if profile.get(dimension)==BODY_PROFILES[body][dimension]:
                         neutral += ' ' + cue
             routes['embodiment'] = body
-        if route := routes.get('pronunciation'):
-            neutral += ' ' + PRONUNCIATION_ROUTES[route].instruction
+        if (route:=routes.get('pronunciation')) and (cue:=PRONUNCIATION_ROUTES[route].instruction):
+            neutral += ' ' + cue
         warrior = (not body and profile.get('pitch')=='low' and profile.get('age') in
                    ('young adult','adult','middle-aged','older')
                    and requested_deep_warrior(brief))
@@ -1130,8 +1131,8 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
         directions.append(f'Use {profile["articulation"]}.')
     if profile.get('accent_authority') not in (None,'editorial'):
         directions.append(accent)
-        if route := routes.get('pronunciation'):
-            directions.append(PRONUNCIATION_ROUTES[route].instruction)
+        if (route:=routes.get('pronunciation')) and (cue:=PRONUNCIATION_ROUTES[route].instruction):
+            directions.append(cue)
     if routes.get('age')=='child':
         directions.append(CHILD_DIRECTION)
     directions.extend(HABITS[habit][1] for habit in profile.get('habits',()))
@@ -1686,6 +1687,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     pronunciation_evidence = None
     if witness and profile['accent_claims']:
         pronunciation_evidence = {'claim':profile['accent_claims'][0],'witness':witness}
+        for row in pronunciation_witnesses:
+            if row['id']==profile['accent_claims'][0] and row.get('support'):
+                pronunciation_evidence['support'] = row['support']
+                break
     elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
         pronunciation_evidence = {'edition_clause':witness}
     return {'status':'proposed','input_sha256':input_sha,'profile':profile,

@@ -55,6 +55,84 @@ HIGH_SCHOOL_ROSTER = re.compile(
     r'(?=[ \t]*[.—–…;!?]|$)')
 ROSTER_SEPARATOR = re.compile(r',[ \t]*(?:and[ \t]+)?|[ \t]+and[ \t]+')
 ROSTER_UNCERTAIN = re.compile(r'\b(?:not|never|former|alleged|pretend|if|supposed)\b',re.I)
+RECALLED_ORIGIN_REVISION = 422
+ORIGIN_DEMONYMS = {'Indian':'indian-english','Mexican':'mexican-english','Nigerian':'nigerian-english'}
+OPPONENT_ORIGIN = re.compile(
+    r'\b(?i:our|the) (?P<origin>'+'|'.join(ORIGIN_DEMONYMS)+r') (?:friend|opponent)'
+    r' (?P<action>wrought upon me|beat me(?: up)?|defeated me|destroyed me)\b')
+DEFEAT_REFERENCE = re.compile(r'\b(?:defeat|destruction)\s*$',re.I)
+OPPONENT_RECALL = re.compile(
+    rf'^\s*(?:Oh\.\s*)?(?:Right\.\s*)?This was the (?:guy|man|woman|one) who (?P<name>{ROSTER_NAME})'
+    r' (?:beat|defeated|destroyed) (?:him|her|them|up)\.\s*$')
+DEPARTING_SPEAKER = re.compile(
+    rf'^\s*[“"][^“”"]+[”"]\s*(?i:said|added|chuckled|replied) (?P<name>{ROSTER_NAME})\.\s+'
+    r'(?i:he|she|they)\b[^.!?“”"]*?\b(?:and left|walked away|departed)\.\s*$')
+RECALL_PAUSE = re.compile(r'^\s*(?:Wait|Oh|Right)[.!?]\s*$',re.I)
+RECALL_REPLY = re.compile(rf'^\s*[“"][^“”"]{{1,48}}[”"]\s*(?i:said|asked|replied) {ROSTER_NAME}\.\s*$')
+
+
+def recalled_opponent_origins(analysis, named, source_text):
+    """Bind a reported origin to a named opponent through a witnessed recap."""
+    blocks = list(analysis.blocks)
+    positions = {block:index for index,block in enumerate(blocks)}
+    scenes = analysis.discovery.get('block_scenes',{})
+    names = defaultdict(set)
+    for role,row in analysis.roles.items():
+        if role!='narrator':
+            for name in (row['label'],*row.get('aliases',())):
+                names[name.casefold()].add(role)
+
+    for fragment in analysis.discovery['quotation_fragments']:
+        if (fragment['kind'] not in ('dialogue','quotation') or len(fragment['parts'])!=1
+                or 'narrative_use' in fragment or 'spoken_form' in fragment):
+            continue
+        part, = fragment['parts']
+        block,start,end = (part[name] for name in ('block','start','end'))
+        passage = source_text(block)[start:end]
+        if not (origin:=OPPONENT_ORIGIN.search(passage)):
+            continue
+        lead = passage[:origin.start()]
+        if (CONDITIONAL.search(lead)
+                or origin['action']=='wrought upon me' and not DEFEAT_REFERENCE.search(lead)):
+            continue
+        index = positions[block]
+        if not index or index+3>=len(blocks):
+            continue
+        prior = blocks[index-1]
+        anchor = named.get(prior,())
+        if len(anchor)!=1:
+            continue
+        speaker, = anchor
+        if fragment.get('speaker') not in (None,speaker):
+            continue
+        after = index+1
+        if RECALL_REPLY.fullmatch(source_text(blocks[after])):
+            after += 1
+        departure = blocks[after]
+        departed = DEPARTING_SPEAKER.fullmatch(source_text(departure))
+        if not departed or names[departed['name'].casefold()]!={speaker}:
+            continue
+        after += 1
+        if RECALL_PAUSE.fullmatch(source_text(blocks[after])):
+            after += 1
+        if after>=len(blocks) or scenes.get(block) is None:
+            continue
+        recall = blocks[after]
+        if any(scenes.get(neighbor)!=scenes[block] for neighbor in blocks[index-1:after+1]):
+            continue
+        recalled = OPPONENT_RECALL.fullmatch(source_text(recall))
+        if not recalled or len(owners:=names[recalled['name'].casefold()])!=1 or speaker in owners:
+            continue
+        owner, = owners
+        support = []
+        for witness in (prior,departure,recall):
+            text = source_text(witness)
+            if text!=analysis.blocks[witness].source:
+                break
+            support.append({'block':witness,'start':0,'end':len(text),'text':text})
+        if len(support)==3:
+            route = PRONUNCIATION[ORIGIN_DEMONYMS[origin['origin']]].aliases[0]
+            yield owner,block,start,origin,f'Use light {route.title()} pronunciation.',support
 
 
 def pronunciation(analysis, *, reviewed_pronunciation=False):
@@ -73,7 +151,7 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
     def reviewed_speaker(start, end, edits):
         return next((span['speaker'] for span in edits if span['start']<=start<end<=span['end']),None)
 
-    def add(role, block, start, match, authority, direction):
+    def add(role, block, start, match, authority, direction, **details):
         first,last = (start+offset for offset in match.span())
         text = visible[block][first:last]
         if text!=blocks[block].source[first:last]:
@@ -81,7 +159,7 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
         proof = {'block':block,'start':first,'end':last,'text':text}
         identifier = key([role,proof])[:24]
         evidence[role][identifier] = {'id':identifier,'authority':authority,
-                                         'direction':direction,'source':proof}
+                                         'direction':direction,'source':proof,**details}
 
     def reported(role, block, start):
         if (match:=REPORTED.match(source_text(block)[start:])) and not UNSPECIFIED.search(match['place']):
@@ -187,6 +265,10 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
             continue
         role, = roles
         reported(role,second,0)
+    if analysis.discovery.get('identity_revision',0)>=RECALLED_ORIGIN_REVISION:
+        for role,block,start,origin,direction,support in recalled_opponent_origins(analysis,named,source_text):
+            add(role,block,start,origin,'cultural_default',direction,
+                basis='third_party_report',support=support)
     return {role:list(rows.values()) for role,rows in evidence.items()}
 
 
