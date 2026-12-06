@@ -137,6 +137,17 @@ SKILL_BREAK = re.compile(
     r"(?:began|started) (?:reading|reciting|listing|repeating))\b",re.I)
 
 
+UNQUOTED_OUTCRY = re.compile(r'(?:NO|YES|STOP|WAIT|RUN|GO|HELP|LOOK OUT)[.!]+')
+OUTCRY_POSITION = re.compile(
+    rf'(?:Then )?(?P<subject>[Hh]e|[Ss]he) (?:felt|saw|heard|noticed) (?P<possessive>his|her) '
+    rf'(?:friends|companions|allies) (?:right |just )?(?:behind|beside|ahead of) (?P<object>him|her)'
+    rf'[^.!?;:“”\x22]{{0,100}}\.[ \t]+(?P<listeners>{PERSON_TOKEN}(?:(?:, |,? and ){PERSON_TOKEN}){{1,3}})(?:…|\.{{3}})')
+OUTCRY_REPORT = re.compile(
+    r'(?P<subject>He|She) (?P<verb>bellowed|yelled|shouted|roared)\.[ \t]+(?P=subject) '
+    r'(?:staggered|stumbled|braced|lurched|turned)\b[^.!?;:“”\x22]{0,90}\b(?P<possessive>his|her)\b'
+    r'[^.!?;:“”\x22]{1,90}\.')
+
+
 def usable(block):
     return (block.role=='body' and not block.issue
             and not protected_ownership(block,{'start':0,'end':len(block.source)}))
@@ -664,11 +675,37 @@ def witnessed_skill_use(blocks,index,span,scenes,names,roles,occupied,notice):
     return owner,[*(notice or ()),*(part(row,0,len(row.source)) for row,_ in scope)]
 
 
+def witnessed_unquoted_outcry(blocks,index,scene,scenes,names,roles,occupied):
+    """Find a reported shout by the established focal character."""
+    if index<3 or index+1>=len(blocks):
+        return None
+    approach,spoken,report = blocks[index-1:index+2]
+    if any(not usable(block) or scenes[block.id]!=scene or block.id in occupied for block in (approach,report)):
+        return None
+    before = OUTCRY_POSITION.fullmatch(visible_source(approach))
+    after = OUTCRY_REPORT.match(visible_source(report))
+    if not before or not after or before['subject'].casefold()!=after['subject'].casefold():
+        return None
+    pronoun = after['subject'].casefold()
+    possessive,listener_pronoun = ('his','him') if pronoun=='he' else ('her','her')
+    if before['possessive']!=possessive or after['possessive']!=possessive or before['object']!=listener_pronoun:
+        return None
+    evidence = preceding_subject(blocks,index-1,scene,scenes,names,pronoun,occupied,marked=False)
+    if not evidence:
+        return None
+    actor,witness = evidence
+    listeners = {owner for _,_,owner in narration_index(before['listeners'],(),names,protect_titles=True)}
+    if len(listeners)<2 or actor in listeners or not compatible(roles[actor],pronoun):
+        return None
+    return actor,[*witness,part(approach,0,len(approach.source)),part(spoken,0,len(spoken.source)),
+                  part(report,0,after.end())]
+
+
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
                          pronoun_thought_introductions=False, action_invocations=False,
-                         witnessed_skill_invocations=False):
+                         witnessed_skill_invocations=False,unquoted_vocal_reports=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -740,7 +777,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             reflection = next((tag for tag in MARKED_THOUGHT_REACTION.finditer(text)
                                if tag.span('word') in styles or tag.span('thought') in styles),None)
         skill_use = marked_skill_use(text,styles) if witnessed_skill_invocations else None
-        if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use))
+        outcry = unquoted_vocal_reports and UNQUOTED_OUTCRY.fullmatch(text)
+        if (not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection,skill_use,outcry))
                 and thought_start is None and action_start is None):
             continue
         scene = scenes[block.id]
@@ -843,6 +881,11 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             title = text[action_start:-1]
             notice = skill_notices.get(title) or action_skill_notices[title]
             proof = [*notice,*invocation_proof]
+            observed = None
+        elif outcry and (attribution:=witnessed_unquoted_outcry(
+                blocks,index,scene,scenes,names,roles,occupied)):
+            actor,proof = attribution
+            parts = [part(block,0,len(text))]
             observed = None
         elif skill_use and (invocation:=witnessed_skill_use(
                 blocks,index,skill_use,scenes,names,roles,occupied,

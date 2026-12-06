@@ -12763,3 +12763,38 @@ def test_the_signed_card_and_repeated_prop_identify_the_giver(signed_by,prefix,e
             assert fragment['attribution_witness']['kind']=='exchange'
     assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
                if 'Enjoy the evening' in unit['text'] or 'The lettering said' in unit['text'])
+
+
+@pytest.mark.parametrize('listeners,outcry,report,expected',[
+    ('Mara and Asa…','NO.','He bellowed. He staggered to his feet.',True),
+    ('Mara and Asa…','NO.','He thought. He staggered to his feet.',False),
+    ('Mara and Asa…','ALERT.','He bellowed. He staggered to his feet.',False),
+    ('Mara and Dane…','NO.','He bellowed. He staggered to his feet.',False),
+    ('Mara and Asa…','NO.','She bellowed. She staggered to her feet.',False),
+])
+def test_unquoted_outcry_requires_a_vocal_report_and_the_same_focal_character(listeners,outcry,report,expected):
+    lines = [
+        'Dane frowned. His ankle throbbed.',
+        'He could feel his strength fading.',
+        f'Then he heard his companions just behind him, standing at the entrance. {listeners}',
+        outcry,
+        report,
+    ]
+    doc = Document('The flooded room','epub','unquoted-vocal-report',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    names = ('Dane','Mara','Asa')
+    recipe = {'roles':{name.casefold():{'label':name} for name in names}}
+    old,new = (plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-448','faithful-449'))
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert not before
+    if expected:
+        utterance, = after
+        assert utterance['parts'] == [{'block':'3','start':0,'end':len(outcry)}]
+        assert utterance['speaker'] == 'dane' and utterance['quoted'] is False
+        for witness in utterance['attribution_witness']['parts']:
+            source = lines[int(witness['block'])][witness['start']:witness['end']]
+            assert digest(source.encode()) == witness['visible_sha256']
+        assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if unit['text'] != outcry)
+    else:
+        assert not after
