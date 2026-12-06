@@ -8,9 +8,11 @@ from .core import digest
 from .dialogue_actions import NAMED_VOICE, REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, protected_ownership
 from .dialogue_continuity import verified_parts
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
+from .spoken_forms import ONES, TENS
 
 
 SIZES_UP_VISITOR = re.compile(rf"{NAMED_VOICE} looked at (?:him|her)\. Really looked\.")
@@ -267,3 +269,91 @@ def witnessed_cult_warnings(sequence):
         introduction = sequence.row(pos, scene, 2)
         if introduction and (allegiance := WARNING_NAMES_FACTION.search(introduction.words(0))):
             yield from answers_the_cult_warning(sequence, pos, scene, introduction, allegiance)
+
+
+DIRECTIONS_DESCRIBES_GUIDE = re.compile(
+    r'\b(?:this|the|a) burly,?[ \t]+shaggy (?P<profession>[A-Z][a-z]+),? (?:the boy |he )?screamed\b')
+DIRECTIONS_PRIOR_INTRODUCTION = re.compile(
+    rf'[ \t]*(?:gritted|said|growled) (?P<name>{REPORT_NAME}), an? (?P<profession>[A-Z][a-z]+)[—–,.:]')
+DIRECTIONS_BURLY = re.compile(r'\b(?:his|her) burly (?:arms|shoulders)\b', re.I)
+DIRECTIONS_PRIOR_ACTION = re.compile(
+    rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]+(?:He|She) shook (?:his|her) shaggy head\.')
+DIRECTIONS_REQUEST = re.compile(r'\b(?:give me|tell me|point me toward)\b[^.!?]{1,40}\bdirections\?', re.I)
+DIRECTIONS_AGREES = re.compile(r'(?:yes|of course),[ \t]+sir[,.!]', re.I)
+DIRECTIONS_BABBLES = re.compile(r'[ \t]*he (?:babbled|stammered)\.[ \t]*')
+DIRECTIONS_CHECKS_PLACE = re.compile(r'to the [\w -]{3,25},[ \t]+sir\?', re.I)
+DIRECTIONS_ASKS_AGAIN = re.compile(r'(?:say it|go on|tell me)[.!]', re.I)
+DIRECTIONS_EXPLAINS = re.compile(r'\bpart of\b.+\bterritory\b.+\binside the\b', re.I)
+DIRECTIONS_ASKS_LEVEL = re.compile(r'(?:what level is|what is the level of) (?:their|your) leader\b', re.I)
+DIRECTIONS_REPORTS_LEVEL = re.compile(r'[ \t]*said the boy\.[ \t]*')
+DIRECTIONS_NAMES_SUCCESSOR = re.compile(r'\b(?:his son|his daughter|his deputy)\b.+\bin charge right now\b', re.I)
+DIRECTIONS_ASKS_NEXT_LEVEL = re.compile(r'(?:and )?what level is (?:he|she)\?', re.I)
+DIRECTIONS_LEVEL_WORDS = '|'.join((*ONES, *filter(None, TENS), 'hundred', 'thousand'))
+DIRECTIONS_LEVEL = re.compile(
+    rf'(?:\d+|(?:{DIRECTIONS_LEVEL_WORDS})(?:[- \t]+(?:{DIRECTIONS_LEVEL_WORDS})){{0,5}})[,.]', re.I)
+DIRECTIONS_CONFIRMS_STRENGTH = re.compile(r'and (?:they[’\x27]re|are they) the strongest\?', re.I)
+
+
+def earlier_guide_identity(sequence, pos, scene, profession):
+    introductions, gestures = {}, {}
+    for index in range(pos - 1, max(-1, pos - 161), -1):
+        block = sequence.blocks[index]
+        previous_scene = sequence.scenes.get(block.id)
+        if previous_scene is None or previous_scene < scene - 4:
+            break
+        row = sequence.row(index, previous_scene, 2)
+        if not row:
+            continue
+        aside = gap(row)
+        intro = DIRECTIONS_PRIOR_INTRODUCTION.match(aside)
+        if intro and intro['profession'] == profession and DIRECTIONS_BURLY.search(aside):
+            if owner := person(sequence, previous_scene, intro):
+                introductions[owner] = block
+        if owner := person(sequence, previous_scene, DIRECTIONS_PRIOR_ACTION.match(aside)):
+            gestures[owner] = block
+    candidates = introductions.keys() & gestures.keys()
+    if len(candidates) == 1:
+        owner, = candidates
+        return owner, verified_parts((introductions[owner], gestures[owner]))
+
+
+def guide_answers_about_the_stronghold(sequence, pos, scene, consent, appearance):
+    request, repeat, route, asks, report, followup, level, confirms, comparison = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-2, 2), (1, 1), (2, 1), (7, 1), (8, 2), (9, 1),
+                              (10, 1), (11, 1), (12, 1)))
+    if (not request or not DIRECTIONS_REQUEST.search(request.words())
+            or not DIRECTIONS_CHECKS_PLACE.fullmatch(consent.words())
+            or not DIRECTIONS_BABBLES.fullmatch(gap(consent)) or consent.before.strip() or consent.after.strip()
+            or not bare(repeat) or not DIRECTIONS_ASKS_AGAIN.fullmatch(repeat.words())
+            or not bare(route) or not DIRECTIONS_EXPLAINS.search(route.words())
+            or not bare(asks) or not DIRECTIONS_ASKS_LEVEL.match(asks.words())
+            or not report or not DIRECTIONS_REPORTS_LEVEL.fullmatch(gap(report))
+            or not DIRECTIONS_LEVEL.fullmatch(report.words(0))
+            or not DIRECTIONS_NAMES_SUCCESSOR.search(report.words())
+            or not bare(followup) or not DIRECTIONS_ASKS_NEXT_LEVEL.fullmatch(followup.words())
+            or not bare(level) or not DIRECTIONS_LEVEL.fullmatch(level.words())
+            or not confirms or not DIRECTIONS_CONFIRMS_STRENGTH.fullmatch(confirms.words())
+            or not comparison or not DIRECTIONS_REPORTS_LEVEL.fullmatch(comparison.after)):
+        return
+    identity = earlier_guide_identity(sequence, pos, scene, appearance['profession'])
+    if not identity:
+        return
+    guide, introduction = identity
+    if sequence.scenes.get(sequence.blocks[pos - 1].id) != scene:
+        return
+    proof = _uninterrupted_proof(sequence.blocks[pos - 1:pos + 13], sequence.manual,
+                                 dialogue_parts=sequence.positions)
+    if proof:
+        replies = assignments(guide, consent, route, level)
+        replaceable = {q['id'] for q, _ in replies if (role := sequence.roles.get(sequence.speaker(q)))
+                       and role.get('scope_scene') == scene and normalize_name(role['label']) == 'the boy'}
+        yield replies, introduction + proof, replaceable
+
+
+def witnessed_stronghold_guides(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if ((row := sequence.row(pos, scene, 2)) and DIRECTIONS_AGREES.fullmatch(row.words(0))
+                and (appearance := DIRECTIONS_DESCRIBES_GUIDE.search(sequence.text(pos - 1) or ''))):
+            yield from guide_answers_about_the_stronghold(sequence, pos, scene, row, appearance)

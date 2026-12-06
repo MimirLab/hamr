@@ -5,6 +5,7 @@ import re
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -149,3 +150,52 @@ def witnessed_family_dialogue(sequence, *, include_confirmed_leads=False):
             yield from interrupted_reconsideration(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 1)) and ASKS_TO_REPEAT.fullmatch(row.words()):
             yield from order_to_repeat(sequence, pos, scene, row)
+
+
+PARENT_REACTS_TO_CHILD = re.compile(
+    r'(?P<parent>[A-Z][\w’\x27-]+) (?P<family>[A-Z][\w’\x27-]+) '
+    r'(?:frowned (?:baffled )?at|looked (?:in surprise )?at) (?:her|his) (?P<child>daughter|son)\.[ \t]*')
+HEARD_CHILD_CRY = re.compile(
+    r'(?:A (?:similar |sudden )?sound|A cry|A scream)[^.!?]{0,85}\b(?:rang|echoed) out\b[^.!?]{0,95}\.[ \t]*')
+CHILD_CRIES_OUT = re.compile(r'no{2,}[!.]', re.I)
+PARENT_QUESTIONS_OUTCRY = re.compile(r'(?:what(?: is|[’\x27]s) wrong with you|what(?: is|[’\x27]s) the matter)\?', re.I)
+NAMES_CHILD_WITH_PARENT = re.compile(
+    r'\b(?P<parent>[A-Z][\w’\x27-]+) (?:bidding|waving) (?:her|his) (?P<child>daughter|son) '
+    r'(?:goodbye|farewell)[—–:][ \t]*(?P<name>[A-Z][\w’\x27-]+) (?P<family>[A-Z][\w’\x27-]+)'
+    r"(?:[’\x27]s|(?= was\b))")
+
+
+def witnessed_parent_and_child_reactions(sequence):
+    """Use a printed relationship and full shared surname to identify two scene voices."""
+    family = {}
+    for pos in range(len(sequence.blocks)):
+        if sequence.turns.get(pos):
+            continue
+        if identify := NAMES_CHILD_WITH_PARENT.search(sequence.text(pos) or ''):
+            if proof := _uninterrupted_proof((sequence.blocks[pos],), sequence.manual):
+                entry = family.setdefault((identify['parent'], identify['family'], identify['child']), {})
+                entry.setdefault(identify['name'], proof)
+    if not family:
+        return
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if not (question := sequence.row(pos, scene, 1)) or question.after.strip():
+            continue
+        if not PARENT_QUESTIONS_OUTCRY.fullmatch(question.words()):
+            continue
+        action = PARENT_REACTS_TO_CHILD.fullmatch(question.before)
+        cry = sequence.row(pos - 1, scene, 1)
+        if (not action or not cry or cry.after.strip()
+                or not HEARD_CHILD_CRY.fullmatch(cry.before) or not CHILD_CRIES_OUT.fullmatch(cry.words())):
+            continue
+        relatives = family.get((action['parent'], action['family'], action['child']), {})
+        if len(relatives) != 1:
+            continue
+        (child_name, relationship), = relatives.items()
+        parent = person(sequence, scene, {'name': action['parent']})
+        parent_full = person(sequence, scene, {'name': f"{action['parent']} {action['family']}"})
+        child = person(sequence, scene, {'name': child_name})
+        if (parent and child and child not in (parent, parent_full)
+                and sequence.owner(question) in (None, parent, parent_full)
+                and (proof := sequence.proof(pos - 1, pos, scene, {parent, child, parent_full} - {None}))):
+            yield [*assignments(parent, question), *assignments(child, cry)], relationship + proof, (question.quotes[0]['id'],)

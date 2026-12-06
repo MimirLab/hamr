@@ -15472,3 +15472,130 @@ def test_expedition_profiles_follow_the_later_credited_reporter(leader):
     profiles = [q for q in new if q['parts'][0]['block'] in {'2', '8', '10', '11', '13'}]
     assert len(profiles) == 5 and all(q['speaker'] == reporter for q in profiles)
     assert all(q['attribution_witness']['parts'][-1]['block'] == '17' for q in profiles)
+
+
+@pytest.mark.parametrize('surname', ['Baker', 'Bell'])
+def test_field_reporter_uses_credited_name_and_camera_partner(surname):
+    lines = [
+        'Later, noted field reporter Mina Baker, who was covering the harbor cleanup, spotted smoke.',
+        'The water looked quiet.',
+        'Some gulls circled overhead.',
+        'Far out, a bell rang.',
+        f'Field Reporter {surname} was there with her camera operator Fred, filming the harbor.',
+        'The boats stayed tied up.',
+        'Something moved behind the ferry.',
+        '“What is that?” muttered reporter Baker. Her jacket fluttered in the wind.',
+        'She crossed her arms, frowning. Then she gasped—“Look!”',
+        'Smoke lifted above the warehouse.',
+        'They climbed down from the quay to get a better view.',
+        '“There’s more…” she whispered. “Can you see it?”',
+        'She and Fred exchanged a glance. She turned to the camera—“Stay tuned, folks! We’re getting closer.”',
+        'They followed the path along the water.',
+        '“There!” cried Mina.',
+    ]
+    doc = Document('Harbor report', 'epub', 'credited-harbor-report', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                     for rule in ('faithful-507', 'faithful-508')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if surname != 'Baker':
+        assert new == old
+        return
+    reporter, = [q['speaker'] for q in new if q['parts'][0]['block'] == '14']
+    target = [q for q in new if q['parts'][0]['block'] in {'7', '8', '12'}]
+    assert len(target) == 3 and {q['speaker'] for q in target} == {reporter}
+    assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in target)
+
+
+@pytest.mark.parametrize('surname', ['Morel', 'Forest'])
+def test_printed_parent_child_relationship_reassigns_only_the_outcry_and_question(surname):
+    lines = [
+        '“Nooooo!”',
+        'The visitors walked out of the hall.',
+        '***',
+        'A similar sound rang out of a mountain cabin. “Nooooo!”',
+        'Anna Morel looked in surprise at her daughter. “What’s wrong with you?”',
+        '***',
+        f'Elsewhere, he saw Anna bidding her daughter goodbye—Faye {surname} was crying.',
+    ]
+    roles = {name.casefold(): {'label': name} for name in ('Anna', 'Faye')}
+    doc = Document('A family', 'epub', 'witnessed-family-outcry', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-507', 'faithful-508')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if surname != 'Morel':
+        assert new == old
+        return
+    assert new[0] == old[0]
+    assert [q['speaker'] for q in new[1:]] == ['faye', 'anna']
+    assert all(q['attribution_witness']['parts'][0]['block'] == '6' for q in new[1:])
+@pytest.mark.parametrize('shaggy_fighter', ['Hale', 'Rian'])
+def test_stronghold_directions_follow_the_earlier_named_guide(shaggy_fighter):
+    lines = [
+        '“We fled before dawn,” said Hale, a Ranger—he had broken his bow. His burly arms were crossed. “They chased us all night.”',
+        f'“We could go back,” said {shaggy_fighter}. He shook his shaggy head. “We ought to help.”',
+        '***',
+        '“Can someone,” he growled, “please give me directions?”',
+        'When he looked at the burly, shaggy Ranger, the boy screamed.',
+        '“Yes, sir,” he babbled. “To the mine, sir?”',
+        '“Say it.”',
+        '“It’s part of the clan’s territory, sir. The entrance is inside the fortress!”',
+        'A young woman climbed to her feet.',
+        'The wind stirred the grass.',
+        'Alon thought for a moment.',
+        'He turned back to the boy.',
+        '“What level is their leader, this Marek?”',
+        '“Thirty-seven,” said the boy. “His daughter is in charge right now.”',
+        '“And what level is she?”',
+        '“Twenty-eight.”',
+        'Alon nodded. “And they’re the strongest?”',
+        '“Some of the guards are close,” said the boy.',
+    ]
+    doc = Document('The stronghold', 'epub', 'named-stronghold-guide', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Alon', 'Hale', 'Rian')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-504', 'faithful-508')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if shaggy_fighter != 'Hale':
+        assert new == old
+        return
+    answers = [q for q in new if q['parts'][0]['block'] in {'5', '7', '15'}]
+    assert len(answers) == 4 and all(q['speaker'] == 'hale' for q in answers)
+    assert all({part['block'] for part in q['attribution_witness']['parts']} >= {'0', '1', '4'}
+               for q in answers)
+@pytest.mark.parametrize('listener', ['Nell', 'Rian'])
+def test_array_assessment_follows_the_named_speaker_across_an_objection(listener):
+    lines = [
+        'Galen had been told he could be too severe.',
+        'He studied every challenger before a match.',
+        'He thought today would end the same way.',
+        'He turned back to the Array and studied it in silence. “Hm.”',
+        'Then— “I’ve made great strides in my Skills,” he mused. '
+        '“I’ve mastered the first stage. She’ll get to the upper floor, but no further.”',
+        '“Um,” squeaked Nell. She was rooting for the new champion. “I think you’re wrong!”',
+        f'Galen paused, blinked, looked down at {listener}. He gave a little smile. '
+        '“Then I’ll be pleasantly surprised.”',
+    ]
+    doc = Document('The array', 'epub', 'named-array-assessment', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Galen', 'Nell', 'Rian')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-504', 'faithful-508')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if listener != 'Nell':
+        assert new == old
+        return
+    assessment = [q for q in new if q['parts'][0]['block'] in {'3', '4', '6'}]
+    assert len(assessment) == 4 and all(q['speaker'] == 'galen' for q in assessment)
+    assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in assessment)
+    assert [q for q in new if q['parts'][0]['block'] == '5'] == [q for q in old if q['parts'][0]['block'] == '5']

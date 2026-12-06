@@ -4,6 +4,7 @@ import re
 
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
@@ -101,3 +102,51 @@ def witnessed_training_before_battle(sequence):
             yield from objects_to_mimicry(sequence, pos, scene, row)
         elif APPRECIATES.fullmatch(row.words()):
             yield from reacts_to_new_mirage(sequence, pos, scene, row)
+
+
+RETURNS_TO_ARRAY = re.compile(
+    r'(?:He|She) turned back to the (?:Array|course|test),? and studied it in silence\.[ \t]*')
+ARRAY_HESITATION = re.compile(r'hm+\.', re.I)
+REFLECTS_ON_REPUTATION = re.compile(rf'(?P<name>{REPORT_NAME}) had been told (?:he|she) could be\b')
+ARRAY_REFLECTION_BEGINS = re.compile(r'Then[—–][ \t]*')
+ARRAY_PRIVATE_ASSESSMENT = re.compile(r"\bI(?:[’\x27]ve| have) made (?:great )?strides\b", re.I)
+ARRAY_MUSES = re.compile(r'[ \t]*(?:he|she) mused\.[ \t]*')
+ARRAY_PREDICTS_FINISH = re.compile(r"^I(?:[’\x27]ve| have) mastered\b.+\bno further[.!]", re.I)
+ARRAY_INTERRUPTS = re.compile(rf'[ \t]*squeaked (?P<name>{REPORT_NAME})\.')
+ARRAY_DISAGREES = re.compile(r"\bI think you[’\x27]re wrong[.!]", re.I)
+ARRAY_LOOKS_AT_PARTNER = re.compile(
+    rf'(?P<name>{REPORT_NAME}) paused, blinked, looked (?:down|over|up) at (?P<other>{REPORT_NAME})\.'
+    r'[ \t]+(?:He|She) gave a little smile\.[ \t]*')
+ARRAY_WELCOMES_SURPRISE = re.compile(r"then I(?:[’\x27]ll| will) be pleasantly surprised[.!]", re.I)
+
+
+def assesses_the_array(sequence, pos, scene, hesitation):
+    assessment, objection, reply = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((1, 2), (2, 2), (3, 1)))
+    earlier = REFLECTS_ON_REPUTATION.match(sequence.text(pos - 3) or '')
+    if (not earlier or hesitation.after.strip() or not assessment or not objection or not reply
+            or assessment.after.strip() or objection.after.strip()
+            or not ARRAY_REFLECTION_BEGINS.fullmatch(assessment.before)
+            or not ARRAY_PRIVATE_ASSESSMENT.search(assessment.words(0))
+            or not ARRAY_MUSES.fullmatch(gap(assessment)) or not ARRAY_PREDICTS_FINISH.fullmatch(assessment.words())
+            or not ARRAY_DISAGREES.fullmatch(objection.words())
+            or not ARRAY_WELCOMES_SURPRISE.fullmatch(reply.words())
+            or not (looks := ARRAY_LOOKS_AT_PARTNER.fullmatch(reply.before)) or reply.after.strip()):
+        return
+    assessor = person(sequence, scene, looks)
+    observer = person(sequence, scene, ARRAY_INTERRUPTS.match(gap(objection)))
+    if (not assessor or not observer or assessor == observer or assessor != person(sequence, scene, earlier)
+            or observer != person(sequence, scene, {'name': looks['other']})
+            or any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[pos - 3:pos + 4])):
+        return
+    if proof := _uninterrupted_proof(sequence.blocks[pos - 3:pos + 4], sequence.manual,
+                                     dialogue_parts=sequence.positions):
+        yield assignments(assessor, hesitation, assessment, reply), proof, ()
+
+
+def witnessed_array_assessments(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if ((row := sequence.row(pos, scene, 1)) and ARRAY_HESITATION.fullmatch(row.words())
+                and RETURNS_TO_ARRAY.fullmatch(row.before)):
+            yield from assesses_the_array(sequence, pos, scene, row)

@@ -770,3 +770,54 @@ def witnessed_expedition_broadcasts(sequence):
         scene = fragments[0]['scene']
         if (row := sequence.row(pos, scene, 1)) and EXPEDITION_INTRO.fullmatch(row.words()):
             yield from introduces_the_expedition(sequence, pos, scene, row)
+
+
+FIELD_REPORTING_NAME = re.compile(
+    rf'\b(?:[Ff]ield|[Ll]ocal) reporter (?P<given>{REPORT_NAME}) (?P<family>[A-Z][\w’\x27-]+),'
+    r'[ \t]+(?:who was covering|covering|reporting on)\b')
+FIELD_REPORTING_PARTNER = re.compile(
+    rf'(?:Field|Local) Reporter (?P<family>[A-Z][\w’\x27-]+) was (?:out |already )?there with '
+    rf'(?P<possessive>his|her) (?:camera operator|cameraman|camerawoman) (?P<name>{REPORT_NAME}),')
+FIELD_REPORTER_QUERIES = re.compile(
+    r'[ \t]*(?:muttered|asked|said) reporter (?P<family>[A-Z][\w’\x27-]+)\.')
+FIELD_REPORTER_GASPS = re.compile(
+    r'(?P<actor>He|She) crossed (?:his|her) arms(?:, frowning)?\.[ \t]+'
+    r'Then (?P=actor) gasped[—–:][ \t]*', re.I)
+FIELD_REPORTER_EXCHANGES_GLANCE = re.compile(
+    rf'(?P<actor>He|She) and (?P<name>{REPORT_NAME}) exchanged a glance\.[ \t]+'
+    r'(?:He|She) turned to the camera(?:, [^.!?—–:]{4,65})?[—–:][ \t]*')
+FIELD_REPORTER_TEASES = re.compile(r'stay tuned, (?:folks|everyone)[!.]', re.I)
+FIELD_REPORTER_CALLS_SIGHTING = re.compile(rf'[ \t]*(?:cried|called) (?P<name>{REPORT_NAME})\.[ \t]*')
+
+
+def returns_to_credited_field_reporter(sequence, pos, scene, question, report):
+    partner = FIELD_REPORTING_PARTNER.match(sequence.text(pos - 3) or '')
+    full_credit = FIELD_REPORTING_NAME.search(sequence.text(pos - 7) or '')
+    look, camera, sighting = (sequence.row(pos + step, scene, 1) for step in (1, 5, 7))
+    if (not partner or not full_credit or partner['family'] != full_credit['family']
+            or report['family'] != full_credit['family'] or not look or not camera or not sighting
+            or not LOOKS_AT_THE_SCENE.fullmatch(look.words()) or look.after.strip()
+            or not (gasp := FIELD_REPORTER_GASPS.fullmatch(look.before))
+            or not FIELD_REPORTER_TEASES.match(camera.words()) or camera.after.strip()
+            or not (to_camera := FIELD_REPORTER_EXCHANGES_GLANCE.fullmatch(camera.before))
+            or to_camera['name'] != partner['name']
+            or not (reprise := FIELD_REPORTER_CALLS_SIGHTING.fullmatch(sighting.after))
+            or reprise['name'] not in (full_credit['given'], f"{full_credit['given']} {full_credit['family']}")):
+        return
+    reporter = person(sequence, scene, reprise)
+    camera_operator = person(sequence, scene, partner)
+    actor_pronoun = {'his': 'he', 'her': 'she'}[partner['possessive']]
+    actors = {reporter, camera_operator} - {None}
+    if (reporter and reporter != camera_operator
+            and gasp['actor'].casefold() == to_camera['actor'].casefold() == actor_pronoun
+            and compatible(sequence.roles[reporter], actor_pronoun)
+            and (proof := sequence.proof(pos - 7, pos + 7, scene, actors, narrated_transitions=True))):
+        yield assignments(reporter, question, look, camera), proof, ()
+
+
+def witnessed_named_field_reports(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and not row.before.strip():
+            if report := FIELD_REPORTER_QUERIES.match(row.after):
+                yield from returns_to_credited_field_reporter(sequence, pos, scene, row, report)

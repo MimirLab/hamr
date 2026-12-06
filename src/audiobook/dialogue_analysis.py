@@ -4614,6 +4614,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_interviews import witnessed_expedition_broadcasts
 
             handoffs = chain(witnessed_duel_aftermath(sequence), witnessed_expedition_broadcasts(sequence), handoffs)
+        if identity_revision>=391:
+            from .dialogue_confrontation import witnessed_stronghold_guides
+            from .dialogue_family import witnessed_parent_and_child_reactions
+            from .dialogue_interviews import witnessed_named_field_reports
+            from .dialogue_training import witnessed_array_assessments
+
+            reactions = list(witnessed_parent_and_child_reactions(sequence))
+            parent_fragments.update(identifier for _, _, identifiers in reactions for identifier in identifiers)
+            handoffs = chain(reactions, witnessed_stronghold_guides(sequence), witnessed_named_field_reports(sequence),
+                             witnessed_array_assessments(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
