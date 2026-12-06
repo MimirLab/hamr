@@ -7,8 +7,8 @@ from .dialogue_analysis import visible_source
 from .dialogue_context import addressed_owners, named_roles, narration_index, protected_ownership
 from .dialogue_exchange import VISIT_BREAK
 from .dialogue_explanations import Paragraph, _paragraph_proof, _uninterrupted_proof
-from .dialogue_identity import heading
-from .dialogue_self_report import ACTOR, continuing_thought_subject, part, usable
+from .dialogue_identity import heading, person_name
+from .dialogue_self_report import ACTOR, continuing_thought_subject, part, ranked_invocation_owner, usable
 from .dialogue_visits import ENTRY
 
 
@@ -59,6 +59,43 @@ NAMED_THEORY = re.compile(rf'(?P<name>{ACTOR}) had a theory\.')
 REJECTS_LOGIC = re.compile(r'\bthrow all logic out the window\b',re.I)
 CONTINUED_ACTION = re.compile(r'(?:His|Her) [A-Z][a-z-]+ began to spin\.[ \t]+Essence gushed through (?:him|her)\b')
 
+COUNTS_FRUIT = re.compile(r'how many more (?:fruit|berries|apples|pears) are on this tree\?', re.I)
+WALKS_AND_COUNTS = re.compile(r'[ \t]*He walked around the back of it, counting\.')
+LEVEL_NOTICE = re.compile(r'Essence Level [0-9]+[ \t]*(?:->|→)[ \t]*[0-9]+')
+LEVEL_AFTER_THE_LAST = re.compile(
+    r'When he downed the last fruit, and saw his level rise to (?P<level>\d+), he got another pop-up\.')
+CHECKS_STATS = re.compile(r'He checked his stats:')
+REREADS_NUMBERS = re.compile(rf'(?P<name>{ACTOR}) reread the numbers\.[ \t]+Then again\.')
+COMPARES_BONUS = re.compile(r'He thought about\b[^.!?]{5,69}\bgranting a \d+% boost\b[^.!?]{5,60}\.[ \t]+')
+NUMERICAL_SURPRISE = re.compile(r'(?P<thought>\d+%\?[ \t]+\d+%\?!)')
+DISCOVERY_QUESTION = re.compile(r'what(?: the [a-z]+)? did I just get\?', re.I)
+REELS = re.compile(r'[ \t]*He was reeling\.')
+FIRST_THOUGHT_CUE = re.compile(r'His first thought was,[ \t]*')
+SECOND_THOUGHT_CUE = re.compile(r'[ \t]*His second was[—–]')
+WOULD_HELP = re.compile(r"this (?:sure )?would[’\x27]ve been useful before\b", re.I)
+STILL_GRINNING = re.compile(r'He was still grinning as he got the notification\.')
+SKILL_LEARNED = re.compile(r'Skill Learned!')
+FIGHT_OVER = re.compile(r'[A-Z][\w -]{2,70} has been slain!')
+LAST_ACTION = re.compile(r'The [a-z-]{2,40} bucked one last time\.')
+FIGHTER_REACTS = re.compile(rf'\bso hard (?P<name>{ACTOR}) was shocked\b')
+ENDS_THE_FIGHT = re.compile(r"let[’\x27]s end this[.!]", re.I)
+MONSTER_PROFILE = re.compile(r'[A-Z][\w -]{2,60} \(Monster\)')
+LEVEL_PROFILE = re.compile(r'Essence Level [0-9]+')
+CHARGES = re.compile(r'He dashed straight for it\.')
+LEAPS_AT_IT = re.compile(rf'(?P<name>{ACTOR}) leapt for one, swiped at it\.')
+COUNTS_REVOLUTIONS = re.compile(r'Around the [a-z\d-]{2,18} revolution, he thought,[ \t]*')
+APPROVES_PROGRESS = re.compile(r'good enough[.!]', re.I)
+SPINS_ATTACK = re.compile(r'With a spin he got his [A-Z][a-z]+ sparking again\.')
+ENTERS_LAIR = re.compile(r'He waded into the lair\.')
+BORROWS_TACTIC = re.compile(rf'Maybe he could take a page out of {ACTOR}[’\x27]s book\.')
+POCKETS_ITEM = re.compile(rf'(?P<name>{ACTOR}) pocketed it happily\.')
+SELF_REMINDER = re.compile(
+    r"(?P<thought>Best not to involve himself in other people[’\x27]s [a-z ]{3,38})"
+    r',[ \t]+he told himself yet again, like a mantra\.')
+LOOKS_AT_OTHER = re.compile(rf'(?:^|[.…!?] )(?P<name>{ACTOR}) looked at her\.')
+FEELS_TORN = re.compile(r'He stood there, torn\.')
+RESTLESS = re.compile(r'He was getting a little itchy, which was a bad sign\.')
+
 
 def role(sequence,match):
     if match:
@@ -78,6 +115,79 @@ def marked_parts(block,text):
                 end += 1
             if start<end:
                 yield start,end
+
+
+def explicitly_cued_spans(text):
+    if reminder := SELF_REMINDER.match(text):
+        yield reminder.span('thought')
+    if (lead := COMPARES_BONUS.match(text)) and (surprise := NUMERICAL_SURPRISE.match(text, lead.end())):
+        yield surprise.span('thought')
+
+
+def witnessed_reaction(blocks, index, span, scene, scenes, names):
+    start,end = span
+    text = visible_source(blocks[index])
+    lead,speech,tail = text[:start],text[start:end],text[end:]
+
+    def nearby(offset):
+        pos = index + offset
+        if 0 <= pos < len(blocks) and scenes[blocks[pos].id] == scene and usable(blocks[pos]):
+            return visible_source(blocks[pos])
+        return ''
+
+    if not lead and COUNTS_FRUIT.fullmatch(speech) and WALKS_AND_COUNTS.match(tail) and LEVEL_NOTICE.fullmatch(nearby(-1)):
+        profile = nearby(11)
+        last = LEVEL_AFTER_THE_LAST.fullmatch(nearby(3))
+        if (last and CHECKS_STATS.fullmatch(nearby(10)) and profile and person_name(profile) == profile
+                and nearby(16) == 'Essence Level ' + last['level']):
+            actor = ranked_invocation_owner(profile,profile.split()[0],names)
+            return actor,span,index-1,index+16
+
+    if (COUNTS_REVOLUTIONS.fullmatch(lead) and APPROVES_PROGRESS.fullmatch(speech)
+            and SPINS_ATTACK.match(nearby(-1)) and ENTERS_LAIR.fullmatch(nearby(1))
+            and BORROWS_TACTIC.fullmatch(nearby(-3))):
+        if actor := role(names,POCKETS_ITEM.match(nearby(-11))):
+            return actor,span,index-11,index+1
+
+    if COMPARES_BONUS.fullmatch(lead) and NUMERICAL_SURPRISE.fullmatch(speech):
+        if DISCOVERY_QUESTION.match(nearby(1)):
+            return role(names,REREADS_NUMBERS.fullmatch(nearby(-2))),span,index-2,index+1
+    if not lead and DISCOVERY_QUESTION.fullmatch(speech) and REELS.match(tail):
+        if (comparison := COMPARES_BONUS.match(nearby(-1))) and NUMERICAL_SURPRISE.match(nearby(-1),comparison.end()):
+            return role(names,REREADS_NUMBERS.fullmatch(nearby(-3))),span,index-3,index
+    if not lead and not tail and ENDS_THE_FIGHT.fullmatch(speech):
+        if (MONSTER_PROFILE.fullmatch(nearby(-2)) and LEVEL_PROFILE.fullmatch(nearby(-1))
+                and CHARGES.match(nearby(1))):
+            return role(names,LEAPS_AT_IT.search(nearby(2))),span,index-2,index+2
+    if (reminder := SELF_REMINDER.match(text)) and reminder.span('thought') == span:
+        if FEELS_TORN.fullmatch(nearby(-2)) and RESTLESS.fullmatch(nearby(-1)):
+            return role(names,LOOKS_AT_OTHER.search(nearby(-3))),span,index-3,index
+    return None
+
+
+def considers_the_new_skill(blocks, index, span, scenes, names):
+    if index < 17:
+        return None
+    start,end = span
+    text = visible_source(blocks[index])
+    if (not FIRST_THOUGHT_CUE.fullmatch(text,0,start) or not WOULD_HELP.match(text,start,end)
+            or not SECOND_THOUGHT_CUE.match(text,end)):
+        return None
+    fight = blocks[index-17:index-9]
+    chapter = blocks[index-9]
+    notice = blocks[index-8:index+1]
+    title,viewpoint = heading(chapter)
+    if (not (title or chapter.chapter==visible_source(chapter)) or viewpoint or chapter.issue
+            or protected_ownership(chapter,part(chapter,0,len(chapter.source)))
+            or not LAST_ACTION.fullmatch(visible_source(fight[-2]))
+            or not FIGHT_OVER.fullmatch(visible_source(notice[0]))
+            or not STILL_GRINNING.fullmatch(visible_source(notice[3]))
+            or not SKILL_LEARNED.fullmatch(visible_source(notice[4]))):
+        return None
+    actor = role(names,FIGHTER_REACTS.search(visible_source(fight[0])))
+    if (actor and len({scenes[b.id] for b in fight}) == 1 and len({scenes[b.id] for b in notice}) == 1
+            and (earlier := _uninterrupted_proof(fight,None)) and (later := _uninterrupted_proof(notice,None))):
+        return actor,[*earlier,*_paragraph_proof((Paragraph(chapter,visible_source(chapter),()),)),*later]
 
 
 def choice(blocks,index,span,scene,scenes,names,roles,occupied):
@@ -159,21 +269,30 @@ def carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,names):
     return actor,[*lead,*_paragraph_proof((Paragraph(chapter,title,()),)),*tail]
 
 
-def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen):
+def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False):
     quotations = {}
     for fragment in fragments:
         for p in fragment['parts']:
             quotations.setdefault(p['block'],[]).append((p,fragment['speaker']))
     labels = {}
     for index,block in enumerate(blocks):
-        if not block.locator.get('inline_semantics') or not usable(block):
+        if (not cued_reactions and not block.locator.get('inline_semantics')) or not usable(block):
             continue
         text = visible_source(block)
+        spans = tuple(marked_parts(block,text))
+        if cued_reactions:
+            spans += tuple(span for span in explicitly_cued_spans(text) if span not in spans)
+        if not spans:
+            continue
         scene = scenes[block.id]
         if scene not in labels:
             labels[scene] = named_roles(roles,scene)
-        for span in marked_parts(block,text):
+        for span in spans:
             found = choice(blocks,index,span,scene,scenes,labels[scene],roles,occupied)
+            cued = False
+            if not found and cued_reactions:
+                found = witnessed_reaction(blocks,index,span,scene,scenes,labels[scene])
+                cued = found is not None
             if found:
                 owner,(start,end),first,last = found
                 scope = blocks[first:last+1]
@@ -191,9 +310,15 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen):
             else:
                 start,end = span
                 resumed = carries_out_the_plan_after_a_heading(blocks,index,start,end,scenes,labels[scene])
+                if not resumed and cued_reactions:
+                    resumed = considers_the_new_skill(blocks,index,span,scenes,labels[scene])
+                    cued = resumed is not None
                 if not resumed:
                     continue
                 owner,proof = resumed
+            if cued and any(speaker not in (None,owner) for evidence in proof
+                            for _,speaker in quotations.get(evidence['block'],())):
+                continue
             if (not owner or any(start<p['end'] and p['start']<end for p,_ in quotations.get(block.id,()))
                     or any(start<right and left<end for left,right in seen.get(block.id,()))
                     or any(speaker not in (None,owner) for _,speaker in quotations.get(block.id,()))):

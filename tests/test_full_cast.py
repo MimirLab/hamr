@@ -15906,3 +15906,29 @@ def test_vision_speaker_keeps_the_scope_of_his_printed_self_description(fighter,
     assert len(restored) == 4 and all(q['speaker'] == anchor['speaker'] for q in restored)
     assert all({part['block'] for part in q['attribution_witness']['parts']} >= {'0', '6', '9', '13'}
                for q in restored)
+@pytest.mark.parametrize('cue', ['rereads','uncued','interrupts'])
+def test_reaction_to_printed_numbers_preserves_adjacent_narration(cue):
+    first = 'Dane reread the numbers. Then again.' if cue != 'uncued' else 'Dane looked down. Then again.'
+    surprise = '10%? 30%?!'
+    question = 'What did I just get?'
+    comparison = 'He thought about the perk granting a 2% boost against only creatures. '
+    style = {'inline_semantics':[{'kind':'font_style','style':'italic','source':question,
+                                  'source_start':0,'source_end':len(question)}]}
+    beat = '“What are you reading?” said Rena.' if cue == 'interrupts' else 'What.'
+    doc = Document('The ledger','text','cued-reaction-to-numbers',[
+        Block('0',first,{}),Block('1',beat,{}),Block('2',comparison+surprise+' He lowered the page.',{}),
+        Block('3',question+' He was reeling.',style),
+    ])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'}}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-512','faithful-513')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    if cue == 'rereads':
+        assert [(q['speaker'],q['parts']) for q in new] == [
+            ('dane',[{'block':'2','start':len(comparison),'end':len(comparison)+len(surprise)}]),
+            ('dane',[{'block':'3','start':0,'end':len(question)}]),
+        ]
+        assert all(u['cast']['speaker']=='narrator' for u in after['utterances']
+                   if u['text']=='What.' or 'He was reeling' in u['text'])
+    else:
+        assert new == old
