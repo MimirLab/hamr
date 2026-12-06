@@ -3474,6 +3474,40 @@ def test_a_biographical_mention_does_not_take_over_the_objectors_turn(extra):
     assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances'] if 'Vera' in unit['text'])
 
 
+@pytest.mark.parametrize('interruption',['',' Dana walked over to the table.'])
+def test_reciprocal_address_supports_a_reassurance_without_crossing_a_third_person(interruption):
+    rows = {
+        'unease':'Vera spent most of the morning worrying over it.',
+        'thought':'He figured it was a chance to practice.',
+        'wish':'She bit her lip. “I wish we had more time.”',
+        'answer':'“It will be fine,” he assured her.',
+        'practice':'“I should have practiced more,” she said, shaking her head. “I have never tried this before.”',
+        'start':'“This will be a good place to start.”',
+        'doubt':'“What if the door jams? Kai, I still don’t know what will happen—”',
+        'division':'“Vera,” he said, since he knew how hard she was trying. She blinked up at him, startled. '
+                   '“I will guard the gate,” he said. “You will find the key.”',
+        'fear':'“I don’t want to let you down.” She bit her lip. “But what if the others arrive early?”',
+        'repeat':'“Vera,” he said again. He laid a hand on her shoulder.',
+        'pause':'He waited for her to look up.'+interruption,
+        'pledge':'“I am the plan,” he told her, looking her straight in the eyes. '
+                 '“Whatever happens, you have me. We will make it through.”',
+        'silence':'He held her gently.',
+        'reaction':'She stared at him wide-eyed.',
+        'conclusion':'“You have me,” he concluded. “Everything will work out.”',
+    }
+    document = Document('The gate','text','mutual-reassurance',
+                        [Block(block,text,{}) for block,text in rows.items()])
+    roles = {name.casefold():{'label':name} for name in ('Vera','Kai','Dana')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    exact = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block'] in ('wish','start')]
+    if interruption:
+        assert all(not q.get('attribution_witness') for q in exact)
+    else:
+        assert [(q['parts'][0]['block'],q['speaker']) for q in exact]==[('wish','vera'),('start','kai')]
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
+               if 'bit her lip' in unit['text'])
+
+
 @pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
 def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
     paragraphs = {
