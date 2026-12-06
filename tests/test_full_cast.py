@@ -3525,6 +3525,31 @@ def test_a_named_vocal_report_protects_the_surrounding_prose(text,spoken,report,
     assert reports and all(unit['cast']['speaker']=='narrator' for unit in reports)
 
 
+@pytest.mark.parametrize('recipient',['Nell','Owen'])
+def test_a_resumed_challenge_can_cross_a_witnessed_gesture_to_the_child(recipient):
+    rows = {
+        'child':'“You can do it!” chirped Nell.',
+        'thanks':f'“Thank you!” said Mara brightly. This earned him another head pat, which {recipient} was very pleased about.',
+        'challenge':'“Where was I? Right! The practice.” Then she jabbed a finger right at Ezra’s chest. '
+                    '“Ezra, I hereby challenge you to a duel!”',
+        'answer':'“Let me finish first,” said Ezra.',
+        'continues':'“Fine.” She yawned. “Well, anyway. We can practice tomorrow.”',
+    }
+    document = Document('The practice yard','text','resume-challenge',
+                        [Block(block,text,{}) for block,text in rows.items()])
+    roles = {name.casefold():{'label':name} for name in ('Nell','Mara','Ezra','Owen')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    targets = [q for q in result['full_cast']['quotation_fragments']
+               if q['parts'][0]['block'] in ('challenge','continues')]
+    assert len(targets)==4
+    if recipient=='Nell':
+        assert all(q['speaker']=='mara' and q.get('attribution_witness') for q in targets)
+    else:
+        assert all(not q.get('attribution_witness') for q in targets)
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances']
+               if 'another head pat' in unit['text'])
+
+
 @pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
 def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
     paragraphs = {
