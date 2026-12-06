@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows witnessed pursuit and apology dialogue, keeps a named speaker’s outcries with that speaker, and follows explicitly credited presenters through a field report.
+
 - Full Cast follows a marked battle decision when the source identifies the fighter, names the learned skill and shows that skill being used.
 
 - Full Cast follows a trainer and partner through practical feedback, tracks a studio guest’s introduction, and uses independently witnessed actions to assign breakthrough reactions.
