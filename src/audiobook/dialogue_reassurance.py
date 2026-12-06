@@ -253,3 +253,175 @@ def witnessed_contract_and_healing_replies(sequence):
                 yield from questions_the_bargain(sequence, pos, scene, row)
             elif row.words().casefold() == 'no.':
                 yield from reassures_about_presence(sequence, pos, scene, row)
+
+
+DEFENDER_IN_SHOCK = re.compile(
+    r'\b(?P<label>The (?:Archer|Swordsman|Spearman|Knight|Guard)) stared (?:in (?:dumb )?shock|in disbelief)\.$')
+CORNERED_DEFENDER = re.compile(
+    rf'(?P<actor>He|She) ran screaming\.[ \t]+(?:He|She) ran up against the edge of [^.!?]{{4,95}}\.[ \t]+'
+    rf'All (?P<name>{REPORT_NAME}) felt from (?:him|her) was naked horror\.[ \t]+'
+    r'(?:He|She) could see it stark on (?:his|her) face\.[ \t]*')
+CALLS_FOR_AID = re.compile(r'Help me!', re.I)
+PLEADS_FOR_AID = re.compile(r'Please!', re.I)
+CRIES_WHILE_PLEADING = re.compile(r'[ \t]+(?P<actor>He|She) (?:sobbed|cried)\.[ \t]*')
+ANSWERS_CALL_FOR_AID = re.compile(r"Hold on![ \t]+I[’\x27]m coming!", re.I)
+HELD_BACK = re.compile(
+    rf'\bb(?:ut|efore) (?P<name>{REPORT_NAME}) (?:held|pulled|dragged) (?:him|her) back\b', re.I)
+FIGHTS_RESTRAINT = re.compile(r'Let me go!', re.I)
+DEFENDER_BEGINNING_TO_CHOKE = re.compile(
+    r'(?P<label>The (?:Archer|Swordsman|Spearman|Knight|Guard)) choked\.')
+DOUBTS_DURING_REASSURANCE = re.compile(r'But[—–]but what if[—–]', re.I)
+DOUBTS_AGAIN = re.compile(r'But[—–]', re.I)
+NO_OBJECTION = re.compile(r'No\.', re.I)
+PROMISES_VICTORY = re.compile(r'No buts\.[ \t]+We are going to win\.[ \t]+I promise\.', re.I)
+CALMS_BY_EXAMPLE = re.compile(
+    rf"(?P<name>{REPORT_NAME}) didn[’\x27]t (?:even )?have [a-z ]{{3,25}} like (?P<other>{REPORT_NAME})\. "
+    rf"Weirdly though, something about (?P=other)[’\x27]s calmness seemed to be infecting (?:him|her) too\.")
+NODS_NAMED = re.compile(rf'(?P<name>{REPORT_NAME}) swallowed and nodded\.[ \t]*')
+ACCEPTS_REASSURANCE = re.compile(r'Okay[.!]', re.I)
+ASKS_TO_REPEAT = re.compile(r'Say it[.!]', re.I)
+SAYS_IS_SURE = re.compile(r'Of course\.[ \t]+I am sure of it,', re.I)
+
+
+def defender_calls_for_aid(sequence, pos, scene, row):
+    defender = DEFENDER_IN_SHOCK.search(sequence.text(pos - 1) or '')
+    cornered = CORNERED_DEFENDER.fullmatch(row.before)
+    sob = CRIES_WHILE_PLEADING.fullmatch(gap(row))
+    if (not defender or not cornered or not sob or sob['actor'] != cornered['actor']
+            or row.after.strip() or not CALLS_FOR_AID.fullmatch(row.words(0))
+            or not PLEADS_FOR_AID.fullmatch(row.words(1))):
+        return
+    ending = DEFENDER_BEGINNING_TO_CHOKE.match(sequence.text(pos + 3) or '')
+    if not ending or ending['label'] != defender['label']:
+        return
+    rescue, protest = (sequence.row(pos + offset, scene, 1) for offset in (1, 2))
+    rescuer = explicit_owner(rescue)
+    observer = person(sequence, scene, cornered)
+    if (not rescuer or not observer or rescuer == observer or not protest
+            or not ANSWERS_CALL_FOR_AID.fullmatch(rescue.words())
+            or not FIGHTS_RESTRAINT.fullmatch(protest.words())
+            or person(sequence, scene, HELD_BACK.search(rescue.after)) != observer):
+        return
+    candidates = {role for role, data in sequence.roles.items()
+                  if data['label'].casefold() == defender['label'].casefold()
+                  and data.get('scope_scene') == scene}
+    if len(candidates) != 1:
+        return
+    speaker, = candidates
+    if (speaker not in (rescuer, observer)
+            and (proof := sequence.proof(pos - 1, pos + 3, scene, {speaker, rescuer, observer},
+                                        narrated_transitions=True))):
+        yield assignments(speaker, row), proof, set()
+
+
+def doubts_before_repeating_the_plan(sequence, pos, scene, first):
+    if not bare(first) or not DOUBTS_DURING_REASSURANCE.fullmatch(first.words()):
+        return
+    steadies, dismissal, doubt, promise, accepts, repeat = (
+        sequence.row(pos + offset, scene, 1) for offset in (-2, 1, 2, 3, 4, 5)
+    )
+    if (not steadies or not bare(dismissal) or not bare(doubt) or not bare(promise)
+            or not accepts or not bare(repeat) or not SAYS_IS_SURE.fullmatch(steadies.words())
+            or not NO_OBJECTION.fullmatch(dismissal.words()) or not DOUBTS_AGAIN.fullmatch(doubt.words())
+            or not PROMISES_VICTORY.fullmatch(promise.words()) or not ACCEPTS_REASSURANCE.fullmatch(accepts.words())
+            or not ASKS_TO_REPEAT.fullmatch(repeat.words())):
+        return
+    lead = explicit_owner(steadies)
+    calm = CALMS_BY_EXAMPLE.match(sequence.text(pos - 1) or '')
+    nervous = person(sequence, scene, calm)
+    if (not lead or not nervous or lead == nervous or not calm
+            or addressed_owners(calm['other'], sequence.names(scene)) != {lead}
+            or person(sequence, scene, NODS_NAMED.fullmatch(accepts.before)) != nervous):
+        return
+    nonparticipants = {'someone'} if 'calmness of someone who was sure' in steadies.after else set()
+    if proof := sequence.proof(pos - 2, pos + 5, scene, {lead, nervous}, nonparticipants=nonparticipants,
+                               narrated_transitions=True):
+        yield assignments(nervous, first, doubt, accepts), proof, set()
+
+
+def witnessed_defender_and_companion_reactions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 2)):
+            yield from defender_calls_for_aid(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 1)):
+            yield from doubts_before_repeating_the_plan(sequence, pos, scene, row)
+
+
+CHECKS_THE_GROUP = re.compile(r'Are (?:all of you|you all|you lot|everyone) (?:all right|alright|okay)\?', re.I)
+TURNS_TO_CHECK = re.compile(r'(?P<actor>He|She) turned around, (?:all )?(?:frantic|worried)[—–][ \t]*')
+STRUGGLES_TO_SPEAK = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?:got out|managed to say)\.[ \t]+'
+    r'(?:He|She) couldn[’\x27]t even hear (?:himself|herself) talk\.')
+PARTY_ACKNOWLEDGES = re.compile(
+    rf'(?P<first>{REPORT_NAME}) and (?P<second>{REPORT_NAME}) and (?P<third>{REPORT_NAME}) all nodded\.')
+HEALTH_WARNING = re.compile(r'Health under \d+%', re.I)
+NAMED_VIEWPOINT_AFTER_BLAST = re.compile(
+    rf'\bfor a second (?P<name>{REPORT_NAME}) thought a new stampede\b')
+NAMED_FEELS_DANGER = re.compile(
+    rf"(?P<name>{REPORT_NAME})[’\x27]s heart dropped to (?:his|her) stomach\.")
+STAYS_CALM_FOR_OTHERS = re.compile(
+    rf'(?:But )?(?P<name>{REPORT_NAME}) stayed as calm as possible\.[ \t]+'
+    r'(?:He|She) made sure they could see (?:him|her) doing it\.')
+DISTRESSED_CALL = re.compile(r'(?:um|oh|damn|shit|no)[,.!]', re.I)
+INTERRUPTED_ADDRESS = re.compile(rf'(?P<name>{REPORT_NAME})[—–]')
+STARTS_TO_ADDRESS = re.compile(rf'[ \t]+(?P<name>{REPORT_NAME}) began\.[ \t]*')
+REAFFIRMS_THE_PLAN = re.compile(r'We can do this,', re.I)
+REASSURES_FIRMLY = re.compile(r'[ \t]+(?P<actor>he|she) said firmly\.[ \t]*')
+PROMISES_TO_PROTECT = re.compile(r'\bI will hold them\b', re.I)
+KEEPS_FAITH = re.compile(r'I would never fail you,', re.I)
+REPEATS_THE_PROMISE = re.compile(r'[ \t]+(?P<actor>he|she) promised them\.')
+
+
+def checks_after_taking_the_blast(sequence, pos, scene, question):
+    asks = TURNS_TO_CHECK.fullmatch(question.before)
+    report = STRUGGLES_TO_SPEAK.match(question.after)
+    if (not CHECKS_THE_GROUP.fullmatch(question.words()) or not asks or not report
+            or asks['actor'].casefold() != report['actor']
+            or not HEALTH_WARNING.fullmatch(sequence.text(pos - 1) or '')):
+        return
+    response = PARTY_ACKNOWLEDGES.match(sequence.text(pos + 1) or '')
+    viewpoint = person(sequence, scene, NAMED_VIEWPOINT_AFTER_BLAST.search(sequence.text(pos + 2) or ''))
+    before = person(sequence, scene, NAMED_FEELS_DANGER.fullmatch(sequence.text(pos - 10) or ''))
+    if not response or not viewpoint or viewpoint != before or not compatible(sequence.roles[viewpoint], report['actor']):
+        return
+    names = sequence.names(scene)
+    acknowledgments = [addressed_owners(response[key], names) for key in ('first', 'second', 'third')]
+    party = set().union(*acknowledgments)
+    if len(party) != 3 or any(len(role) != 1 for role in acknowledgments) or viewpoint in party:
+        return
+    if proof := sequence.proof(pos - 10, pos + 2, scene, party | {viewpoint}, narrated_transitions=True):
+        yield assignments(viewpoint, question), proof, set()
+
+
+def leader_reassures_the_group(sequence, pos, scene, response):
+    if response.before.strip() or not REAFFIRMS_THE_PLAN.fullmatch(response.words(0)):
+        return
+    alarm, distress, address, promise = (
+        sequence.row(pos + offset, scene, 1) for offset in (-4, -3, -1, 1))
+    calm = person(sequence, scene, STAYS_CALM_FOR_OTHERS.match(sequence.text(pos - 2) or ''))
+    if not calm or not alarm or not distress or not address or not promise:
+        return
+    if (not all(DISTRESSED_CALL.fullmatch(row.words()) for row in (alarm, distress))
+            or not KEEPS_FAITH.fullmatch(promise.words()) or not PROMISES_TO_PROTECT.search(response.words())):
+        return
+    addressed = person(sequence, scene, INTERRUPTED_ADDRESS.fullmatch(address.words()))
+    caller = person(sequence, scene, STARTS_TO_ADDRESS.fullmatch(address.after))
+    speech = REASSURES_FIRMLY.fullmatch(gap(response))
+    repeated = REPEATS_THE_PROMISE.match(promise.after)
+    others = {explicit_owner(alarm), explicit_owner(distress), caller} - {None}
+    if (addressed != calm or len(others) != 3 or calm in others
+            or not speech or not repeated or speech['actor'] != repeated['actor']
+            or not compatible(sequence.roles[calm], speech['actor'])):
+        return
+    if proof := sequence.proof(pos - 4, pos + 1, scene, others | {calm}, narrated_transitions=True):
+        yield [(response.quotes[0], calm)], proof, set()
+
+
+def witnessed_party_reassurance(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)):
+            yield from checks_after_taking_the_blast(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)):
+            yield from leader_reassures_the_group(sequence, pos, scene, row)

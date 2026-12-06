@@ -16451,3 +16451,71 @@ def test_marked_defiance_distinguishes_an_opponents_next_pass_from_a_new_arrival
         assert fragment['parts'] == [{'block': 'thought', 'start': 0, 'end': len(thought)}]
     else:
         assert not restored
+
+
+@pytest.mark.parametrize('continuation', ['But—', 'I agree.'])
+def test_anxious_companion_owns_the_two_objections_and_then_agrees_to_repeat_the_plan(continuation):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reassurance import witnessed_defender_and_companion_reactions
+
+    lines = [
+        '"Of course. I am sure of it," Pavel said with the calmness of someone who was sure.',
+        "Ivo didn't even have experience like Pavel. Weirdly though, something about Pavel's calmness seemed to be infecting him too.",
+        '"But—but what if—"',
+        '"No."',
+        f'"{continuation}"',
+        '"No buts. We are going to win. I promise."',
+        'Ivo swallowed and nodded. "Okay."',
+        '"Say it."',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Pavel')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'pavel' if pos == 0 else None,
+         'basis': 'explicit_reporting_clause' if pos == 0 else None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('"[^"]+"', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    results = list(witnessed_defender_and_companion_reactions(sequence))
+    if continuation == 'But—':
+        assigned, proof, _ = results.pop()
+        assert [(fragment['parts'][0]['block'], speaker) for fragment, speaker in assigned] == [
+            ('2', 'ivo'), ('4', 'ivo'), ('6', 'ivo')]
+        assert [part['block'] for part in proof] == list(map(str, range(8)))
+    assert not results
+
+
+@pytest.mark.parametrize('addressee', ['Pavel', 'Iris'])
+def test_party_reassurance_uses_the_leader_named_before_an_interrupted_address(addressee):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reassurance import witnessed_party_reassurance
+
+    lines = [
+        '“Um!” said Ivo.',
+        '“Damn,” gasped Iris.',
+        'But Pavel stayed as calm as possible. He made sure they could see him doing it.',
+        f'“{addressee}—” Lina began.',
+        '“We can do this,” he said firmly. “I will hold them while you get clear.”',
+        '“I would never fail you,” he promised them.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    known = {0: 'ivo', 1: 'iris'}
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Iris', 'Pavel', 'Lina')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': known.get(pos),
+         'basis': 'explicit_reporting_clause' if pos in known else None,
+         'parts': [{'block': str(pos), 'start': match.start(), 'end': match.end()}]}
+        for pos, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    results = list(witnessed_party_reassurance(sequence))
+    if addressee == 'Pavel':
+        assigned, proof, _ = results.pop()
+        assert assigned == [(fragments[3], 'pavel')]
+        assert [part['block'] for part in proof] == list(map(str, range(6)))
+    assert not results
