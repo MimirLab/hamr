@@ -46,6 +46,49 @@ def test_screen_caption_identifies_the_described_speaker(caption,ambiguous,match
         assert quote==old_quote
 
 
+@pytest.mark.parametrize('new_arrival', [False,True])
+def test_briefing_distinguishes_quoted_news_from_a_narrated_arrival(new_arrival):
+    bridge = 'Someone entered the room.' if new_arrival else 'She was beginning to worry.'
+    texts = [
+        '“Nora,” said Dane, impatient. “We can go together.”',
+        '“Really?”','“We can,” he said. “After winter.”',
+        'Nora blinked at Dane.','The agreement surprised her.',
+        '“I will finish this first,” he told her. “Then we can go.”',
+        'He considered the plans.','“I will finish this week.”',
+        'She kissed him. Then she was back to being Cheerful Nora again.',
+        '“Actually,” she said after they pulled apart. “We got a message from a local team.”',
+        'She frowned. “The gates are starting to fail.”',
+        'She bit her lip. “It could even spread to the valley.”',
+        '“Could it?”',
+        'She nodded. “The valley is protected—” she felt an unexpected pang as she said it—“But what happens when the warning comes?”',
+        bridge,
+        '“I will be ready,” he promised her. He said it confidently.',
+        'Then he finally looked around. The curtains were blue.',
+        '“Where are we?”',
+        '“The north suite,” she said. “It’s your new room.”',
+        '“Huh.”',
+        '“Someone told them,” she said, wincing. “You have a lot of new fans.”',
+        '“Ah.” He blinked. “I… have fans?”',
+        'He remembered the time he helped the people at the ford.',
+        '“Of course you have fans,” said Nora, and she pointed. “Look!”',
+    ]
+    doc = Document('The north suite','text','briefing-narrated-arrivals',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'nora':{'label':'Nora'}}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-459','faithful-460')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if new_arrival:
+        assert new == old
+    else:
+        targets = {'9':'nora','10':'nora','11':'nora','13':'nora','17':'dane','19':'dane','21':'dane'}
+        assert all(row['speaker'] == targets[block] for row in new
+                   if (block:=row['parts'][0]['block']) in targets)
+        assert all(u['cast']['speaker']=='narrator' for u in after['utterances']
+                   if 'said after they pulled apart' in u['text'] or 'He blinked' in u['text'])
+
+
 def test_reviewed_span_uses_the_discovered_role_without_changing_neighboring_ownership():
     from audiobook.dialogue_identity import source_role_id
 

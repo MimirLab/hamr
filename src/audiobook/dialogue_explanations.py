@@ -10,7 +10,7 @@ from .dialogue_analysis import ADVERBIAL_PRONOUN_REPORT, ALTERED_VOICE_REPORT, O
 from .dialogue_context import addressed_owners, compatible, named_roles, protected_ownership, vocative
 from .dialogue_exchange import EMBARRASSED_BEAT, NEW_PARTICIPANT, OBJECTION, SECOND_PERSON, VISIT_BREAK
 from .dialogue_identity import PERSON_TOKEN, heading, normalize_name
-from .dialogue_visits import ENTRY
+from .dialogue_visits import ENTRY, narrative
 
 
 SPEECH_TAG = re.compile(
@@ -679,10 +679,15 @@ def _paragraph_proof(paragraphs):
              'visible_sha256':digest(row.text.encode())} for row in paragraphs]
 
 
-def _uninterrupted_proof(blocks, manual):
+def _uninterrupted_proof(blocks, manual, *, dialogue_parts=None):
     context = [(block,_body_source(block,manual)) for block in blocks]
-    if not any(text is None or ENTRY.search(text) or VISIT_BREAK.search(text) for _,text in context):
-        return _paragraph_proof(Paragraph(block,text,()) for block,text in context)
+    for block, text in context:
+        if text is None:
+            return None
+        prose = text if dialogue_parts is None else narrative(text,dialogue_parts.get(block.id,()),0,len(text))
+        if ENTRY.search(prose) or VISIT_BREAK.search(prose):
+            return None
+    return _paragraph_proof(Paragraph(block,text,()) for block,text in context)
 
 
 def witnessed_commissioned_report_resumption(fragments, roles, blocks, order, speaker, *, manual=None):

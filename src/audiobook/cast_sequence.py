@@ -145,13 +145,14 @@ class SourceSequence:
             return list(narration_index(text,self.positions[self.blocks[index].id],names))
         return []
 
-    def proof(self, first, last, scene, actors, *, nonparticipants=()):
+    def proof(self, first, last, scene, actors, *, nonparticipants=(), narrated_transitions=False):
         if first<0 or last>=len(self.blocks):
             return None
         blocks = self.blocks[first:last+1]
         if any(self.scenes.get(block.id)!=scene for block in blocks):
             return None
-        proof = _uninterrupted_proof(blocks,self.manual)
+        proof = _uninterrupted_proof(
+            blocks,self.manual,dialogue_parts=self.positions if narrated_transitions else None)
         if not proof:
             return None
         names = self.names(scene)
