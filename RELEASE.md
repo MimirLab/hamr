@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows the named speakers through a duel and its aftermath. An expedition’s later broadcast credit also restores the reporter’s earlier introduction and profiles.
+
 - Full Cast assigns the quoted auction briefing to the character who brings the funds and delivers the pass. A separately witnessed rescue keeps the injured speaker’s instructions distinct from the companion’s encouragement.
 
 - Full Cast uses named reporting and action to follow two sides of an investment visit and to ground a duelist’s reactions around the ring.
