@@ -6,6 +6,8 @@ from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
 from .dialogue_role_exchanges import person
+from .core import digest
+from .dialogue_reactions import gap
 
 
 REMOVES_GAG = re.compile(
@@ -193,3 +195,121 @@ def witnessed_commands(sequence):
                 yield from asserts_authority(sequence,pos,scene,row)
             elif DUEL_CALL.fullmatch(row.words(0)):
                 yield from duel_call(sequence,pos,scene,row)
+
+
+APPROVES_REPORT = re.compile(r"very good[.!]",re.I)
+REPORTS_CAMPAIGN = re.compile(r"\bthe [a-z-]+ campaign goes\b",re.I)
+WHISPERS_REPORT = re.compile(rf"[ \t]*whispered (?P<name>{REPORT_NAME})\.[ \t]+He giggled\.[ \t]*")
+RESUMES_CAMPAIGN = re.compile(r"ah[—–][ \t]*and by this time\b",re.I)
+APPROVES_AGAIN = re.compile(r"excellent[,.!]",re.I)
+STATES_NAME_AND_RANK = re.compile(rf"\b(?:I[’\x27]m|I am) (?P<name>{REPORT_NAME}), sir\.",re.I)
+SMILES_AT_MESSENGER = re.compile(rf"(?P<name>{REPORT_NAME}) smiled\.[ \t]*")
+ASKS_FOR_MESSAGE = re.compile(r"\bwhat[’\x27]s this message you have for me\?",re.I)
+STARTLED_MESSENGER = re.compile(
+    rf"[ \t]*(?P<name>{REPORT_NAME}) seemed to remember he[’\x27]d come as a messenger\b[^.!?]{{3,65}}\.[ \t]*")
+REMEMBERS_MESSAGE = re.compile(r"oh[.!]",re.I)
+SUMMONS_SUBORDINATE = re.compile(rf"(?P<name>{REPORT_NAME})[,!]")
+GROWLS_ORDER = re.compile(r"[ \t]*he snarled\.[ \t]*")
+ALLOCATES_FORCES = re.compile(r"\btake your men, all of them\b",re.I)
+HESITATES_ON_ORDER = re.compile(rf"(?P<name>{REPORT_NAME})(?:, [a-z ]{{3,32}},)? hesitated\.[ \t]*")
+QUESTIONS_DEPLOYMENT = re.compile(r"[.… \t]*sir, all (?:two|three|four|five|\d+) divisions\?",re.I)
+ADVANCES_ON_SUBORDINATE = re.compile(
+    rf"(?P<name>{REPORT_NAME}) started advancing on him and (?P<subordinate>{REPORT_NAME}) "
+    r"fell off his seat, stammering,[ \t]*")
+COMPLIES_IMMEDIATELY = re.compile(r"\bimmediately, sir\b",re.I)
+ASKS_PLAN = re.compile(r"what[’\x27]s the plan\?",re.I)
+REPORTS_LEVEL = re.compile(r"it[’\x27]s only level \d+[,.!]",re.I)
+SAID_BY_NAME = re.compile(rf"[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*")
+WHATS_THE_POINT = re.compile(r"yeah, and\?",re.I)
+ASKS_TO_TRY_ALONE = re.compile(r"let me try it on my own\.[ \t]+don[’\x27]t interfere[.!]",re.I)
+INSULTED_LOOK = re.compile(r"She looked at him like he was stupid\.[ \t]*")
+NAMES_IMPULSIVENESS = re.compile(r"you[’\x27]re stupid[,.!]",re.I)
+AGREES_WITH_INSULT = re.compile(r"I know[.!]",re.I)
+INSISTS_ON_TRYING = re.compile(r"\blet me be stupid once in a while\b",re.I)
+GIVES_IN_WITH_SIGH = re.compile(r"[ \t]*she sighed\.[ \t]*")
+RELENTS = re.compile(r"[.… \t]*fine[,.!]",re.I)
+WILL_PULL_OUT = re.compile(r"but if you[’\x27]re\b[^.!?]{5,65}\bI will pull you out[.!]",re.I)
+NODS = re.compile(r"He nodded\.[ \t]*")
+DROPS_COVER = re.compile(r"drop the (?:smoke|cover|shield)[.!]",re.I)
+ADVANCES = re.compile(r"Then he waded straight in\.")
+
+def receives_message(sequence, pos, scene, row):
+    introduction = sequence.row(pos - 2, scene, 1)
+    asks = sequence.row(pos - 1, scene, 1)
+    if not introduction or not asks or not ASKS_FOR_MESSAGE.search(asks.words()):
+        return
+    messenger = person(sequence, scene, STARTLED_MESSENGER.fullmatch(gap(row)))
+    commander = person(sequence, scene, SMILES_AT_MESSENGER.fullmatch(asks.before))
+    if (messenger and commander and messenger != commander
+            and messenger == person(sequence, scene, STATES_NAME_AND_RANK.search(introduction.words()))
+            and (proof := sequence.proof(pos - 2, pos, scene, {messenger, commander}))):
+        yield [(row.quotes[0], messenger)], proof, ()
+
+
+def approves_the_report(sequence, pos, scene, row):
+    begins = sequence.row(pos - 1, scene, 2)
+    resumes, agrees = (sequence.row(pos + i, scene, 1) for i in (1, 2))
+    if (not begins or not bare(resumes) or not agrees or not REPORTS_CAMPAIGN.search(begins.words(0))
+            or not RESUMES_CAMPAIGN.match(resumes.words()) or not APPROVES_AGAIN.fullmatch(agrees.words())):
+        return
+    reported = SAID_BY_NAME.match(agrees.after)
+    commander = person(sequence, scene, reported)
+    subordinate = person(sequence, scene, WHISPERS_REPORT.fullmatch(gap(begins)))
+    if (commander and subordinate and commander != subordinate
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {commander, subordinate}))):
+        end = agrees.parts[0]['end'] + reported.end()
+        witness = {'block':agrees.block.id, 'start':0, 'end':end,
+                   'visible_sha256':digest(agrees.text[:end].encode())}
+        yield assignments(commander, row), [*proof, witness], ()
+
+
+def demands_deployment(sequence, pos, scene, row):
+    hesitation, complies = (sequence.row(pos + i, scene, 1) for i in (1, 2))
+    if (not hesitation or not complies or not GROWLS_ORDER.fullmatch(gap(row))
+            or not QUESTIONS_DEPLOYMENT.match(hesitation.words()) or not COMPLIES_IMMEDIATELY.search(complies.words())):
+        return
+    advances = ADVANCES_ON_SUBORDINATE.fullmatch(complies.before)
+    if not advances:
+        return
+    commander = person(sequence, scene, advances)
+    subordinate = person(sequence, scene, HESITATES_ON_ORDER.fullmatch(hesitation.before))
+    if (commander and subordinate and commander != subordinate
+            and subordinate == sequence.names(scene).get(advances['subordinate'])
+            and subordinate == person(sequence, scene, SUMMONS_SUBORDINATE.fullmatch(row.words(0)))
+            and (proof := sequence.proof(pos, pos + 2, scene, {commander, subordinate}))):
+        yield [(row.quotes[1], commander), *assignments(subordinate, hesitation, complies)], proof, ()
+
+
+def agrees_to_cover(sequence, pos, scene, row):
+    asks, level, alone, insult, order = (
+        sequence.row(pos + i, scene, 1) for i in (-6, -5, -3, -2, 1))
+    skeptical = sequence.row(pos - 4, scene, 1)
+    insists = sequence.row(pos - 1, scene, 2)
+    if (not all((asks, level, alone, insult, order, skeptical, insists)) or not ASKS_PLAN.fullmatch(asks.words())
+            or not REPORTS_LEVEL.fullmatch(level.words()) or not bare(skeptical) or not WHATS_THE_POINT.fullmatch(skeptical.words())
+            or not ASKS_TO_TRY_ALONE.fullmatch(alone.words()) or not INSULTED_LOOK.fullmatch(insult.before)
+            or not NAMES_IMPULSIVENESS.fullmatch(insult.words()) or not AGREES_WITH_INSULT.fullmatch(insists.words(0))
+            or not INSISTS_ON_TRYING.search(insists.words()) or not GIVES_IN_WITH_SIGH.fullmatch(gap(row))
+            or not WILL_PULL_OUT.fullmatch(row.words()) or not NODS.fullmatch(order.before)
+            or not DROPS_COVER.fullmatch(order.words()) or not ADVANCES.match(sequence.text(pos + 2) or '')):
+        return
+    companion = person(sequence, scene, SAID_BY_NAME.fullmatch(asks.after))
+    fighter = person(sequence, scene, SAID_BY_NAME.fullmatch(level.after))
+    if companion and fighter and companion != fighter:
+        if proof := sequence.proof(pos - 6, pos + 2, scene, {companion, fighter}):
+            yield [*assignments(companion, skeptical, insult, row), *assignments(fighter, order)], proof, ()
+
+
+def witnessed_field_orders(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if (row := sequence.row(pos, scene, 1)):
+            if bare(row) and APPROVES_REPORT.fullmatch(row.words()):
+                yield from approves_the_report(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)):
+            if REMEMBERS_MESSAGE.fullmatch(row.words(0)):
+                yield from receives_message(sequence, pos, scene, row)
+            elif ALLOCATES_FORCES.search(row.words()):
+                yield from demands_deployment(sequence, pos, scene, row)
+            elif RELENTS.fullmatch(row.words(0)):
+                yield from agrees_to_cover(sequence, pos, scene, row)

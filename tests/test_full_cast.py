@@ -14260,3 +14260,44 @@ def test_manual_label_remains_in_the_named_explorers_spoken_speculation(addresse
         assert any('she waved around' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
     else:
         assert new == old
+@pytest.mark.parametrize('speaker', ['Dane', 'Ivo'])
+def test_brief_approval_uses_a_named_speaker_distinct_from_the_reporter(speaker):
+    texts = [
+        '“The coastal campaign goes well,” whispered Ivo. He giggled. “Our scouts have returned.”',
+        '“Very good.”',
+        '“Ah—and by this time, the envoys should have arrived.”',
+        f'“Excellent,” said {speaker}. Lina wondered how long they would be waiting.',
+    ]
+    doc = Document('The meeting','text','brief-field-report-approval',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Ivo','Dane','Lina')}}}
+    old,new = [plan(doc,policy,rule_revision=rev)['full_cast']['quotation_fragments']
+               for rev in ('faithful-488','faithful-489')]
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if speaker == 'Dane':
+        approval, = [q for q in new if q['parts'][0]['block']=='1']
+        assert approval['speaker']=='dane'
+        witness, = [p for p in approval['attribution_witness']['parts'] if p['block']=='3']
+        assert texts[3][witness['start']:witness['end']].strip() == '“Excellent,” said Dane.'
+    else:
+        assert new == old
+
+
+def test_cover_agreement_owns_the_speaker_before_the_other_persons_order():
+    texts = [
+        '“What’s the plan?” said Lina.',
+        '“It’s only Level 12,” said Dane.',
+        '“Yeah, and?”','“Let me try it on my own. Don’t interfere.”',
+        'She looked at him like he was stupid. “You’re stupid,” she said.',
+        '“I know.” He shrugged. “Let me be stupid once in a while.”',
+        '“…Fine,” she sighed. “But if you’re about to sink, I will pull you out.”',
+        'He nodded. “Drop the cover.”','Then he waded straight in.',
+    ]
+    doc = Document('The river','text','witnessed-cover-agreement',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'lina':{'label':'Lina'}}}}
+    result = plan(doc,policy,rule_revision='faithful-489')
+    quotes = result['full_cast']['quotation_fragments']
+    assert [q['speaker'] for q in quotes if q['parts'][0]['block'] in {'2','4','6','7'}] == [
+        'lina','lina','lina','lina','dane']
+    assert any('she sighed' in u['text'] and u['cast']['speaker']=='narrator' for u in result['utterances'])
