@@ -8,6 +8,7 @@ from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, year
 from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
 from .cast_embodiment import BODY, CREATURE_BODY, CREATURE_VOICE_FIT
+from .core import digest
 from .dialogue_analysis import visible_source
 from .dialogue_identity import in_scene, person_name, scene_scope
 
@@ -93,21 +94,36 @@ def introduced_voice(analysis, block, witnesses):
 
 
 def reviewed_speaking_descriptions(analysis, *, voice_quality=False):
-    """Carry a narrated introduction to the owner of the reviewed turn."""
+    """Carry a narrated introduction to the owner of a witnessed speaking turn."""
     from .cast_embodiment import body_name
+    from .dialogue_live_speech import CREATURE_SPEECH_IDENTITY
     from .full_cast import authored_ownership
+
+    turns = [(block_id,edits[0],None) for block_id,edits in analysis.manual.items() if len(edits)==1]
+    for fragment in analysis.discovery['quotation_fragments']:
+        witness = fragment.get('attribution_witness',{})
+        if (witness.get('identity')!=CREATURE_SPEECH_IDENTITY or fragment.get('quoted') is not False
+                or len(fragment['parts'])!=1):
+            continue
+        part, = fragment['parts']
+        if part['block'] not in analysis.manual:
+            turns.append((part['block'],{**part,'speaker':fragment['speaker']},witness['parts']))
 
     results = defaultdict(list)
     creature_frames = analysis.source_voice_fit>=CREATURE_VOICE_FIT
     pattern = SPEAKING_CREATURE if creature_frames else SPEAKING_FORM
     scenes = analysis.discovery['block_scenes']
     blocks = tuple(analysis.blocks.values())
-    for block_id, edits in analysis.manual.items():
+    for block_id,edit,witness in turns:
         index = analysis.block_order[block_id]
-        if not index or len(edits)!=1:
+        if not index:
             continue
-        edit, = edits
         turn, introduction = blocks[index], blocks[index-1]
+        if witness is not None and {
+            'block':introduction.id,'start':0,'end':len(introduction.source),
+            'visible_sha256':digest(introduction.source.encode()),
+        } not in witness:
+            continue
         role = edit['speaker']
         if (role=='narrator' or role not in analysis.roles
                 or turn.role!='body' or turn.issue or introduction.role!='body' or introduction.issue

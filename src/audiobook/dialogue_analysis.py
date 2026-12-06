@@ -4251,12 +4251,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 thought_introductions=identity_revision>=292,allow_short_reaction=identity_revision<293,
                 pronoun_thought_tags=identity_revision>=297,ranked_skill_invocations=identity_revision>=298,
                 pronoun_thought_introductions=identity_revision>=301)
+        creature_turns = set()
         if identity_revision>=307:
-            from .dialogue_live_speech import named_creature_speech
+            from .dialogue_live_speech import CREATURE_SPEECH_IDENTITY, named_creature_speech
 
             creatures = list(named_creature_speech(document,block_scenes,turns.values()))
             creature_labels = {(label.casefold(),None):label for _,label,_,_ in creatures}
             creature_roles,_ = bind_names(creature_labels,roles,document.source_sha256)
+            if identity_revision>=308:
+                creature_turns.update(source_turn_id(document.source_sha256,parts) for _,_,parts,_ in creatures)
             reports_without_quotes = chain(reports_without_quotes,(
                 (scene,owner,parts,None,proof) for scene,label,parts,proof in creatures
                 if (owner:=creature_roles.get((label.casefold(),None)))))
@@ -4266,6 +4269,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         'kind':'reported_reply','continued':False,'mixed_delimiters':False}
             attribute(fragment,speaker,'verified_cast_report',observed)
             fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            if identifier in creature_turns:
+                fragment['attribution_witness']['identity'] = CREATURE_SPEECH_IDENTITY
             turns[identifier] = fragment
             recovered = True
         if recovered:

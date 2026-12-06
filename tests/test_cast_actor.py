@@ -2237,3 +2237,44 @@ def test_fantasy_body_routes_require_source_ownership_and_compose_with_an_archet
         claim['statement'] = text
         excluded,_ = cast_actor.project(role,biography)
         assert 'body' not in excluded
+
+
+@pytest.mark.parametrize(('detail','explicit_texture'),[
+    ('The voice that emerged was deep and gravelly.',True),
+    ('The voice that emerged was deep and gravelly for a moment.',False),
+])
+def test_native_creature_turn_supplies_its_narrated_form_and_voice(detail,explicit_texture):
+    from audiobook import cast_claims, cast_evidence, planner
+    from audiobook.dialogue_identity import for_rules
+
+    doc = Document('The gate','epub','native-creature-form',[
+        Block('identity','“It says, Oren the Minotaur—classification—Monster Knight!”',{}),
+        Block('opening','Then the minotaur opened its mouth.',{}),
+        Block('speech','I KNOW WHY YOU HAVE COME.',{}),
+        Block('detail',detail,{}),
+        Block('listener','“Wait,” said Mara.',{}),
+    ])
+    before,after = [planner.plan(doc,{'full_cast':True},rule_revision=revision)
+                    for revision in ('faithful-424','faithful-425')]
+    def reading(result):
+        return [(u['text'],u['cast']['speaker'],u['cast']['reading_parts']) for u in result['utterances']]
+
+    assert reading(before)==reading(after)
+    role, = [r['id'] for r in after['full_cast']['roles'] if r['label']=='Oren']
+    assert 'embodiment' not in before['full_cast']['dossiers'][role]['actor_proposal']
+    proposal = after['full_cast']['dossiers'][role]['actor_proposal']
+    assert proposal['embodiment']['name']=='minotaur'
+    assert proposal['voice_routes']['creature_frame']=='minotaur'
+    assert {'opening','speech'} <= {part['block'] for part in proposal['source_evidence'].values()}
+    graph = Analysis(doc,{},identity_revision=for_rules('faithful-425'),
+                     source_voice_fit=planner.CAST_SOURCE_VOICE_FIT['faithful-425'])
+    packets = list(cast_evidence.packets(graph,4096,role_evidence_revision=cast_evidence.ROLE_EVIDENCE_REVISION))
+    claims = cast_claims.accepted(packets,{'revision':cast_claims.REVISION,'packets':{}})[role]['claims']
+    assert any(claim.get('source_observation')=={'body':'minotaur'} for claim in claims.values())
+    if explicit_texture:
+        assert proposal['profile']['pitch']=='low'
+        assert proposal['profile']['texture']=='dense rough edge'
+        assert 'controlled rough edge' in proposal['reference_direction']
+    else:
+        assert proposal['profile']['texture']=='warm fine grain'
+        assert 'bovine bellow' in proposal['reference_direction']

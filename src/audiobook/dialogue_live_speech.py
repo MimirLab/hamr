@@ -107,6 +107,9 @@ def live_speech_reports(text, quotes, reports, witness):
         reports[last] = {**anchor,'quote':last,'reporting_start':last.end,'reporting_end':last.end}
 
 
+CREATURE_SPEECH_IDENTITY = 'named_creature_speech'
+
+
 def named_creature_speech(document,scenes,fragments):
     """Find capitalized speech after a creature is named and visibly starts speaking."""
     from .cast_displays import GAME_CUE
