@@ -193,3 +193,76 @@ def witnessed_vision_speakers(sequence):
                   *sequence.blocks[last - 4:last + 1]]
         if proof := _uninterrupted_proof(blocks, sequence.manual, dialogue_parts=sequence.positions):
             yield assignments(fighter, question, reply), proof, ()
+
+
+WORKSHOP_CALLS_FOR_FIRE = re.compile(r'fire[.!]', re.I)
+WORKSHOP_CALLS_BIRD = re.compile(rf'Here, (?P<name>{REPORT_NAME})[!.,]')
+WORKSHOP_MAN_CALLS = re.compile(r'[ \t]*the man called\.[ \t]*')
+WORKSHOP_POINTS_AT_TABLE = re.compile(r'The man pointed at the (?:table|workbench)[—–,.]')
+WORKSHOP_PRONOUN_CALL = re.compile(r'[ \t]*(?:he|she) called\.[ \t]*')
+WORKSHOP_BIRD_OPENS_MOUTH = re.compile(rf'(?P<name>{REPORT_NAME}) opened (?:his|her|its) mouth\.')
+WORKSHOP_PRAISES_BIRD = re.compile(r'good bird[,.!]', re.I)
+WORKSHOP_MAN_PRAISES = re.compile(r'[ \t]*said the man, and gave\b')
+WORKSHOP_BREW_NEARLY_DONE = re.compile(r"the brew[’\x27]s almost done[.!]", re.I)
+WORKSHOP_BOY_REPORT = re.compile(r'[ \t]*said the boy\.[ \t]*')
+WORKSHOP_BOY_INSISTS = re.compile(r'[ \t]*the boy insisted\.[ \t]*')
+WORKSHOP_BOY_REITERATES = re.compile(r'this time I mean it[,.!]', re.I)
+WORKSHOP_BOY_GOES_TO_FURNACE = re.compile(r'(?:He|She) scrambled over to the furnace\.[ \t]*')
+WORKSHOP_BIRD_SWOOPS = re.compile(r'[ \t]*(?:he|she) called\.[ \t]+And a phoenix swooped down\b')
+WORKSHOP_ELDER_AGREES_TO_LOOK = re.compile(r"let[’\x27]s see it[.!]", re.I)
+WORKSHOP_BOY_POINTS = re.compile(r'The boy pointed\.[ \t]*')
+WORKSHOP_FIRE_HEATS_BREW = re.compile(
+    r'(?:And )?[Tt]he phoenix gave (?:him|her) what (?:he|she) wanted\.[ \t]+The cauldron lit up[—–]')
+
+
+def directs_bird_at_workbench(sequence, pos, scene, command):
+    earlier, praise = sequence.row(pos - 2, scene, 2), sequence.row(pos + 2, scene, 1)
+    if (not earlier or not praise or not WORKSHOP_PRONOUN_CALL.fullmatch(command.after)
+            or not (call := WORKSHOP_CALLS_BIRD.fullmatch(earlier.words(0)))
+            or not WORKSHOP_MAN_CALLS.fullmatch(gap(earlier))
+            or not (bird := WORKSHOP_BIRD_OPENS_MOUTH.match(sequence.text(pos + 1) or ''))
+            or normalize_name(call['name']) != normalize_name(bird['name'])
+            or not WORKSHOP_PRAISES_BIRD.fullmatch(praise.words())
+            or not WORKSHOP_MAN_PRAISES.match(praise.after)):
+        return
+    speaker = sequence.speaker(earlier.quotes[0])
+    role = sequence.roles.get(speaker, {})
+    if (role.get('scope_scene') == scene and normalize_name(role.get('label', '')) == 'the man'
+            and earlier.quotes[0].get('basis') == praise.quotes[0].get('basis') == 'explicit_reporting_clause'
+            and speaker == sequence.speaker(praise.quotes[0])
+            and all(sequence.scenes.get(block.id) == scene for block in sequence.blocks[pos - 2:pos + 3])):
+        if proof := _uninterrupted_proof(sequence.blocks[pos - 2:pos + 3], sequence.manual,
+                                         dialogue_parts=sequence.positions):
+            yield assignments(speaker, command), proof, ()
+
+
+def demonstrates_brew_with_bird(sequence, pos, scene, command):
+    announces, insists, summons, observes = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-6, 1), (-4, 1), (-3, 1), (-1, 2)))
+    if (command.after.strip() or not announces or not insists or not summons or not observes
+            or not WORKSHOP_BREW_NEARLY_DONE.fullmatch(announces.words()) or not WORKSHOP_BOY_REPORT.fullmatch(announces.after)
+            or not WORKSHOP_BOY_REITERATES.fullmatch(insists.words()) or not WORKSHOP_BOY_INSISTS.fullmatch(insists.after)
+            or not WORKSHOP_BOY_GOES_TO_FURNACE.fullmatch(summons.before)
+            or not WORKSHOP_CALLS_BIRD.fullmatch(summons.words()) or not WORKSHOP_BIRD_SWOOPS.match(summons.after)
+            or not WORKSHOP_ELDER_AGREES_TO_LOOK.fullmatch(observes.words())
+            or not WORKSHOP_FIRE_HEATS_BREW.match(sequence.text(pos + 1) or '')):
+        return
+    speaker = sequence.speaker(announces.quotes[0])
+    role = sequence.roles.get(speaker, {})
+    if (role.get('scope_scene') == scene and normalize_name(role.get('label', '')) == 'the boy'
+            and announces.quotes[0].get('basis') == 'explicit_reporting_clause'
+            and all(sequence.scenes.get(block.id) == scene for block in sequence.blocks[pos - 6:pos + 2])):
+        if proof := _uninterrupted_proof(sequence.blocks[pos - 6:pos + 2], sequence.manual,
+                                         dialogue_parts=sequence.positions):
+            yield assignments(speaker, insists, summons, command), proof, ()
+
+
+def witnessed_workshop_demonstrations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if not (row := sequence.row(pos, scene, 1)) or not WORKSHOP_CALLS_FOR_FIRE.fullmatch(row.words()):
+            continue
+        if WORKSHOP_POINTS_AT_TABLE.match(row.before):
+            yield from directs_bird_at_workbench(sequence, pos, scene, row)
+        elif WORKSHOP_BOY_POINTS.fullmatch(row.before):
+            yield from demonstrates_brew_with_bird(sequence, pos, scene, row)

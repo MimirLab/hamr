@@ -80,6 +80,47 @@ def gap(row):
     return row.text[row.parts[0]['end']:row.parts[1]['start']]
 
 
+NOTICE_ONLOOKERS = re.compile(
+    rf'(?:Then )?(?P<name>{NAME}) blinked, looked around[—–][^.!?]{{5,70}}\b(?:gaping|staring) at (?:him|her)\b')
+NOTICES_WITH_INTERJECTION = re.compile(r'oh[,.!]', re.I)
+SCRATCHES_HEAD_AFTER_CONFUSION = re.compile(
+    r'[ \t]*(?P<actor>he|she) said\.[ \t]+(?:He|She) scratched (?:his|her) head (?:looking|seeming) baffled\b')
+SECOND_SHORT_GREETING = re.compile(r'hey[,.!]', re.I)
+UNANSWERED_GREETING = re.compile(
+    r'(?P<actor>He|She) stood there, (?:as though|as if|apparently) waiting for someone to say something\.'
+    r'[ \t]+No one did\.')
+RESTARTS_WITH_UM = re.compile(r'(?:uh|um|er)[,.!]', re.I)
+NAMED_NO_RESPONSE_TAG = re.compile(rf'[ \t]*said (?P<name>{NAME})\.[ \t]*')
+ANNOUNCES_NEXT_TASK = re.compile(r"I[’\x27]m going to get the\b", re.I)
+
+
+def witnessed_unanswered_greetings(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        first = sequence.row(pos, scene, 1)
+        if not first or first.before.strip() or not NOTICES_WITH_INTERJECTION.fullmatch(first.words()):
+            continue
+        notice = NOTICE_ONLOOKERS.match(sequence.text(pos - 1) or '')
+        response = SCRATCHES_HEAD_AFTER_CONFUSION.match(first.after)
+        greeting, restart = sequence.row(pos + 1, scene, 1), sequence.row(pos + 3, scene, 2)
+        waits = UNANSWERED_GREETING.fullmatch(sequence.text(pos + 2) or '')
+        if (not notice or not response or not greeting or not waits or not restart or greeting.before.strip()
+                or not SECOND_SHORT_GREETING.fullmatch(greeting.words()) or not RESTARTS_WITH_UM.fullmatch(restart.words(0))
+                or not ANNOUNCES_NEXT_TASK.match(restart.words())):
+            continue
+        owners = addressed_owners(notice['name'], sequence.names(scene))
+        tag = NAMED_NO_RESPONSE_TAG.fullmatch(gap(restart))
+        spoken = REPORT.fullmatch(greeting.after)
+        if (len(owners)!=1 or not tag or owners!=addressed_owners(tag['name'],sequence.names(scene)) or not spoken
+                or response['actor']!=spoken['actor'].casefold() or response['actor']!=waits['actor'].casefold()):
+            continue
+        actor, = owners
+        if (compatible(sequence.roles[actor], response['actor'])
+                and (proof := sequence.proof(pos - 1, pos + 3, scene, {actor},
+                                             nonparticipants={'someone'}, narrated_transitions=True))):
+            yield assignments(actor, first, greeting), proof, ()
+
+
 def started_by(sequence, pos, scene, pattern):
     text = sequence.text(pos)
     if text:

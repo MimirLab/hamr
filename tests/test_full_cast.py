@@ -16114,3 +16114,65 @@ def test_rejection_uses_the_named_recipient_and_consistent_action(questioner):
     readings = [q for q in new if q['parts'][0]['block'] in {'2','6'}]
     assert len(readings)==3 and {q['speaker'] for q in readings} == {'ari'}
     assert all(q['attribution_witness']['parts'][0]['block']=='0' for q in readings)
+
+
+@pytest.mark.parametrize('bird', ['Little Blue', 'Little Green'])
+def test_workshop_commands_keep_the_two_vision_speakers_distinct(bird):
+    lines = [
+        '“Here, Little Blue!” the man called. “Here, bird!”',
+        'A phoenix flew down from the rafters.',
+        'The man pointed at the workbench—he had two plates ready. “Fire!” he called.',
+        f'{bird} opened its mouth. The plates fused.',
+        '“Good bird,” said the man, and gave the bird a piece of bread.',
+        '***',
+        '“What is it?” said the old man.',
+        '“The brew’s almost done!” said the boy.',
+        '“You always say that,” the old man grumbled.',
+        '“This time I mean it,” the boy insisted.',
+        'He scrambled over to the furnace. “Here, Little Yellow!” he called. And a phoenix swooped down.',
+        'The old man watched the bird with care.',
+        '“All right,” he said, folding his arms. “Let’s see it.”',
+        'The boy pointed. “Fire!”',
+        'And the phoenix gave him what he wanted. The cauldron lit up—the brew bubbled and thickened.',
+    ]
+    doc = Document('The workshop', 'epub', 'vision-workshop-demonstrations', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                     for rule in ('faithful-515', 'faithful-516')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    roles = {role['id']: role['label'] for role in after['full_cast']['roles']}
+    brew = [q for q in new if q['parts'][0]['block'] in {'9', '10', '13'}]
+    assert len(brew) == 3 and all(roles[q['speaker']] == 'the boy' and q.get('attribution_witness') for q in brew)
+    workbench, = [q for q in new if q['parts'][0]['block'] == '2']
+    if bird == 'Little Blue':
+        assert roles[workbench['speaker']] == 'the man' and workbench.get('attribution_witness')
+    else:
+        assert workbench == next(q for q in old if q['parts'][0]['block'] == '2')
+
+
+@pytest.mark.parametrize('final_speaker', ['Arin', 'Micah'])
+def test_unanswered_greetings_require_a_later_tag_for_the_same_speaker(final_speaker):
+    lines = [
+        '“I saw it,” said Arin.',
+        '“So did I,” said Micah.',
+        'Then Arin blinked, looked around—apparently the whole crowd was staring at him.',
+        '“Oh,” he said. He scratched his head looking baffled.',
+        '“Hey,” he said.',
+        'He stood there, as if waiting for someone to say something. No one did.',
+        f'“Uh,” said {final_speaker}. “I’m going to get the keys.”',
+    ]
+    doc = Document('The gallery', 'epub', 'unanswered-greeting', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    old, new = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                for rule in ('faithful-515', 'faithful-516')]
+    before, after = [{q['parts'][0]['block']:q for q in result['full_cast']['quotation_fragments']
+                      if q['parts'][0]['block'] in {'3', '4'}} for result in (old, new)]
+    assert set(before) == set(after) == {'3', '4'}
+    if final_speaker == 'Arin':
+        roles = {role['id']: role['label'] for role in new['full_cast']['roles']}
+        assert all(roles[q['speaker']] == 'Arin' and q.get('attribution_witness') for q in after.values())
+    else:
+        assert before == after

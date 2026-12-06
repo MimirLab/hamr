@@ -4649,6 +4649,15 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                              accepts_a_speechless_opponents_challenge(sequence),
                              witnessed_protection_and_departure(sequence), witnessed_commentator_nicknames(sequence),
                              handoffs)
+        if identity_revision>=399:
+            from .dialogue_bargaining import witnessed_refusals_and_counteroffers
+            from .dialogue_companion_turns import witnessed_gift_greetings
+            from .dialogue_reactions import witnessed_unanswered_greetings
+            from .dialogue_replay import witnessed_workshop_demonstrations
+
+            handoffs = chain(witnessed_workshop_demonstrations(sequence),
+                             witnessed_gift_greetings(sequence), witnessed_refusals_and_counteroffers(sequence),
+                             witnessed_unanswered_greetings(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

@@ -6,6 +6,7 @@ from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_explanations import _uninterrupted_proof
+from .dialogue_reactions import gap
 
 
 DEMAND = re.compile(r'I (?:want|need|must have) (?:two|three|four|five|\d+) [^.!?]{3,100}[,.!]',re.I)
@@ -246,3 +247,46 @@ def bargaining_turns(sequence):
             yield from acknowledges_advice(sequence,pos,scene,row)
         elif DELIVERS_TERMS.match(words) and SIGNING_WORDS.search(words):
             yield from draws_up_contract(sequence,pos,scene,row)
+
+
+DECLINES_TO_LISTEN = re.compile(r"(?:I )?don[’\x27]t care[.!]", re.I)
+WALKS_WITH_LISTENER = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:sidled up|walked up|fell into step) next to (?:him|her)\.[ \t]*')
+LISTENER_KEEPS_WALKING = re.compile(rf"(?P<name>{REPORT_NAME}) (?:certainly )?wasn[’\x27]t slowing for (?:him|her)\.")
+GETS_TO_THE_POINT = re.compile(r"\bI didn[’\x27]t just come to congratulate you[,.!]", re.I)
+HAS_A_SITUATION = re.compile(r'\bI have (?:a bit of )?a[.… \t]+situation\?', re.I)
+OFFERS_A_TREASURE = re.compile(r"I[’\x27]ll give you an? [A-Z]-rank (?:[A-Z][a-z]+ )?treasure[!.]")
+STOPS_FOR_THE_OFFER = re.compile(rf'(?P<name>{REPORT_NAME}) stopped, looked at (?:him|her) sideways\.[ \t]*')
+SETS_A_TIME_LIMIT = re.compile(r'you have (?:thirty|twenty|ten|five|\d+) seconds[.!]', re.I)
+REPORTS_A_FEUD = re.compile(r"excellent[!.][ \t]+so\b.*\bI[’\x27]ve got this feud\b", re.I)
+SELLER_SWALLOWS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) swallowed\.[ \t]*')
+LICKS_LIPS_BEFORE_CLOSING = re.compile(r'(?:He|She) licked (?:his|her) lips\.[ \t]*')
+RESUMES_OFFER = re.compile(r'long story short,\s+.*\bwhat do you say\?', re.I)
+SELLER_WORRIES = re.compile(rf'But (?P<name>{REPORT_NAME}) was looking ready to tear (?:his|her) hair out\.')
+
+
+def follows_witnessed_request_and_counteroffer(sequence, pos, scene, refusal):
+    approaches, hints, offer, listens, feud, resumes = (sequence.row(pos + step, scene, count)
+        for step, count in ((-2,2), (-1,2), (1,1), (2,1), (3,2), (4,1)))
+    if (not bare(refusal) or not approaches or not hints or not offer or not listens or not feud or not resumes
+            or not GETS_TO_THE_POINT.search(hints.words(0)) or not HAS_A_SITUATION.search(hints.words())
+            or not OFFERS_A_TREASURE.match(offer.words()) or not SETS_A_TIME_LIMIT.fullmatch(listens.words())
+            or not REPORTS_A_FEUD.match(feud.words(0)) or not RESUMES_OFFER.fullmatch(resumes.words())
+            or not LICKS_LIPS_BEFORE_CLOSING.fullmatch(resumes.before) or resumes.after.strip()):
+        return
+    seller = participant(sequence, scene, WALKS_WITH_LISTENER.fullmatch(gap(approaches)))
+    buyer = participant(sequence, scene, STOPS_FOR_THE_OFFER.fullmatch(listens.before))
+    confirms = participant(sequence, scene, SELLER_WORRIES.match(sequence.text(pos + 7) or ''))
+    if (seller and buyer and seller != buyer and seller == confirms
+            and buyer == participant(sequence, scene, LISTENER_KEEPS_WALKING.search(hints.before))
+            and seller == participant(sequence, scene, SELLER_SWALLOWS.fullmatch(gap(feud)))
+            and (proof := sequence.proof(pos - 2, pos + 4, scene, {seller, buyer}, narrated_transitions=True))):
+        confirmation = _uninterrupted_proof((sequence.blocks[pos + 7],), sequence.manual)
+        if confirmation:
+            yield [*assignments(buyer, refusal), *assignments(seller, resumes)], proof + confirmation, ()
+
+
+def witnessed_refusals_and_counteroffers(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and DECLINES_TO_LISTEN.fullmatch(row.words()):
+            yield from follows_witnessed_request_and_counteroffer(sequence, pos, scene, row)

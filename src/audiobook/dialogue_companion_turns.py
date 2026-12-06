@@ -726,3 +726,41 @@ def witnessed_gala_and_match_partners(sequence):
             yield from declines_the_named_galas_invitation(sequence, pos, scene, row)
         elif (row := sequence.row(pos, scene, 2)) and GIVES_COMPANION_CONFIDENCE.fullmatch(row.words(0)):
             yield from reassures_a_fighter_during_preparation(sequence, pos, scene, row)
+
+
+OPENS_DOOR_TO_VISITORS = re.compile(rf'(?P<name>{REPORT_NAME}) went to open the door\.')
+VISITORS_CONGRATULATE = re.compile(r'(?:congrats|congratulations)[!.]', re.I)
+TWO_VISITORS_ARRIVE = re.compile(rf'There (?:were|stood) (?P<first>{REPORT_NAME}) and (?P<second>{REPORT_NAME})[;,.]')
+REMOVES_PARTY_STREAMER = re.compile(
+    rf'\b(?:streamer|party blower)\b[^.!?]{{2,55}}\bin (?P<name>{REPORT_NAME})[’\x27]s mouth\.'
+    r'[ \t]+(?:He|She) was blowing on it\b[^.!?]{2,45}\.[ \t]+Then (?:he|she) took it out\.[ \t]*')
+EXCLAIMS_CONGRATULATIONS = re.compile(r'[ \t]*(?P<actor>He|She) exclaimed\.[ \t]*')
+CONFIRMS_FEAT = re.compile(r'you did it[.!]', re.I)
+PRESENTS_OWN_GIFT = re.compile(r'\bI made it for you[.!]', re.I)
+PUTS_STREAMER_DOWN = re.compile(r'(?:Then )?(?:he|she) bent over, put down the (?:streamer|party blower)\b')
+GIFT_SIGNED_BY_VISITOR = re.compile(rf'[—–][ \t]*your friend (?P<name>{REPORT_NAME})[.!]?[”"]')
+
+
+def congratulations_from_the_gift_bearer(sequence, pos, scene, congratulations):
+    opening, gift = sequence.row(pos - 1, scene, 1), sequence.row(pos + 1, scene, 1)
+    visitors = TWO_VISITORS_ARRIVE.match(congratulations.before)
+    blower = REMOVES_PARTY_STREAMER.search(congratulations.before)
+    if (not bare(opening) or not VISITORS_CONGRATULATE.fullmatch(opening.words())
+            or not visitors or not blower or not gift or not EXCLAIMS_CONGRATULATIONS.fullmatch(congratulations.after)
+            or not PUTS_STREAMER_DOWN.match(gift.before) or not PRESENTS_OWN_GIFT.search(gift.words())):
+        return
+    speaker = person(sequence, scene, blower)
+    visitor_ids = {person(sequence, scene, {'name': visitors[key]}) for key in ('first','second')}
+    listener = person(sequence, scene, OPENS_DOOR_TO_VISITORS.match(sequence.text(pos - 2) or ''))
+    signed = GIFT_SIGNED_BY_VISITOR.search(sequence.text(pos + 2) or '')
+    if (speaker and listener and speaker in visitor_ids and listener not in visitor_ids
+            and len(visitor_ids - {None}) == 2 and speaker == person(sequence, scene, signed)
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, visitor_ids | {listener}, narrated_transitions=True))):
+        yield assignments(speaker, congratulations), proof, ()
+
+
+def witnessed_gift_greetings(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and CONFIRMS_FEAT.fullmatch(row.words()):
+            yield from congratulations_from_the_gift_bearer(sequence, pos, scene, row)
