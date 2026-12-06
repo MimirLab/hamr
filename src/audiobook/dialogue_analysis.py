@@ -4253,6 +4253,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_explanations import witnessed_acknowledged_warnings
 
             handoffs = chain(witnessed_acknowledged_warnings(sequence,reports),handoffs)
+        if identity_revision>=322:
+            from .dialogue_identified_exchanges import paired_greeting_turns
+
+            handoffs = chain(paired_greeting_turns(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

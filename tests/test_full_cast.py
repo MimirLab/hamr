@@ -12225,3 +12225,37 @@ def test_introduced_guest_can_identify_a_host_by_first_name(guest_tag,other_host
     owners = [row['speaker'] for row in new['full_cast']['quotation_fragments']
               if row['parts'][0]['block'] in ('0','4')]
     assert owners==[alias['role'],alias['role']]
+
+
+@pytest.mark.parametrize('echo,pronoun,travel_partner,expected',[
+    ('Ivo','she','Ivo',{'1','5'}),
+    ('Rowan','she','Ivo',set()),
+    ('Ivo','he','Ivo',set()),
+    ('Ivo','she','Rowan',{'1'}),
+])
+def test_greeting_and_parallel_gestures_ground_the_first_visitors_replies(echo,pronoun,travel_partner,expected):
+    lines = [
+        f'The latch clicked. “Hello!” said Lina. There stood Ivo with her as well. She nodded. So did {echo}.',
+        f'“You made it!” {pronoun} said, smiling. “Wonderful!”',
+        '“Yeah.”',
+        '“The climb looked steep,” said Ivo.',
+        '“Thanks.”',
+        f'“What did I tell you?” {pronoun} said. “The path is clear. {travel_partner} and I plan to set off soon.”',
+        '“Right,” said Ivo.',
+    ]
+    doc = Document('The station','epub','paired-greeting',[
+        Block(str(index), source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{'lina':{'label':'Lina'},'ivo':{'label':'Ivo'},'rowan':{'label':'Rowan'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-438','faithful-439')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    changed = [q for prior,q in zip(before,after,strict=True) if prior!=q]
+    assert {q['parts'][0]['block'] for q in changed}==expected
+    assert len(changed)==2*len(expected)
+    for row in changed:
+        assert row['speaker']=='lina'
+        assert row['basis']=='verified_cast_report'
+        for part in row['attribution_witness']['parts']:
+            actual = lines[int(part['block'])][part['start']:part['end']]
+            assert digest(actual.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'The latch clicked' in unit['text'])

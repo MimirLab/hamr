@@ -2,11 +2,11 @@
 from collections import defaultdict
 import re
 
-from .cast_sequence import REPORT, assignments, bare
+from .cast_sequence import ACKNOWLEDGMENT, REPORT, assignments, bare
 from .dialogue_continuity import NUMBERED_SECTION, verified_parts
 from .dialogue_exchange import SECOND_PERSON
 from .dialogue_identity import PERSON_TOKEN, heading, in_scene, normalize_name, person_name, scene_scope
-from .dialogue_reactions import INTERJECTION, gap
+from .dialogue_reactions import INTERJECTION, THANKS, gap
 from .dialogue_witnessed_turns import AFFIRMS, reported_name
 
 
@@ -81,6 +81,13 @@ COMPANION_REACTION = re.compile(
     r'(?:gave|let out) a (?:snort|scoff)|snorted|scoffed)'
     r'(?: [a-z]+ly)?\.[ \t]*$')
 COMPANION_SHORT_REPORT = re.compile(rf'[ \t]+(?:snorted|scoffed)[ \t]+(?P<name>{PERSON_TOKEN})\.[ \t]+')
+GREETING = re.compile(r'(?:hi|hello|hey|good (?:morning|afternoon|evening))[.!]',re.I)
+ARRIVAL_WITH_COMPANION = re.compile(
+    rf'[ \t]+(?:said|called) (?P<speaker>{NAME})\.[ \t]+'
+    rf'There (?:was|stood) (?P<companion>{NAME}) with (?P<with>him|her)(?: too| as well)?\.[ \t]+'
+    rf'(?P<actor>He|She) (?:waved|nodded|smiled)\.[ \t]+So did (?P<echo>{NAME})\.[ \t]*')
+COMPANION_PLAN = re.compile(
+    rf'(?<![\w’\x27])(?P<companion>{NAME}) and I (?:are (?:off|going|about) to|will|plan to|intend to)\b')
 
 
 def safe_names(sequence,scene):
@@ -137,6 +144,49 @@ def companion_reaction_turns(sequence):
                     break
             if repeated_name.search(source):
                 break
+
+
+def paired_greeting_turns(sequence):
+    """Follow a named greeter through an explicitly contrasted companion's replies."""
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        greeting = sequence.row(pos,scene,1)
+        if (not greeting or not GREETING.fullmatch(greeting.words())
+                or greeting.quotes[0].get('basis')!='explicit_reporting_clause'
+                or not (arrival:=ARRIVAL_WITH_COMPANION.fullmatch(greeting.after))):
+            continue
+        names = sequence.names(scene)
+        owner = sequence.owner(greeting)
+        companion = names.get(arrival['companion'])
+        pronoun = arrival['actor'].casefold()
+        if (not owner or names.get(arrival['speaker'])!=owner or not companion or companion==owner
+                or names.get(arrival['echo'])!=companion
+                or arrival['with']!=('her' if pronoun=='she' else 'him')):
+            continue
+        reply = sequence.row(pos+1,scene,2)
+        if not bare(reply) or not (tag:=reply.tag()) or tag['actor'].casefold()!=pronoun:
+            continue
+        actors = {owner,companion}
+        if proof:=sequence.proof(pos,pos+1,scene,actors):
+            yield assignments(owner,reply),proof,set()
+        else:
+            continue
+
+        acknowledgment, interjection, thanks, resumed, assent = (
+            sequence.row(pos+offset,scene,count)
+            for offset,count in ((2,1),(3,1),(4,1),(5,2),(6,1)))
+        if (not bare(acknowledgment) or not ACKNOWLEDGMENT.fullmatch(acknowledgment.words())
+                or not bare(thanks) or not THANKS.fullmatch(thanks.words())
+                or not interjection or interjection.before.strip()
+                or reported_name(sequence,scene,interjection)!=companion
+                or not bare(resumed) or not (tag:=resumed.tag()) or tag['actor'].casefold()!=pronoun
+                or not assent or assent.before.strip()
+                or not ACKNOWLEDGMENT.fullmatch(assent.words().rstrip(',!.?')+'.')
+                or reported_name(sequence,scene,assent)!=companion):
+            continue
+        partners = {names.get(match['companion']) for match in COMPANION_PLAN.finditer(resumed.words())}
+        if partners=={companion} and (proof:=sequence.proof(pos,pos+6,scene,actors)):
+            yield assignments(owner,resumed),proof,set()
 
 
 def screen_caption_handoffs(sequence):
