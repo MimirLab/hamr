@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can retain a defense captain’s identity across a rescue and use a witnessed warning to ground the character’s following styled skill call.
+
 - Full Cast can attribute short reactions to the listener when a news report and its follow-up independently establish both speakers.
 
 - Full Cast can recover a challenger’s short name from a corroborated recognition. It can also distinguish a companion’s congratulations from the storyteller’s following question.
