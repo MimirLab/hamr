@@ -13799,3 +13799,21 @@ def test_the_contract_counterparty_keeps_the_witnessed_signoff(clapper):
     recovered = [roles[q['speaker']] for q in quotes
                  if any(p['block'] == 'hands_over' for p in q.get('attribution_witness', {}).get('parts', ()))]
     assert recovered == (['Soren', 'Soren'] if clapper == 'Soren' else [])
+
+
+@pytest.mark.parametrize('respondent', ['Lea', 'Bram'])
+def test_contract_warning_uses_the_named_response_after_the_instruction(respondent):
+    book = Document('The docks', 'epub', 'warning-before-a-deal', [
+        Block('other', '“I will wait here,” said Bram.', {}),
+        Block('observation', '“He seemed friendly,” said Lea.', {}),
+        Block('caution', '“Be careful,” said Niko.', {}),
+        Block('clarification', '“What do you mean?”', {}),
+        Block('instruction', '“If anyone offers you a deal, do not take it. Come to me. I will handle it.”', {}),
+        Block('confirmation', f'“Oh!” {respondent} blinked. “Okay.”', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-476')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    restored = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] in {'clarification','instruction'}
+                and any(part['block'] == 'confirmation' for part in q.get('attribution_witness', {}).get('parts', ()))}
+    assert restored == ({'clarification':'Lea','instruction':'Niko'} if respondent == 'Lea' else {})

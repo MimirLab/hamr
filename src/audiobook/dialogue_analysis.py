@@ -4458,6 +4458,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_contract_exchange import witnessed_contract_exchange
 
             handoffs = chain(witnessed_contract_exchange(sequence),handoffs)
+        if identity_revision>=359:
+            from .dialogue_arrivals import witnessed_arrival_warning
+
+            handoffs = chain(witnessed_arrival_warning(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
