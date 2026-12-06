@@ -131,11 +131,50 @@ def described_conversation_speakers(sequence,pos,scene):
         yield descriptor,owner,scene,proof,'introduced_conversation_speaker'
 
 
-def named_descriptive_speakers(sequence):
+PANEL_REPORTS_MAN = re.compile(
+    r'[ \t]*said (?P<label>the man)\.[ \t]+He was red-faced\.[ \t]*')
+PANEL_NAME = re.compile(rf'(?P<name>{PERSON_TOKEN}) {PERSON_TOKEN}(?: {PERSON_TOKEN})?')
+PANEL_LEVEL = re.compile(r'Essence Level \d+')
+SPEAKER_CALLS_FOR_ATTENTION = re.compile(
+    r"Yeah, you![ \t]+I[’\x27]m talking to you!", re.I)
+ADDRESSES_MAN_BY_NAME = re.compile(rf'Quiet, (?P<name>{PERSON_TOKEN})[,.!]')
+
+
+def descriptor_named_by_identification_panel(sequence, pos, scene):
+    call = sequence.row(pos, scene, 1)
+    if not call or call.before.strip() or not SPEAKER_CALLS_FOR_ATTENTION.fullmatch(call.words()):
+        return
+    actor = call.quotes[0]
+    report = PANEL_REPORTS_MAN.fullmatch(call.after)
+    panel = PANEL_NAME.fullmatch(sequence.text(pos + 1) or '')
+    interruption = sequence.row(pos + 4, scene, 2)
+    if (actor.get('basis') != 'explicit_reporting_clause' or not report or not panel or not interruption
+            or not PANEL_LEVEL.fullmatch(sequence.text(pos + 2) or '')):
+        return
+    address = ADDRESSES_MAN_BY_NAME.fullmatch(interruption.words(0))
+    if not address or address['name'] != panel['name']:
+        return
+    descriptor = scoped_role(sequence, scene, report['label'])
+    named = sequence.names(scene).get(panel['name'])
+    interrupter = interruption.quotes[0]
+    if (not descriptor or not named or descriptor != sequence.speaker(actor)
+            or descriptor == named or scene_scope(sequence.roles[named]) is not None
+            or interrupter.get('basis') != 'explicit_reporting_clause'
+            or sequence.speaker(interrupter) in (None, descriptor, named)
+            or competing_description(sequence, scene, report['label'])):
+        return
+    if proof := sequence.proof(pos, pos + 4, scene, {descriptor, named, sequence.speaker(interrupter)}):
+        yield descriptor, named, scene, proof, 'identified_speaking_combatant'
+
+
+def named_descriptive_speakers(sequence, *, identification_panels=False):
     matches = defaultdict(list)
+    witnesses = [addressed_returning_speakers, described_conversation_speakers]
+    if identification_panels:
+        witnesses.append(descriptor_named_by_identification_panel)
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
-        for identify in (addressed_returning_speakers,described_conversation_speakers):
+        for identify in witnesses:
             for link in identify(sequence,pos,scene):
                 matches[link[0]].append(link)
     for links in matches.values():

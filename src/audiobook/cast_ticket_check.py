@@ -63,15 +63,22 @@ def _checked_speakers(ticket,blocks,decisions,readings):
     return actors
 
 
-def _speaker_result(ticket,roles,blocks,decisions,readings):
+def _speaker_result(ticket,roles,blocks,decisions,readings,identity_links=()):
     actors = _checked_speakers(ticket,blocks,decisions,readings)
     if not actors:
         return {'status':'inconclusive','reason':'The exact reading range could not be verified.'}
     result = {'actual':[{'id':actor,'label':roles.get(actor,{}).get('label',actor)} for actor in sorted(actors)]}
     target = ticket['expected']
-    expected = {target['id']} if target.get('id') in roles else {
-        actor for actor,role in roles.items()
-        if normalize_name(target['label']) in {normalize_name(form) for form in (role['label'],*role.get('aliases',()))}}
+    identifier = target.get('id')
+    if identifier in roles:
+        expected = {identifier}
+    else:
+        linked = {link['role'] for link in identity_links
+                  if identifier and link.get('kind') == 'alias' and link.get('from_role') == identifier
+                  and link.get('role') in roles}
+        expected = linked or {
+            actor for actor,role in roles.items()
+            if normalize_name(target['label']) in {normalize_name(form) for form in (role['label'],*role.get('aliases',()))}}
     if len(expected)>1:
         return {**result,'status':'inconclusive','reason':'The expected speaker matches more than one role.'}
     return {**result,'status':'already_correct' if actors==expected else 'still_wrong'}
@@ -104,5 +111,6 @@ def verify(store,ids,*,source_only=False):
                 readings[part['block']].append((part['start'],part['end'],cast['speaker']))
         checks.extend({'ticket':row['id'],'expected':row['expected'],'rule_revision':plan['rule_revision'],
                        'plan_sha256':plan['plan_sha256'],'mode':mode,
-                       **_speaker_result(row,roles,blocks,decisions,readings)} for row in tickets)
+                       **_speaker_result(row,roles,blocks,decisions,readings,
+                                         plan['full_cast'].get('identity_links',()))} for row in tickets)
     return {'schema_version':1,'checks':checks}

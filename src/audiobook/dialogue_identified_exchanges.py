@@ -5,6 +5,7 @@ import re
 from .cast_sequence import ACKNOWLEDGMENT, REPORT, assignments, bare
 from .dialogue_continuity import NUMBERED_SECTION, verified_parts
 from .dialogue_exchange import SECOND_PERSON
+from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import PERSON_TOKEN, heading, in_scene, normalize_name, person_name, scene_scope
 from .dialogue_reactions import INTERJECTION, THANKS, gap
 from .dialogue_witnessed_turns import AFFIRMS, reported_name
@@ -406,3 +407,94 @@ def identified_exchanges(sequence):
             yield from voice_after_a_hug(sequence,pos,scene)
         elif len(group)==2:
             yield from negotiating_officer(sequence,pos,scene)
+
+
+FIRST_REBUKE = re.compile(r'Are you crazy[?!]+', re.I)
+GRABS_AND_PULLS_ASIDE = re.compile(
+    r'\bgrabbed (?:him|her) by the arm and yanked (?:him|her) behind the tree\.[ \t]+'
+    r'(?:He|She) came face to face with an angry looking (?:lady|man)\b')
+ASKS_ABOUT_DEATH_WISH = re.compile(r'Do you have a death wish[?!]+', re.I)
+HISSES_REBUKE = re.compile(r'[ \t]*(?:She|He) hissed\.[ \t]*')
+USES_IDENTIFICATION = re.compile(r'(?:He|She) identified (?:him|her)\.')
+IDENTIFICATION_NAME = re.compile(rf'(?P<name>{PERSON_TOKEN}) {PERSON_TOKEN}(?: {PERSON_TOKEN})?')
+IDENTIFICATION_LEVEL = re.compile(r'Essence Level \d+')
+REVEALS_ONESELF_AS_LEADER = re.compile(
+    rf"I[’\x27]m (?P<name>{PERSON_TOKEN})\.[ \t]+I lead the survivors back there\.")
+POINTS_TO_BARRICADE = re.compile(
+    r'[ \t]*(?:She|He) jerked (?:her|his) head at the barricades\.[ \t]*')
+CALMS_THE_PROTESTER = re.compile(rf'Quiet, (?P<name>{PERSON_TOKEN})[,.!]')
+PROTEST_START = re.compile(r'But[—–]', re.I)
+PROTEST_BREAKS_OFF = re.compile(r'(?:He|She)[—–]you[—–]', re.I)
+PROTESTER_AGGRIEVED = re.compile(
+    rf'[ \t]*(?P<name>{PERSON_TOKEN}) looked aggrieved, like it was unfair (?:she|he) was telling (?:him|her) off\.[ \t]*')
+SEES_WORDS_CUT_OFF = re.compile(
+    rf'(?P<observer>{PERSON_TOKEN}) saw the exact moment (?P<name>{PERSON_TOKEN}) Identified (?:him|her)\.[ \t]+'
+    r'(?:His|Her) words choked off suddenly\b')
+REGROUPS_AND_PLANS = re.compile(
+    rf'[ \t]*said (?P<name>{PERSON_TOKEN}), crossing (?:his|her) arms\.[ \t]+'
+    r'Seemed (?:he|she)[’\x27]d gotten (?:his|her) wits back\.[ \t]*')
+ASKS_FOR_TIME_TO_PRACTICE = re.compile(
+    r'I just got a new Skill\.[ \t]+Give me a few hours to practice, rest, and eat\.', re.I)
+
+
+def identified_speaker_of_first_rebuke(sequence, pos, scene, row):
+    if not bare(row) or not FIRST_REBUKE.fullmatch(row.words()):
+        return
+    follow = sequence.row(pos + 1, scene, 1)
+    revealed = sequence.row(pos + 19, scene, 1)
+    if (not follow or not revealed or not GRABS_AND_PULLS_ASIDE.search(follow.before)
+            or not ASKS_ABOUT_DEATH_WISH.fullmatch(follow.words()) or not HISSES_REBUKE.fullmatch(follow.after)
+            or not USES_IDENTIFICATION.fullmatch(sequence.text(pos + 7) or '')
+            or not IDENTIFICATION_LEVEL.fullmatch(sequence.text(pos + 9) or '')):
+        return
+    badge = IDENTIFICATION_NAME.fullmatch(sequence.text(pos + 8) or '')
+    introduction = REVEALS_ONESELF_AS_LEADER.fullmatch(revealed.words())
+    if not badge or not introduction or badge['name'] != introduction['name'] or not POINTS_TO_BARRICADE.fullmatch(revealed.after):
+        return
+    speaker = sequence.names(scene).get(introduction['name'])
+    if speaker and (proof := _uninterrupted_proof(sequence.blocks[pos:pos + 20], sequence.manual,
+                                                  dialogue_parts=sequence.positions)):
+        yield assignments(speaker, row), proof, ()
+
+
+def aggrieved_speaker_protests(sequence, pos, scene, row):
+    if row.before.strip() or row.after.strip() or not PROTEST_START.fullmatch(row.words(0)) or not PROTEST_BREAKS_OFF.fullmatch(row.words()):
+        return
+    protester = PROTESTER_AGGRIEVED.fullmatch(gap(row))
+    observed = SEES_WORDS_CUT_OFF.match(sequence.text(pos + 1) or '')
+    correction = sequence.row(pos - 2, scene, 2)
+    address = CALMS_THE_PROTESTER.fullmatch(correction.words(0)) if correction else None
+    if (not protester or not observed or not address or protester['name'] != address['name']
+            or observed['name'] != address['name']):
+        return
+    names = sequence.names(scene)
+    speaker = names.get(address['name'])
+    observer = names.get(observed['observer'])
+    reporter = correction.quotes[0]
+    if (speaker and observer and reporter.get('basis') == 'explicit_reporting_clause'
+            and len({speaker, observer, reporter['speaker']}) == 3
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {speaker, observer, reporter['speaker']}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def makes_a_plan_after_regrouping(sequence, pos, scene, row):
+    if row.before.strip() or row.after.strip() or not ASKS_FOR_TIME_TO_PRACTICE.match(row.words()):
+        return
+    report = REGROUPS_AND_PLANS.fullmatch(gap(row))
+    first = row.quotes[0]
+    speaker = sequence.names(scene).get(report['name']) if report else None
+    if (not speaker or first.get('basis') != 'explicit_reporting_clause' or sequence.speaker(first) != speaker
+            or not row.words().endswith('?')):
+        return
+    if proof := sequence.proof(pos, pos, scene, {speaker}):
+        yield [(row.quotes[1], speaker)], proof, ()
+
+
+def witnessed_warehouse_dialogue(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from identified_speaker_of_first_rebuke(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 2):
+            yield from aggrieved_speaker_protests(sequence, pos, scene, row)
+            yield from makes_a_plan_after_regrouping(sequence, pos, scene, row)

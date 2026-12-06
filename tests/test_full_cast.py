@@ -17070,3 +17070,78 @@ def test_repeated_shirt_tug_links_both_questions_only_to_the_identified_companio
         assert [item['block'] for item in proof] == [str(index) for index in range(len(lines))]
     else:
         assert witnessed == []
+
+
+def test_review_ticket_follows_the_retired_scoped_role_by_id():
+    from audiobook.cast_ticket_check import _speaker_result
+    from audiobook.core import digest
+
+    text = 'We can fight too.'
+    blocks = {'line': {'source': text}}
+    decisions = {'line': {'spoken': text}}
+    roles = {'named': {'label': 'Simon'}, 'other': {'label': 'the man'}}
+    ticket = {'expected': {'id': 'retired', 'label': 'the man'},
+              'parts': [{'block': 'line', 'start': 0, 'end': len(text), 'sha256': digest(text.encode())}]}
+    links = [{'kind': 'alias', 'from_role': 'retired', 'role': 'named'}]
+    readings = {'line': [(0, len(text), 'named')]}
+    assert _speaker_result(ticket, roles, blocks, decisions, readings, links)['status'] == 'already_correct'
+    assert _speaker_result(ticket, roles, blocks, decisions, readings)['status'] == 'still_wrong'
+    unrelated = {'line': [(0, len(text), 'other')]}
+    assert _speaker_result(ticket, roles, blocks, decisions, unrelated, links)['status'] == 'still_wrong'
+
+
+def test_identification_panel_links_the_man_only_to_the_name_used_in_address():
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_descriptive_speakers import named_descriptive_speakers
+
+    lines = [
+        '“Yeah, you! I’m talking to you!” said the man. He was red-faced.',
+        'Simon Cole',
+        'Essence Level 9',
+        '“What were you thinking?”',
+        '“Quiet, Simon,” said Mira. “Enough.”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {'descriptor': {'label': 'the man', 'scope_scene': 0},
+             'simon': {'label': 'Simon'}, 'mira': {'label': 'Mira'}}
+    anchors = {0: 'descriptor', 4: 'mira'}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': anchors.get(index),
+         'basis': 'explicit_reporting_clause' if index in anchors else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    ordered = {block.id: index for index, block in enumerate(blocks)}
+    scenes = dict.fromkeys(ordered, 0)
+    source = SourceSequence(blocks, ordered, scenes, roles, fragments)
+    (old, named, scene, proof, _), = named_descriptive_speakers(source, identification_panels=True)
+    assert (old, named, scene) == ('descriptor', 'simon', 0)
+    assert [part['block'] for part in proof] == list(ordered)
+    assert not list(named_descriptive_speakers(source))
+
+
+@pytest.mark.parametrize('returning_opponent', ['Marek', 'Nolan'])
+def test_breathed_challenge_keeps_both_clauses_with_the_same_speaker(returning_opponent):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_confrontation import witnessed_continued_reported_turns
+
+    lines = [
+        'Marek chuckled. He paused briefly. He carefully pocketed his bloody handkerchief. “Tell me your name.”',
+        '“Are we just going to talk?” breathed Ivo, grinning. “Or will you fight me?”',
+        f'{returning_opponent} blinked— for a second, he looked taken aback, then he laughed. “A man of few words. Very well!”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Marek', 'Ivo', 'Nolan')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {'0': 0, '1': 1, '2': 2}, {'0': 0, '1': 0, '2': 0}, roles, fragments)
+    found = list(witnessed_continued_reported_turns(sequence))
+    if returning_opponent == 'Marek':
+        (assigned, proof, _), = found
+        assert assigned == [(fragments[1], 'ivo'), (fragments[2], 'ivo')]
+        assert [part['block'] for part in proof] == ['0', '1', '2']
+    else:
+        assert not found

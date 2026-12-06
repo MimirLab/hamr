@@ -503,3 +503,98 @@ def witnessed_negotiation_confrontations(sequence):
             yield from rejects_a_former_attacker(sequence, pos, scene, row)
             yield from challenges_a_visitor_leaving(sequence, pos, scene, row)
             yield from threatens_after_containing_fury(sequence, pos, scene, row)
+
+
+ASKS_TO_GET_TO_THE_FIGHT = re.compile(r'Are we just going to talk\?', re.I)
+ASKS_IF_OPPONENT_WILL_FIGHT = re.compile(r'Or will you fight me\?', re.I)
+BREATHES_WITH_A_GRIN = re.compile(rf'[ \t]*breathed {NAMED_VOICE}, grinning\.[ \t]*')
+POCKETS_THE_HANDKERCHIEF = re.compile(
+    rf'{NAMED_VOICE} chuckled\.[^“”"\r\n]{{10,150}}\b(?:[Hh]e|[Ss]he) carefully pocketed (?:his|her) bloody handkerchief\.[ \t]*')
+LAUGHS_AT_BRIEF_REPLY = re.compile(
+    rf'{NAMED_VOICE} blinked[—–][ \t]*for a second, (?:he|she) looked taken aback, then (?:he|she) laughed\.[ \t]*')
+ACCEPTS_BRIEF_CHALLENGE = re.compile(r'A (?:man|woman) of few words\.[ \t]+Very well!', re.I)
+STOPS_AN_ATTACK = re.compile(r'Enough[,.!]', re.I)
+GROWLED_WARNING = re.compile(r'[ \t]*(?P<actor>he|she) growled\.[ \t]*')
+WARNS_AGAINST_ANOTHER_ATTACK = re.compile(
+    r'\bBut do it again, and I won[’\x27]t be so gentle\.[ \t]+Got it\?', re.I)
+NAMED_FIGHTER_LOOMS = re.compile(
+    rf'\b{NAMED_VOICE} was fairly tall for anyone, and (?:he|she) might as well have been two of (?:him|her) in width\.'
+    r'[ \t]+(?:He|She) dwarfed (?:him|her)\.')
+DISARMS_AND_PINS = re.compile(
+    r'\b(?:he|she) grabbed it and wrenched it out of (?:his|her) hand\.[ \t]+'
+    r'Then (?:he|she) had (?:his|her) wrists pinned\b')
+ACCEPTS_WITHOUT_FIGHT = re.compile(r'Okay[,.!]', re.I)
+NODS_AFTER_WARNING = re.compile(r'\b(?:He|She) sagged\.[ \t]+(?:He|She) nodded\.[ \t]*')
+NAMES_A_FAIR_TRADE = re.compile(r"It(?:[’\x27]s| is) a fair trade[.!]$", re.I)
+ANSWERS_NEGOTIATOR = re.compile(
+    rf'(?:But[ \t]+)?{NAMED_VOICE} answered (?:him|her) coolly\.[ \t]*')
+OFFER_OF_FREE_PASSAGE = re.compile(r'\boffering you free passage\b', re.I)
+QUESTIONS_PASSAGE_IN_RETURN = re.compile(r'In exchange for free passage\b', re.I)
+HOLDS_CHIN_HIGH = re.compile(
+    rf'[ \t]*{NAMED_VOICE} had (?:his|her) chin held high\.[ \t]+[^“”"\r\n]{{5,95}}\b(?:He|She) smiled\.[ \t]*')
+NEGOTIATOR_RETURNS_TO_FLEET = re.compile(
+    r'[ \t]*The Admiral turned back to (?:his|her) ships\.[ \t]*')
+NEGOTIATOR_DESCRIBES_FLEET = re.compile(r'A fine fleet[.!]', re.I)
+SHRUGS_IN_RESPONSE = re.compile(rf'{NAMED_VOICE} shrugged\.[ \t]*')
+
+
+def challenges_an_opponent_to_stop_talking(sequence, pos, scene, row):
+    report = BREATHES_WITH_A_GRIN.fullmatch(gap(row))
+    if (not bare(row) or not report or not ASKS_TO_GET_TO_THE_FIGHT.fullmatch(row.words(0))
+            or not ASKS_IF_OPPONENT_WILL_FIGHT.fullmatch(row.words())):
+        return
+    threat, reply = (sequence.row(pos + offset, scene, 1) for offset in (-1, 1))
+    if not threat or not reply or not ACCEPTS_BRIEF_CHALLENGE.fullmatch(reply.words()):
+        return
+    names = sequence.names(scene)
+    speaker = unique_owner(report, names)
+    opponent = unique_owner(POCKETS_THE_HANDKERCHIEF.fullmatch(threat.before), names)
+    if (speaker and opponent and speaker != opponent
+            and opponent == unique_owner(LAUGHS_AT_BRIEF_REPLY.fullmatch(reply.before), names)
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {speaker, opponent}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def warns_after_disarming_an_opponent(sequence, pos, scene, row):
+    report = GROWLED_WARNING.fullmatch(gap(row))
+    if (not bare(row) or not report or not STOPS_AN_ATTACK.fullmatch(row.words(0))
+            or not WARNS_AGAINST_ANOTHER_ATTACK.search(row.words())):
+        return
+    actor = NAMED_FIGHTER_LOOMS.search(sequence.text(pos - 1) or '')
+    reply = sequence.row(pos + 2, scene, 1)
+    if (not actor or not DISARMS_AND_PINS.search(sequence.text(pos - 2) or '') or not reply
+            or not ACCEPTS_WITHOUT_FIGHT.fullmatch(reply.words()) or not NODS_AFTER_WARNING.search(reply.before)):
+        return
+    speaker = unique_owner(actor, sequence.names(scene))
+    other = {owner for _, _, owner in sequence.subjects(pos - 2, scene)} - {speaker}
+    if (speaker and len(other) <= 1 and compatible(sequence.roles[speaker], report['actor'])
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, *other}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def restates_the_terms_of_passage(sequence, pos, scene, row):
+    if row.before.strip() or not NAMES_A_FAIR_TRADE.search(row.words(0)):
+        return
+    names = sequence.names(scene)
+    speaker = unique_owner(HOLDS_CHIN_HIGH.fullmatch(gap(row)), names)
+    offer, question, return_to_fleet, compliment = (
+        sequence.row(pos + offset, scene, count) for offset,count in ((-2,1),(-1,1),(1,2),(2,1)))
+    if (not speaker or not offer or not bare(question) or not return_to_fleet or not compliment
+            or speaker != unique_owner(ANSWERS_NEGOTIATOR.fullmatch(offer.before), names)
+            or speaker != unique_owner(SHRUGS_IN_RESPONSE.fullmatch(compliment.before), names)
+            or not OFFER_OF_FREE_PASSAGE.search(offer.words()) or not QUESTIONS_PASSAGE_IN_RETURN.match(question.words())
+            or not NEGOTIATOR_RETURNS_TO_FLEET.fullmatch(gap(return_to_fleet))
+            or not NEGOTIATOR_DESCRIBES_FLEET.fullmatch(compliment.words())):
+        return
+    participants = {speaker, *addressed_owners('the Admiral', names)}
+    if proof := sequence.proof(pos - 2, pos + 2, scene, participants):
+        yield [(row.quotes[0], speaker)], proof, ()
+
+
+def witnessed_continued_reported_turns(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 2):
+            yield from challenges_an_opponent_to_stop_talking(sequence, pos, scene, row)
+            yield from warns_after_disarming_an_opponent(sequence, pos, scene, row)
+            yield from restates_the_terms_of_passage(sequence, pos, scene, row)

@@ -3568,7 +3568,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=230:
                 from .dialogue_descriptive_speakers import named_descriptive_speakers
 
-                aliases.extend(named_descriptive_speakers(sequence))
+                aliases.extend(named_descriptive_speakers(sequence, identification_panels=identity_revision>=413))
             for earlier,later,scope,proof,basis in aliases:
                 if earlier in fixed or earlier not in roles or later not in roles:
                     continue
@@ -4730,6 +4730,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             handoffs = chain(witnessed_companion_conversations(sequence), practical_lessons(sequence),
                              witnessed_companion_and_crew_replies(sequence),
                              witnessed_companion_questions(sequence), handoffs)
+        if identity_revision>=413:
+            from .dialogue_confrontation import witnessed_continued_reported_turns
+            from .dialogue_identified_exchanges import witnessed_warehouse_dialogue
+
+            handoffs = chain(witnessed_continued_reported_turns(sequence),
+                             witnessed_warehouse_dialogue(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
