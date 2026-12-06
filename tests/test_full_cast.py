@@ -3508,6 +3508,23 @@ def test_reciprocal_address_supports_a_reassurance_without_crossing_a_third_pers
                if 'bit her lip' in unit['text'])
 
 
+@pytest.mark.parametrize('text,spoken,report,owner',[
+    ('“Move the raft,” Vera reminded him, and he flinched. “Of course!”',
+     'Move the raft,','Vera reminded him','vera'),
+    ('“The painted sign” reminded him of Vera.','The painted sign','reminded him',None),
+    ('Instantly he heard Vera cry out—“Down!”','Down!','heard Vera','vera'),
+    ('If he heard Vera cry out—“Down!”—he would return.','Down!','heard Vera',None),
+])
+def test_a_named_vocal_report_protects_the_surrounding_prose(text,spoken,report,owner):
+    document = Document('The river','text','named-vocal-report',[Block('line',text,{})])
+    result = plan(document,{'full_cast':{'roles':{'vera':{'label':'Vera'}}}})
+    quotation, = [row for row in result['full_cast']['quotation_fragments']
+                  if any(spoken in text[part['start']:part['end']] for part in row['parts'])]
+    assert quotation['speaker']==owner
+    reports = [unit for unit in result['utterances'] if report in unit['text']]
+    assert reports and all(unit['cast']['speaker']=='narrator' for unit in reports)
+
+
 @pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
 def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
     paragraphs = {

@@ -155,6 +155,11 @@ MIXED_VOCAL_BRIDGE = re.compile(
 NAMED_SPAT_REPORT = re.compile(
     rf'[ \t]+(?P<verb>spat)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})(?=[ \t]*\.)')
 NAMED_REPORT_SUBJECT = rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+NAMED_REMINDER_REPORT = re.compile(
+    rf'[ \t]+{NAMED_REPORT_SUBJECT}[ \t]+(?P<verb>reminded) (?:him|her|them|me|us|you)(?=[ \t]*[,.!?])')
+HEARD_NAMED_OUTCRY = re.compile(
+    rf'[ \t]*(?:(?:Then|Instantly|Suddenly)[ \t]+)?(?i:he|she|they|I|we) heard[ \t]+'
+    rf'{NAMED_REPORT_SUBJECT}[ \t]+(?P<verb>cry out|shout|yell|scream)[ \t]*[—–:][ \t]*')
 INVERTED_VOCAL_REPORT = re.compile(
     rf'[ \t]+(?P<verb>chirped|chuckled|chortled|grumbled|snapped)[ \t]+'
     rf'{NAMED_REPORT_SUBJECT}(?=[ \t]*\.)')
@@ -1470,7 +1475,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     coordinated_reporting_subjects=False, affective_reporting_manner=False,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
-                    named_question_leads=False, adjacent_named_reports=False, results_announcements=False):
+                    named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
+                    direct_vocal_witnesses=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1720,6 +1726,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and (candidate:=NAMED_QUESTION_LEAD.fullmatch(prefix))
                 and person_name(candidate['actor'])):
             prefix_match = candidate
+        if (prefix_match is None and direct_vocal_witnesses and not (quote.continued_at or quote.missing_opening)
+                and text[quote.end-2:quote.end-1]=='!'
+                and (candidate:=reporting_actor(HEARD_NAMED_OUTCRY.fullmatch(prefix)))):
+            prefix_match = candidate
         if (prefix_match is None and wrapped_before and len(paragraphs)>1
                 and WRAPPED_REPORT_ONSET.fullmatch(prefix)
                 and quote.start-len(prefix)-2 in native_title_wraps):
@@ -1798,6 +1808,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             if suffix_match is None and attached:
                 suffix_match = next((candidate for pattern in complete_tags
                                      if (candidate:=reporting_actor(pattern.match(suffix)))),None)
+                if (suffix_match is None and direct_vocal_witnesses and quote_words.endswith(',')
+                        and not (quote.continued_at or quote.missing_opening)):
+                    suffix_match = reporting_actor(NAMED_REMINDER_REPORT.match(suffix))
                 if (suffix_match is None and named_outcry_reports and quote_words.endswith('!')
                         and (candidate:=NAMED_OUTCRY_REPORT.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS):
@@ -2665,7 +2678,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_purred_reports=identity_revision>=267,
                                  responsive_delivery=identity_revision>=295,
                                  narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
-                                 adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334)
+                                 adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334,
+                                 direct_vocal_witnesses=identity_revision>=339)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
