@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast keeps a witnessed identity across a continued confrontation. It uses a broadcast handoff or companion action to resolve who speaks in the following exchange.
+
 - Full Cast follows the named speakers through quiet visits, paired questions, and warnings that continue after an arrival.
 
 - Full Cast retains the witnessed speaker after a renewed sparring challenge, a named report, or a group leader’s order.
