@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses visible actions to identify a guest’s congratulations, a listener’s refusal, and a speaker’s brief greetings. Recorded workshop demonstrations use their own participants’ voice cues.
+
 - Full Cast follows named speakers through an invitation, a challenge, a rescue, and a reunion. Printed commentator nicknames also identify their earlier voices in the same broadcast.
 
 - Full Cast keeps directly witnessed reactions with the character in focus. An isolated italic outcry requires the same named character’s soundless response, and a retreat decision stays with the fighter shown receiving help.
