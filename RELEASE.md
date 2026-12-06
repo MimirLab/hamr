@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can attribute short reactions to the listener when a news report and its follow-up independently establish both speakers.
+
 - Full Cast can recover a challenger’s short name from a corroborated recognition. It can also distinguish a companion’s congratulations from the storyteller’s following question.
 
 - Full Cast can use a printed auction catalogue handoff, a stated purchase preference, or a recognized bidder followed by a named bid to resolve the relevant quotes.
