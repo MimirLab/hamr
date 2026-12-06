@@ -2,7 +2,7 @@
 
 import re
 
-from .cast_sequence import assignments
+from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_bargaining import participant
 from .dialogue_explanations import _uninterrupted_proof
@@ -173,3 +173,83 @@ def witnessed_duel_dialogue(sequence, *, recognizes_survival=False):
                 yield from rejects_a_way_out(sequence, pos, scene, row)
             elif STARTS_DUEL.fullmatch(row.words(0)):
                 yield from begins_the_duel(sequence, pos, scene, row)
+
+
+DUEL_WITNESS_TEASES = re.compile(
+    rf'To (?:his|her) side, (?P<name>{REPORT_NAME}) raised (?:an?|one) (?:eye)?brow\.[ \t]*')
+DUEL_WITNESS_RECALLS_REMARK = re.compile(r"\bdidn[’\x27]t you say\b", re.I)
+DUEL_WITNESS_LOOKS_ASIDE = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) paused\.[ \t]+Then looked side-eyed at (?:him|her)\.[ \t]*')
+DUEL_WITNESS_SARCASTIC = re.compile(r'(?:very|so) funny[.!]', re.I)
+DUEL_WITNESS_SCREAMS = re.compile(rf'(?P<name>{REPORT_NAME}) screamed\.')
+DUEL_WITNESS_RUSHES_WARDS = re.compile(
+    r"Then (?:he|she) tried rushing the stage[—–](?:he|she) didn[’\x27]t manage making it past the wards\."
+    r'[ \t]+(?:He|She) stood there pounding on it\.')
+DUEL_WITNESS_CALLS_FRIEND = re.compile(rf'C[’\x27]mon, (?P<name>{REPORT_NAME})[!.]')
+DUEL_WITNESS_REPORTS_CRY = re.compile(r'[ \t]*(?:he|she) cried tearfully\.[ \t]*')
+DUEL_WITNESS_ENCOURAGES_FRIEND = re.compile(r'Get up![ \t]+You can do it\b', re.I)
+DUEL_WITNESS_STAYS_DOWN = re.compile(rf'(?P<name>{REPORT_NAME}) did not get up\.')
+DUELIST_FROWNS_AT_WARDS = re.compile(
+    rf'(?P<name>{REPORT_NAME}) shook (?:his|her) head, turned away, and sighed\. Frowned at the wards\.')
+DUELIST_TURNS_TO_OFFICIALS = re.compile(r'Then at the [^.!?]{0,38}officials manning the stage ringside\.')
+DUELIST_QUESTIONS_WARDS = re.compile(r'Why are (?:they|the wards) still up\?', re.I)
+DUELIST_RUMBLES = re.compile(r'[ \t]*(?:he|she) rumbled\.[ \t]*')
+OFFICIAL_ADDRESSES_DUELIST = re.compile(rf'(?:Sir|Dame|Lord|Lady) (?P<name>{REPORT_NAME})[—–,:]')
+OFFICIAL_REPORTS_CONTINUING_DUEL = re.compile(r"\breadings here say the fight isn[’\x27]t over\b", re.I)
+
+
+def retorts_to_a_duel_witness(sequence, pos, scene, reply):
+    tease = sequence.row(pos - 1, scene, 1)
+    if (not tease or not DUEL_WITNESS_RECALLS_REMARK.search(tease.words())
+            or reply.before.strip() or reply.after.strip()):
+        return
+    witness_text = DUEL_WITNESS_TEASES.fullmatch(tease.before)
+    reply_text = DUEL_WITNESS_LOOKS_ASIDE.fullmatch(gap(reply))
+    speaker = participant(sequence, scene, reply_text)
+    if (not speaker or not witness_text
+            or normalize_name(witness_text['name']).split()[0] == normalize_name(reply_text['name']).split()[0]):
+        return
+    witness = participant(sequence, scene, witness_text)
+    participants = {speaker, witness} if witness else {speaker}
+    if witness != speaker and (proof := sequence.proof(pos - 1, pos, scene, participants)):
+        yield [(reply.quotes[1],speaker)], proof, ()
+
+
+def encourages_a_downed_duelist(sequence, pos, scene, calls, address):
+    witness = participant(sequence, scene, DUEL_WITNESS_SCREAMS.fullmatch(sequence.text(pos - 2) or ''))
+    injured = participant(sequence, scene, DUEL_WITNESS_STAYS_DOWN.fullmatch(sequence.text(pos + 1) or ''))
+    if (not witness or not injured or witness == injured or participant(sequence, scene, address) != injured
+            or not DUEL_WITNESS_RUSHES_WARDS.fullmatch(sequence.text(pos - 1) or '')
+            or calls.before.strip() or calls.after.strip() or not DUEL_WITNESS_REPORTS_CRY.fullmatch(gap(calls))
+            or not DUEL_WITNESS_ENCOURAGES_FRIEND.match(calls.words())):
+        return
+    if proof := sequence.proof(pos - 2, pos + 1, scene, {witness, injured}):
+        yield assignments(witness, calls), proof, ()
+
+
+def asks_the_officials_to_lower_wards(sequence, pos, scene, question):
+    duelist = participant(sequence, scene, DUELIST_FROWNS_AT_WARDS.fullmatch(sequence.text(pos - 2) or ''))
+    answer = sequence.row(pos + 1, scene, 2)
+    if (not duelist or not answer or question.before.strip() or not DUELIST_RUMBLES.fullmatch(question.after)
+            or not DUELIST_TURNS_TO_OFFICIALS.fullmatch(sequence.text(pos - 1) or '')
+            or participant(sequence, scene, OFFICIAL_ADDRESSES_DUELIST.fullmatch(answer.words(0))) != duelist
+            or not OFFICIAL_REPORTS_CONTINUING_DUEL.search(answer.words())):
+        return
+    if (proof := sequence.proof(pos - 2, pos, scene, {duelist})) and (
+            official := _uninterrupted_proof((answer.block,), sequence.manual)):
+        yield assignments(duelist, question), proof + official, ()
+
+
+def witnessed_arena_reactions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2:
+            row = sequence.row(pos, scene, 2)
+            if row and DUEL_WITNESS_SARCASTIC.fullmatch(row.words()):
+                yield from retorts_to_a_duel_witness(sequence, pos, scene, row)
+            elif row and (address := DUEL_WITNESS_CALLS_FRIEND.fullmatch(row.words(0))):
+                yield from encourages_a_downed_duelist(sequence, pos, scene, row, address)
+        elif len(group) == 1:
+            row = sequence.row(pos, scene, 1)
+            if row and DUELIST_QUESTIONS_WARDS.fullmatch(row.words()):
+                yield from asks_the_officials_to_lower_wards(sequence, pos, scene, row)

@@ -154,7 +154,77 @@ def accepts_refusal(sequence, pos, scene, farewell):
         yield [*assignments(seller, farewell, answer), (called.quotes[0], companion)], before + proof, ()
 
 
-def witnessed_offers(sequence):
+ASKS_ABOUT_FOUNDING_FIRM = re.compile(
+    r'\byou founded (?:that|the|a) (?:hedge fund|investment firm|venture capital firm)\b', re.I)
+CORRECTS_FIRM_TYPE = re.compile(r'\b(?:venture capital firm|investment fund|hedge fund)\b', re.I)
+INVESTOR_CORRECTS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) corrected\.[ \t]*')
+FOLLOWS_UP_ABOUT_BUSINESS = re.compile(r'\b(?:contracts?|startups?|investments?)\b', re.I)
+SKEPTICAL_OF_INVESTOR = re.compile(rf'(?P<name>{REPORT_NAME}) was not convinced\.[ \t]*')
+DESCRIBES_PRESENT_POSITION = re.compile(r'\bnow you (?:head|lead|run)\b', re.I)
+EXPLAINS_SUCCESS = re.compile(r'\bwhat can I say\?', re.I)
+INVESTOR_SHRUGS = re.compile(rf'(?P<name>{REPORT_NAME}) shrugged\.[ \t]*')
+INVESTOR_PAUSES = re.compile(r'(?:He|She) paused\.[ \t]*')
+REQUESTS_FUTURE_SHARE = re.compile(
+    r"\b(?:I ask is a (?:very )?small share in your future|(?:percent|per cent) stake in your future [^.!?]{3,40})\b",
+    re.I)
+PRODUCES_A_QUILL = re.compile(
+    r'(?:He|She) snapped (?:his|her) fingers, and (?:a|the) [^.!?]{0,18}quill '
+    r'(?:dropped|appeared|fell) in (?:his|her) (?:fingers|hand)\.[ \t]*')
+INVITES_INVESTMENT_DECISION = re.compile(r'(?:so![ \t]+)?what do you say, [^.!?]{3,50}\?', re.I)
+PROSPECT_STARES = re.compile(rf'(?P<name>{REPORT_NAME}) stared at (?:him|her)\.')
+INVESTOR_SIGHS = re.compile(rf'(?P<name>{REPORT_NAME}) sighed\.[ \t]*')
+LEAVES_OPTION_OPEN = re.compile(r'\bin case you ever change your mind\b', re.I)
+LEAVES_CALLING_CARD = re.compile(
+    rf'(?:He|She) snapped (?:his|her) fingers, and a calling card (?:fell|dropped|appeared) '
+    rf'(?:in|into) (?:his|her) (?:open )?(?:palm|hand)\.[ \t]+'
+    rf'(?:He|She) (?:winked|smiled) as (?:he|she) pressed it to (?P<name>{REPORT_NAME})[’\x27]s chest\.[ \t]*')
+ASKS_TO_HEAR_A_DECISION = re.compile(r'(?:do |please )?let me know[.!]', re.I)
+
+
+def questions_an_investors_past(sequence, pos, scene, question):
+    greeting, reply, correction, continues, considers, defense = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-2,2),(-1,2),(1,2),(2,1),(4,1),(5,1)))
+    if (not greeting or not reply or not correction or not continues or not considers or not defense
+            or not CORRECTS_FIRM_TYPE.search(correction.words(0))
+            or not FOLLOWS_UP_ABOUT_BUSINESS.search(continues.words())
+            or not DESCRIBES_PRESENT_POSITION.search(considers.words())
+            or not EXPLAINS_SUCCESS.search(defense.words())):
+        return
+    buyer, visitor = (named_report(sequence, scene, row) for row in (greeting, reply))
+    if (not buyer or not visitor or buyer == visitor or named_report(sequence, scene, continues) != buyer
+            or participant(sequence, scene, INVESTOR_CORRECTS.fullmatch(gap(correction))) != visitor
+            or participant(sequence, scene, SKEPTICAL_OF_INVESTOR.fullmatch(considers.before)) != buyer
+            or participant(sequence, scene, INVESTOR_SHRUGS.fullmatch(defense.before)) != visitor):
+        return
+    if proof := sequence.proof(pos - 2, pos + 5, scene, {buyer, visitor}):
+        yield assignments(buyer, question, considers), proof, ()
+
+
+def offers_a_minor_stake(sequence, pos, scene, stake):
+    introduces = sequence.row(pos - 1, scene, 2)
+    decision = sequence.row(pos + 1, scene, 1)
+    buyer = participant(sequence, scene, PROSPECT_STARES.fullmatch(sequence.text(pos + 2) or ''))
+    if (not introduces or not decision or not buyer or not INVESTOR_PAUSES.fullmatch(stake.before)
+            or stake.after.strip() or not PRODUCES_A_QUILL.fullmatch(decision.before)
+            or decision.after.strip() or not INVITES_INVESTMENT_DECISION.fullmatch(decision.words())):
+        return
+    investor = named_report(sequence, scene, introduces)
+    if investor and investor != buyer and (proof := sequence.proof(pos - 1, pos + 2, scene, {investor, buyer})):
+        yield assignments(investor, stake, decision), proof, ()
+
+
+def leaves_an_investment_offer_open(sequence, pos, scene, farewell):
+    sender = sequence.row(pos - 1, scene, 1)
+    if not sender or not LEAVES_OPTION_OPEN.search(sender.words()) or farewell.after.strip():
+        return
+    investor = participant(sequence, scene, INVESTOR_SIGHS.fullmatch(sender.before))
+    buyer = participant(sequence, scene, LEAVES_CALLING_CARD.fullmatch(farewell.before))
+    if investor and buyer and investor != buyer and (proof := sequence.proof(pos - 1, pos, scene, {buyer, investor})):
+        yield assignments(investor, farewell), proof, ()
+
+
+def witnessed_offers(sequence, *, investment_visits=False):
     for pos, fragments in sequence.turns.items():
         scene = fragments[0]['scene']
         if (row := sequence.row(pos, scene, 2)):
@@ -169,3 +239,10 @@ def witnessed_offers(sequence):
                 yield from steps_aside(sequence, pos, scene, row)
             elif LEAVES_GIFTS.search(row.words()):
                 yield from accepts_refusal(sequence, pos, scene, row)
+            elif investment_visits:
+                if bare(row) and ASKS_ABOUT_FOUNDING_FIRM.search(row.words()):
+                    yield from questions_an_investors_past(sequence, pos, scene, row)
+                elif REQUESTS_FUTURE_SHARE.search(row.words()):
+                    yield from offers_a_minor_stake(sequence, pos, scene, row)
+                elif ASKS_TO_HEAR_A_DECISION.fullmatch(row.words()):
+                    yield from leaves_an_investment_offer_open(sequence, pos, scene, row)

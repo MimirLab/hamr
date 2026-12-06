@@ -15258,3 +15258,78 @@ def test_a_patient_gives_both_halves_of_the_same_reassurance_to_the_healer(subje
                    for line in second['utterances'])
     else:
         assert new==old
+
+
+
+@pytest.mark.parametrize('corrects', ['Ivan', 'Dara'])
+def test_investment_visit_uses_named_correction_and_separate_witness_for_offers(corrects):
+    lines = [
+        '“I’m well,” said Dara. “I know your work.”',
+        '“You do?” said Ivan. “How surprising.”',
+        '“You founded that hedge fund.”',
+        f'“Venture capital firm,” {corrects} corrected. “But continue.”',
+        '“What about your contracts?” said Dara.',
+        'Ivan considered the question.',
+        'Dara was not convinced. “Now you lead the whole company.”',
+        'Ivan shrugged. “What can I say? I learned from the best.”',
+        '“Yes,” said Ivan. “This is the entire set.”',
+        'He paused. “All I ask is a small share in your future. Nothing more.”',
+        'He snapped his fingers, and a gold quill appeared in his hand. “So! What do you say, Lady Dara?”',
+        'Dara stared at him.',
+        'Ivan sighed. “In case you ever change your mind, you know where to find me.”',
+        'He snapped his fingers, and a calling card fell in his open palm. '
+        'He winked as he pressed it to Dara’s chest. “Do let me know.”',
+    ]
+    doc = Document('A visit', 'epub', 'investment-negotiation', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {'dara': {'label': 'Dara'}, 'ivan': {'label': 'Ivan'}}}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-501', 'faithful-505')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    offered = [q for q in new if q['parts'][0]['block'] in {'9', '10', '13'}]
+    assert [q['speaker'] for q in offered] == ['ivan', 'ivan', 'ivan']
+    asked = [q for q in new if q['parts'][0]['block'] in {'2', '6'}]
+    if corrects == 'Ivan':
+        assert [q['speaker'] for q in asked] == ['dara', 'dara']
+        assert all(q['attribution_witness']['parts'][-1]['block'] == '7' for q in asked)
+    else:
+        assert asked == [q for q in old if q['parts'][0]['block'] in {'2', '6'}]
+
+
+
+@pytest.mark.parametrize('official_address', ['Fen', 'Rolan'])
+def test_arena_reactions_use_the_witnesses_and_the_officials_address(official_address):
+    lines = [
+        'To his side, Cale Park raised a brow. “Didn’t you say you wanted to go home?”',
+        '“That’s different.” Rolan paused. Then looked side-eyed at him. “Very funny.”',
+        '***',
+        'Mira screamed.',
+        'Then she tried rushing the stage—she didn’t manage making it past the wards. She stood there pounding on it.',
+        '“C’mon, Rolan!” she cried tearfully. “Get up! You can do it.”',
+        'Rolan did not get up.',
+        '***',
+        'Fen shook his head, turned away, and sighed. Frowned at the wards.',
+        'Then at the officials manning the stage ringside.',
+        '“Why are they still up?” he rumbled.',
+        f'“Sir {official_address}—” said one of them. “The readings here say the fight isn’t over.”',
+    ]
+    doc = Document('The arena', 'epub', 'witnessed-duel-reactions', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        name.casefold(): {'label': name} for name in ('Mira', 'Rolan', 'Fen')
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-501', 'faithful-505')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    assert [q['speaker'] for q in new if q['parts'][0]['block'] == '1'][1] == 'rolan'
+    assert [q['speaker'] for q in new if q['parts'][0]['block'] == '5'] == ['mira', 'mira']
+    ward_question, = [q for q in new if q['parts'][0]['block'] == '10']
+    if official_address == 'Fen':
+        assert ward_question['speaker'] == 'fen'
+        assert ward_question['attribution_witness']['parts'][-1]['block'] == '11'
+    else:
+        assert ward_question == next(q for q in old if q['parts'][0]['block'] == '10')
