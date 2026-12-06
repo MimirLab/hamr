@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can identify a reported shout when a character is warned by name and the text shows that same character acknowledging the warning.
+
 - Full Cast uses printed speech tags to separate a reported update from the listener’s reaction when inconsistent quotation marks join the exchange. Intervening prose keeps the narrator.
 
 - Full Cast can keep a speaker identified by a direct action within the same paragraph when a model abstains without citing evidence. Existing reviews and ambiguous roles keep their previous treatment.

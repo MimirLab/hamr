@@ -921,6 +921,45 @@ def witnessed_attached_pronoun_actions(sequence,reports):
         yield [(q,owner) for q in group[-2:]],_paragraph_proof((row,)),()
 
 
+def witnessed_acknowledged_warnings(sequence, reports):
+    """Resolve a reported outcry when the warned character has just answered by name."""
+    for pos, group in sequence.turns.items():
+        if len(group) != 2:
+            continue
+        first, second = group
+        scene = first['scene']
+        warning = sequence.row(pos-2, scene, 1)
+        answer = sequence.row(pos-1, scene, 1)
+        turn = sequence.row(pos, scene, 2)
+        if not (warning and answer and turn) or turn.before.strip() or turn.after.strip():
+            continue
+        if any(q.get('mixed_delimiters') or q.get('missing_opening') for row in (warning,answer,turn) for q in row.quotes):
+            continue
+        caller = warning.quotes[0]['speaker']
+        if not caller or warning.quotes[0].get('basis') != 'explicit_reporting_clause':
+            continue
+        warned = reports.get(warning.quotes[0]['id'])
+        spoken = reports.get(first['id'])
+        if not warned or warned['verb'] not in ('warned','cautioned') or not spoken or second['id'] in reports:
+            continue
+        first_span,second_span = turn.parts
+        tag = VOCAL_TAG.fullmatch(turn.text,first_span['end'],second_span['start'])
+        nod = NAMED_REPORT_LEAD.fullmatch(answer.after)
+        if (not tag or tag['verb'] not in LOUD_TAGS or spoken['actor'].casefold() != tag['actor']
+                or not turn.words(0).endswith('!') or not nod or answer.before.strip()
+                or not re.fullmatch(r'(?:un+|mm+|mhm|yes|right|okay|got it|understood)[.!]',answer.words(),re.I)):
+            continue
+        names = sequence.names(scene)
+        warned_roles = addressed_owners(warning.words().rstrip(',.!?'), names)
+        if len(warned_roles) != 1 or warned_roles != addressed_owners(nod['name'],names):
+            continue
+        owner, = warned_roles
+        if owner == caller or not compatible(sequence.roles[owner],tag['actor']):
+            continue
+        if proof := sequence.proof(pos-2,pos,scene,{caller,owner}):
+            yield [(first,owner)],proof,()
+
+
 def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
     """Keep an invitation's conditions with the inviter through a glance at the listener."""
     groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]

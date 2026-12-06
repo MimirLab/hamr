@@ -12114,3 +12114,32 @@ def test_named_news_update_keeps_a_reaction_separate_from_the_report(listener, a
     for word in ('paused', 'noticed', 'gasped', 'tightened'):
         units = [unit for unit in current['utterances'] if word in unit['text']]
         assert units and all(unit['cast']['speaker'] == 'narrator' for unit in units)
+
+
+@pytest.mark.parametrize('recipient,actor,witnessed',[
+    ('Tomas','Tomas',True),
+    ('Milo','Tomas',False),
+    ('Tomas','Milo',False),
+])
+def test_named_warning_and_acknowledgment_identify_the_next_reported_cry(recipient,actor,witnessed):
+    paragraphs = [
+        '“Keep your lantern high,” said Mara.',
+        f'“{recipient},” warned Mara.',
+        f'“Got it!” {actor} nodded.',
+        '“Back away from the doorway!” he cried. “Now!”',
+        'Mara ducked under the arch.',
+    ]
+    document = Document('The doorway','epub','acknowledged-warning',[
+        Block(str(index),text,{}) for index,text in enumerate(paragraphs)
+    ])
+    cast = {'roles':{'tomas':{'label':'Tomas'},'mara':{'label':'Mara'},'milo':{'label':'Milo'}}}
+    old,new = [plan(document,{'full_cast':cast},rule_revision=rule) for rule in ('faithful-435','faithful-436')]
+    before,after = [result['full_cast']['quotation_fragments'] for result in (old,new)]
+    if not witnessed:
+        assert after==before
+        return
+    cry,tail = [quote for quote in after if quote['parts'][0]['block']=='3']
+    assert cry['speaker']=='tomas' and cry['basis']=='verified_cast_report'
+    assert {part['block'] for part in cry['attribution_witness']['parts']}=={'1','2','3'}
+    assert tail['speaker']==next(quote for quote in before if tail['id']==quote['id'])['speaker']
+    assert all(u['cast']['speaker']=='narrator' for u in new['utterances'] if 'nodded' in u['text'] or 'he cried' in u['text'])
