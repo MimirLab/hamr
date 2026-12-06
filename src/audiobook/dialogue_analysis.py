@@ -1449,6 +1449,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
                     action_reports=False, interposed_reports=False, repeated_word_reports=False,
                     named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
+                    addressed_assurances=False,
                     announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
                     hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
                     deliberative_questions=False,derisive_reports=False,effortful_completion=False,
@@ -1564,6 +1565,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     if addressed_reports:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>told)[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[,.;!?…]|$)'))
+    if addressed_assurances:
+        name = rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
+        complete_tags.append(re.compile(rf'[ \t]+{name}[ \t]+(?P<verb>assured|informed)[ \t]+'
+                                        rf'{REPORT_RECEIVER}(?=[ \t]*\.)'))
     if addressed_resumption:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>said)[ \t]+to[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[.!?]|$)'))
@@ -2610,6 +2615,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  named_speech_cues=identity_revision>=117,
                                  split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
                                  addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
+                                 addressed_assurances=identity_revision>=325,
                                  revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
                                  croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143,
                                  grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146,
@@ -4268,6 +4274,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_addressed import repeated_address_interruptions
 
             handoffs = chain(repeated_address_interruptions(sequence),handoffs)
+        if identity_revision>=325:
+            from .dialogue_bargaining import bargaining_turns
+
+            handoffs = chain(bargaining_turns(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

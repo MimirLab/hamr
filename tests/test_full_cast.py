@@ -12382,3 +12382,85 @@ def test_delivery_modifiers_leave_an_unmarked_response_unassigned(initial,reply)
     before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
     assert before==after
     assert after[-1]['speaker'] is None
+
+
+@pytest.mark.parametrize('echo,next_actor,grounded',[
+    ('Lantern','Ari',True),
+    ('Rope','Ari',False),
+    ('Lantern','Jules',False),
+])
+def test_customer_item_list_and_sellers_echo_require_the_printed_pair(echo,next_actor,grounded):
+    lines = [
+        '“I need three things,” said Lina.',
+        'Ari gasped. “You need what?”',
+        '“One candle, one lantern, one bell.”',
+        f'“{echo}?!”',
+        '“It’s for Ivo.”',
+        f'{next_actor} stared at her. “Hold on, let me check.”',
+    ]
+    doc = Document('The counter','epub','item-echo',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{name.casefold():{'label':name} for name in ('Ari','Ivo','Jules','Lina')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-441','faithful-442')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if not grounded:
+        assert before==after
+        return
+    assert [row['speaker'] for row in after[1:5]]==['ari','lina','ari','lina']
+    for row in after[1:5]:
+        for part in row['attribution_witness']['parts']:
+            source = lines[int(part['block'])][part['start']:part['end']]
+            assert digest(source.encode())==part['visible_sha256']
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'Ari gasped' in unit['text'])
+
+
+@pytest.mark.parametrize('verb,suffix,grounded',[
+    ('assured','him.',True),
+    ('informed','him.',True),
+    ('informed','him that the crates had arrived.',False),
+])
+def test_named_assurance_with_a_complete_report(verb,suffix,grounded):
+    doc = Document('The storehouse','epub','addressed-assurance',[
+        Block('a','“I checked the list,” said Rowan.',{}),
+        Block('b',f'“Everything is ready,” Lina {verb} {suffix} “You can load it now.”',{}),
+    ])
+    recipe = {'roles':{'lina':{'label':'Lina'},'rowan':{'label':'Rowan'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-441','faithful-442')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    if not grounded:
+        assert before==after
+        return
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    assert all(row['speaker']=='lina' for row in after if row['parts'][0]['block']=='b')
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if verb in unit['text'])
+
+
+@pytest.mark.parametrize('heard_name,refusal_owner',[
+    ('Ari','lina'),
+    ('Jules',None),
+])
+def test_counteroffer_and_named_appeal_ground_the_customers_short_refusal(heard_name,refusal_owner):
+    lines = [
+        '“I have to decline,” said Lina.',
+        'Ari looked at her.',
+        'Lina shook her head. “Then no deal.”',
+        f'She kept moving; she heard {heard_name} gasp behind her. “Wait!” he gasped. “How about two bells?”',
+        '“No.”',
+        'Ari winced. “We should compromise.”',
+    ]
+    doc = Document('The bells','epub','counteroffer-refusal',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    recipe = {'roles':{name.casefold():{'label':name} for name in ('Ari','Jules','Lina')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-441','faithful-442')]
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    first, = [row for row in before if row['parts'][0]['block']=='4']
+    last, = [row for row in after if row['parts'][0]['block']=='4']
+    if refusal_owner:
+        assert last['speaker']==refusal_owner
+        assert last['attribution_witness']['kind']=='exchange'
+    else:
+        assert first==last
