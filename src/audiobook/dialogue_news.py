@@ -2,8 +2,13 @@
 
 import re
 
+from .cast_sequence import assignments, bare
 from .dialogue_context import compatible
+from .dialogue_identified_exchanges import COMPANION_REACTION
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
+from .dialogue_lessons import explicit_owner
+from .dialogue_reactions import gap
+from .dialogue_role_exchanges import person
 
 
 NAME = rf'{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}'
@@ -94,3 +99,57 @@ def news_handoffs(sequence):
             if proof := sequence.proof(pos, pos + 5, scene, {informant, listener}):
                 yield [(rows[index].quotes[-1], owner)
                        for index, owner in ((1, informant), (2, informant), (3, listener), (4, informant))], proof, ()
+
+
+LISTENS_TO_MESSAGE = re.compile(
+    rf'(?:But |Then )?(?P<name>{NAME})\b[^\n]{{4,275}}\b'
+    r'(?:brought|raised|held|put)\b[^.!?]{4,105}\bto (?:his|her) ear\.[ \t]+'
+    r'(?:He|She) listened\b')
+ASKS_ABOUT_RELATIVE = re.compile(
+    r'(?:do you remember|you know) (?:my|that) (?:little |younger |older )?'
+    r'(?:brother|sister|cousin) I told you about\?', re.I)
+BRIEF_REPLY_TAG = re.compile(rf'[ \t]*(?:snorted|said|replied) (?P<name>{PERSON_TOKEN})\.[ \t]*')
+RELATIVE_PROGRESS = re.compile(
+    r'(?:he|she|they) (?:just |finally )(?:broke through|advanced|made it)\b', re.I)
+SIGHS_NAMED = re.compile(rf'[ \t]*(?P<name>{NAME}) (?:sighed|breathed out)\.[ \t]*')
+CONSIDERS_COMPARISON = re.compile(
+    rf'(?P<name>{NAME}) (?:cocked|tilted) (?:his|her) head\.[ \t]+'
+    r'There was [a-z]+ in (?:his|her) eyes\.[ \t]*')
+LIKENS_SELF = re.compile(r"\b(?:he|she)(?:['’]s| is) (?:very much |a lot )?like me[.!]", re.I)
+
+
+def reports_relatives_progress(sequence, pos, scene, introduces):
+    update, reaction, comparison = (sequence.row(pos + offset, scene, count)
+                                    for offset, count in ((2, 2), (3, 2), (4, 1)))
+    if (not bare(introduces) or not update or not comparison or not RELATIVE_PROGRESS.match(update.words(0))
+            or not LIKENS_SELF.search(comparison.words())):
+        return
+    speaker = person(sequence, scene, LISTENS_TO_MESSAGE.match(sequence.text(pos - 2) or ''))
+    listener = explicit_owner(reaction)
+    start = pos - 2
+    if not listener and reaction:
+        nearby = sequence.row(pos - 3, scene, 1)
+        full = COMPANION_REACTION.search(nearby.before) if nearby else None
+        short = BRIEF_REPLY_TAG.fullmatch(gap(reaction))
+        if not full or not short:
+            return
+        normalized = normalize_name(full['name']).replace('’', "'")
+        forms = {owner for label, owner in sequence.names(scene).items()
+                 if normalize_name(label).replace('’', "'") == normalized}
+        if len(forms) != 1 or normalized.split()[-1] != normalize_name(short['name']):
+            return
+        listener, = forms
+        if person(sequence, scene, short) not in (None, listener):
+            return
+        start = pos - 3
+    if (speaker and listener and speaker != listener and speaker == person(sequence, scene, SIGHS_NAMED.fullmatch(gap(update)))
+            and speaker == person(sequence, scene, CONSIDERS_COMPARISON.fullmatch(comparison.before))
+            and (proof := sequence.proof(start, pos + 4, scene, {speaker, listener}))):
+        yield [*assignments(speaker, introduces, comparison), (update.quotes[0], speaker)], proof, set()
+
+
+def witnessed_family_updates(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_ABOUT_RELATIVE.fullmatch(row.words()):
+            yield from reports_relatives_progress(sequence, pos, scene, row)

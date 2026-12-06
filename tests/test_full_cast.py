@@ -14400,3 +14400,118 @@ def test_the_attached_ship_acknowledgment_needs_a_witnessed_captain(actor):
         assert after[:-1] == before[:-1]
     else:
         assert after == before
+
+
+@pytest.mark.parametrize('repeats', ['Lina', 'Marta'])
+def test_fan_greeting_and_questions_require_a_confirmed_self_introduction(repeats):
+    book = Document('The morning walk', 'epub', 'fan-introduction', [
+        Block('listener', '“I want to be on my way,” said Rowan.', {}),
+        Block('call', 'Then—“Psst! Captain?” Rowan turned to see a young woman waving at him.', {}),
+        Block('greeting', '“Hi,” she said. Her voice cracked. She cleared her throat and tried again. '
+              '“I’m Lina—I’m a fan!”', {}),
+        Block('reply', '“You are?” Rowan found it surprising to be meeting someone like this.', {}),
+        Block('confirms', f'“I saw you last spring!” gushed {repeats}. “I was at the pier.”', {}),
+        Block('acknowledges', '“Ah.”', {}),
+        Block('asks', 'Lina swallowed. “Can I ask what you plan to do next?”', {}),
+        Block('plan', '“I will swim the channel today.”', {}),
+        Block('surprise', f'“Today?” gasped {repeats}. “You’re going to swim that far?”', {}),
+        Block('yes', '“If I can.”', {}),
+        Block('permission', 'Lina brightened. “Can I tell my friends? They would love to watch!”', {}),
+        Block('end', 'Rowan nodded. Lina hurried off down the hill. The details came in quickly.', {}),
+        Block('name', '“I will see you later,” said Lina.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-493')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'call', 'greeting', 'asks', 'permission'}
+                 and {'confirms', 'end'} & {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert witnessed == (['Lina'] * 5 if repeats == 'Lina' else [])
+
+
+@pytest.mark.parametrize('hands_over', ['Selim', 'Oren'])
+def test_assessment_offer_keeps_the_named_visitor_and_candidate_roles(hands_over):
+    book = Document('The challenge', 'epub', 'named-assessment-roles', [
+        Block('anchors', '“You did well,” said Selim. “I tried,” said Oren.', {}),
+        Block('previous', 'Selim held up his hands. “Your other cousin did well too, Oren.”', {}),
+        Block('relation', 'He paused, then gave Oren a brief glance. “You are related, aren’t you?”', {}),
+        Block('reply', 'Oren stiffened. “Cousin,” he said.', {}),
+        Block('offer', '“How would you like to know how you compare?”', {}),
+        Block('consent', 'Oren knew he was being baited. Even so—“Fine.”', {}),
+        Block('handoff', f'“Excellent!” {hands_over} handed him the testing tablet.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-493')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    observed = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] in {'relation', 'consent'}
+                and {'previous', 'handoff'} <=
+                    {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
+    assert observed == ({'relation': 'Selim', 'consent': 'Oren'} if hands_over == 'Selim' else {})
+
+
+@pytest.mark.parametrize('looks_at', ['Oren', 'Fen'])
+def test_assessment_count_assigns_the_answer_and_the_assessor_reaction(looks_at):
+    book = Document('The challenge', 'epub', 'named-assessment-count', [
+        Block('anchors', '“Very well,” said Oren. “I will wait here,” said Fen.', {}),
+        Block('opening', '“Huh,” said Selim. “I wasn’t expecting that.”', {}),
+        Block('question', 'He gave Oren a curious look. “How many awards do you have again?”', {}),
+        Block('answer', 'Oren wasn’t even sure. “Eight?”', {}),
+        Block('reaction', f'“Oh!” There was a new light in his eyes as he looked at {looks_at} again. '
+              '“Well, well. I always knew you were gifted.”', {}),
+        Block('pause', '“Right.”', {}),
+        Block('resume', 'Selim rubbed his hands. “I have something further to offer.”', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-493')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    observed = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                if q['parts'][0]['block'] in {'answer', 'reaction'}
+                and {'opening', 'resume'} <=
+                    {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
+    assert observed == ({'answer': 'Oren', 'reaction': 'Selim'} if looks_at == 'Oren' else {})
+
+
+@pytest.mark.parametrize('sighs', ['Dara', 'Omar'])
+def test_family_news_uses_the_named_recipient_of_the_message(sighs):
+    book = Document('Across the valley', 'epub', 'family-update-over-a-device', [
+        Block('message', 'Dara frowned. She raised her speaking crystal to her ear. She listened for a while.', {}),
+        Block('prompt', '“What now?”', {}),
+        Block('introduces', '“You know that little sister I told you about?”', {}),
+        Block('acknowledgment', '“Yes?”', {}),
+        Block('update', f'“She just broke through.” {sighs} sighed. “It took her long enough!”', {}),
+        Block('reaction', '“Good,” said Omar. “Does she remind you of yourself?”', {}),
+        Block('comparison', 'Dara tilted her head. There was warmth in her eyes. “She’s a lot like me.”', {}),
+        Block('anchor', '“I will write to her,” said Dara.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-493')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = [roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'introduces', 'update', 'comparison'}
+                 and {'message', 'reaction', 'comparison'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}]
+    assert witnessed == (['Dara'] * 3 if sighs == 'Dara' else [])
+
+
+@pytest.mark.parametrize('considers', ['Dara', 'Omar'])
+def test_timing_questions_use_the_named_customer_and_the_attendant_activation(considers):
+    book = Document('A short visit', 'epub', 'attendant-run-timing', [
+        Block('arrival', '“It costs three coins,” said the operator.', {}),
+        Block('duration', '“How long does a run take?” he said.', {}),
+        Block('answers', '“For most people, two hours.”', {}),
+        Block('schedule', f'{considers} didn’t have that long. The meeting was at midday.', {}),
+        Block('requests', '“Can I cut a run short?”', {}),
+        Block('surprise', 'The operator blinked, surprised. “Yes, I suppose.”', {}),
+        Block('warns', '“That will leave time unused.”', {}),
+        Block('accepts', '“That’s fine,” said Dara, nodding.', {}),
+        Block('sets', '“Very well,” said the operator. “Did you have a time limit in mind?”', {}),
+        Block('limit', '“Pull me out after half an hour.”', {}),
+        Block('starts', '“Understood. I’ll start the run now.”', {}),
+        Block('device', 'A rod appeared in her gloved hands. She closed her eyes and held it out.', {}),
+        Block('anchor', '“I will catch up later,” said Omar.', {}),
+    ])
+    cast = plan(book, {'full_cast': True}, rule_revision='faithful-493')['full_cast']
+    roles = {row['id']: row['label'] for row in cast['roles']}
+    witnessed = {q['parts'][0]['block']: roles[q['speaker']] for q in cast['quotation_fragments']
+                 if q['parts'][0]['block'] in {'duration', 'requests', 'starts'}
+                 and {'schedule', 'sets', 'device'} <=
+                     {p['block'] for p in q.get('attribution_witness', {}).get('parts', ())}}
+    assert witnessed == ({'duration': 'Dara', 'requests': 'Dara', 'starts': 'the operator'}
+                         if considers == 'Dara' else {})

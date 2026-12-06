@@ -4533,6 +4533,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             ship_replies = witnessed_trainee_and_ship_dialogue(sequence, witnessed_replies=identity_revision>=375)
             handoffs = chain(ship_replies,handoffs)
+        if identity_revision>=376:
+            from .dialogue_arrivals import (
+                witnessed_assessment_exchanges, witnessed_fan_introductions, witnessed_timing_questions,
+            )
+            from .dialogue_news import witnessed_family_updates
+
+            handoffs = chain(witnessed_fan_introductions(sequence), witnessed_assessment_exchanges(sequence),
+                             witnessed_timing_questions(sequence), witnessed_family_updates(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

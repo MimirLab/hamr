@@ -3,6 +3,7 @@
 import re
 
 from .cast_sequence import assignments, bare
+from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_role
 from .dialogue_identity import address, normalize_name
@@ -174,3 +175,202 @@ def witnessed_arrival_warning(sequence):
             yield from visitor_asks_about_partner(sequence, pos, scene, row)
         elif BEFORE_LEAVING.search(row.words()):
             yield from delays_leaving(sequence, pos, scene, row)
+
+
+CALLS_QUIETLY = re.compile(r'(?:psst|hey)[.!][ \t]+[^.!?]{2,65}\?', re.I)
+TURNS_TOWARD_GREETER = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) turned (?:and saw|to (?:find|see)) '
+    r'(?:a|an) [^.!?]{3,85}waving at (?:him|her)\.')
+FAN_ASIDE = re.compile(r'\bmeeting (someone|somebody) like this\b', re.I)
+SHY_GREETING = re.compile(r'(?:hi|hello)[,.!]', re.I)
+TRIES_AGAIN = re.compile(
+    r'[ \t]*(?P<subject>he|she) said\.[ \t]+(?:His|Her) voice cracked(?: a little)?\.[ \t]+'
+    r'(?P=subject) cleared (?:his|her) throat(?:,| and) tried again\.[ \t]*', re.I)
+INTRODUCES_AS_FAN = re.compile(
+    rf"(?i:I['’]m|I am) (?P<name>{REPORT_NAME})[—–][ \t]*"
+    r"(?i:I['’]m|I am) (?:a|an) (?:[a-z]+ )?fan[.!]")
+SWALLOWS = re.compile(rf'(?P<name>{REPORT_NAME}) (?:swallowed|hesitated)\.[ \t]*')
+ASKS_ABOUT_PLANS = re.compile(r"\bcan I ask what\b[^.!?]{1,85}\?", re.I)
+EXCITED = re.compile(rf'(?:Suddenly )?(?P<name>{REPORT_NAME}) (?:was excited|lit up|brightened)\.[ \t]*')
+ASKS_TO_TELL_FRIENDS = re.compile(r'can I (?:let my friends know|tell my friends)\?', re.I)
+LEAVES_TO_TELL_FRIENDS = re.compile(
+    rf'(?P<listener>{REPORT_NAME}) (?:shrugged|nodded)\.[ \t]+'
+    rf'(?P<name>{REPORT_NAME}) (?:ran|hurried|rushed) off\b')
+
+
+def introduced_fan(sequence, pos, scene, row):
+    call = sequence.row(pos - 1, scene, 1)
+    self_name = INTRODUCES_AS_FAN.fullmatch(row.words())
+    if (not call or not SHY_GREETING.fullmatch(row.words(0)) or not self_name
+            or not TRIES_AGAIN.fullmatch(gap(row)) or not CALLS_QUIETLY.fullmatch(call.words())):
+        return
+    actor = person(sequence, scene, self_name)
+    listener = person(sequence, scene, TURNS_TOWARD_GREETER.match(call.after))
+    confirmation = sequence.row(pos + 2, scene, 2)
+    aside = sequence.row(pos + 1, scene, 1)
+    if not actor or not listener or actor == listener or actor != explicit_owner(confirmation) or not aside:
+        return
+    participants = {actor, listener}
+    description = FAN_ASIDE.search(aside.after)
+    ordinary_reference = (description[1].casefold(),) if description else ()
+    if ((opening := sequence.proof(pos - 1, pos, scene, participants))
+            and (bridge := sequence.proof(pos + 1, pos + 1, scene, participants,
+                                          nonparticipants=ordinary_reference))
+            and (ending := sequence.proof(pos + 2, pos + 2, scene, participants))):
+        yield assignments(actor, call, row), [*opening, *bridge, *ending], set()
+
+
+def fan_follows_up(sequence, pos, scene, question):
+    surprise, request = (sequence.row(pos + offset, scene, count) for offset, count in ((2, 2), (4, 1)))
+    outcome = sequence.text(pos + 5) or ''
+    departure = LEAVES_TO_TELL_FRIENDS.match(outcome)
+    if not request or not departure or not ASKS_TO_TELL_FRIENDS.match(request.words()):
+        return
+    actor = person(sequence, scene, SWALLOWS.fullmatch(question.before))
+    listener = person(sequence, scene, {'name': departure['listener']})
+    block = sequence.blocks[pos + 5]
+    if (actor and listener and actor != listener and actor == explicit_owner(surprise)
+            and actor == person(sequence, scene, EXCITED.fullmatch(request.before))
+            and actor == person(sequence, scene, departure)
+            and sequence.scenes.get(block.id) == scene
+            and (proof := sequence.proof(pos, pos + 4, scene, {actor, listener}))):
+        proof.append({'block': block.id, 'start': 0, 'end': departure.end(),
+                      'visible_sha256': digest(outcome[:departure.end()].encode())})
+        yield assignments(actor, question, request), proof, set()
+
+
+def witnessed_fan_introductions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2 and (row := sequence.row(pos, scene, 2)) and INTRODUCES_AS_FAN.fullmatch(row.words()):
+            yield from introduced_fan(sequence, pos, scene, row)
+        elif len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_ABOUT_PLANS.search(row.words()):
+            yield from fan_follows_up(sequence, pos, scene, row)
+
+
+ASSESSOR_GESTURE = re.compile(
+    rf'(?:And )?(?P<name>{REPORT_NAME}) held up (?:his|her) hands\b')
+GLANCES_AT_CANDIDATE = re.compile(
+    rf'(?:He|She) paused, then gave (?P<name>{REPORT_NAME}) (?:a little |a brief )?(?:side-eye|glance)\.')
+FAMILY_RELATION = re.compile(r"\byou(?:['’]re| are) related\b|\b(?:cousin|brother|sister) of yours\?", re.I)
+STIFFENS = re.compile(rf'(?P<name>{REPORT_NAME}) stiffened\.[ \t]*')
+OFFER_OF_ASSESSMENT = re.compile(
+    r"\bhow(?:['’]d| would) you like to know how you (?:measure up|compare|stack up)\?", re.I)
+RELUCTANT_AGREEMENT = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:knew|suspected) (?:he|she) was being baited\.[ \t]+Even so[—–][ \t]*')
+HANDS_OVER_TEST = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) handed (?:him|her) the \w+ \w+\b')
+COUNTS_ABILITIES = re.compile(r"\bhow many [a-z][a-z ]{1,30} do you have(?: again)?\?", re.I)
+LOOKS_CURIOUSLY = re.compile(rf'(?:He|She) gave (?P<name>{REPORT_NAME}) a curious look\.[ \t]*')
+UNSURE_NUMBER = re.compile(rf"(?P<name>{REPORT_NAME}) wasn['’]t even sure\.[ \t]*")
+SAYS_A_NUMBER = re.compile(r'(?:[0-9]{1,2}|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\?', re.I)
+KINSHIP_REPLY = re.compile(r'(?:brother|sister|cousin)[.!?,]', re.I)
+SURPRISED_EMPHASIS = re.compile(r"(?:I['’]ll be damned|well, well|what do you know)[!.?]", re.I)
+BRIGHTENS_AT_REPLY = re.compile(
+    rf'[ \t]*There was a new light in (?:his|her) eyes as (?:he|she) looked at (?P<name>{REPORT_NAME}) again\.[ \t]*')
+RESUMES_OFFER = re.compile(rf'(?P<name>{REPORT_NAME}) rubbed (?:his|her) hands\b')
+NEGOTIATION_HAND_GESTURE = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) raised a finger\b[^.!?]{{0,70}}\.[ \t]*')
+RESETS_AS_INVESTMENT = re.compile(r"\bit(?:['’]s| is) an investment\b", re.I)
+RETURNS_INVESTMENT = re.compile(r"\byou['’]ll pay me back\b|\byou will pay me back\b", re.I)
+SNAPS_AND_LEAVES = re.compile(
+    r'(?:He|She) snapped (?:his|her) fingers, and\b[^.!?]{10,95}\b(?:opened up|appeared) behind (?:him|her)\.'
+    r'[ \t]+[^.!?]{0,75}\b(?:stepped|walked) (?:on )?through\b', re.I)
+
+
+def offers_an_assessment(sequence, pos, scene, consent):
+    previous, relation, reply, offer, handoff = (
+        sequence.row(pos + offset, scene, 1) for offset in (-4, -3, -2, -1, 1))
+    candidate = person(sequence, scene, RELUCTANT_AGREEMENT.fullmatch(consent.before))
+    if (not candidate or not previous or not relation or not reply or not bare(offer) or not handoff
+            or not KINSHIP_REPLY.fullmatch(reply.words()) or not FAMILY_RELATION.search(relation.words())
+            or not OFFER_OF_ASSESSMENT.search(offer.words())):
+        return
+    assessor = person(sequence, scene, ASSESSOR_GESTURE.match(previous.before))
+    if (assessor and assessor != candidate and assessor == person(sequence, scene, HANDS_OVER_TEST.match(handoff.after))
+            and candidate == person(sequence, scene, GLANCES_AT_CANDIDATE.match(relation.before))
+            and candidate == person(sequence, scene, STIFFENS.fullmatch(reply.before))
+            and (proof := sequence.proof(pos - 4, pos + 1, scene, {assessor, candidate}))):
+        yield [*assignments(assessor, relation), *assignments(candidate, consent)], proof, set()
+
+
+def reacts_to_assessment_count(sequence, pos, scene, answer):
+    opening, question, reaction, resume = (
+        sequence.row(pos + offset, scene, count) for offset, count in ((-2, 2), (-1, 1), (1, 2), (3, 1)))
+    assessor = explicit_owner(opening)
+    candidate = person(sequence, scene, UNSURE_NUMBER.fullmatch(answer.before))
+    if (not assessor or not candidate or assessor == candidate or not question or not reaction or not resume
+            or not COUNTS_ABILITIES.search(question.words()) or not SURPRISED_EMPHASIS.search(reaction.words())
+            or candidate != person(sequence, scene, LOOKS_CURIOUSLY.fullmatch(question.before))
+            or candidate != person(sequence, scene, BRIGHTENS_AT_REPLY.fullmatch(gap(reaction)))
+            or assessor != person(sequence, scene, RESUMES_OFFER.match(resume.before))):
+        return
+    if proof := sequence.proof(pos - 2, pos + 3, scene, {assessor, candidate}):
+        yield [*assignments(candidate, answer), (reaction.quotes[1], assessor)], proof, set()
+
+
+def closes_the_investment_offer(sequence, pos, scene, closing):
+    counterparty, investment, first_silence, explanation, next_silence = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((-5, 1), (-4, 2), (-3, 1), (-2, 1), (-1, 1)))
+    investor = (person(sequence, scene, NEGOTIATION_HAND_GESTURE.fullmatch(gap(investment)))
+                if investment else None)
+    listener = explicit_owner(counterparty)
+    if (investor and listener and investor != listener
+            and RESETS_AS_INVESTMENT.search(investment.words()) and bare(explanation)
+            and all(bare(row) and row.words() in ('…', '...') for row in (first_silence, next_silence))
+            and SNAPS_AND_LEAVES.match(sequence.text(pos + 1) or '')
+            and (proof := sequence.proof(pos - 5, pos + 1, scene, {investor, listener}))):
+        yield assignments(investor, closing), proof, set()
+
+
+def witnessed_assessment_exchanges(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
+            continue
+        if row.words().casefold() in ('fine.', 'all right.'):
+            yield from offers_an_assessment(sequence, pos, scene, row)
+        elif SAYS_A_NUMBER.fullmatch(row.words()):
+            yield from reacts_to_assessment_count(sequence, pos, scene, row)
+        elif bare(row) and RETURNS_INVESTMENT.search(row.words()):
+            yield from closes_the_investment_offer(sequence, pos, scene, row)
+
+
+ASKS_DURATION = re.compile(r'how long does (?:a|one|each) (?:run|session|trial) take\?', re.I)
+CUTS_SHORT = re.compile(r'can I (?:cut (?:a|the) (?:run|session|trial) short|end (?:it|the session) early)\?', re.I)
+SHORT_ON_TIME = re.compile(rf"(?P<name>{REPORT_NAME}) (?:did not|didn['’]t) have that long\.")
+ATTENDANT_SURPRISED = re.compile(r'The (operator|attendant|clerk) blinked, surprised\.')
+TIME_LIMIT_REQUEST = re.compile(r'\bdid you have a time limit in mind\?', re.I)
+LIMIT_INSTRUCTION = re.compile(r'\b(?:pull me out|end it|stop the run) after\b', re.I)
+INITIATES_RUN = re.compile(r"understood[.!][ \t]+I['’]ll (?:fire up|start|activate) (?:the|your)\b", re.I)
+OPERATES_DEVICE = re.compile(
+    r'A (?:staff|rod|wand) appeared in (?:her|his) (?:gloved )?hands\.[ \t]+'
+    r'(?:She|He) closed (?:her|his) eyes and held it out\.')
+
+
+def asks_about_time_limit(sequence, pos, scene, duration):
+    cutoff, reaction, accepts, asks, limit, starts = (
+        sequence.row(pos + offset, scene, count)
+        for offset, count in ((3, 1), (4, 1), (6, 1), (7, 2), (8, 1), (9, 1)))
+    if (not bare(cutoff) or not CUTS_SHORT.fullmatch(cutoff.words()) or not reaction
+            or not asks or not TIME_LIMIT_REQUEST.search(asks.words()) or not limit
+            or not LIMIT_INSTRUCTION.search(limit.words()) or not bare(starts) or not INITIATES_RUN.match(starts.words())
+            or not OPERATES_DEVICE.match(sequence.text(pos + 10) or '')):
+        return
+    listener = explicit_owner(accepts)
+    operator = explicit_owner(asks)
+    confirmation = SHORT_ON_TIME.match(sequence.text(pos + 2) or '')
+    attendant = ATTENDANT_SURPRISED.match(reaction.before)
+    if (not operator or not listener or operator == listener or not attendant
+            or normalize_name(sequence.roles[operator]['label']) != 'the ' + attendant[1]
+            or listener != person(sequence, scene, confirmation)):
+        return
+    if proof := sequence.proof(pos, pos + 10, scene, {operator, listener}):
+        yield [*assignments(listener, duration, cutoff), *assignments(operator, starts)], proof, set()
+
+
+def witnessed_timing_questions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_DURATION.fullmatch(row.words()):
+            yield from asks_about_time_limit(sequence, pos, scene, row)
