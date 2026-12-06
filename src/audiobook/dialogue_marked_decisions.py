@@ -372,8 +372,125 @@ def continuing_combat_proof(blocks):
     return _paragraph_proof(paragraphs)
 
 
+CHANGES_PLAN_UNDER_PRESSURE = re.compile(r'Okay, (?:a )?change of plans[.!]', re.I)
+REALIZES_DANGER = re.compile(
+    r'If (?:he|she) wasn[’\x27]t careful(?: here)?, they might(?: actually)? kill (?:him|her), (?:he|she) realized\.')
+STUMBLES_ON_INJURED_LEG = re.compile(
+    r'(?:He|She) gasped; (?:he|she) stumbled forward\.[ \t]+(?:His|Her) blackened leg gave out on (?:him|her)[.;]')
+HEADS_FARTHER_ALONE = re.compile(r'(?:He|She) headed (?:off )?to the deeper woods\b')
+SOLO_FIGHTER_RECOVERS = re.compile(
+    rf'(?:Then silence\.[ \t]+)?(?P<name>{ACTOR}) knelt in the middle of a smoking crater\b')
+HEALTH_WARNING = re.compile(r'Warning[!:][ \t]+Health under \d+%!?', re.I)
+CONNECTS_SKILL_AND_SETTING = re.compile(
+    r"I(?:[’\x27]m| am) in the woods\.[ \t]+And I have a fire skill[.!]", re.I)
+REMEMBERS_UNTESTED_SKILL = re.compile(
+    r"\b(?:he|she)[’\x27]d just gotten that new skill\.[ \t]+(?:He|She) hadn[’\x27]t even tested it\b", re.I)
+NOTICES_FLAMMABLE_WOOD = re.compile(
+    r'Not even just woods\.[ \t]+These were the most flammable kind of wood\b', re.I)
+SURVEYS_CLEARED_WOODS = re.compile(
+    rf'(?P<name>{ACTOR}) stood there in the middle of it and surveyed (?:his|her) work, satisfied\.')
+NEW_INFORMATION_REACTION = re.compile(r'Hold on\.[ \t]+(?P<term>[A-Z][a-z-]{3,35})\?')
+SHOP_RESULTS_SINK_IN = re.compile(r'The implications were a little mind-boggling\.')
+SHOPPER_SIGHS = re.compile(rf'No one answered (?:him|her)\.[ \t]+(?P<name>{ACTOR}) sighed\.')
+TRIES_ANOTHER_MENU_OPTION = re.compile(
+    r'(?:He|She) directed (?:his|her) attention to the map option\b')
+WILL_KEEP_WARNING_IN_MIND = re.compile(r"Thanks\.[ \t]+I(?:[’\x27]ll| will) keep it in mind[.!]", re.I)
+READS_PAINTED_WARNING = re.compile(r'\bthe word [“"]warning[”"] was wrapped around its chest\b', re.I)
+COUNTERS_GOLEM = re.compile(rf'\b[Tt]he golem tried wrenching out its arm, but once (?P<name>{ACTOR}) had a bite,')
+THINKS_DURING_DISASSEMBLY = re.compile(
+    rf'\b(?P<name>{ACTOR}) thought\.[ \t]+Poor thing hadn[’\x27]t even gotten to fire off a skill\.')
+ASKS_NOT_TO_MAKE_IT_HARDER = re.compile(r"Don[’\x27]t make this harder than it needs to be[.!]", re.I)
+ANNOUNCES_DUTY = re.compile(
+    rf'(?P<name>{ACTOR}) sighed\.[ \t]+[“"]Someone needs to look after the rest\b')
+URGES_TO_STAY = re.compile(r'[“"]Don[’\x27]t go,[”"][ \t]+(?:she|he) urged (?:him|her)\.', re.I)
+NEEDS_TO_GO = re.compile(r'[”"][ \t]+(?:he|she) said\.[ \t]+[“"][^\r\n“”"]+\bI have to go[.!][”"]', re.I)
+ASKS_TO_COME_ALONG = re.compile(r'[“"]Then let me go with you![”"]', re.I)
+ANSWERS_THE_OFFER = re.compile(
+    r'[“"]Don[’\x27]t be silly\.[ \t]+I[’\x27]m only one person,[”"][ \t]+(?:he|she) said\b', re.I)
+
+
+def solo_reflection_after_a_divider(blocks, index, scenes, names, quotations):
+    bounds = range(max(index - 29, 0), index - 17)
+    chapter = blocks[index].chapter
+    for split in bounds:
+        divider = blocks[split]
+        source = visible_source(divider)
+        if divider.chapter != chapter or source not in ('***', '* * *'):
+            continue
+        if not HEADS_FARTHER_ALONE.match(visible_source(blocks[split + 1])):
+            continue
+        for pos in range(max(split - 8, 0), split):
+            anchor = blocks[pos]
+            speaker = role(names, SOLO_FIGHTER_RECOVERS.match(visible_source(anchor)))
+            if not speaker or anchor.chapter != chapter or scenes[anchor.id] == scenes[divider.id]:
+                continue
+            lead, tail = blocks[pos:split], blocks[split + 1:index + 2]
+            if len({scenes[block.id] for block in lead}) != 1 or len({scenes[block.id] for block in tail}) != 1:
+                continue
+            if any(quotations.get(block.id) or any(
+                other != speaker for _, _, other in narration_index(visible_source(block), (), names)
+            ) for block in (*lead, *tail)):
+                continue
+            if (prior := _uninterrupted_proof(lead, None)) and (current := _uninterrupted_proof(tail, None)):
+                return speaker, [*prior, *_paragraph_proof((Paragraph(divider, source, ()),)), *current]
+
+
+def witnessed_private_reflection(blocks, index, scene, scenes, names, text, marks, quotations):
+    if (not marks or marks[0][0] != 0 or marks[-1][1] != len(text)
+            or any(text[left[1]:right[0]].strip() for left, right in zip(marks, marks[1:]))):
+        return None
+
+    def nearby(offset):
+        pos = index + offset
+        if 0 <= pos < len(blocks) and scenes[blocks[pos].id] == scene and usable(blocks[pos]):
+            return visible_source(blocks[pos])
+        return ''
+
+    if (CHANGES_PLAN_UNDER_PRESSURE.fullmatch(text) and REALIZES_DANGER.fullmatch(nearby(-1))
+            and HEALTH_WARNING.fullmatch(nearby(-2)) and STUMBLES_ON_INJURED_LEG.match(nearby(1))):
+        return solo_reflection_after_a_divider(blocks, index, scenes, names, quotations)
+
+    if (CONNECTS_SKILL_AND_SETTING.fullmatch(text) and REMEMBERS_UNTESTED_SKILL.search(nearby(-1))
+            and NOTICES_FLAMMABLE_WOOD.match(nearby(1))):
+        for offset in range(14, 22):
+            if speaker := role(names, SURVEYS_CLEARED_WOODS.match(nearby(offset))):
+                scope = blocks[index - 1:index + offset + 1]
+                if not any(quotations.get(block.id) for block in scope):
+                    if proof := continuing_combat_proof(scope):
+                        return speaker, proof
+
+    if (surprise := NEW_INFORMATION_REACTION.fullmatch(text)) and SHOP_RESULTS_SINK_IN.fullmatch(nearby(1)):
+        term = surprise['term']
+        if (re.search(rf'\b{re.escape(term)}[ \t]+Teleportation Gateway\b', nearby(-1))
+                and 'Locked were' in nearby(-2) and TRIES_ANOTHER_MENU_OPTION.match(nearby(6))
+                and (speaker := role(names, SHOPPER_SIGHS.fullmatch(nearby(5))))):
+            if proof := _uninterrupted_proof(blocks[index - 2:index + 7], None):
+                return speaker, proof
+
+    if (WILL_KEEP_WARNING_IN_MIND.fullmatch(text) and READS_PAINTED_WARNING.search(nearby(-1))
+            and nearby(1) == 'Skills:'):
+        for offset in range(7, 15):
+            speaker = role(names, COUNTERS_GOLEM.search(nearby(offset)))
+            if speaker and speaker == role(names, THINKS_DURING_DISASSEMBLY.search(nearby(offset + 5))):
+                scope = blocks[index - 1:index + offset + 6]
+                if not any(s not in (None, speaker) for block in scope for _, s in quotations.get(block.id, ())):
+                    if proof := continuing_combat_proof(scope):
+                        return speaker, proof
+
+    if (ASKS_NOT_TO_MAKE_IT_HARDER.fullmatch(text) and URGES_TO_STAY.match(nearby(-2))
+            and NEEDS_TO_GO.search(nearby(-1)) and ASKS_TO_COME_ALONG.fullmatch(nearby(1))
+            and ANSWERS_THE_OFFER.match(nearby(2))):
+        speaker = role(names, ANNOUNCES_DUTY.match(nearby(-7)))
+        turn = quotations.get(blocks[index - 1].id, ())
+        response = quotations.get(blocks[index + 2].id, ())
+        if speaker and turn and response and {role for _, role in (*turn, *response)} <= {None, speaker}:
+            if proof := _uninterrupted_proof(blocks[index - 7:index + 3], None):
+                return speaker, proof
+
+
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
-                               direct_reactions=False,applied_skills=None,combat_reactions=False):
+                               direct_reactions=False,applied_skills=None,combat_reactions=False,
+                               private_reflections=False):
     from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
@@ -415,6 +532,13 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if span not in reactions:
                     reactions[span] = (speaker,span,first,last)
                     combat.add(span)
+        reflection = None
+        full_span = (0, len(text))
+        if private_reflections and marks:
+            reflection = witnessed_private_reflection(
+                blocks,index,scene,scenes,labels[scene],text,marks,quotations)
+            if reflection and full_span not in spans:
+                spans = (full_span, *spans)
         for span in spans:
             found = choice(blocks,index,span,scene,scenes,labels[scene],roles,occupied)
             cued = False
@@ -445,6 +569,8 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                 if not resumed and cued_reactions:
                     resumed = considers_the_new_skill(blocks,index,span,scenes,labels[scene])
                     cued = resumed is not None
+                if not resumed and span == full_span:
+                    resumed = reflection
                 if not resumed:
                     continue
                 owner,proof = resumed

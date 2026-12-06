@@ -9,6 +9,7 @@ from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
 from .dialogue_explanations import _paragraph_proof, _uninterrupted_proof
 from .dialogue_identity import PERSON_TOKEN, normalize_name
+from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -1067,3 +1068,101 @@ def witnessed_array_announcements(sequence):
                 replacement.add(fragment['id'])
         if proof:
             yield assignments(technician, row), [*anchors[technician], *proof], replacement
+
+
+REPORTERS_RESUME = re.compile(r'The reporters were at it again\.[ \t]*')
+CREDITED_SIGNOFF = re.compile(
+    rf'\bThis is (?P<name>{REPORT_NAME}) for (?:[A-Z][\w’-]*[ \t]+){{1,5}}[A-Z][\w’-]*, stay tuned[.!]$')
+GUEST_INTRODUCTION = re.compile(r'We have a special guest today[,.!]', re.I)
+COHOST_PRESENTS_GUEST = re.compile(r'[ \t]*said (?:the (?:male|female|other) reporter|(?:his|her) cohost)\.[ \t]*')
+INTERVIEWER_ASKS_HOW_THEY_MET = re.compile(
+    r'Tell us (?:a little )?about how (?:the two of )?you met[.!]', re.I)
+GUEST_ACCEPTS_QUESTION = re.compile(r'Okay[.!]', re.I)
+GUEST_BEGINS_ANSWER = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) started going on and on\.[ \t]*')
+NAMED_GUEST_CONCLUDES = re.compile(rf'[ \t]*concluded (?P<name>{REPORT_NAME})(?:,[^.!?]+)?\.[ \t]*')
+ADDRESSES_COHOST = re.compile(rf', (?P<name>{PERSON_TOKEN})[!,.]')
+ACKNOWLEDGES_CAUTION = re.compile(
+    rf'(?i:Certainly\.[ \t]+But they (?:sure )?are getting close), (?P<name>{PERSON_TOKEN})[!.]')
+RETURNS_TO_REPORTER = re.compile(
+    r'(?:Sure enough,[ \t]+)?(?P<label>the reporter) said (?:moments? later|a moment later)[—–:][ \t]*')
+REPORTER_NOTICES_STRENGTH = re.compile(r'Look at that [a-z-]+ strength[.!]', re.I)
+REPORTER_FOLLOWS_UP = re.compile(r'[ \t]*(?:cried|called|said) (?P<label>the reporter)\.[ \t]*')
+BROADCAST_TEASE = re.compile(r'\bstay tuned, (?:folks|everyone)\b', re.I)
+
+
+def reporter_signs_off_before_guest(sequence, position, scene, row):
+    credit = CREDITED_SIGNOFF.search(row.words())
+    if not credit or not REPORTERS_RESUME.fullmatch(row.before):
+        return
+    introduction = sequence.row(position + 1, scene, 2)
+    cohost = explicit_owner(introduction)
+    if (not cohost or not GUEST_INTRODUCTION.fullmatch(introduction.words(0))
+            or not COHOST_PRESENTS_GUEST.fullmatch(gap(introduction))):
+        return
+    names = sequence.names(scene)
+    owners = addressed_owners(credit['name'], names)
+    if not owners:
+        first = normalize_name(credit['name']).split()[0]
+        owners = {owner for label, owner in names.items() if normalize_name(label).split()[:1] == [first]}
+    if len(owners) == 1 and cohost not in owners:
+        if proof := sequence.proof(position, position + 1, scene, {*owners, cohost}):
+            yield assignments(next(iter(owners)), row), proof, ()
+
+
+def guest_responds_then_concludes(sequence, position, scene, row):
+    if row.before.strip() or not GUEST_ACCEPTS_QUESTION.fullmatch(row.words()):
+        return
+    prompt = sequence.row(position - 1, scene, 1)
+    conclusion = sequence.row(position + 1, scene, 2)
+    if not bare(prompt) or not INTERVIEWER_ASKS_HOW_THEY_MET.fullmatch(prompt.words()):
+        return
+    guest = explicit_owner(conclusion)
+    if (guest and guest == person(sequence, scene, GUEST_BEGINS_ANSWER.match(row.after))
+            and guest == person(sequence, scene, NAMED_GUEST_CONCLUDES.fullmatch(gap(conclusion)))):
+        if proof := _uninterrupted_proof(sequence.blocks[position - 1:position + 2], sequence.manual,
+                                         dialogue_parts=sequence.positions):
+            yield assignments(guest, row), proof, ()
+
+
+def cohosts_exchange_caution_and_reassurance(sequence, position, scene, row):
+    if not bare(row) or not (response := ACKNOWLEDGES_CAUTION.match(row.words())):
+        return
+    caller = sequence.row(position - 2, scene, 2)
+    caution = sequence.row(position - 1, scene, 2)
+    reporter, cohost = explicit_owner(caller), explicit_owner(caution)
+    if (not reporter or not cohost or reporter == cohost
+            or not EXPEDITION_PROGRESS.fullmatch(caller.words(0))
+            or not (credit := EXPEDITION_REPORT.fullmatch(gap(caller)))
+            or normalize_name(sequence.roles[reporter]['label']) != normalize_name(credit['label'])
+            or not EXPEDITION_COLLEAGUE.match(gap(caution))
+            or not EXPEDITION_STILL_LEADING.search(row.words())):
+        return
+    reverse = ADDRESSES_COHOST.search(caution.words(0))
+    if (reverse and response['name'] != reverse['name']
+            and (proof := sequence.proof(position - 2, position, scene, {reporter, cohost}))):
+        yield assignments(reporter, row), proof, ()
+
+
+def reporter_picks_up_unfolding_fight(sequence, position, scene, row):
+    setup = RETURNS_TO_REPORTER.fullmatch(row.before)
+    if not setup or row.after.strip() or not REPORTER_NOTICES_STRENGTH.match(row.words()):
+        return
+    followup = sequence.row(position + 3, scene, 2)
+    reporter = explicit_owner(followup)
+    if (reporter and (credit := REPORTER_FOLLOWS_UP.fullmatch(gap(followup)))
+            and normalize_name(credit['label']) == normalize_name(setup['label'])
+            and normalize_name(sequence.roles[reporter]['label']) == normalize_name(setup['label'])
+            and BROADCAST_TEASE.search(followup.words())):
+        if proof := _uninterrupted_proof(sequence.blocks[position:position + 4], sequence.manual,
+                                         dialogue_parts=sequence.positions):
+            yield assignments(reporter, row), proof, ()
+
+
+def witnessed_broadcast_remarks(sequence):
+    for position, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(position, scene, 1):
+            yield from reporter_signs_off_before_guest(sequence, position, scene, row)
+            yield from guest_responds_then_concludes(sequence, position, scene, row)
+            yield from cohosts_exchange_caution_and_reassurance(sequence, position, scene, row)
+            yield from reporter_picks_up_unfolding_fight(sequence, position, scene, row)

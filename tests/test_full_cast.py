@@ -16865,3 +16865,68 @@ def test_introductions_reactions_and_lesson_titles_need_exact_source_witnesses(m
             assert [part['block'] for part in proof] == list(map(str, range(len(lines))))
         else:
             assert result == []
+
+
+@pytest.mark.parametrize('two_reporters', [False, True])
+def test_broadcast_signoff_requires_unique_named_owner_and_separate_cohost(two_reporters):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_interviews import witnessed_broadcast_remarks
+
+    lines = [
+        'The reporters were at it again. “The race starts now. This is Mira Quinn for Evening City News, stay tuned!”',
+        '“We have a special guest today,” said the male reporter. “Say hello!”',
+    ]
+    blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+    roles = {'mira': {'label': 'Mira'}, 'reporter': {'label': 'the male reporter'}}
+    if two_reporters:
+        roles['mira ross'] = {'label': 'Mira Ross'}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': 'reporter' if index else None,
+         'basis': 'explicit_reporting_clause' if index else None,
+         'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+        for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+    ]
+    sequence = SourceSequence(blocks, {'0': 0, '1': 1}, {'0': 0, '1': 0}, roles, fragments)
+    found = list(witnessed_broadcast_remarks(sequence))
+    if two_reporters:
+        assert found == []
+    else:
+        (assigned, proof, _), = found
+        assert assigned == [(fragments[0], 'mira')]
+        assert [item['block'] for item in proof] == ['0', '1']
+
+
+@pytest.mark.parametrize('term_in_catalog', ['Interstellar', 'Interregional'])
+def test_split_italic_reaction_is_joined_only_when_the_menu_lists_the_term(term_in_catalog):
+    from audiobook.dialogue_marked_decisions import witnessed_marked_decisions
+
+    thought = 'Hold on. Interstellar?'
+    spans = [(0, 8), (9, len(thought))]
+    locator = {'inline_semantics': [
+        {'kind': 'font_style', 'style': 'italic', 'source_start': start, 'source_end': end}
+        for start, end in spans
+    ]}
+    lines = [
+        'Beneath a section marked Locked were—',
+        f'Training Zones, {term_in_catalog} Teleportation Gateway...',
+        thought,
+        'The implications were a little mind-boggling.',
+        '“Has anyone found a phone?”',
+        'The teenager waited.',
+        'Her friends stayed quiet.',
+        'No one answered her. Ivo sighed.',
+        'He directed his attention to the map option.',
+    ]
+    blocks = [Block(str(index), line, locator if index == 2 else {}) for index, line in enumerate(lines)]
+    scenes = {block.id: 0 for block in blocks}
+    roles = {'ivo': {'label': 'Ivo'}, 'sana': {'label': 'Sana'}}
+    teen = {'speaker': 'sana', 'parts': [{'block': '4', 'start': 0, 'end': len(lines[4])}]}
+    found = list(witnessed_marked_decisions(
+        blocks, scenes, roles, [teen], {}, {}, private_reflections=True))
+    if term_in_catalog == 'Interstellar':
+        (scene, owner, parts, _, proof), = found
+        assert scene == 0 and owner == 'ivo'
+        assert parts == [{'block': '2', 'start': 0, 'end': len(thought)}]
+        assert [item['block'] for item in proof] == list(map(str, range(len(lines))))
+    else:
+        assert not found
