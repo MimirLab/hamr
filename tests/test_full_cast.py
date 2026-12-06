@@ -16247,3 +16247,31 @@ def test_marked_fist_cue_requires_a_warning_addressed_to_another_character(addre
         assert {part['block'] for part in proof} == {
             'notice', 'title', 'warning', 'windup', 'approach', 'close', 'attack', 'impact'}
     assert not reports
+
+
+@pytest.mark.parametrize('other', ['Lina', 'Pavel'])
+def test_breakthrough_exclamation_keeps_the_character_introduced_to_act_next(other):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reactions import witnessed_breakthrough_reactions
+
+    celebration = '“I did it!” he exclaimed. “I made it!”'
+    lines = [
+        'Next up was Pavel. The room fell silent.',
+        'And he started to tremble. He jumped to his feet.',
+        celebration,
+        f'Iris tousled his hair. He grinned at {other}, then told {other} again.',
+    ]
+    blocks = [Block(str(pos), line, {}) for pos, line in enumerate(lines)]
+    cast = {name.casefold(): {'label': name} for name in ('Iris', 'Lina', 'Pavel')}
+    quotes = [{'scene': 0, 'speaker': None, 'continued': False,
+               'parts': [{'block': '2', 'start': match.start(), 'end': match.end()}]}
+              for match in re.finditer('“[^”]+”', celebration)]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, cast, quotes)
+    handoffs = list(witnessed_breakthrough_reactions(sequence))
+    if other == 'Lina':
+        assignments, proof, _ = handoffs.pop()
+        assert assignments == [(quote, 'pavel') for quote in quotes]
+        assert [part['block'] for part in proof] == ['0', '1', '2', '3']
+    assert not handoffs

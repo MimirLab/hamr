@@ -8,7 +8,7 @@ from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
 from .dialogue_explanations import _paragraph_proof, _uninterrupted_proof
-from .dialogue_identity import normalize_name
+from .dialogue_identity import PERSON_TOKEN, normalize_name
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -871,3 +871,55 @@ def witnessed_named_field_reports(sequence):
         if (row := sequence.row(pos, scene, 1)) and not row.before.strip():
             if report := FIELD_REPORTER_QUERIES.match(row.after):
                 yield from returns_to_credited_field_reporter(sequence, pos, scene, row, report)
+
+
+
+STUDIO_INTRODUCES_GUEST = re.compile(
+    rf'[—–](?P<full>{REPORT_NAME})![ \t]+Let[’\x27]s kick it off with you, (?P<name>{PERSON_TOKEN})[.!?]')
+STUDIO_GREETS_HOST = re.compile(rf"Thanks, (?P<name>{REPORT_NAME})[—–][ \t]*I[’\x27]m (?:delighted|glad|happy) to be here\.", re.I)
+STUDIO_GUEST_TO_CAMERA = re.compile(
+    rf'[ \t]*(?P<name>{REPORT_NAME}) smiled, turned to look (?:directly|straight) into the camera\.[ \t]*')
+STUDIO_GUEST_NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.[ \t]*')
+STUDIO_GUEST_SHAKES_HEAD = re.compile(rf'(?P<name>{REPORT_NAME}) shook (?:his|her) head\.[ \t]*')
+STUDIO_HOST_REACTS = re.compile(rf'(?P<name>{REPORT_NAME}) whistled\.[ \t]*')
+STUDIO_ADDRESSES_GUEST = re.compile(
+    rf'(?i:the way you[’\x27]re putting it sounds like)\b[^.!?]{{4,120}}, (?P<name>{REPORT_NAME})[.!?]$')
+STUDIO_GUEST_ANSWERS = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})(?:,[ \t]+chuckling)?\.[ \t]*')
+
+
+def witnessed_studio_guest_dialogue(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if not (greeting := sequence.row(pos, scene, 2)) or greeting.before.strip():
+            continue
+        host_address = STUDIO_GREETS_HOST.fullmatch(greeting.words(0))
+        if not host_address or not (turn := STUDIO_GUEST_TO_CAMERA.fullmatch(gap(greeting))):
+            continue
+        opening, introduction, next_turn, aside, elaboration, inquiry, answer = (
+            sequence.row(pos+offset, scene, count)
+            for offset, count in ((-3, 1), (-1, 1), (1, 1), (3, 2), (4, 1), (5, 1), (6, 2)))
+        if not (opening and bare(introduction) and next_turn and aside and elaboration and inquiry and answer
+                and 'recording crystal' in opening.after and not inquiry.after.strip()):
+            continue
+        host = person(sequence, scene, host_address)
+        guest = person(sequence, scene, turn)
+        credit = STUDIO_INTRODUCES_GUEST.search(introduction.words())
+        if not (host and guest and host != guest
+                and opening.quotes[0].get('basis') == 'explicit_reporting_clause'
+                and sequence.speaker(opening.quotes[0]) == host
+                and host == person(sequence, scene, STUDIO_HOST_REACTS.fullmatch(inquiry.before))
+                and credit and normalize_name(credit['full'].split()[0]) == normalize_name(credit['name'])
+                and guest == person(sequence, scene, credit)
+                and guest == person(sequence, scene, STUDIO_ADDRESSES_GUEST.fullmatch(inquiry.words()))
+                and guest == person(sequence, scene, STUDIO_GUEST_NODS.fullmatch(next_turn.before))
+                and guest == person(sequence, scene, STUDIO_GUEST_ANSWERS.fullmatch(gap(aside)))
+                and guest == person(sequence, scene, STUDIO_GUEST_SHAKES_HEAD.fullmatch(elaboration.before))
+                and guest == person(sequence, scene, STUDIO_GUEST_ANSWERS.fullmatch(gap(answer)))):
+            continue
+        analyst = sequence.row(pos + 2, scene, 2)
+        if not analyst or analyst.quotes[0].get('basis') != 'explicit_reporting_clause':
+            continue
+        participants = {host, guest, sequence.speaker(analyst.quotes[0])}
+        opening_proof = _paragraph_proof((opening,))
+        if proof := sequence.proof(pos - 1, pos + 6, scene, participants, narrated_transitions=True):
+            yield [(greeting.quotes[0], guest), *assignments(host, inquiry)], opening_proof + proof, ()

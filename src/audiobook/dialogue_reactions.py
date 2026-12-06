@@ -393,3 +393,144 @@ def named_reconsiderations(sequence):
             continue
         if proof:=sequence.proof(pos-1,pos,scene,{owner}):
             yield assignments(owner,resumed),proof,set()
+
+
+NAMED_EMERGENCE = re.compile(rf'(?:^|[.!?][ \t]+)(?:And |Then )?(?P<name>{NAME}) (?:popped|sat|sprang) up grinning\.$')
+CELEBRATES_ACHIEVEMENT = re.compile(r"(?:heck yeah|hell yeah|yes|I did it|finally)!", re.I)
+MASTERED_ABILITY = re.compile(r"(?P<actor>He|She) must(?:['’]ve| have) mastered (?P<possessive>his|her)\b")
+ENCOURAGING_REPORT = re.compile(r'[ \t]+(?P<actor>he|she) (?:said|exclaimed)[,.][ \t]*')
+NAMED_NEXT = re.compile(rf'Next up was (?P<name>{NAME})\.')
+RISES_IN_EXCITEMENT = re.compile(
+    r'^(?:And )?(?P<actor>He|She|he|she) (?:started|began) to (?:crackle and tremble|tremble|shake)\.'
+    r'[^“”"\r\n]{0,120}\b(?P<rises>He|She) (?:shot|jumped|sprang) to (?P<possessive>his|her) feet\.$')
+REPORTS_BREAKTHROUGH = re.compile(r'I (?:did it|broke through|made it)!')
+REPEATS_THE_NEWS = re.compile(
+    rf'(?P<listener>{NAME}) (?:ruffled|tousled) (?P<possessive>his|her) hair\.[ \t]+'
+    rf'(?P<actor>He|She) (?:beamed|grinned) at (?P<other>{NAME}), then told (?P=other) again\b')
+ANNOUNCES_COMPLETION = re.compile(r"(?:it(?:['’]s| is)|I(?:['’]m| am)) (?:done|finished)[,.!]", re.I)
+NODS_TO_LISTENER = re.compile(
+    rf'\b(?P<actor>He|She) (?:breathed out|exhaled), nodded to (?P<listener>{NAME})\.$')
+EXAMINES_PARTNER = re.compile(r'(?P<actor>He|She) looked (?P<object>him|her) over\b')
+STRENGTH_QUESTION = re.compile(r'How (?:strong|powerful) are you now\?', re.I)
+SOFT_QUESTION = re.compile(r'[ \t]+(?P<actor>he|she) (?:whispered|asked), (?:wide-eyed|eyes wide)\.')
+CONSIDERS_STRENGTH = re.compile(
+    rf"(?P<name>{NAME}) (?:wasn['’]t|was not) sure(?: exactly)?\.[ \t]+"
+    r'But (?P<actor>he|she) did know[—–][ \t]*')
+ANSWERS_LISTENER = re.compile(r'[ \t]+(?P<actor>he|she) told (?P<object>him|her)\.')
+POSSESSIVE_BY_ACTOR = {'he': 'his', 'she': 'her'}
+OBJECT_BY_ACTOR = {'he': 'him', 'she': 'her'}
+
+
+def reaction_context(sequence, position, scene, *offsets):
+    context = []
+    for offset in offsets:
+        index = position + offset
+        if not (text := sequence.text(index)):
+            return None
+        block = sequence.blocks[index]
+        if sequence.scenes.get(block.id) != scene or sequence.positions[block.id]:
+            return None
+        context.append(text)
+    return context
+
+
+def named_success_reaction(sequence, position, scene, row):
+    if not CELEBRATES_ACHIEVEMENT.fullmatch(row.words()):
+        return None
+    context = reaction_context(sequence, position, scene, -1)
+    if not context or not (entrance := NAMED_EMERGENCE.search(context[0])):
+        return None
+    tag = ENCOURAGING_REPORT.match(row.after)
+    confirmation = MASTERED_ABILITY.match(row.after, tag.end()) if tag else None
+    if not confirmation or tag['actor'] != confirmation['actor'].casefold():
+        return None
+    if confirmation['possessive'] != POSSESSIVE_BY_ACTOR[tag['actor']]:
+        return None
+    return entrance['name'], tag['actor'], sequence.blocks[position - 1:position + 1]
+
+
+def named_breakthrough_exclamation(sequence, position, scene, row):
+    if not all(REPORTS_BREAKTHROUGH.fullmatch(row.words(index)) for index in range(2)) or row.after.strip():
+        return None
+    context = reaction_context(sequence, position, scene, -2, -1, 1)
+    if not context:
+        return None
+    introduction, movement, repeated = context
+    next_actor = NAMED_NEXT.match(introduction)
+    rises = RISES_IN_EXCITEMENT.fullmatch(movement)
+    repeat = REPEATS_THE_NEWS.match(repeated)
+    left, right = row.parts
+    report = ENCOURAGING_REPORT.fullmatch(row.text, left['end'], right['start'])
+    if not (next_actor and rises and repeat and report):
+        return None
+    pronoun = report['actor']
+    if ({rises['actor'].casefold(), rises['rises'].casefold(), repeat['actor'].casefold()} != {pronoun}
+            or {rises['possessive'], repeat['possessive']} != {POSSESSIVE_BY_ACTOR[pronoun]}):
+        return None
+    names = sequence.names(scene)
+    owners = addressed_owners(next_actor['name'], names)
+    others = addressed_owners(repeat['listener'], names) | addressed_owners(repeat['other'], names)
+    if len(owners) != 1 or not others or owners & others:
+        return None
+    return next_actor['name'], pronoun, sequence.blocks[position - 2:position + 2]
+
+
+def announced_completion(sequence, position, scene, row):
+    report = ENCOURAGING_REPORT.fullmatch(row.after)
+    if not report or not ANNOUNCES_COMPLETION.fullmatch(row.words()):
+        return None
+    context = reaction_context(sequence, position, scene, -1, 1)
+    question = sequence.row(position + 2, scene, 1)
+    answer = sequence.row(position + 3, scene, 2)
+    if not context or not question or not answer or question.before.strip() or not STRENGTH_QUESTION.fullmatch(question.words()):
+        return None
+    nod = NODS_TO_LISTENER.search(context[0])
+    examines = EXAMINES_PARTNER.match(context[1])
+    asks = SOFT_QUESTION.fullmatch(question.after)
+    thinks = CONSIDERS_STRENGTH.fullmatch(answer.before)
+    if not (nod and examines and asks and thinks):
+        return None
+    left, right = answer.parts
+    answers = ANSWERS_LISTENER.match(answer.text, left['end'], right['start'])
+    actor = report['actor']
+    listener = examines['actor'].casefold()
+    if (not answers or actor == listener or asks['actor'] != listener
+            or examines['object'] != OBJECT_BY_ACTOR[actor] or answers['object'] != OBJECT_BY_ACTOR[listener]
+            or {nod['actor'].casefold(), thinks['actor'], answers['actor']} != {actor}):
+        return None
+    names = sequence.names(scene)
+    owners = addressed_owners(thinks['name'], names)
+    recipients = addressed_owners(nod['listener'], names)
+    if (len(owners) != 1 or len(recipients) != 1 or owners & recipients
+            or not compatible(sequence.roles[next(iter(recipients))], listener)
+            or sequence.speaker(answer.quotes[0]) not in (None, next(iter(owners)))):
+        return None
+    return thinks['name'], actor, sequence.blocks[position - 1:position + 4]
+
+
+def witnessed_breakthrough_reactions(sequence):
+    """Tie reactions to the preceding named action or the witnessed reply."""
+    for position, group in sequence.turns.items():
+        if len(group) not in (1, 2) or any(quote.get('mixed_delimiters') for quote in group):
+            continue
+        scene = group[0]['scene']
+        row = sequence.row(position, scene, len(group))
+        if not row or row.before.strip():
+            continue
+        if len(group) == 2:
+            witness = named_breakthrough_exclamation(sequence, position, scene, row)
+        else:
+            witness = (named_success_reaction(sequence, position, scene, row)
+                       or announced_completion(sequence, position, scene, row))
+        if not witness:
+            continue
+        name, pronoun, blocks = witness
+        names = sequence.names(scene)
+        owners = addressed_owners(name, names)
+        if len(owners) != 1:
+            continue
+        owner, = owners
+        if (not compatible(sequence.roles[owner], pronoun)
+                or any(vocative(row.words(index), names) == owner for index in range(len(group)))):
+            continue
+        yield assignments(owner, row), verified_parts(blocks), set()

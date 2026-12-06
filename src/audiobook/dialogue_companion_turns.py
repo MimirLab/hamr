@@ -4,7 +4,7 @@ import re
 
 from .cast_conversation import (ASKS_FOR_DETAILS, _decline_after, _opening_before,
                                 reciprocal_reply)
-from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REACTS_TO_PERSON,
+from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REACTS_TO_PERSON, REPORT,
                             RISING_QUESTION, assignments, bare, tagged, warning_sequence)
 from .core import digest
 from .dialogue_actions import REPORT_NAME
@@ -764,3 +764,50 @@ def witnessed_gift_greetings(sequence):
         scene = group[0]['scene']
         if (row := sequence.row(pos, scene, 1)) and CONFIRMS_FEAT.fullmatch(row.words()):
             yield from congratulations_from_the_gift_bearer(sequence, pos, scene, row)
+
+
+
+COACH_FROWNS = re.compile(rf'(?P<name>{REPORT_NAME})[’\x27]s frown deepened\.')
+SHIELD_COMMAND = re.compile(r'(?P<verb>shield|protect) yourself[,.!]', re.I)
+SHIELD_ADDRESSEE = re.compile(rf'[ \t]*(?P<actor>he|she) (?:rumbled|said|called) to (?P<name>{REPORT_NAME})\.')
+FINDS_TRAINING_PARTNER = re.compile(
+    rf'(?P<actor>He|She) (?:went|came) back to (?P<name>{REPORT_NAME}), who[’\x27]d collapsed\b')
+HELPS_PARTNER_UP = re.compile(
+    r'(?P<actor>He|She) gave (?:her|him) a hand, helped (?:her|him) up\.[ \t]+Then asked (?:her|him)\.[ \t]*')
+ASKS_WHAT_TO_DO = re.compile(r'what should you have done\?', re.I)
+REFLECTS_ON_TRAINING = re.compile(r'\bI (?:need|have) to (?:train|practice|work on)\b', re.I)
+EXPLAINS_TRAINING_GOAL = re.compile(r'so I can\b', re.I)
+COACH_CORRECTS = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME}), shaking (?:his|her) head\.')
+COACH_EXPLAINS_PROTECTION = re.compile(r"\bit[’\x27]s not a strength thing\.", re.I)
+
+
+def witnessed_training_feedback(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        command = sequence.row(pos, scene, 1)
+        if not command or command.before.strip() or not SHIELD_COMMAND.fullmatch(command.words()):
+            continue
+        prompt, reply, correction = (sequence.row(pos + offset, scene, count)
+                                     for offset, count in ((3, 1), (4, 2), (5, 2)))
+        target = SHIELD_ADDRESSEE.match(command.after)
+        returns = FINDS_TRAINING_PARTNER.match(sequence.text(pos + 2) or '')
+        if not (prompt and reply and correction and target and returns
+                and (assist := HELPS_PARTNER_UP.fullmatch(prompt.before))
+                and ASKS_WHAT_TO_DO.fullmatch(prompt.words()) and not prompt.after.strip()
+                and not reply.before.strip() and not reply.after.strip()
+                and (response := REPORT.fullmatch(gap(reply)))
+                and REFLECTS_ON_TRAINING.search(reply.words(0)) and EXPLAINS_TRAINING_GOAL.match(reply.words())
+                and correction.words(0).casefold() in {'no,', 'no.'}
+                and COACH_EXPLAINS_PROTECTION.match(correction.words())):
+            continue
+        coach = person(sequence, scene, COACH_FROWNS.fullmatch(sequence.text(pos - 2) or ''))
+        partner = person(sequence, scene, target)
+        coach_pronoun = target['actor'].casefold()
+        if (coach and partner and coach != partner and partner == person(sequence, scene, returns)
+                and coach == person(sequence, scene, COACH_CORRECTS.match(gap(correction)))
+                and coach == explicit_owner(correction)
+                and coach_pronoun == returns['actor'].casefold() == assist['actor'].casefold()
+                and compatible(sequence.roles[coach], coach_pronoun)
+                and compatible(sequence.roles[partner], response['actor'].casefold())
+                and (proof := sequence.proof(pos - 2, pos + 5, scene, {coach, partner}, narrated_transitions=True))):
+            yield [*assignments(coach, command, prompt), *assignments(partner, reply)], proof, ()
