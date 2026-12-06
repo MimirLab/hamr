@@ -699,3 +699,74 @@ def witnessed_broadcast_reactions(sequence):
                 yield from points_out_the_protection(sequence, pos, scene, row)
             elif PRAISES_FORCE.search(row.words()):
                 yield from loses_composure(sequence, pos, scene, row)
+
+
+EXPEDITION_INTRO = re.compile(r'[—–-]?[ \t]*on the scene with\b.+\bexpedition[.!]', re.I)
+ONSCREEN_REPORTER = re.compile(
+    r'\b(?:scene|picture) began to play[—–:][ \t]*an? (?P<feature>[a-z]+-haired) '
+    r'(?:old |young )?(?P<gender>man|woman)\b.*?\b(?:talking|speaking)\b.*?\binto the (?:screen|camera)\.')
+EXPEDITION_LISTING = re.compile(r'[ \t]*(?:called|said) the reporter\.[ \t]*')
+EXPEDITION_PROFILE = re.compile(r'\bWorld Rank[ \t]+#?\d+\b', re.I)
+EXPEDITION_FINAL_PROFILE = re.compile(r'\band finally[.…]+$', re.I)
+EXPEDITION_LEADER = re.compile(r'\bWorld Rank[ \t]+#?\d+,? .+?[—–][ \t]*(?P<title>The [A-Z][\w-]*(?: [A-Z][\w-]*){1,3}),')
+EXPEDITION_PROGRESS = re.compile(r'they[’\x27]re (?:moving|advancing|heading) onto the \w+ floor now[,.!]', re.I)
+EXPEDITION_REPORT = re.compile(r'[ \t]*said (?P<label>the [a-z]+-haired reporter)\.[ \t]*')
+EXPEDITION_COLLEAGUE = re.compile(r'[ \t]*said (?:his|her) co-commentator\b')
+EXPEDITION_STILL_LEADING = re.compile(r'\b(?P<title>the [a-z]+(?: [a-z]+){1,3}) leading the way\b', re.I)
+
+
+def credited_expedition_reporter(sequence, first, feature, title):
+    for pos in range(first + 1, min(len(sequence.blocks) - 2, first + 160)):
+        quotes = sequence.turns.get(pos, ())
+        if len(quotes) != 2 or quotes[0].get('basis') != 'explicit_reporting_clause':
+            continue
+        scene = quotes[0]['scene']
+        report = sequence.row(pos, scene, 2)
+        if not report or not EXPEDITION_PROGRESS.fullmatch(report.words(0)):
+            continue
+        credit = EXPEDITION_REPORT.fullmatch(gap(report))
+        reporter = sequence.speaker(quotes[0])
+        if not credit or not reporter or normalize_name(credit['label']) != f'the {feature} reporter':
+            return
+        role = sequence.roles[reporter]
+        if normalize_name(role['label']) != normalize_name(credit['label']):
+            return
+        colleague = sequence.row(pos + 1, scene, 2)
+        answer = sequence.row(pos + 2, scene, 1)
+        leading = answer and EXPEDITION_STILL_LEADING.search(answer.words())
+        if (colleague and EXPEDITION_COLLEAGUE.match(gap(colleague)) and bare(answer)
+                and leading and normalize_name(leading['title']) == normalize_name(title)):
+            proof = _uninterrupted_proof(sequence.blocks[pos:pos + 3], sequence.manual)
+            if proof:
+                return reporter, proof
+        return
+
+
+def introduces_the_expedition(sequence, pos, scene, intro):
+    screen = ONSCREEN_REPORTER.search(sequence.text(pos - 2) or '')
+    spoken = REPORTS_ON_SITE.fullmatch(intro.after)
+    if (not screen or intro.before.strip() or not spoken
+            or spoken['subject'] != {'man': 'he', 'woman': 'she'}[screen['gender']]):
+        return
+    tagged, second, third, fourth, last = (sequence.row(pos + offset, scene, 1)
+                                        for offset in (4, 6, 8, 9, 11))
+    if (not tagged or tagged.before.strip() or not EXPEDITION_LISTING.fullmatch(tagged.after)
+            or not EXPEDITION_PROFILE.search(tagged.words()) or not bare(second) or not bare(third)
+            or not fourth or not fourth.before.strip() or fourth.after.strip()
+            or not EXPEDITION_PROFILE.search(fourth.words()) or not EXPEDITION_FINAL_PROFILE.search(fourth.words())
+            or not bare(last) or not (leader := EXPEDITION_LEADER.search(last.words()))
+            or any(sequence.scenes.get(block.id) != scene for block in sequence.blocks[pos - 2:pos + 12])
+            or any(sequence.turns.get(pos + i) for i in (-2, -1, 1, 2, 3, 5, 7, 10))):
+        return
+    proof = _uninterrupted_proof(sequence.blocks[pos - 2:pos + 12], sequence.manual,
+                                 dialogue_parts=sequence.positions)
+    if proof and (credit := credited_expedition_reporter(sequence, pos + 11, screen['feature'], leader['title'])):
+        reporter, evidence = credit
+        yield assignments(reporter, intro, second, third, fourth, last), proof + evidence, ()
+
+
+def witnessed_expedition_broadcasts(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if (row := sequence.row(pos, scene, 1)) and EXPEDITION_INTRO.fullmatch(row.words()):
+            yield from introduces_the_expedition(sequence, pos, scene, row)

@@ -253,3 +253,101 @@ def witnessed_arena_reactions(sequence):
             row = sequence.row(pos, scene, 1)
             if row and DUELIST_QUESTIONS_WARDS.fullmatch(row.words()):
                 yield from asks_the_officials_to_lower_wards(sequence, pos, scene, row)
+
+
+DUELIST_FACES_OPPONENT = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:smirked|grinned|glared) at (?:him|her) from across the ring\.[ \t]*')
+DUELIST_SILENT = re.compile(rf'(?P<name>{REPORT_NAME}) (?:stayed|remained) silent\.')
+SILENCE_PROMPTS_QUESTION = re.compile(r'why so quiet\?', re.I)
+DUELIST_LAUGHS = re.compile(rf'[ \t]*laughed (?P<name>{REPORT_NAME})\.[ \t]*')
+DUELIST_TAKES_STANCE = re.compile(
+    rf'(?P<name>{REPORT_NAME}) shrugged, (?:got|settled) into a fighting stance\b[^.!?]{{0,30}}\.'
+    r'(?:[ \t]+(?:His|Her) eyes narrowed\.)?[ \t]*')
+DUELIST_ACCEPTS_SILENCE = re.compile(r'so be it[.!]', re.I)
+DUELIST_CHOKES_OUT_SPEECH = re.compile(rf'[ \t]*croaked (?P<name>{REPORT_NAME})\.[ \t]*')
+DUELIST_GATHERS_STRENGTH = re.compile(
+    r'(?:His|Her) (?:skin|aura) (?:began|started)\b[^.!?]{3,80}\.[ \t]+(?:His|Her) eyes\b')
+THREAT_INTERRUPTED = re.compile(r'\b(?:only|just) the beginning\.[ \t]+If you\b[^.!?]{2,65}[—–-]$', re.I)
+DEMANDS_SILENCE = re.compile(r'shut up[,.!]', re.I)
+DUELIST_ON_GROUND = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:sat|lay) there, propped up against the (?:wards|wall|barrier)\.')
+DUELIST_GLEAM = re.compile(r'There was a (?:strange|faint) gleam in (?:his|her) eyes\.')
+DUELIST_EFFORTFUL_TAG = re.compile(r'[ \t]*(?:he|she) (?:croaked|rasped)\.[ \t]*')
+DUELIST_IMPRESSED = re.compile(r'(?:impressive|remarkable|incredible)[,.!]', re.I)
+DUELIST_CONGRATULATES = re.compile(r'\bI[’\x27]m proud of you[.!]', re.I)
+DUELIST_SILENT_DEPARTURE = re.compile(rf'(?P<name>{REPORT_NAME}) stood to (?:walk|go) away\b')
+DUELIST_SIGH_AND_GRIN = re.compile(
+    rf'(?P<name>{REPORT_NAME}) shook (?:his|her) head, sighed\.[ \t]+A wry grin\b[^.!?]{{3,70}}\.[ \t]*')
+DUELIST_COMMENTS_ON_SILENCE = re.compile(r'\byou have nothing to say to me\?', re.I)
+
+
+def exchanges_before_first_strike(sequence, pos, scene, opening):
+    initiator = participant(sequence, scene, DUELIST_FACES_OPPONENT.fullmatch(opening.before))
+    opponent = participant(sequence, scene, DUELIST_SILENT.match(sequence.text(pos + 1) or ''))
+    question = sequence.row(pos + 2, scene, 2)
+    response = sequence.row(pos + 4, scene, 1)
+    stance = sequence.row(pos + 5, scene, 1)
+    if (initiator and opponent and initiator != opponent and question and response and stance
+            and not opening.after.strip() and SILENCE_PROMPTS_QUESTION.fullmatch(question.words(0))
+            and initiator == participant(sequence, scene, DUELIST_LAUGHS.fullmatch(gap(question)))
+            and opponent == participant(sequence, scene, NAMED_REPORT.match(response.after))
+            and initiator == participant(sequence, scene, DUELIST_TAKES_STANCE.fullmatch(stance.before))
+            and not stance.after.strip() and DUELIST_ACCEPTS_SILENCE.fullmatch(stance.words())
+            and (proof := sequence.proof(pos, pos + 5, scene, {initiator, opponent}))):
+        yield assignments(initiator, opening, stance), proof, ()
+
+
+def breaks_off_duel_threat(sequence, pos, scene, threat):
+    lead, interruption = sequence.row(pos - 2, scene, 2), sequence.row(pos + 1, scene, 1)
+    if (not lead or not interruption or not bare(threat)
+            or not DEMANDS_SILENCE.fullmatch(interruption.words())
+            or not DUELIST_GATHERS_STRENGTH.match(sequence.text(pos - 1) or '')):
+        return
+    speaker = participant(sequence, scene, DUELIST_CHOKES_OUT_SPEECH.fullmatch(gap(lead)))
+    opponent = participant(sequence, scene, NAMED_REPORT.match(interruption.after))
+    if (speaker and opponent and speaker != opponent
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {speaker, opponent}))):
+        yield assignments(speaker, threat), proof, ()
+
+
+def assesses_fight_from_the_ground(sequence, pos, scene, assessment):
+    speaker = participant(sequence, scene, DUELIST_ON_GROUND.match(sequence.text(pos - 2) or ''))
+    opponent = participant(sequence, scene, DUELIST_SILENT.match(sequence.text(pos + 1) or ''))
+    followup = sequence.row(pos + 2, scene, 2)
+    if (speaker and opponent and speaker != opponent and followup
+            and not assessment.before.strip() and not assessment.after.strip()
+            and DUELIST_GLEAM.fullmatch(sequence.text(pos - 1) or '')
+            and speaker == named_report(sequence, scene, followup)
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, opponent}))):
+        yield assignments(speaker, assessment), proof, ()
+
+
+def speaks_to_departing_duelist(sequence, pos, scene, farewell):
+    lead, followup = sequence.row(pos - 2, scene, 2), sequence.row(pos + 2, scene, 2)
+    if (not lead or not followup or not bare(farewell)
+            or not DUELIST_EFFORTFUL_TAG.fullmatch(gap(lead))
+            or not DUELIST_COMMENTS_ON_SILENCE.search(followup.words())):
+        return
+    speaker = participant(sequence, scene, DUELIST_SIGH_AND_GRIN.fullmatch(lead.before))
+    listener = participant(sequence, scene, DUELIST_SILENT.match(sequence.text(pos - 1) or ''))
+    if (speaker and listener and speaker != listener
+            and listener == participant(sequence, scene, DUELIST_SILENT_DEPARTURE.match(sequence.text(pos + 1) or ''))
+            and speaker == named_report(sequence, scene, followup)
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, listener}))):
+        yield assignments(speaker, farewell), proof, ()
+
+
+def witnessed_duel_aftermath(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            words = row.words()
+            if DUELIST_FACES_OPPONENT.fullmatch(row.before):
+                yield from exchanges_before_first_strike(sequence, pos, scene, row)
+            elif THREAT_INTERRUPTED.search(words):
+                yield from breaks_off_duel_threat(sequence, pos, scene, row)
+            elif DUELIST_CONGRATULATES.search(words):
+                yield from speaks_to_departing_duelist(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)) and DUELIST_EFFORTFUL_TAG.fullmatch(gap(row)):
+            if DUELIST_IMPRESSED.fullmatch(row.words(0)):
+                yield from assesses_fight_from_the_ground(sequence, pos, scene, row)

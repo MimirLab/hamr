@@ -15401,3 +15401,74 @@ def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_awa
         rows = [q for q in new if q['parts'][0]['block'] == block]
         assert [q['speaker'] for q in rows] == owners
         assert all(q['attribution_witness']['parts'][0]['block'] == '0' for q in rows)
+
+
+@pytest.mark.parametrize('witness', ['Ludo', 'Sara'])
+def test_duelist_keeps_his_voice_while_the_named_opponent_stays_silent(witness):
+    lines = [
+        'Ivo sat there, propped up against the wall. He was shivering.',
+        'There was a faint gleam in his eyes.',
+        '“Remarkable,” he rasped. “You finally got through my defenses.”',
+        f'{witness} stayed silent. His boots scraped on the floor.',
+        '“All right, then,” said Ivo. His ribs hurt. “Let us finish this.”',
+        '***',
+        'Ivo shook his head, sighed. A wry grin lifted the side of his mouth. “Well,” he rasped. “You win.”',
+        f'{witness} stayed silent.',
+        '“I’m proud of you.”',
+        'Ludo stood to walk away, pausing only to take his coat.',
+        '“What, really?” asked Ivo. “You have nothing to say to me?”',
+    ]
+    doc = Document('Duel aftermath', 'epub', 'witnessed-duel-aftermath', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    roles = {name.lower(): {'label': name} for name in ('Ivo', 'Ludo', 'Sara')}
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
+                     for rule in ('faithful-506', 'faithful-507')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    target = [q for q in new if q['parts'][0]['block'] in {'2', '8'}]
+    assert len(target) == 3
+    if witness == 'Ludo':
+        assert {q['speaker'] for q in target} == {'ivo'}
+        assert [q['attribution_witness']['parts'][0]['block'] for q in target] == ['0', '0', '6']
+    else:
+        before_farewell, = [q for q in old if q['parts'][0]['block'] == '8']
+        assert target[-1] == before_farewell
+@pytest.mark.parametrize('leader', ['Storm Regent', 'Mountain King'])
+def test_expedition_profiles_follow_the_later_credited_reporter(leader):
+    lines = [
+        'A picture began to play—a silver-haired old man in a raincoat. He was speaking into the camera.',
+        'Snow rose off the slopes.',
+        '“—On the scene with the Northern Team, ready for their expedition!” he said.',
+        'The road ended at a crooked ridge.',
+        'The camera panned west.',
+        'The first climber waved.',
+        '“It’s Amos Vale, World Rank #11!” called the reporter.',
+        'The camera turned toward the rest of the team.',
+        '“Then there’s Juno Hull, the team’s healer!”',
+        'The third climber shouldered a pack.',
+        '“Pia Noll, the tracker. She will be leading the search…”',
+        'Ahead stood a tall man in black. “World Rank #9, the ranger Edwin Ford! And finally…”',
+        'The camera turned to the captain.',
+        '“And World Rank #1, Delia Thorn—The Storm Regent, the team’s captain!”',
+        '***',
+        '“They’re moving onto the third floor now,” said the silver-haired reporter. “They are making good time.”',
+        '“They ought to be cautious, Ezra,” said his co-commentator, adjusting her headset. “It gets harder from here.”',
+        f'“Certainly. But with the {leader} leading the way, they have a good chance.”',
+    ]
+    doc = Document('The expedition', 'epub', 'expedition-broadcast', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast': True}, rule_revision=rule)
+                     for rule in ('faithful-503', 'faithful-507')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    if leader != 'Storm Regent':
+        assert new == old
+        return
+    reporter = next(q['speaker'] for q in new if q['parts'][0]['block'] == '15')
+    assert reporter and next(role['label'] for role in after['full_cast']['roles'] if role['id'] == reporter) == (
+        'the silver-haired reporter')
+    profiles = [q for q in new if q['parts'][0]['block'] in {'2', '8', '10', '11', '13'}]
+    assert len(profiles) == 5 and all(q['speaker'] == reporter for q in profiles)
+    assert all(q['attribution_witness']['parts'][-1]['block'] == '17' for q in profiles)
