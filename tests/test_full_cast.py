@@ -11797,3 +11797,67 @@ def test_the_chaser_does_not_own_the_injured_actors_croaked_appeal(striker, expe
     labels = {role['id']:role['label'] for role in cast['roles']}
     quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='appeal']
     assert [labels.get(q['speaker']) for q in quotes]==[expected,expected]
+
+
+@pytest.mark.parametrize('opening,effect,revision,expected', [
+    ('The statue swung.', 'It sank into the side of the monster.', 'faithful-429', True),
+    ('The statue swung.', 'The words had been printed on the wall.', 'faithful-429', False),
+    ('Dana watched the recording. The statue swung.', 'It sank into the side of the monster.', 'faithful-429', False),
+    ('The statue swung.', 'It sank into the side of the monster.', 'faithful-428', False),
+])
+def test_unstyled_named_punch_requires_an_immediate_physical_impact(opening, effect, revision, expected):
+    doc = Document('The ring','epub','unquoted-physical-counter',[
+        Block('speaker','“Ready,” said Dana.',{}),
+        Block('notice','Skill learned!',{}),
+        Block('skill','Mountain Punch [Epic]',{}),
+        Block('action',f'{opening} And Dana ducked it. She launched her answer—and her fist landed clean.',{}),
+        Block('invocation','Mountain Punch!',{}),
+        Block('impact',effect,{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision=revision)
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    fragments = [q for q in cast['quotation_fragments'] if q.get('quoted') is False]
+    assert [labels.get(q['speaker']) for q in fragments]==(['Dana'] if expected else [])
+    assert any(effect in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+def test_return_fire_uses_the_named_weapon_owner_and_exact_printed_emphasis():
+    skill = 'Falling Star Slash!'
+    prose = 'A brilliant red beam shot out at him. And he returned fire: '
+    text = prose+skill
+    emphasis = [{'source_start':len(prose),'source_end':len(text),'kind':'font_style','style':'italic','source':skill},
+                {'source_start':0,'source_end':len(text),'kind':'font_style','style':'italic','source':text}]
+    doc = Document('The ring','epub','marked-counterfire',[
+        Block('speaker','“Ready,” said Dorian.',{}),
+        Block('notice','Skill learned!',{}),
+        Block('skill','Falling Star Slash I [Epic]',{}),
+        Block('action',text,{'inline_semantics':emphasis}),
+        Block('impact',"Two blazing crescents met an oncoming torrent. Dorian’s Axes rose to meet it.",{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-429')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    turn, = [q for q in cast['quotation_fragments'] if q.get('quoted') is False]
+    assert labels[turn['speaker']]=='Dorian'
+    assert turn['parts']==[{'block':'action','start':len(prose),'end':len(text)}]
+    assert any(prose.strip() in unit['text'] and unit['cast']['label']=='Narrator' for unit in result['utterances'])
+
+
+def test_rank_and_active_marker_leave_the_name_available_for_later_invocation():
+    skill = 'Ice Snare!'
+    emphasis = [{'source_start':0,'source_end':len(skill),'kind':'font_style','style':'italic','source':skill}]
+    doc = Document('The garden','epub','ranked-active-invocation',[
+        Block('speaker','“Ready,” said Dana.',{}),
+        Block('notice','Skill learned!',{}),
+        Block('skill','Ice Snare I (Active) [Rare]',{}),
+        Block('action','As the creature blocked, Dana wrapped a chain around its arm. '
+              'It tried in vain to shake itself free. Then she wrapped the other around its neck.',{}),
+        Block('invocation',skill,{'inline_semantics':emphasis}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-429')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    turn, = [q for q in cast['quotation_fragments'] if q.get('quoted') is False]
+    assert labels[turn['speaker']]=='Dana'
+    assert turn['parts']==[{'block':'invocation','start':0,'end':len(skill)}]

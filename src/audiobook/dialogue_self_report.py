@@ -12,7 +12,7 @@ from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
 from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
-from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, TITLE_NAME
+from .interface_readings import ABILITY_RARITY_HEADING, ANNOUNCEMENT, RANK_TITLE, RARITY, TITLE_NAME
 from .spoken_forms import roman
 from .typed_readings import ARROW, ROMAN_VALUE
 
@@ -84,6 +84,36 @@ REFLECTED_SPEECH = re.compile(
     r'It sounded (?:[a-z-]+ ){1,6}(?:when|once|after) it came out of (?P<possessive>his|her) mouth\.')
 SPEECH_PREFACE = re.compile(r'(?P<actor>He|She) (?:(?:just|finally) )?said what (?P=actor) meant\.[ \t]*$',re.I)
 THOUGHT_PRONOUNS = {'he':'he','she':'she','him':'he','her':'she','his':'he'}
+LEARNED_RARE_SKILL = re.compile(rf'(?P<title>{TITLE_NAME}) \[{RARITY}\]')
+MARKED_SKILL_NAME = re.compile(rf'{TITLE_NAME}!')
+CHAIN_PLACEMENT = re.compile(
+    rf'(?:As (?:the )?[^.!?]{{3,45}}, )?(?P<actor>{ACTOR}) (?:snaked|wrapped) (?:a|one) [Cc]hain around its '
+    r'(?:leg|arm|ankle)\.(?: It [a-z][^.!?]{4,65}\.)? Then (?P<subject>he|she) '
+    r'(?:snaked|wrapped) the other around its (?:throat|neck)\.')
+NAMED_PUNCH_COUNTER = re.compile(
+    rf'(?:^|[.!?] )And (?P<actor>{ACTOR}) (?:ducked|dodged) it\.[ \t]+'
+    r'(?P<subject>He|She) (?:uncorked|launched) (?:his|her) answer[—–]and (?:his|her) fist landed clean\.$')
+PUNCH_IMPACT = re.compile(r'It sank into the (?:belly|side|chest) of the (?:beast|monster|creature)\b')
+NAMED_SURPRISED_TARGET = re.compile(
+    rf'(?P<actor>{ACTOR}) caught the (?:surprise|shock) on the (?:man|woman)[’\x27]s face\.[ \t]+Then[—–]')
+COUNTER_IMPACT = re.compile(
+    r'A [a-z ]{3,28} (?:blasted|swept|knocked) (?:his|her) (?:knives|blades|weapons|arrows) aside;')
+RETURNS_FIRE = re.compile(
+    r'(?:A|An|The) [a-z ]{3,28} (?:beam|bolt|ray) shot out at (?:him|her)\.[ \t]+'
+    r'(?:And )?(?P<subject>he|she) returned fire:[ \t]*')
+NAMED_COUNTERFIRE = re.compile(
+    rf'[A-Z][a-z ,]{{10,90}} met [a-z ,]{{5,75}}\.[ \t]+(?P<actor>{ACTOR})[’\x27]s (?:[Aa]xes|[Bb]lades) rose\b')
+FOCUSES_ON_SOUL = re.compile(
+    r'(?P<subject>He|She) breathed out deeply\.[ \t]+And closed (?:his|her) eyes\.[ \t]+'
+    r'Vision was too much noise right now[—–][ \t]*(?:he|she) reached out at the level of the soul\.[ \t]*')
+FOCUS_FOLLOWS = re.compile(r'(He|She) poured all of (?:his|her) concentration on this one moment\.')
+NAMED_VIRTUAL_CONFINEMENT = re.compile(
+    rf'(?:^|[.!?] )(?P<actor>{ACTOR}) imagined (?:he|she) was falling [^.!?]{{10,115}}\.[ \t]+'
+    r'(?P<subject>He|She) had maybe (?:[0-9]+|[a-z]+) seconds\.$')
+AXES_RELEASED = re.compile(r'(His|Her) [Aa]xes (?:shrieked|shot|swept|flew) out\.')
+SPOKEN_ARMING = re.compile(
+    rf'(?:"[^"“”\r\n]{{8,150}},"|“[^"“”\r\n]{{8,150}},”)[ \t]+said (?P<actor>{ACTOR})\.'
+    r'[ \t]+(?:His|Her) [Aa]xes burst into being\.[ \t]+["“]I[’\x27]ll (?:clear|take|handle)\b')
 
 
 def usable(block):
@@ -399,6 +429,71 @@ def ranked_invocation(text, start, names, ranked_skills):
     return None
 
 
+def action_ability_title(announcement,text):
+    if not ANNOUNCEMENT.fullmatch(announcement):
+        return None
+    if (heading:=ABILITY_RARITY_HEADING.fullmatch(text)) and heading['mode']=='Active':
+        base,_,rank = heading['title'].rpartition(' ')
+        if base and roman(rank) is not None:
+            return base
+    if announcement.casefold()=='skill learned!' and (learned:=LEARNED_RARE_SKILL.fullmatch(text)):
+        return learned['title']
+    if announcement.casefold()=='skill up!' and (transition:=SKILL_RANK_TRANSITION.fullmatch(text)):
+        if roman(transition['first']) is not None and roman(transition['last']) is not None:
+            return text[:transition.start('first')].rstrip()
+    return None
+
+
+def witnessed_invocation_action(blocks,index,start,styles,scene,scenes,names,roles,occupied):
+    """Use the printed actor and the immediate effect of an invoked skill."""
+    current = blocks[index]
+    prefix = visible_source(current)[:start]
+    marked = (start,len(current.source)) in styles or (start,len(current.source)-1) in styles
+
+    def adjacent(offset):
+        pos = index+offset
+        if 0<=pos<len(blocks):
+            block = blocks[pos]
+            if usable(block) and scenes[block.id]==scene and block.id not in occupied:
+                return block,visible_source(block)
+        return None,''
+
+    before,previous = adjacent(-1)
+    after,following = adjacent(1)
+    if start:
+        if not marked or QUOTE_MARK.search(prefix):
+            return None
+        if ((counter:=RETURNS_FIRE.fullmatch(prefix)) and (impact:=NAMED_COUNTERFIRE.match(following))):
+            named, pronoun, support = impact['actor'],counter['subject'],[after]
+        elif ((counter:=NAMED_SURPRISED_TARGET.fullmatch(prefix)) and COUNTER_IMPACT.match(following)):
+            named, pronoun, support = counter['actor'],None,[after]
+        elif ((focus:=FOCUSES_ON_SOUL.fullmatch(prefix)) and (later:=FOCUS_FOLLOWS.match(following))
+              and focus['subject']==later[1] and (owner:=named_subject(previous,names))
+              and compatible(roles[owner[2]],focus['subject'].casefold())):
+            return owner[2],[part(before,owner[0],len(previous)),part(current,0,len(current.source)),
+                             part(after,0,len(following))]
+        else:
+            return None
+    elif ((punch:=NAMED_PUNCH_COUNTER.search(previous)) and PUNCH_IMPACT.match(following)):
+        named, pronoun, support = punch['actor'],punch['subject'],[before,after]
+    elif marked and (chain:=CHAIN_PLACEMENT.fullmatch(previous)):
+        named, pronoun, support = chain['actor'],chain['subject'],[before]
+    elif (marked and (plan:=NAMED_VIRTUAL_CONFINEMENT.search(previous))
+          and (axes:=AXES_RELEASED.match(following)) and THOUGHT_PRONOUNS[axes[1].casefold()]==plan['subject'].casefold()
+          and index>=2 and (speech:=blocks[index-2]) and usable(speech) and scenes[speech.id]==scene
+          and (arming:=SPOKEN_ARMING.match(visible_source(speech)))
+          and addressed_owners(arming['actor'],names)==addressed_owners(plan['actor'],names)):
+        named, pronoun, support = plan['actor'],plan['subject'],[speech,before,after]
+    else:
+        return None
+    owners = addressed_owners(named,names)
+    if len(owners)==1:
+        owner, = owners
+        if not pronoun or compatible(roles[owner],pronoun.casefold()):
+            return owner,[part(block,0,len(block.source)) for block in (*support,current)]
+    return None
+
+
 def named_invocation_action(text, names, roles, *, releasing=None):
     if QUOTE_MARK.search(text) or MEDIATED_WORDS.search(text):
         return None
@@ -456,12 +551,13 @@ def invocation_subject(blocks, index, start, scene, scenes, names, roles, occupi
 def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=(), tagged_questions=False,
                          ability_invocations=False, thought_introductions=False, allow_short_reaction=True,
                          pronoun_thought_tags=False, ranked_skill_invocations=False,
-                         pronoun_thought_introductions=False):
+                         pronoun_thought_introductions=False, action_invocations=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
     skill_notices = {}
     ranked_skills = {}
+    action_skill_notices = {}
     blocks = document.blocks
     raw_source = {block.id:block.source for block in blocks}
     prior_quotes = defaultdict(list)
@@ -480,9 +576,16 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                     ranked_skills.setdefault(title,{})[name] = proof
         if ability_invocations and index:
             previous = blocks[index-1]
-            if (previous.id not in occupied and usable(previous) and scenes[previous.id]==scenes[block.id]
-                    and (title:=ability_title(visible_source(previous).strip(),text.strip()))):
-                skill_notices.setdefault(title,(part(previous,0,len(previous.source)),part(block,0,len(text))))
+            if previous.id not in occupied and usable(previous) and scenes[previous.id]==scenes[block.id]:
+                introduction = visible_source(previous).strip()
+                title = ability_title(introduction,text.strip())
+                extended = action_ability_title(introduction,text.strip()) if action_invocations else None
+                if title or extended:
+                    proof = (part(previous,0,len(previous.source)),part(block,0,len(text)))
+                    if title:
+                        skill_notices.setdefault(title,proof)
+                    if extended and extended!=title:
+                        action_skill_notices.setdefault(extended,proof)
         echo = SELF_ECHO.fullmatch(text)
         tagged = TAGGED_QUESTION.match(text) if tagged_questions else None
         pronoun_tag = (PRONOUN_THOUGHT_TAG.match(text) or SEPARATE_REMINDER.match(text)) if pronoun_thought_tags else None
@@ -496,13 +599,20 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                       or row['kind']=='emphasis' and row.get('element')=='em')}
         thought_starts = {start for start,end in styles if end==len(text)}
         thought_start = next(iter(thought_starts)) if len(thought_starts)==1 else None
+        action_start = None
+        if action_invocations and text.endswith('!'):
+            for start in sorted({0}|{a for a,b in styles if b in (len(text),len(text)-1)},reverse=True):
+                title = text[start:-1]
+                if (title in skill_notices or title in action_skill_notices) and MARKED_SKILL_NAME.fullmatch(text,start):
+                    action_start = start
+                    break
         pronoun_intro = None
         reflection = None
         if pronoun_thought_introductions:
             pronoun_intro = introduced_pronoun_thought(blocks,index,scenes,occupied)
             reflection = next((tag for tag in MARKED_THOUGHT_REACTION.finditer(text)
                                if tag.span('word') in styles or tag.span('thought') in styles),None)
-        if not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection)) and thought_start is None:
+        if not any((echo,tagged,introduced,pronoun_tag,pronoun_intro,reflection)) and thought_start is None and action_start is None:
             continue
         scene = scenes[block.id]
         if scene not in cached_names:
@@ -594,6 +704,16 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
             actor,panel_proof = invocation
             parts = [part(block,thought_start,len(text))]
             proof = [*panel_proof,part(block,0,len(text))]
+            observed = None
+        elif (action_start is not None
+              and not nearby_mediated_words(blocks,index,text,action_start,scene,scenes)
+              and (invocation:=witnessed_invocation_action(
+                    blocks,index,action_start,styles,scene,scenes,names,roles,occupied))):
+            actor,invocation_proof = invocation
+            parts = [part(block,action_start,len(text))]
+            title = text[action_start:-1]
+            notice = skill_notices.get(title) or action_skill_notices[title]
+            proof = [*notice,*invocation_proof]
             observed = None
         else:
             continue
