@@ -87,6 +87,15 @@ COMMENTARY_CRACK = re.compile(r'[ \t]*\n\n(?P<possessive>His|Her) voice cracked 
 REPORTING_RESUMPTION = re.compile(rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) went on\.[ \t]*')
 RESUMPTION_UNCERTAINTY = re.compile(r'[ \t]+(?P<subject>He|She) shook (?P<head>his|her) head\.[ \t]*')
 SPOKEN_UNCERTAINTY = re.compile(r"I(?: don[’\x27]t know|[’\x27]m not sure)\.")
+POSTPOSED_DELIVERY = re.compile(
+    rf'[ \t]+(?P<verb>breathed|choked|roared|yelped) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.')
+POSTPOSED_AGREEMENT = re.compile(
+    rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>agreed)\.')
+SWAYING_MOUNT = re.compile(
+    r'[ \t]+The force of (?:its|the) (?:bellow|roar|cry) knocked (?:her|his) mount (?:askew|sideways); '
+    r'(?:she|he) had to struggle to stay upright\.[ \t]*')
+DISBELIEVING_RESTART = re.compile(r'[ \t]+Then[—–][ \t]*')
+DISBELIEVING_QUESTION = re.compile(r'(?:what|how) (?:is|are|did|could|can)\b',re.I)
 
 CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OUR|YOU|YOUR)\b')
 
@@ -94,6 +103,15 @@ CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OU
 def paragraph_start(text, offset):
     boundary = text.rfind('\n\n',0,offset)
     return boundary+2 if boundary>=0 else 0
+
+
+def closes_postposed_delivery(text,opening,closing):
+    """Confirm a mixed double close with a named speech tag and a fresh quote."""
+    if opening!=paragraph_start(text,opening) or '\n' in text[opening:closing]:
+        return False
+    report = POSTPOSED_DELIVERY.match(text,closing+1)
+    return bool(report and person_name(report['actor'])
+                and re.match(r'[ \t]+["“](?=\S)',text[report.end():report.end()+12]))
 
 
 def resumed_discussion(text,opening):
@@ -109,7 +127,7 @@ def resumed_discussion(text,opening):
     return None
 
 
-def repaired_public_speech(text,quotes,observations,witness,*,discussion_restarts=False):
+def repaired_public_speech(text,quotes,observations,witness,*,discussion_restarts=False,postposed_delivery=False):
     """Corroborate recovered turns with a named bid caller or a named contestant."""
     reports = {row['quote']:row for row in observations}
     outer = [quote for quote in quotes if not quote.depth]
@@ -209,6 +227,37 @@ def repaired_public_speech(text,quotes,observations,witness,*,discussion_restart
                     and sigh['name']==discussion['listener']
                     and (reaction:=by_span.get(sigh.span('sigh'))) and (support:=witness(quote.start,sigh.end()))):
                 assign(reaction,name,discussion.span('speaker'),(reaction.end,sigh.end()),'sighed',support,(subject,))
+    if postposed_delivery:
+        for index,quote in enumerate(outer):
+            mark = text[quote.end-2]
+            if (quote.continued_at or quote.missing_opening or mark not in ',!?'
+                    or quote.start!=paragraph_start(text,quote.start)):
+                continue
+            delivery = POSTPOSED_DELIVERY.match(text,quote.end)
+            if not delivery and mark==',':
+                delivery = POSTPOSED_AGREEMENT.match(text,quote.end)
+            if not delivery or not (name:=person_name(delivery['actor'])):
+                continue
+            stop = text.find('\n\n',delivery.end())
+            stop = len(text) if stop<0 else stop
+            next_quote = outer[index+1] if index+1<len(outer) else None
+            last = quote
+            if (next_quote and not next_quote.continued_at and not next_quote.missing_opening
+                    and next_quote.end<=stop and not text[next_quote.end:stop].strip()):
+                gap = text[delivery.end():next_quote.start]
+                if (not gap.strip() or delivery['verb']=='yelped' and SWAYING_MOUNT.fullmatch(gap)
+                        or delivery['verb']=='agreed' and DISBELIEVING_RESTART.fullmatch(gap)
+                        and DISBELIEVING_QUESTION.match(text,next_quote.content_start,next_quote.end-1)
+                        and text[next_quote.end-2] in '!?'):
+                    last = next_quote
+            if last==quote and text[delivery.end():stop].lstrip().startswith((',', ';')):
+                continue
+            if len(proof:=witness(quote.start,max(delivery.end(),last.end)))!=1:
+                continue
+            mention = delivery.span('actor')
+            assign(quote,name,mention,delivery.span(),delivery['verb'],proof)
+            if last!=quote:
+                assign(last,name,mention,(last.end,last.end),delivery['verb'],proof)
     return sorted(reports.values(),key=lambda row:row['quote'].start)
 
 

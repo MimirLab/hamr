@@ -12143,3 +12143,52 @@ def test_named_warning_and_acknowledgment_identify_the_next_reported_cry(recipie
     assert {part['block'] for part in cry['attribution_witness']['parts']}=={'1','2','3'}
     assert tail['speaker']==next(quote for quote in before if tail['id']==quote['id'])['speaker']
     assert all(u['cast']['speaker']=='narrator' for u in new['utterances'] if 'nodded' in u['text'] or 'he cried' in u['text'])
+
+
+@pytest.mark.parametrize('first,report,continuation',[
+    ('“There are two of them?!"','choked Dana.','“They’re closing in from both directions!”'),
+    ('“What a finish,”','breathed Dana.','“I didn’t see the runner take the lead.”'),
+    ('“Look at the other side!”','roared Dana.','“The gate’s opening!”'),
+    ('“I think he can make the jump,”','Dana agreed. Then—','“What is he doing?!”'),
+    ('“They’re getting closer!”','yelped Dana. The force of its roar knocked her mount sideways; '
+     'she had to struggle to stay upright.','“But look at the rider!”'),
+])
+def test_postposed_delivery_owns_the_attached_and_resumed_quote(first,report,continuation):
+    doc = Document('The crossing','epub','postposed-vocal-report',[
+        Block('start',f'{first} {report} {continuation}',{}),
+        Block('reply','“I can see it now,” Adrian said.',{}),
+    ])
+    cast = plan(doc,{'full_cast':True},rule_revision='faithful-437')['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert [labels.get(row['speaker']) for row in cast['quotation_fragments']]==['Dana','Dana','Adrian']
+
+
+def test_postposed_report_does_not_cross_a_different_subjects_action():
+    doc = Document('The crossing','epub','postposed-report-and-actor-change',[
+        Block('exchange','“Watch out!” roared Dana. Adrian pulled on the rope. “I have it!”',{}),
+    ])
+    cast = plan(doc,{'full_cast':True},rule_revision='faithful-437')['full_cast']
+    first,last = cast['quotation_fragments']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert labels.get(first['speaker'])=='Dana'
+    assert not last.get('attribution_witness')
+
+
+def test_new_title_alias_preserves_the_role_on_reviewed_source():
+    first = '“We have time,”'
+    doc = Document('Sea trial','epub','reviewed-captain',[
+        Block('arrival','Captain Vale leaned across the rail.',{}),
+        Block('early',f'{first} said Vale.',{}),
+        Block('order','“Hold!” roared Captain Vale.',{}),
+    ])
+    old = plan(doc,{'full_cast':True},rule_revision='faithful-436')
+    reviewed_id, = [role['id'] for role in old['full_cast']['roles'] if role['label']=='Vale']
+    recipe = {'source_sha256':doc.source_sha256,'spans':[{
+        'block':'early','start':0,'end':len(first),'speaker':reviewed_id,'reviewed':True,
+        'expected_source_sha256':digest(first.encode()),'reason':'Source review confirmed the captain.',
+    }]}
+    current = plan(doc,{'full_cast':recipe},rule_revision='faithful-437')
+    spoken = [fragment for fragment in current['full_cast']['quotation_fragments'] if fragment['speaker']]
+    assert len(spoken)==2 and {fragment['speaker'] for fragment in spoken}=={reviewed_id}
+    assert any(unit['cast']['speaker']==reviewed_id
+               for unit in current['utterances'] if 'We have time' in unit['text'])

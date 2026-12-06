@@ -360,7 +360,9 @@ class Analysis:
         self.discovery = discover(document,self.roles,self.reporting_rules,identity,
                                   identity_revision=identity_revision,shared_speech=shared_speech,
                                   source_bound_roles=bool(supplied.keys()-self.displayed_roles.keys())
-                                  and 'source_sha256' in config,saved_merge_roles=saved_merge_roles)
+                                  and 'source_sha256' in config,saved_merge_roles=saved_merge_roles,
+                                  reviewed_roles={span['speaker'] for span in reviewed
+                                                  if isinstance(span.get('speaker'),str)})
         self.ambiguous_reports = {}
         if self.discovery['identity_revision']>=19:
             for fragment in self.discovery['quotation_fragments']:

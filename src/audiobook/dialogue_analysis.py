@@ -9,7 +9,7 @@ from .boundaries import DAYS
 from .core import digest, key
 from .dialogue_anonymous import ANONYMOUS_REPLY
 from .dialogue_identity import PERSON_TOKEN, TITLES, normalize_name, person_name
-from .dialogue_live_speech import AUCTION_BID_CONTINUATION, INVERTED_WEAPON_REPORT
+from .dialogue_live_speech import AUCTION_BID_CONTINUATION, INVERTED_WEAPON_REPORT, closes_postposed_delivery
 
 
 DELIMITERS = {'“':'”', '‘':'’', '«':'»', '‹':'›', '"':'"', "'":"'"}
@@ -463,7 +463,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
                silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-               printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False):
+               printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
+               postposed_delivery=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -491,7 +492,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                            vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                            scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                           discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies)
+                           discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
+                           postposed_delivery=postposed_delivery)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -528,7 +530,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                                 vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                                 scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                                discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies)
+                                discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
+                                postposed_delivery=postposed_delivery)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -833,7 +836,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
                     vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-                    printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False):
+                    printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
+                    postposed_delivery=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -984,6 +988,10 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
               and '\n' not in text[stack[-1]['start']:position]
               and (character=='”' and before in ',.!?…' and REPORTED_QUOTE_WITH_SOUND.match(text,position+1)
                    or character=='“' and before in '—–' and AUDIBLE_QUOTE_AFTER_CUTOFF.match(text,position+1))):
+            closes = mixed = True
+        elif (postposed_delivery and len(stack)==1 and before in '!?'
+              and (stack[-1]['opening'],character) in (('“','"'),('"','”'))
+              and not stack[-1]['continued_at'] and closes_postposed_delivery(text,stack[-1]['start'],position)):
             closes = mixed = True
         elif (interrupted_mixed_speech and len(stack)==1 and before in '—–'
               and '\n' not in text[stack[0]['start']:position]
@@ -2341,7 +2349,7 @@ def collapses_pair(fact, redirected):
 
 
 def discover(document, initial_roles, reporting_rules, identity=None, *, identity_revision=None,
-             shared_speech=False, source_bound_roles=False, saved_merge_roles=()):
+             shared_speech=False, source_bound_roles=False, saved_merge_roles=(), reviewed_roles=()):
     """Discover speaking identities and resolve local evidence over a source edition."""
     from .dialogue_context import (ORDERED_REFERENCE, acknowledged_neuter_replies, acknowledged_parent_reports,
                                    acknowledged_replies, added_report_subjects, continues_native_paragraph,
@@ -2483,7 +2491,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           scene_cutoffs=identity_revision>=306,
                           printed_quote_boundaries=identity_revision>=309,
                           discussion_restarts=identity_revision>=313,
-                          quiz_replies=identity_revision>=316,news_replies=identity_revision>=318)
+                          quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
+                          postposed_delivery=identity_revision>=320)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2653,7 +2662,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 from .dialogue_live_speech import echoed_outcry_report, repaired_public_speech
 
                 direct = repaired_public_speech(text,scan.quotations,direct,exchange_source,
-                                                discussion_restarts=identity_revision>=313)
+                                                discussion_restarts=identity_revision>=313,
+                                                postposed_delivery=identity_revision>=320)
                 if len(after:=document.blocks[source_positions[blocks[-1].id]+1:][:2])==2:
                     divider,following = after
                     if (re.fullmatch(r'(?:\*\s*){3,}',divider.source.strip()) and following.role=='body'
@@ -3229,7 +3239,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=273:
             saved_merges = set(saved_merge_roles)
             fixed.update(saved_merges)
-        titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,fixed,distinct=distinct,
+        # A newly discovered title can add an alias to a reviewed speaker's existing role.
+        title_roles = fixed.union(reviewed_roles) if identity_revision>=320 else fixed
+        titled,redirected,local_titles = reconcile_titles(scenes,reports,bindings,roles,title_roles,distinct=distinct,
                                              origin_roles=origin_roles,bracketed_names=identity_revision>=104,
                                              elder_title=identity_revision>=203,source_stops=recording_boundaries)
         approved.extend(titled)
