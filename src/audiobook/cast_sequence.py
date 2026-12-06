@@ -145,7 +145,7 @@ class SourceSequence:
             return list(narration_index(text,self.positions[self.blocks[index].id],names))
         return []
 
-    def proof(self, first, last, scene, actors):
+    def proof(self, first, last, scene, actors, *, nonparticipants=()):
         if first<0 or last>=len(self.blocks):
             return None
         blocks = self.blocks[first:last+1]
@@ -161,7 +161,7 @@ class SourceSequence:
             if names and any(owner not in actors for _,_,owner in narration_index(source,quotes,names)):
                 return None
             prose = narrative(source,quotes,0,len(source))
-            if NEW_PARTICIPANT.search(prose) or EXIT.search(prose):
+            if any(match[0].casefold() not in nonparticipants for match in NEW_PARTICIPANT.finditer(prose)) or EXIT.search(prose):
                 return None
         return proof
 

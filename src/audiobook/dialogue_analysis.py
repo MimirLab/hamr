@@ -4353,6 +4353,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_lessons import study_conversations
 
             handoffs = chain(study_conversations(sequence),handoffs)
+        if identity_revision>=342:
+            from .dialogue_demonstrations import witnessed_demonstrations
+
+            handoffs = chain(witnessed_demonstrations(sequence),handoffs)
         if identity_revision>=333:
             from .dialogue_commands import witnessed_commands
 

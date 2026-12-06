@@ -13051,3 +13051,85 @@ def test_additional_example_keeps_the_named_tutor_after_a_short_reaction(delimit
         assert quote==old and quote['speaker']!='rosa'
     else:
         assert quote['speaker']=='rosa' and quote['attribution_witness']['kind']=='exchange'
+
+
+@pytest.mark.parametrize('battle_object,established', [('clump',True),('visitor',False)])
+def test_witnessed_companions_keep_opposing_reactions(battle_object,established):
+    texts = [
+        'Dane was struggling in the swell. He could barely see the bank.',
+        f'The current carried another {battle_object} downriver.',
+        'Lina stepped in front of him. She caught the branches as the current brought them down for him.',
+        'He removed his shirt, set it on the stones. He found Lina staring at him.',
+        '“What?”',
+        'She blinked. “Sorry!” she waved a hand at him. “Your arm.”',
+        '“…”',
+        '“What?” she asked, blushing. “Would you like me to look away?”',
+        '“Let’s not.”',
+    ]
+    doc = Document('The river','text','witnessed-companions',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'lina':{'label':'Lina'}}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-458','faithful-459')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if established:
+        expected = ['dane','lina','lina',None,'lina','lina','dane']
+        assert [r['speaker'] for r in new] == expected
+        assert all(u['cast']['speaker']=='narrator' for u in after['utterances']
+                   if 'waved a hand' in u['text'] or 'she asked, blushing' in u['text'])
+    else:
+        assert new == old
+
+
+@pytest.mark.parametrize('level', [19,20])
+def test_level_surprise_replies_require_the_matching_named_profile(level):
+    texts = [
+        'Dane Lowell',f'Essence Level {level}','Class: Duelist','Stats:',
+        'Strength: 13','Dexterity: 14','Speed: 16','Skills:',
+        'Blade I','Guard II','Footwork III',
+        'He felt alert as he got to his feet.',
+        'Lina was waking up. She blinked at him. “Level 19?!”',
+        '“Was it too much?”','She stared without answering.',
+        '“I started in the wrong place,” he explained. “I should have left it alone.”',
+        '“Why?”','“What if it is too easy now?”','“I’m going to punch you.”',
+    ]
+    doc = Document('The trial','text','witnessed-profile-response',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'lina':{'label':'Lina'}}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-458','faithful-459')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if level == 19:
+        owners = {r['parts'][0]['block']:r['speaker'] for r in new}
+        assert {i:owners[i] for i in ('12','13','16','17','18')} == {
+            '12':'lina','13':'dane','16':'lina','17':'dane','18':'lina'}
+    else:
+        assert new == old
+
+
+def test_demonstration_separates_opposing_reports_within_one_paragraph():
+    texts = [
+        'Dane was struggling in the swell. He could barely see the bank.',
+        'Lina stepped in front of him. She caught the branches as the current brought them down for him.',
+        'He stood and waved to Lina. He had to share this. “Give it a try,” he said. “The stones hold.”',
+        '“Really?”','“It won’t hurt you. Step carefully.”','“Oh, wow.”',
+        'She came over and looked skeptically at the stones. “I’m unsure.”',
+        '“Just try it.”','So she did. As soon as she sat down—“Ouch!”',
+        '“Relax,” he told her. “Yes,” she replied through gritted teeth. “I’m trying!”',
+        'Almost at once she shot to her feet. “Nope, I’m done.”',
+        'He watched her step away.','“…”',
+        '“I can feel when I’m about to slip.”','He looked puzzled.',
+        '“It feels different,” she said. “I want firmer ground.”',
+        'He frowned.','“Anyway—I’m happy sticking to the shore.”',
+    ]
+    doc = Document('The river','text','witnessed-demonstration-reports',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{'dane':{'label':'Dane'},'lina':{'label':'Lina'}}}}
+    result = plan(doc,policy,rule_revision='faithful-459')
+    quotes = result['full_cast']['quotation_fragments']
+    assert [r['speaker'] for r in quotes if r['parts'][0]['block']=='9'] == ['dane','lina','lina']
+    assert [r['speaker'] for r in quotes if r['parts'][0]['block']=='15'] == ['lina','lina']
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
+               if 'told her' in u['text'] or 'through gritted teeth' in u['text'])
