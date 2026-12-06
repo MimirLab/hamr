@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows questions and answers during a lesson when the text independently identifies the instructor and pupil. A printed follow-up and grading response can recover a mismatched closing quote.
+
 - Full Cast follows written introductions and explicit changes of addressee through a group conversation. Pronouns and the surrounding actions must agree before it assigns the connected replies.
 
 - Full Cast can retain the voice of an identified actor through an attached pronoun speech tag and immediate continuation. It checks for conflicting tags and changes in perspective.

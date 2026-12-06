@@ -12026,3 +12026,47 @@ def test_introduced_companion_keeps_speakers_through_two_changes_of_addressee(
         assert not any(row.get('attribution_witness') for row in parts)
     assert any('She led Nolan away.' in unit['text'] and unit['cast']['label']=='Narrator'
                for unit in result['utterances'])
+
+
+@pytest.mark.parametrize('recipient,witnessed',[('Adrian',True),('Dorian',False)])
+def test_quiz_feedback_follows_the_teacher_and_the_identified_pupil(recipient,witnessed):
+    doc = Document('The crossing','epub','named-quiz-feedback',[
+        Block('known','“Ready,” said Adrian.',{}),
+        Block('teacher','“I’ve been teaching him how to read the trail,” said Dana. She grinned. “Watch this!”',{}),
+        Block('question','She turned to Adrian, who was still eating his breakfast. '
+              '“What do you do if the way ahead is blocked?”',{}),
+        Block('answer','Adrian swallowed a bite of bread. “I stay where I am!” He said proudly.',{}),
+        Block('grade','“Correct! Why?”',{}),
+        Block('reason',"\"'Cause nobody else knows where I am.”",{}),
+        Block('confirm','“Exactly.”',{}),
+        Block('award',f'As a reward Dana gave him some extra breakfast, which {recipient} accepted quite happily.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-433')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    target = [q for q in cast['quotation_fragments']
+              if q['parts'][0]['block'] in ('answer','grade','reason','confirm')]
+    if witnessed:
+        assert [labels.get(q['speaker']) for q in target]==['Adrian','Dana','Adrian','Dana']
+    else:
+        assert not any(q.get('attribution_witness') for q in target)
+
+
+@pytest.mark.parametrize('address,witnessed',[('Dana',True),('Ruth',False)])
+def test_invitation_to_ask_a_question_matches_the_teacher_who_answers(address,witnessed):
+    doc = Document('The crossing','epub','named-pupil-questions',[
+        Block('known','“I’m ready,” said Adrian.',{}),
+        Block('asks',f'Adrian sat there turning a coin over in his fingers. Then he blinked. '
+              f'“Um. {address}? I have a question.”',{}),
+        Block('invite','“Go ahead.”',{}),
+        Block('question','“How can you tell if the bridge is stable?”',{}),
+        Block('answer','“That’s a great question,” said Dana. “I usually check the pegs before trusting them.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-433')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    target = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('asks','invite','question')]
+    if witnessed:
+        assert [labels.get(q['speaker']) for q in target]==['Adrian','Dana','Adrian']
+    else:
+        assert not any(q.get('attribution_witness') for q in target)
