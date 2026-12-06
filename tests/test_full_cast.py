@@ -14103,3 +14103,54 @@ def test_broadcast_replies_follow_the_same_two_presenters(trailing_presenter):
         assert any('she cried' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
     else:
         assert new == old
+
+
+@pytest.mark.parametrize('relationship, first_report, expected', [
+    ('daughter', 'Ada', True),
+    ('daughter', 'Ada Trent', True),
+    ('daughter', 'Dora Trent', False),
+    ('friend', 'Ada', False),
+])
+def test_parental_practice_reply_uses_the_named_participants(relationship, first_report, expected):
+    lines = [
+        f'"Good," said {first_report}.',
+        '"Really?" said Mina. She brightened. "Thank you, Mother."',
+        '"As opposed to your last attempts. They were careless."',
+        'Mina sagged. "Oh."',
+        'Ada paused. "But," she sighed. "There has been a definite improvement."',
+        f'"Yes, Mother!" Her {relationship} was smiling again.',
+    ]
+    doc = Document('The practice room', 'epub', 'parental-practice', [
+        Block(str(pos), text, {}) for pos, text in enumerate(lines)
+    ])
+    roles = {'ada': {'label': 'Ada'}, 'mina': {'label': 'Mina'}}
+    if first_report != 'Ada':
+        roles['first-report'] = {'label': first_report}
+    policy = {'full_cast': {'roles': roles}}
+    previous, current = [plan(doc, policy, rule_revision=rule) for rule in ('faithful-484', 'faithful-485')]
+    before, after = (entry['full_cast']['quotation_fragments'] for entry in (previous, current))
+    assert [quote['parts'] for quote in after] == [quote['parts'] for quote in before]
+    if expected:
+        wanted = {'2': 'ada', '3': 'mina', '5': 'mina'}
+        assert {quote['parts'][0]['block']: quote['speaker'] for quote in after
+                if quote['parts'][0]['block'] in wanted} == wanted
+        assert all(unit['cast']['speaker'] == 'narrator' for unit in current['utterances']
+                   if 'sagged' in unit['text'] or 'was smiling' in unit['text'])
+    else:
+        assert after == before
+
+
+@pytest.mark.parametrize('subject,expected', [('she', 'mina'), ('he', None)])
+def test_a_mixed_quote_retains_its_named_speaker_through_a_matching_interruption(subject, expected):
+    text = (
+        f'"No!" said Mina too loudly. She flushed. "Someone I know!” She clenched her teeth. '
+        f'“Soon I’ll be the one—err—" {subject} flushed and broke off. "… never mind…”'
+    )
+    doc = Document('The question', 'epub', 'interrupted-reconsideration', [Block('b', text, {})])
+    policy = {'full_cast': {'roles': {'mina': {'label': 'Mina'}}}}
+    report = plan(doc, policy, rule_revision='faithful-485')
+    quotes = report['full_cast']['quotation_fragments']
+    assert len(quotes) == 4 and all(quote['mixed_delimiters'] for quote in quotes[2:])
+    assert [quote['speaker'] for quote in quotes[2:]] == [expected, expected]
+    assert all(unit['cast']['speaker'] == 'narrator' for unit in report['utterances']
+               if 'clenched' in unit['text'] or 'broke off' in unit['text'])
