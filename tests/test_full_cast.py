@@ -14990,3 +14990,45 @@ def test_styled_skill_after_a_witnessed_instruction_requires_the_same_attacker(a
         assert parts == [{'block': 'invocation', 'start': 0, 'end': len(invocation)}]
         assert {part['block'] for part in proof} == {'notice', 'title', 'warning', 'invocation', 'attack'}
     assert restored == []
+
+
+@pytest.mark.parametrize('closing', ['And promptly burst into tears.', 'And carried on walking.'])
+def test_emotional_cry_uses_the_named_subject_when_the_report_corroborates_it(closing):
+    text = ('It was too much for poor Leo. He experienced a sudden rush of relief—he went “Waah!”. ' + closing)
+    doc = Document('A surprise','epub','named-cry-with-tears',[Block('cry',text,{})])
+    cast = {'roles':{'leo':{'label':'Leo'}}}
+    old,new = [plan(doc,{'full_cast':cast},rule_revision=rule) for rule in ('faithful-501','faithful-502')]
+    first,second = (row['full_cast']['quotation_fragments'] for row in (old,new))
+    assert [quote['parts'] for quote in first] == [quote['parts'] for quote in second]
+    if closing.endswith('tears.'):
+        assert [quote['speaker'] for quote in second] == ['leo']
+        assert any('burst into tears' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in new['utterances'])
+    else:
+        assert first == second
+
+
+@pytest.mark.parametrize('praised', ['Leo','Dane'])
+def test_demonstration_cries_and_praise_have_different_source_witnessed_speakers(praised):
+    lines = [
+        'He managed to close Iris’s door. He found Leo playing outside.',
+        'Leo was second to Ravi in the race.',
+        '“Look!” he cried. He ran across the yard. Eventually Leo ran into a fence and crashed. “Ow…”',
+        'The boy popped up a second later, eyes wide. “So what did you think?”',
+        '“Well done.”',
+        f'Ravi ruffled his hair. {praised} beamed.',
+    ]
+    doc = Document('A demonstration','epub','witnessed-companion-demonstration',
+                   [Block(str(pos),text,{}) for pos,text in enumerate(lines)])
+    cast = {'roles':{name.casefold():{'label':name} for name in ('Leo','Ravi','Dane','Iris')}}
+    old,new = [plan(doc,{'full_cast':cast},rule_revision=rule) for rule in ('faithful-501','faithful-502')]
+    first,second = (row['full_cast']['quotation_fragments'] for row in (old,new))
+    assert [quote['parts'] for quote in first] == [quote['parts'] for quote in second]
+    if praised=='Leo':
+        assert [quote['speaker'] for quote in second if quote['parts'][0]['block'] in ('2','3','4')] == [
+            'leo','leo','leo','ravi',
+        ]
+        assert any('crashed' in row['text'] and row['cast']['speaker']=='narrator'
+                   for row in new['utterances'])
+    else:
+        assert first == second

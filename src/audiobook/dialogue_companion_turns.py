@@ -6,10 +6,12 @@ from .cast_conversation import (ASKS_FOR_DETAILS, _decline_after, _opening_befor
                                 reciprocal_reply)
 from .cast_sequence import (ACKNOWLEDGMENT, DIRECTIVE, INTENT, MOVES_TO_ACT, REACTS_TO_PERSON,
                             RISING_QUESTION, assignments, bare, tagged, warning_sequence)
+from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, vocative
 from .dialogue_explanations import FIRST_PERSON, _source_paragraph
 from .dialogue_exchange import SECOND_PERSON
+from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 
@@ -401,3 +403,119 @@ def witnessed_celebrations(sequence):
             row = sequence.row(pos, scene, 1)
             if row and ASKS_WHY_LAUGH.fullmatch(row.words()):
                 yield from storyteller_questions_laughter(sequence, pos, scene, row)
+
+
+CRIES_WITH_TEARS = re.compile(r'(?:wa+h+|a+h+)!', re.I)
+OVERWHELMED_COMPANION = re.compile(
+    rf'It was (?:just )?too much for (?:poor )?(?P<name>{REPORT_NAME})\.[ \t]+'
+    r'(?P<actor>He|She) experienced\b[^“”"]{10,120}[—–](?i:(?P=actor)) went[ \t]*')
+BURSTS_INTO_TEARS = re.compile(r'(?:\.[ \t]*)?And (?:promptly |immediately )?burst into tears\.[ \t]*')
+HESITATES_TO_DISAGREE = re.compile(r'(?:um|uh|well)[,.!]', re.I)
+NAMED_HESITATION = re.compile(
+    rf'[ \t]*(?:squeaked|muttered|stammered) (?P<name>{REPORT_NAME})\.[ \t]+'
+    rf'Who was (?:still )?there, and (?:still )?(?:rooting|cheering)(?: hard)? for (?P<support>{REPORT_NAME})\.[ \t]*')
+DISAGREES = re.compile(r"I think you(?:[’\x27]re| are) wrong[.!]", re.I)
+LOOKS_AT_DISSENTER = re.compile(
+    rf'(?P<respondent>{REPORT_NAME}) paused,[ \t]+blinked,[ \t]+looked (?:down |over )?at '
+    rf'(?P<name>{REPORT_NAME})\.[ \t]+(?:He|She) gave a little smile\.[ \t]*')
+ANSWERS_DISSENT = re.compile(r"Then I(?:[’\x27]ll| will) be (?:pleasantly )?surprised[.!]", re.I)
+NODS_AFTER_WARNING = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) nodded\.[ \t]*')
+ACKNOWLEDGES_WARNING = re.compile(r'(?:un|yes|right|okay)[.!]', re.I)
+WARNS_BY_NAME = re.compile(rf'(?P<name>{REPORT_NAME}),')
+PRONOUN_CRIES = re.compile(r'[ \t]*(?P<actor>he|she) (?:cried|shouted)\.[ \t]*', re.I)
+CALLS_SKILL = re.compile(r'(?:[A-Z][a-z-]+[ \t]+){1,4}[A-Z][a-z-]+!')
+FASTER_THAN_SEEN = re.compile(
+    rf'(?P<actor>He|She) moved faster than (?P<observer>{REPORT_NAME}) had ever seen (?:him|her)\.'
+    rf'[ \t]+Which was (?:really )?saying something for (?P<name>{REPORT_NAME})\.')
+CALLS_TO_WATCH = re.compile(r'(?:look|watch)[.!]', re.I)
+FINDS_PLAYING = re.compile(rf'(?:^|(?<=[.!?])[ \t]+)(?:He|She) found (?P<name>{REPORT_NAME}) playing outside\.')
+CRASHES = re.compile(rf'(?:Eventually |Then )?(?P<name>{REPORT_NAME}) ran into [^.!?]{{3,55}} and crashed\.[ \t]*$')
+EXCLAIMS_AT_IMPACT = re.compile(r'(?:ow|ouch)(?:…|\.{3}|[!?])', re.I)
+POPS_BACK_UP = re.compile(r'The (?:boy|girl|child) popped up a second later, eyes wide\.[ \t]*')
+ASKS_FOR_ASSESSMENT = re.compile(r"so what(?:[’\x27]d| did) you think\?", re.I)
+PRAISES_DEMONSTRATION = re.compile(r'(?:good job|well done|nice work)[.!]', re.I)
+RUFFLES_HAIR = re.compile(
+    rf'(?P<name>{REPORT_NAME}) ruffled (?:his|her) hair\.[ \t]+(?P<companion>{REPORT_NAME}) beamed\.')
+
+
+def cries_after_surprise(sequence, pos, scene, cry):
+    lead = OVERWHELMED_COMPANION.fullmatch(cry.before)
+    actor = person(sequence, scene, lead)
+    if (actor and compatible(sequence.roles[actor], lead['actor'].casefold())
+            and BURSTS_INTO_TEARS.fullmatch(cry.after)
+            and (proof := sequence.proof(pos, pos, scene, {actor}))):
+        yield assignments(actor, cry), proof, ()
+
+
+def finishes_disagreement(sequence, pos, scene, objection):
+    hesitation = NAMED_HESITATION.fullmatch(gap(objection))
+    actor = person(sequence, scene, hesitation)
+    reply = sequence.row(pos + 1, scene, 1)
+    addressing = LOOKS_AT_DISSENTER.fullmatch(reply.before) if reply else None
+    if not actor or not addressing or objection.before.strip() or objection.after.strip() or reply.after.strip():
+        return
+    respondent = person(sequence, scene, {'name': addressing['respondent']})
+    supported = person(sequence, scene, {'name': hesitation['support']})
+    if (respondent and respondent != actor and person(sequence, scene, addressing) == actor
+            and ANSWERS_DISSENT.fullmatch(reply.words())
+            and (proof := sequence.proof(pos, pos + 1, scene, {actor, respondent, supported} - {None}))):
+        yield [(objection.quotes[-1], actor)], proof, ()
+
+
+def nods_to_a_warning(sequence, pos, scene, acknowledgment):
+    warning, strike = sequence.row(pos - 1, scene, 1), sequence.row(pos + 1, scene, 2)
+    warner = explicit_owner(warning)
+    listener = person(sequence, scene, NODS_AFTER_WARNING.fullmatch(acknowledgment.after))
+    action = FASTER_THAN_SEEN.match(sequence.text(pos + 2) or '')
+    if (not warner or not listener or warner == listener or not strike or not action
+            or acknowledgment.before.strip()
+            or person(sequence, scene, WARNS_BY_NAME.fullmatch(warning.words())) != listener
+            or person(sequence, scene, action) != listener or not CALLS_SKILL.fullmatch(strike.words(0))):
+        return
+    observer = person(sequence, scene, {'name': action['observer']})
+    vocal = PRONOUN_CRIES.fullmatch(gap(strike))
+    if (observer and vocal and vocal['actor'].casefold() == action['actor'].casefold()
+            and compatible(sequence.roles[listener], vocal['actor'].casefold())
+            and (proof := sequence.proof(pos - 1, pos + 2, scene, {warner, listener, observer},
+                                         narrated_transitions=True))):
+        yield assignments(listener, acknowledgment), proof, ()
+
+
+def demonstrates_and_crashes(sequence, pos, scene, demonstration):
+    question, praise = sequence.row(pos + 1, scene, 1), sequence.row(pos + 2, scene, 1)
+    approach = sequence.text(pos - 2) or ''
+    finds = FINDS_PLAYING.search(approach)
+    contact = RUFFLES_HAIR.fullmatch(sequence.text(pos + 3) or '')
+    actor = person(sequence, scene, finds)
+    observer = person(sequence, scene, contact)
+    bridge = gap(demonstration)
+    if (not actor or not observer or observer == actor or not question or not bare(praise)
+            or not EXCLAIMS_AT_IMPACT.fullmatch(demonstration.words())
+            or demonstration.before.strip() or demonstration.after.strip()
+            or not PRONOUN_CRIES.match(bridge) or person(sequence, scene, CRASHES.search(bridge)) != actor
+            or person(sequence, scene, {'name': contact['companion']}) != actor
+            or not POPS_BACK_UP.fullmatch(question.before) or question.after.strip()
+            or not ASKS_FOR_ASSESSMENT.fullmatch(question.words()) or not PRAISES_DEMONSTRATION.fullmatch(praise.words())):
+        return
+    block = sequence.blocks[pos - 2]
+    if (sequence.scenes.get(block.id) == scene
+            and (proof := sequence.proof(pos - 1, pos + 3, scene, {actor, observer}, narrated_transitions=True))):
+        named_discovery = {'block':block.id, 'start':finds.start(), 'end':finds.end(),
+                           'visible_sha256':digest(finds[0].encode())}
+        yield assignments(actor, demonstration, question), [named_discovery, *proof], ()
+        yield assignments(observer, praise), [named_discovery, *proof], ()
+
+
+def witnessed_companion_reactions(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2 and (row := sequence.row(pos, scene, 2)):
+            if HESITATES_TO_DISAGREE.fullmatch(row.words(0)) and DISAGREES.fullmatch(row.words()):
+                yield from finishes_disagreement(sequence, pos, scene, row)
+            elif CALLS_TO_WATCH.fullmatch(row.words(0)):
+                yield from demonstrates_and_crashes(sequence, pos, scene, row)
+        elif row := sequence.row(pos, scene, 1):
+            if CRIES_WITH_TEARS.fullmatch(row.words()):
+                yield from cries_after_surprise(sequence, pos, scene, row)
+            elif ACKNOWLEDGES_WARNING.fullmatch(row.words()):
+                yield from nods_to_a_warning(sequence, pos, scene, row)

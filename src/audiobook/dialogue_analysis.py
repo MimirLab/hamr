@@ -4582,6 +4582,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             indefinite_descriptions.update(identifier for _, _, identifiers in defense_captains
                                            for identifier in identifiers)
             handoffs = chain(defense_captains, handoffs)
+        if identity_revision>=385:
+            from .dialogue_companion_turns import witnessed_companion_reactions
+
+            handoffs = chain(witnessed_companion_reactions(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
