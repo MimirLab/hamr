@@ -14889,6 +14889,10 @@ def test_challenger_uses_the_surname_role_when_the_opponent_recognizes_the_entra
     assert response['speaker'] == ('maron' if recognized == 'Pavel Maron' else 'full')
     last_witness = response['attribution_witness']['parts'][-1]['block']
     assert last_witness == ('19' if recognized == 'Pavel Maron' else '15')
+    updated = plan(doc, policy)['full_cast']['quotation_fragments']
+    declared, = [q for q in updated if q['parts'][0]['block']=='15']
+    assert declared['speaker']==response['speaker']
+    assert declared['attribution_witness']['parts']==response['attribution_witness']['parts']
 
 
 
@@ -15243,6 +15247,60 @@ def test_witnessed_duelist_keeps_his_reflection_and_resumption(challenger):
         }
     else:
         assert new == old
+
+
+@pytest.mark.parametrize('whispers', ['Fen', 'Dara'])
+def test_duelist_whisper_requires_the_same_named_fighter(whispers):
+    lines = [
+        f"{whispers} turned. And blinked. And he seemed confused. Then he whispered something.",
+        '“How?! I struck you,” he whispered. “With my last strike.”',
+        'Oren grunted. “It wasn’t enough.”',
+        'Fen stared. Then shook his head. “Remarkable,” he muttered. He kept staring at Oren, studying him. '
+        '“There is something strange about your armor.”',
+        'For a while, they just stood there.',
+        'Oren could hardly remain upright. Fen was unsteady too.',
+        '“Well then.” Fen pursed his lips. “Shall we have one last round?”',
+    ]
+    doc = Document('The duel', 'epub', 'witnessed-whisper-after-survival', [
+        Block(str(pos), text, {}) for pos, text in enumerate(lines)
+    ])
+    roles = {name.casefold():{'label':name} for name in ('Fen','Oren','Dara')}
+    before, after = [plan(doc, {'full_cast':{'roles':roles}}, rule_revision=rule)
+                     for rule in ('faithful-540', 'faithful-541')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new]==[q['parts'] for q in old]
+    observed = [q for q in new if q['parts'][0]['block']=='1']
+    if whispers=='Fen':
+        assert [q['speaker'] for q in observed]==['fen','fen']
+        assert all(q['attribution_witness']['parts'][0]['block']=='0' for q in observed)
+    else:
+        assert observed==[q for q in old if q['parts'][0]['block']=='1']
+    reaction, _ = [q for q in new if q['parts'][0]['block']=='3']
+    assert reaction['speaker']=='fen'
+
+
+@pytest.mark.parametrize('reply_actor', ['he', 'she'])
+def test_practice_explanation_requires_matching_reporting_pronouns(reply_actor):
+    lines = [
+        '“I can wait,” said Mara.',
+        '“I have watched his bouts,” said Nolan, adjusting his gloves. “I can imitate his style.”',
+        f'When Mara asked why he had done that, Nolan nodded. “Since we last sparred, I took notes,” {reply_actor} said. '
+        '“I can show you the differences now.”',
+    ]
+    doc = Document('Sparring', 'epub', 'practice-preparation-with-a-named-reply', [
+        Block(str(pos), text, {}) for pos, text in enumerate(lines)
+    ])
+    before, after = [plan(doc, {'full_cast':True}, rule_revision=rule)
+                     for rule in ('faithful-540', 'faithful-541')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in old]==[q['parts'] for q in new]
+    if reply_actor=='he':
+        nolan, *continuations = [q for q in new if q['parts'][0]['block'] in ('1','2')]
+        assert nolan['speaker'] and [q['speaker'] for q in continuations]==[nolan['speaker']]*3
+        assert all({part['block'] for part in q['attribution_witness']['parts']}=={'1','2'}
+                   for q in continuations)
+    else:
+        assert new==old
 
 
 @pytest.mark.parametrize('seller', ['Miles','Jon'])

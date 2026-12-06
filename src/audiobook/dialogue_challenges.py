@@ -475,7 +475,7 @@ def calls_for_next_challenger(sequence, pos, scene, call):
         yield assignments(champion, call), proof, ()
 
 
-def challenger_emerges_from_crowd(sequence, pos, scene, reply):
+def challenger_emerges_from_crowd(sequence, pos, scene, reply, *, announces_next=False):
     origin = CHALLENGE_FROM_CROWD.search(sequence.text(pos - 2) or '')
     opponent = person(sequence, scene, origin)
     enters = sequence.text(pos + 3) or ''
@@ -508,9 +508,11 @@ def challenger_emerges_from_crowd(sequence, pos, scene, reply):
             challenger, confirmation = canonical
             proof.extend(confirmation)
         yield assignments(challenger, reply), proof, replaceable
+        if announces_next:
+            yield assignments(challenger, declaration), proof, ()
 
 
-def witnessed_arena_challenges(sequence):
+def witnessed_arena_challenges(sequence, *, announces_next=False):
     for pos, group in sequence.turns.items():
         scene = group[0]['scene']
         if len(group) == 2:
@@ -520,4 +522,4 @@ def witnessed_arena_challenges(sequence):
         elif len(group) == 1:
             row = sequence.row(pos, scene, 1)
             if row and not row.before.strip() and COUNTERS.fullmatch(row.words()) and PUBLIC_CHALLENGE_VOICE.fullmatch(row.after):
-                yield from challenger_emerges_from_crowd(sequence, pos, scene, row)
+                yield from challenger_emerges_from_crowd(sequence, pos, scene, row, announces_next=announces_next)

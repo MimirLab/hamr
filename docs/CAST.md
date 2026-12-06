@@ -69,6 +69,8 @@ A named companion’s reaction can identify the line that immediately follows it
 
 A printed name and rank can identify an observer when their whispered reaction leads into a subordinate’s address. Hamr checks the observer’s named response and closing action before assigning their replies. The subordinate’s words keep a separate assignment.
 
+A named challenger’s entrance and spoken challenge can establish who volunteers for the next bout. When a fighter’s whisper follows their named reaction and the opponent’s reply supports that exchange, Hamr can keep the whisper and the fighter’s follow-up on the same actor. The narrator reads the surrounding action.
+
 A ranked introduction can also establish the leader of a conversation. Hamr can keep their short-name replies with the same actor when the surrounding action and the adviser’s separately named reply agree. The narrator reads the intervening actions.
 
 When the source names who a caller plans to contact, Hamr can identify the remote voice in a later exchange. The caller’s rank, device, and reported words connect the two scenes. A repeated address identifies the caller’s closing line, and background sounds stay with the narrator.

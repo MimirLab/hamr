@@ -3,6 +3,7 @@
 import re
 
 from .cast_sequence import assignments, bare, tagged
+from .character_review import QUESTIONED_ACTION_REPLY
 from .dialogue_actions import REPORT_NAME
 from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
@@ -322,7 +323,32 @@ def fighters_consider_farming(sequence,pos,scene,ask):
         yield [*assignments(actor,ask,explains), *assignments(companion,reply)], proof, ()
 
 
-def witnessed_practice_dialogue(sequence, *, scouting_followups=False):
+PRACTICE_READER_REPORT = re.compile(
+    rf"[ \t]*said (?P<name>{REPORT_NAME}),[ \t]+(?:polishing|adjusting|straightening|tightening)"
+    r" (?P<possessive>his|her) [^.!?\"“”]{2,95}\.[ \t]*")
+STUDIED_OPPONENT = re.compile(r"I(?:[’']ve| have) (?:studied|watched|reviewed)\b", re.I)
+IMITATES_OPPONENT = re.compile(r"I can (?:emulate|imitate|reproduce) (?:his|her|their) style\b", re.I)
+RECALLS_PRACTICE = re.compile(r"since we last (?:fought|sparred|trained),", re.I)
+
+
+def explains_preparing_for_practice(sequence, pos, scene, opening):
+    coach = explicit_owner(opening)
+    reply = sequence.row(pos + 1, scene, 2)
+    if (not coach or not reply or opening.before.strip() or opening.after.strip() or reply.after.strip()
+            or not (report:=PRACTICE_READER_REPORT.fullmatch(gap(opening)))
+            or person(sequence, scene, report)!=coach
+            or not IMITATES_OPPONENT.match(opening.words(1))
+            or not (reaction:=QUESTIONED_ACTION_REPLY.fullmatch(reply.before))
+            or sequence.names(scene).get(reaction['speaker'])!=coach
+            or not (partner:=sequence.names(scene).get(reaction['listener'])) or partner==coach
+            or not (tag:=tagged(reply)) or tag['actor'].casefold()!={'his':'he','her':'she'}[report['possessive']]
+            or not RECALLS_PRACTICE.match(reply.words(0))):
+        return
+    if proof := sequence.proof(pos, pos + 1, scene, {coach, partner}):
+        yield [(opening.quotes[1], coach), *assignments(coach, reply)], proof, ()
+
+
+def witnessed_practice_dialogue(sequence, *, scouting_followups=False, explains_preparation=False):
     for pos,quotes in sequence.turns.items():
         scene = quotes[0]['scene']
         source = sequence.text(pos) or ''
@@ -330,8 +356,11 @@ def witnessed_practice_dialogue(sequence, *, scouting_followups=False):
             yield from explains_a_practice_skill(sequence,pos,scene,advance)
         elif (row:=sequence.row(pos,scene,3)) and MISSES_THE_OPENING.fullmatch(row.words(1)):
             yield from practises_after_an_injury(sequence,pos,scene,row)
-        elif (row:=sequence.row(pos,scene,2)) and AFFIRMS.fullmatch(row.words(0)):
-            yield from acknowledges_an_observation(sequence,pos,scene,row)
+        elif row:=sequence.row(pos,scene,2):
+            if AFFIRMS.fullmatch(row.words(0)):
+                yield from acknowledges_an_observation(sequence,pos,scene,row)
+            elif explains_preparation and STUDIED_OPPONENT.match(row.words(0)):
+                yield from explains_preparing_for_practice(sequence,pos,scene,row)
         elif row:=sequence.row(pos,scene,1):
             if INVITES_PARTNER.search(row.words()):
                 yield from accepts_a_companion(sequence,pos,scene,row)

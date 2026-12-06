@@ -4455,12 +4455,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=345:
             from .dialogue_duels import witnessed_duel_dialogue
 
-            duel_turns = witnessed_duel_dialogue(sequence, recognizes_survival=identity_revision>=387)
+            duel_turns = witnessed_duel_dialogue(sequence, recognizes_survival=identity_revision>=387,
+                                                 voices_surprise=identity_revision>=424)
             handoffs = chain(duel_turns, handoffs)
         if identity_revision>=346:
             from .dialogue_practice import witnessed_practice_dialogue
 
-            practice_dialogue = witnessed_practice_dialogue(sequence,scouting_followups=identity_revision>=352)
+            practice_dialogue = witnessed_practice_dialogue(sequence,scouting_followups=identity_revision>=352,
+                                                            explains_preparation=identity_revision>=424)
             handoffs = chain(practice_dialogue,handoffs)
         if identity_revision>=347:
             from .dialogue_duel_replies import witnessed_duelist_replies
@@ -4608,7 +4610,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_challenges import witnessed_arena_challenges
             from .dialogue_companion_turns import witnessed_celebrations
 
-            arena_challenges = list(witnessed_arena_challenges(sequence))
+            arena_challenges = list(witnessed_arena_challenges(sequence,announces_next=identity_revision>=424))
             indefinite_descriptions.update(identifier for _, _, identifiers in arena_challenges for identifier in identifiers)
             handoffs = chain(arena_challenges, witnessed_celebrations(sequence), handoffs)
         if identity_revision>=383:

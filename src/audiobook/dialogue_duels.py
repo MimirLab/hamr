@@ -137,9 +137,17 @@ DUELISTS_PAUSE = re.compile(r'For a while, they just stood there\.')
 GATHERS_FOR_LAST_DUEL = re.compile(r'(?:well then|very well)[.!]', re.I)
 PROPOSES_LAST_DUEL = re.compile(r'(?:shall we have|are you ready for) one last (?:dance|round|bout)\?', re.I)
 PURSES_LIPS_BEFORE_RENEWING = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) pursed (?:his|her) lips\.[ \t]*')
+TURNS_AND_WHISPERS = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:turned|looked up)\.[ \t]+(?:And )?blinked\.[ \t]+"
+    r"(?:And (?:even )?)?(?P<speaker>he|she) (?:seemed|looked)\b[^.!?]{2,100}\.[ \t]+"
+    rf"Then (?P=speaker) whispered something(?: in a language (?P<listener>{REPORT_NAME})"
+    r" (?:did not|didn[’']t) understand)?\.")
+WHISPERED_SURPRISE = re.compile(r"how[?!]+[ \t]+I (?:struck|hit|wounded) you[,.!]", re.I)
+WHISPERED_TAG = re.compile(r"[ \t]*(?P<speaker>he|she) whispered\.[ \t]*")
+EXPLAINS_THE_STRIKE = re.compile(r"with\b[^.!?]+[.!?]", re.I)
 
 
-def reflects_after_survival(sequence, pos, scene, reflection):
+def reflects_after_survival(sequence, pos, scene, reflection, *, voices_surprise=False):
     survivor_reply = sequence.row(pos - 1, scene, 1)
     renews = sequence.row(pos + 3, scene, 2)
     if (not survivor_reply or not renews or not COMMENTS_ON_SURVIVAL.search(reflection.words())
@@ -156,9 +164,26 @@ def reflects_after_survival(sequence, pos, scene, reflection):
         return
     if proof := sequence.proof(pos - 1, pos + 3, scene, {duelist, survivor}):
         yield [(reflection.quotes[1],duelist),(renews.quotes[0],duelist)], proof, ()
+        if voices_surprise:
+            yield [(reflection.quotes[0], duelist)], proof, ()
+            yield from whispers_after_survival(sequence, pos, scene, duelist, survivor, proof)
 
 
-def witnessed_duel_dialogue(sequence, *, recognizes_survival=False):
+def whispers_after_survival(sequence, pos, scene, duelist, survivor, proof):
+    lead = TURNS_AND_WHISPERS.fullmatch(sequence.text(pos - 3) or '')
+    whisper = sequence.row(pos - 2, scene, 2)
+    if (not lead or not whisper or whisper.before.strip() or whisper.after.strip()
+            or participant(sequence, scene, lead)!=duelist
+            or lead['listener'] and sequence.names(scene).get(lead['listener'])!=survivor
+            or not (tag:=WHISPERED_TAG.fullmatch(gap(whisper))) or tag['speaker']!=lead['speaker']
+            or not WHISPERED_SURPRISE.fullmatch(whisper.words(0).lstrip('.… '))
+            or not EXPLAINS_THE_STRIKE.match(whisper.words(1))):
+        return
+    if opening := sequence.proof(pos - 3, pos - 2, scene, {duelist, survivor}):
+        yield assignments(duelist, whisper), opening + proof, ()
+
+
+def witnessed_duel_dialogue(sequence, *, recognizes_survival=False, voices_surprise=False):
     for pos, fragments in sequence.turns.items():
         scene = fragments[0]['scene']
         if (row := sequence.row(pos, scene, 2)):
@@ -167,7 +192,7 @@ def witnessed_duel_dialogue(sequence, *, recognizes_survival=False):
             elif ASKS_ABOUT_PEACE.fullmatch(row.words(0)):
                 yield from asks_for_readiness(sequence, pos, scene, row)
             elif recognizes_survival and IMPRESSED_BY_SURVIVAL.fullmatch(row.words(0)):
-                yield from reflects_after_survival(sequence, pos, scene, row)
+                yield from reflects_after_survival(sequence, pos, scene, row, voices_surprise=voices_surprise)
         elif (row := sequence.row(pos, scene, 3)):
             if HESITATES.fullmatch(row.words(0)):
                 yield from rejects_a_way_out(sequence, pos, scene, row)
