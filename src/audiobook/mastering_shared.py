@@ -43,7 +43,7 @@ def write_mix(path, group, paths, edits, offsets):
             stream.write(np.rint(frames*32768).astype('<i2').tobytes())
 
 
-def prepare(store, job, takes, receipts, edits, edges, cache, *, rejected=None, force_alignment=False):
+def prepare(store, job, takes, receipts, edits, edges, cache, *, rejected=None, force_alignment=False, checkpoint=None):
     units = job['plan']['utterances']
     groups = [group for group in cast_mix.groups(units)
               if len(group)>1 and group[0].get('cast',{}).get('shared_dialogue')]
@@ -102,6 +102,8 @@ def prepare(store, job, takes, receipts, edits, edges, cache, *, rejected=None, 
                 checks[group[0][cast_mix.GROUP]] = used[identity] = {
                     'recipe':RECIPE,'tried_candidates':list(options),'verified_candidates':verified[identity],
                     'observers':fingerprints}
+            if checkpoint:
+                checkpoint(used)
 
     offsets = {}
     selections = {}

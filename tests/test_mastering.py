@@ -125,6 +125,122 @@ def test_take_diagnostics_only_compare_comparable_speech_and_reuse_unaffected_pc
     assert checked == ['2.pcm']
 
 
+@pytest.mark.parametrize('interrupt', ['scopes', 'levels', 'before_shared', 'shared', 'programme'])
+def test_mastering_checkpoints_preserve_previous_and_completed_stage_observations(tmp_path, monkeypatch, interrupt):
+    from audiobook import mastering_continuity, mastering_levels, mastering_scopes, mastering_shared, mastering_tails
+    from audiobook.core import loadjson, writejson
+
+    pcm = tmp_path/'take.pcm'
+    pcm.write_bytes((np.sin(np.arange(RATE)*2*np.pi*311/RATE)*6000).astype('<i2').tobytes())
+    unit = {'id':'narration', 'chapter':'One', 'text':'Calm words.', 'sources':['body'],'pause_samples':0}
+    job = {'mastering':'natural', 'voice':{'name':'Narrator','reference_sha256':filehash(pcm),'transcript':'Test reading.'},
+           'plan':{'utterances':[unit], 'decisions':[], 'full_cast':{}},
+           'document':{'blocks':[{'id':'body','role':'body','locator':{'line':1}}]}}
+    receipt = {'sha256':filehash(pcm),'samples':RATE}
+    path = tmp_path/'analysis.json'
+    previous = {
+        'delivery_scopes':{'old-scope':{'a':1}},
+        'speech_loudness':{'old-voice-level':{'integrated_lufs':-17,'true_peak_dbtp':-5}},
+        'reference_loudness':{'old-reference':{'integrated_lufs':-18,'true_peak_dbtp':-5}},
+        'shared_reply_checks':{'old-reply':{'verified_candidates':[500]}},
+        'program_key':'previous-programme',
+        'program':{'integrated_lufs':-20,'true_peak_dbtp':-4},
+    }
+    writejson(path,previous)
+    monkeypatch.setattr(mastering_tails,'prepare',lambda *args,**kwargs: ({},{}))
+    monkeypatch.setattr(mastering_continuity,'plan',lambda *args,**kwargs: {})
+    scope_measurements = {**previous['delivery_scopes'],'new-scope':{'a':2}}
+    partial_levels = {
+        'speech_loudness':{**previous['speech_loudness'],'new-voice-level':{'integrated_lufs':-19,'true_peak_dbtp':-7}},
+        'reference_loudness':previous['reference_loudness'],
+    }
+    complete_levels = {**partial_levels,'reference_loudness':{
+        **previous['reference_loudness'],'new-reference':{'integrated_lufs':-21,'true_peak_dbtp':-8}}}
+
+    def scopes(store,job,takes,receipts,cache,*,checkpoint):
+        assert cache==previous['delivery_scopes']
+        checkpoint(scope_measurements)
+        if interrupt=='scopes':
+            raise KeyboardInterrupt
+        return receipts,scope_measurements
+
+    def levels(job,takes,receipts,levels,edits,cache,*,checkpoint):
+        assert cache['speech_loudness']==previous['speech_loudness']
+        checkpoint(partial_levels)
+        if interrupt=='levels':
+            raise KeyboardInterrupt
+        return {},{},complete_levels
+
+    def shared(store,job,takes,receipts,edits,edges,cache,*,checkpoint=None,**kwargs):
+        assert cache==previous['shared_reply_checks']
+        if interrupt=='before_shared':
+            raise KeyboardInterrupt
+        new = {'new-reply':{'verified_candidates':[180]}}
+        checkpoint(new)
+        if interrupt=='shared':
+            raise KeyboardInterrupt
+        return {},{},{**cache,**new}
+
+    def programme(*args,**kwargs):
+        assert interrupt=='programme'
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(mastering_scopes,'prepare',scopes)
+    monkeypatch.setattr(mastering_levels,'plan',levels)
+    monkeypatch.setattr(mastering_shared,'prepare',shared)
+    monkeypatch.setattr(mastering,'meter',programme)
+    with pytest.raises(KeyboardInterrupt):
+        mastering.analyze(path,job,[(pcm,0)],[receipt],store=object())
+    resumed = loadjson(path)
+    assert resumed['delivery_scopes']==scope_measurements
+    for field in ('speech_loudness','reference_loudness','shared_reply_checks'):
+        assert all(resumed[field][name]==reading for name,reading in previous[field].items())
+    assert resumed['program_key']==previous['program_key'] and resumed['program']==previous['program']
+    if interrupt!='scopes':
+        assert resumed['speech_loudness']==partial_levels['speech_loudness']
+    if interrupt not in ('scopes','levels'):
+        assert resumed['reference_loudness']==complete_levels['reference_loudness']
+    if interrupt in ('shared','programme'):
+        assert resumed['shared_reply_checks']['new-reply']=={'verified_candidates':[180]}
+
+
+def test_shared_reply_metering_resumes_at_the_first_unchecked_group(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from audiobook import cast_mix, mastering_shared, qa_cache
+
+    units = [{'id':str(i),'chapter':'One','text':'Agreed.',
+              cast_mix.GROUP:f'reply-{i//2}','cast':{'shared_dialogue':True}} for i in range(4)]
+    job = {'plan':{'utterances':units},'document':{'blocks':[]}}
+    receipts = [{'sha256':str(i)*64,'samples':RATE} for i in range(4)]
+    edges = {receipt['sha256']:{'leading':0,'trailing':0} for receipt in receipts}
+    takes = [(tmp_path/f'{i}.pcm',0) for i in range(4)]
+    edits = {unit['id']:{} for unit in units}
+    store = SimpleNamespace(path=lambda _:tmp_path)
+    monkeypatch.setattr(cast_mix,'shared_reply_spread',lambda *args:RATE*70//1000)
+    monkeypatch.setattr(mastering_shared,'write_mix',lambda path,*args:path.write_bytes(bytes(16)))
+    monkeypatch.setattr(qa_cache,'independent_pair',lambda store:('python',(1,2),('first','second')))
+    monkeypatch.setattr(qa_cache,'BATCH_SIZE',8)
+    calls = []
+    saved = {}
+
+    def recognize(python,model,requests):
+        calls.append(model)
+        if len(calls)==3 and not resumed:
+            raise KeyboardInterrupt
+        return [{'text':'Agreed.'} for request in requests]
+
+    resumed = False
+    monkeypatch.setattr(qa_cache,'recognize',recognize)
+    with pytest.raises(KeyboardInterrupt):
+        mastering_shared.prepare(store,job,takes,receipts,edits,edges,{},checkpoint=saved.update)
+    assert len(saved)==1 and calls==[1,2,1]
+    resumed = True
+    calls.clear()
+    _,choices,used = mastering_shared.prepare(store,job,takes,receipts,edits,edges,saved)
+    assert calls==[1,2]
+    assert set(choices)=={'reply-0','reply-1'} and len(used)==2
+
+
 def test_full_cast_mastering_measures_each_uncached_recording_with_one_open(tmp_path, monkeypatch):
     from audiobook import mastering_continuity as continuity
 

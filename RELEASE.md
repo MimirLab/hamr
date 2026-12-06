@@ -1,5 +1,7 @@
 # hamr development
 
+- A resumed natural export keeps measurements and shared-reply speech checks saved by earlier stages, including when the export stops during a later check.
+
 - Natural mastering measures groups of speech regions in one FFmpeg process while keeping each region’s loudness and peak reading independent. Resumed jobs reuse their saved measurements.
 
 - Full Cast follows the named participants through recollections, calls for cover, recorded replies, and survivor exchanges. Established source witnesses keep the speaker consistent throughout each exchange.

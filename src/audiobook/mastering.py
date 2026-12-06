@@ -345,6 +345,14 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
     measure_edges = job.get('mastering_contract', 1) >= 2 or job.get('mastering')=='natural'
     updated = _observe_takes(takes,receipts,cache,measure_edges=measure_edges,
                              measure_cast_edges=measure_edges and 'full_cast' in job['plan'])
+    checkpointed = False
+
+    def checkpoint(changes=None):
+        nonlocal checkpointed
+        # Later stages may still need verified entries saved by an earlier run.
+        writejson(cache_path,{**cache,**updated,**(changes or {})})
+        checkpointed = True
+
     units = job['plan']['utterances']
     diagnostics = _assess(job, receipts, updated['takes'])
     stream = [(receipt['sha256'], receipt['samples'], pause)
@@ -364,8 +372,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
                 old_tail_checks = {}
             tail_repairs, updated['reporting_tail_checks'] = prepare(
                 store, job, takes, receipts, old_tail_checks,
-                checkpoint=lambda rows:writejson(cache_path,{**cache,**updated,
-                    'reporting_tail_checks':{**old_tail_checks,**rows}}))
+                checkpoint=lambda rows:checkpoint({'reporting_tail_checks':{**old_tail_checks,**rows}}))
         edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                 calibrated=calibrated, tail_repairs=tail_repairs)
         restoration = {}
@@ -379,8 +386,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
             if not isinstance(old_checks, dict):
                 old_checks = {}
             restoration, checks, used = mastering_bursts.check(store,job,takes,receipts,restoration,old_checks,
-                checkpoint=lambda rows:writejson(cache_path,{**cache,**updated,
-                    'burst_speech_checks':{**old_checks,**rows}}))
+                checkpoint=lambda rows:checkpoint({'burst_speech_checks':{**old_checks,**rows}}))
             updated['burst_speech_checks'] = used
             if checks:
                 diagnostics['burst_speech_checks'] = checks
@@ -391,17 +397,24 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
             if store is not None:
                 from .mastering_scopes import prepare
                 receipts,scopes = prepare(store,job,takes,receipts,cache.get('delivery_scopes'),
-                    checkpoint=lambda scopes:writejson(cache_path,{**updated,'delivery_scopes':scopes}))
+                    checkpoint=lambda scopes:checkpoint({'delivery_scopes':scopes}))
                 updated['delivery_scopes'] = scopes
             gains,control,observations = level_plan(job,takes,receipts,diagnostics['takes'],edits,cache,
-                checkpoint=lambda observations:writejson(cache_path,{**updated,**observations}))
+                checkpoint=checkpoint)
             for uid,correction in gains.items():
                 edits.setdefault(uid,{}).update(correction)
+            updated.update(observations)
             if cast_edges is not None and store is not None:
                 from .mastering_shared import prepare
+                if any(cache.get(field)!=value for field,value in observations.items()):
+                    checkpoint()
+                shared_cache = cache.get('shared_reply_checks')
+                if not isinstance(shared_cache,dict):
+                    shared_cache = {}
                 mix_delays, checks, updated['shared_reply_checks'] = prepare(
-                    store, job, takes, receipts, edits, cast_edges, cache.get('shared_reply_checks'),
-                    rejected=rejected_replies,force_alignment=force_reply_alignment)
+                    store, job, takes, receipts, edits, cast_edges, shared_cache,
+                    rejected=rejected_replies,force_alignment=force_reply_alignment,
+                    checkpoint=lambda rows:checkpoint({'shared_reply_checks':{**shared_cache,**rows}}))
                 if mix_delays:
                     edits = continuity.plan(job, receipts, diagnostics['takes'], margins, cast_edges,
                                             calibrated=True, tail_repairs=tail_repairs, mix_delays=mix_delays)
@@ -412,7 +425,6 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
                 if checks:
                     diagnostics['shared_reply_timing'] = checks
             diagnostics['level_control'] = control
-            updated.update(observations)
         edit_identity = continuity.identity(receipts, units, edits)
         diagnostics['continuity'] = {'recipe': continuity.RECIPE, 'identity': edit_identity, 'edits': edits}
         if edits:
@@ -434,7 +446,7 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
               and set(reading) == {'integrated_lufs', 'true_peak_dbtp'} and all(map(_valid_db, reading.values())))
     if not reused:
         if any(cache.get(field) != value for field, value in updated.items()):
-            writejson(cache_path, updated)
+            checkpoint()
         used = METER
         if long_programme:
             try:
@@ -446,6 +458,6 @@ def analyze(cache_path, job, takes, receipts, *, store=None, rejected_replies=No
             reading = meter(chunks=source(takes),pcm_input=pcm_input)
     diagnostics['programme_meter'] = used
     updated.update(program_key=identities[used],program=reading)
-    if updated != cache:
+    if checkpointed or updated != cache:
         writejson(cache_path, updated)
     return reading, diagnostics, reused
