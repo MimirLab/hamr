@@ -4503,6 +4503,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_astral_duel import witnessed_astral_duel
 
             handoffs = chain(witnessed_astral_duel(sequence),handoffs)
+        if identity_revision>=367:
+            from .dialogue_interviews import witnessed_broadcast_reactions
+
+            handoffs = chain(witnessed_broadcast_reactions(sequence),handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

@@ -3,6 +3,7 @@
 import re
 
 from .cast_sequence import assignments, bare
+from .core import digest
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
@@ -562,3 +563,139 @@ def witnessed_field_reports(sequence):
                 yield from continues_field_reporting(sequence,pos,scene,row)
         elif len(quotes)==2 and (row:=sequence.row(pos,scene,2)) and ON_AIR_ASIDE.fullmatch(row.words(0)):
             yield from completes_live_update(sequence,pos,scene,row)
+
+
+CROWD_GASPS = re.compile(rf'The crowd gasped\.[ \t]+So did (?P<name>{REPORT_NAME})\.')
+CHEERS_ON = re.compile(r"c[’\x27]mon[,.][ \t]+[^.!?]{2,45}[.!]", re.I)
+CRIES_AT_PROJECTION = re.compile(
+    r'[ \t]*she cried, glued to the projection\.[ \t]+For a second it was like she forgot '
+    r'she was supposed to be commentating\.[ \t]*')
+KNOWS_YOU_CAN = re.compile(r"you[’\x27]ve got this[.!]", re.I)
+JAW_DROPS = re.compile(rf'(?P<name>{REPORT_NAME})[’\x27]s jaw hung slack\.[ \t]*')
+CURSES_IN_SURPRISE = re.compile(r'(?:holy [a-z-]+|damn)[.!]', re.I)
+OTHER_COMMENTATOR_LAUGHS = re.compile(
+    rf'[ \t]*laughed (?P<name>{REPORT_NAME}), breathless and grinning\.[ \t]*')
+REMEMBERS_BROADCAST = re.compile(r'\bthey seemed to remember there was supposed to be commentating\.')
+ASKS_HOW_MANY = re.compile(r'how many (?:fighters|opponents|people) was that[!?]+', re.I)
+GUESSES_COUNT = re.compile(r'[a-z-]{2,20}\?[ \t]+[a-z-]{2,20}, even\?', re.I)
+NEARS_RECORD = re.compile(r'\bhe must be getting close to\b[^.!?]{4,65}\brecord\b', re.I)
+ASSISTANT_UPDATE = re.compile(
+    rf'An assistant ran up to (?P<name>{REPORT_NAME}), whispered something in his ear, and he nodded\.[ \t]*')
+ANNOUNCES_COUNT = re.compile(r"I[’\x27]m hearing we[’\x27]re (?:just )?(?:around|at|near)\b", re.I)
+CITES_SHOWING = re.compile(r'\b(?:after|given) that last showing\b', re.I)
+NAMED_FERVENT_REPLY = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME}) fervently\.[ \t]*')
+NEW_COMMENTATOR = re.compile(
+    r'\b(?:(?:another|a new|a third) (?:announcer|presenter|commentator|host)|'
+    r'(?:took over|joined) the (?:broadcast|commentary))\b', re.I)
+VOICE_GONE_HOARSE = re.compile(
+    rf'[ \t]*By now (?P<name>{REPORT_NAME}) had gone hoarse\.[ \t]+His hair was in disarray\.[ \t]*')
+BEFORE_SKEPTIC = re.compile(rf"He[’\x27]d been a firm (?P<name>{REPORT_NAME}) skeptic before\b")
+PRAISES_FORCE = re.compile(r'\bforce of nature[.!]', re.I)
+NAMED_GASP = re.compile(rf'(?P<name>{REPORT_NAME}) gasped\.')
+POINTS_OUT_DETAIL = re.compile(r'look[—–:,][ \t]*over his shoulder[.!]', re.I)
+DETAIL_REPORT = re.compile(r'[ \t]*she cried\.[ \t]*')
+NOTICES_CHAIN = re.compile(r"it[’\x27]s the chain[.!]", re.I)
+PROTECTS_THE_FIGHTER = re.compile(
+    rf'\b[Ww]here it protected, (?P<name>{REPORT_NAME}) was only (?:smashed|bruised|hurt)\.')
+PLANNED_DETAIL = re.compile(r'he planned that too[!?]+', re.I)
+YANKS_HAIR = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) looked ready to yank out his hair\.')
+NAMED_QUESTION = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+
+def cheers_during_broadcast(sequence, pos, scene, row):
+    speaker = person(sequence, scene, CROWD_GASPS.fullmatch(sequence.text(pos - 1) or ''))
+    if (speaker and CRIES_AT_PROJECTION.fullmatch(gap(row)) and KNOWS_YOU_CAN.fullmatch(row.words())
+            and (proof := sequence.proof(pos - 1, pos, scene, {speaker}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def reacts_to_a_turnaround(sequence, pos, scene, row):
+    remark = sequence.row(pos + 1, scene, 2)
+    if not remark or not REMEMBERS_BROADCAST.search(sequence.text(pos + 2) or ''):
+        return
+    speaker = person(sequence, scene, JAW_DROPS.fullmatch(row.before))
+    other = person(sequence, scene, OTHER_COMMENTATOR_LAUGHS.fullmatch(gap(remark)))
+    if speaker and other and speaker != other and (proof := sequence.proof(pos, pos + 2, scene, {speaker, other})):
+        yield assignments(speaker, row), proof, ()
+
+
+def repeats_an_address(sequence, pos, scene, row):
+    inquiry, estimate = (sequence.row(pos + i, scene, 1) for i in (-2, -1))
+    cohost = person(sequence, scene, YOU_AGREE.search(row.words()))
+    if (not cohost or not bare(inquiry) or not ASKS_HOW_MANY.fullmatch(inquiry.words())
+            or not bare(estimate) or not GUESSES_COUNT.fullmatch(estimate.words())):
+        return
+    for end in range(pos + 1, min(len(sequence.blocks), pos + 25)):
+        text = sequence.text(end)
+        if not text or sequence.scenes[sequence.blocks[end].id] != scene or NEW_COMMENTATOR.search(text):
+            return
+        later = sequence.row(end, scene, 2)
+        if not later or not CITES_SHOWING.search(later.words(0)):
+            continue
+        update = sequence.row(end - 1, scene, 1)
+        speaker = person(sequence, scene, NAMED_FERVENT_REPLY.fullmatch(gap(later)))
+        if (not update or not ANNOUNCES_COUNT.match(update.words()) or not speaker or speaker == cohost
+                or person(sequence, scene, YOU_AGREE.match(later.words(0))) != cohost
+                or person(sequence, scene, ASSISTANT_UPDATE.fullmatch(update.before)) != cohost):
+            return
+        if any(q.get('basis') == 'explicit_reporting_clause' and q['speaker'] not in {speaker, cohost}
+               for index in range(pos + 1, end) for q in sequence.turns.get(index, ())):
+            return
+        if proof := _uninterrupted_proof(sequence.blocks[pos - 2:end + 1], sequence.manual):
+            yield assignments(speaker, row), proof, ()
+        return
+
+
+def relays_the_count(sequence, pos, scene, row):
+    speaker = person(sequence, scene, ASSISTANT_UPDATE.fullmatch(row.before))
+    reply = sequence.row(pos + 1, scene, 2)
+    if not speaker or not reply or person(sequence, scene, YOU_AGREE.match(reply.words(0))) != speaker:
+        return
+    other = person(sequence, scene, NAMED_FERVENT_REPLY.fullmatch(gap(reply)))
+    if other and other != speaker and (proof := sequence.proof(pos, pos + 1, scene, {speaker, other})):
+        yield assignments(speaker, row), proof, ()
+
+
+def loses_composure(sequence, pos, scene, row):
+    speaker = person(sequence, scene, VOICE_GONE_HOARSE.fullmatch(gap(row)))
+    following = sequence.text(pos + 1) or ''
+    earlier_skepticism = BEFORE_SKEPTIC.match(following)
+    athlete = person(sequence, scene, earlier_skepticism)
+    if (speaker and athlete and speaker != athlete and PRAISES_FORCE.search(row.words())
+            and (proof := sequence.proof(pos, pos, scene, {speaker}))
+            and sequence.scenes[sequence.blocks[pos + 1].id] == scene):
+        evidence = {'block':sequence.blocks[pos + 1].id, 'start':0, 'end':earlier_skepticism.end(),
+                    'visible_sha256':digest(earlier_skepticism[0].encode())}
+        yield assignments(speaker, row), [*proof, evidence], ()
+
+
+def points_out_the_protection(sequence, pos, scene, row):
+    question, reply = (sequence.row(pos + i, scene, 1) for i in (-2, 2))
+    if (not question or not reply or not DETAIL_REPORT.fullmatch(gap(row))
+            or not NOTICES_CHAIN.fullmatch(row.words()) or not PLANNED_DETAIL.fullmatch(reply.words())):
+        return
+    speaker = person(sequence, scene, NAMED_GASP.fullmatch(sequence.text(pos - 1) or ''))
+    other = person(sequence, scene, NAMED_QUESTION.fullmatch(question.after))
+    athlete = person(sequence, scene, PROTECTS_THE_FIGHTER.search(sequence.text(pos + 1) or ''))
+    if (speaker and other and athlete and len({speaker, other, athlete}) == 3
+            and other == person(sequence, scene, YANKS_HAIR.fullmatch(reply.after))
+            and (proof := sequence.proof(pos - 2, pos + 2, scene, {speaker, other, athlete}))):
+        yield [*assignments(speaker, row), *assignments(other, reply)], proof, ()
+
+
+def witnessed_broadcast_reactions(sequence):
+    for pos, fragments in sequence.turns.items():
+        scene = fragments[0]['scene']
+        if (row := sequence.row(pos, scene, 1)):
+            if CURSES_IN_SURPRISE.fullmatch(row.words()):
+                yield from reacts_to_a_turnaround(sequence, pos, scene, row)
+            elif NEARS_RECORD.search(row.words()):
+                yield from repeats_an_address(sequence, pos, scene, row)
+            elif ANNOUNCES_COUNT.match(row.words()):
+                yield from relays_the_count(sequence, pos, scene, row)
+        elif (row := sequence.row(pos, scene, 2)):
+            if CHEERS_ON.fullmatch(row.words(0)):
+                yield from cheers_during_broadcast(sequence, pos, scene, row)
+            elif POINTS_OUT_DETAIL.fullmatch(row.words(0)):
+                yield from points_out_the_protection(sequence, pos, scene, row)
+            elif PRAISES_FORCE.search(row.words()):
+                yield from loses_composure(sequence, pos, scene, row)

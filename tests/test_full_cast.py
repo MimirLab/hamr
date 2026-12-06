@@ -14082,3 +14082,24 @@ def test_the_named_reactor_owns_his_grunt_when_the_narration_confirms_it(realize
     assert any(part['block'] == 'later' for part in proof) == (realizes == 'Kian')
     if realizes == 'Kian':
         assert next(r['label'] for r in cast['roles'] if r['id'] == quote['speaker']) == 'Kian'
+@pytest.mark.parametrize('trailing_presenter', ['Nolan','Ivo'])
+def test_broadcast_replies_follow_the_same_two_presenters(trailing_presenter):
+    texts = [
+        '“How?!” said Nolan.',
+        'Mara gasped.',
+        '“Look—over his shoulder!” she cried. “It’s the chain!”',
+        'The chain took the weight and held. Where it protected, Dane was only bruised.',
+        f'“He planned that too?!” {trailing_presenter} looked ready to yank out his hair.',
+    ]
+    doc = Document('The arena','text','witnessed-broadcast-reaction',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Nolan','Mara','Ivo','Dane')}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-483','faithful-484')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if trailing_presenter == 'Nolan':
+        assert [r['speaker'] for r in new] == ['nolan','mara','mara','nolan']
+        assert any('she cried' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
+    else:
+        assert new == old
