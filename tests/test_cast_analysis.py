@@ -5270,3 +5270,19 @@ def test_lasting_self_report_uses_the_characters_spoken_predicate(continuation, 
     proof = [{'evidence':'line','start':0,'end':len(text)}]
     assert witness_supports_actor(claim,proof,{'line':line},source_roles=True)
     assert witness_supports_actor(claim,proof,{'line':line},source_roles=True,check_spoken_claim_basis=True)==supported
+
+
+@pytest.mark.parametrize(('anchor', 'supported'), [('Nora', True), ('She', False)])
+def test_retrieved_narrative_turning_point_needs_a_character_witness(anchor, supported):
+    from audiobook.cast_claims import witness_supports_actor
+
+    line = f'{anchor} finally understood why the work had felt impossible before.'
+    evidence = {'line': {'id':'line','source':{'text':line},'speech':[],
+                         'mentions':[{'role':'nora','start':0,'end':len(anchor)}] if supported else [],
+                         'retrieval':{'channel':'semantic','character_link':'candidate'}}}
+    proof = [{'evidence':'line','start':0,'end':len(line)}]
+    claim = {'role':'nora','facet':'narrative_change','scope':'narrative_phase','basis':'narrator_assertion',
+             'statement':'Nora understood why the work had felt impossible before.'}
+    assert witness_supports_actor(claim,proof,evidence,source_roles=True,portrayal_owner=True)
+    assert witness_supports_actor(claim,proof,evidence,source_roles=True,portrayal_owner=True,
+                                  check_turning_point_owner=True)==supported

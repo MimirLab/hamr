@@ -564,12 +564,15 @@ def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False):
 
 
 def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False,
-                           check_spoken_claim_basis=False):
+                           check_spoken_claim_basis=False, check_turning_point_owner=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
         return False
-    if (portrayal_owner and claim['facet'] in ('embodiment','speech_behavior','social_formation')
+    turning_point = (check_turning_point_owner and claim['facet']=='narrative_change'
+                     and claim['scope']=='narrative_phase' and claim['basis']=='narrator_assertion')
+    portrayal = claim['facet'] in ('embodiment','speech_behavior','social_formation')
+    if ((portrayal_owner and portrayal or turning_point)
             and not retrieved_portrayal_supported(claim,proof,evidence)):
         return False
     if claim.get('scope') in ('identity','recurring_habit','narrative_phase') and action_bound(proof,evidence):
@@ -1519,7 +1522,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                     and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
                                                    source_roles=source_roles,
                                                    portrayal_owner=packet.get('check_portrayal_owner',False),
-                                                   check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False))):
+                                                   check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False),
+                                                   check_turning_point_owner=packet.get('check_turning_point_owner',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(
@@ -1901,7 +1905,8 @@ def accepted(packets, ledger):
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
                                                        source_roles=packet.get('source_role_witnesses',False),
                                                        portrayal_owner=packet.get('check_portrayal_owner',False),
-                                                       check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False))):
+                                                       check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False),
+                                                       check_turning_point_owner=packet.get('check_turning_point_owner',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(
