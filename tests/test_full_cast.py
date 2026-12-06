@@ -12192,3 +12192,36 @@ def test_new_title_alias_preserves_the_role_on_reviewed_source():
     assert len(spoken)==2 and {fragment['speaker'] for fragment in spoken}=={reviewed_id}
     assert any(unit['cast']['speaker']==reviewed_id
                for unit in current['utterances'] if 'We have time' in unit['text'])
+
+
+@pytest.mark.parametrize('guest_tag,other_host,expect_link',[
+    ('Toby','',True),
+    ('Riley','',False),
+    ('Toby','“There is also a later session,” said Drew Hall.',False),
+])
+def test_introduced_guest_can_identify_a_host_by_first_name(guest_tag,other_host,expect_link):
+    lines = [
+        '“Today we have a special guest!” said Drew Lane.',
+        'Behind him the small audience fell quiet.',
+        '“Joining me is editor Toby Finn! Let’s start with you, Toby. What changed?”',
+        f'“Thanks, Drew—I’m glad to be here.” {guest_tag} smiled.',
+        '“We’ll continue in a moment,” said Drew.',
+    ]
+    if other_host:
+        lines.append(other_host)
+    doc = Document('Local programme','epub','introduced-host',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    old,new = [plan(doc,{'full_cast':True},rule_revision=rule) for rule in ('faithful-437','faithful-438')]
+    before,after = (entry['full_cast'].get('identity_links',[]) for entry in (old,new))
+    if not expect_link:
+        assert before==after
+        return
+    alias, = [link for link in after if set(link.get('forms',()))=={'Drew','Drew Lane'}]
+    assert not any(link.get('role')==alias['role'] for link in before)
+    for part in alias['evidence']:
+        source = lines[int(part['block'])][part['start']:part['end']]
+        assert digest(source.encode())==part['sha256']
+    owners = [row['speaker'] for row in new['full_cast']['quotation_fragments']
+              if row['parts'][0]['block'] in ('0','4')]
+    assert owners==[alias['role'],alias['role']]

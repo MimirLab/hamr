@@ -2989,6 +2989,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in gesture_addressed_first_names(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=321:
+        from .character_review import introduced_host_aliases
+
+        for pair,proof in introduced_host_aliases(scenes,identity_reports,bindings,block_order).items():
+            source_aliases.setdefault(pair,proof)
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -3227,7 +3232,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         turns[turn]['identity_evidence'] = evidence
         mentions.append({**evidence['source'],'entity':identifier})
     redirected = {}
-    self_identified_redirects = set()
+    receipt_aliases = set()
     identified_visitors = {}
     companion_outcries = []
     if identity_revision>=4:
@@ -3268,7 +3273,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             for (short,long),(evidence,basis) in source_aliases.items():
                 preferred,alternate = ((long,short) if basis in ('addressed_full_name','self_identified_full_name',
-                                                                  'introduced_full_name')
+                                                                  'introduced_full_name','guest_identified_host')
                                        else (short,long))
                 original_roles = (bindings[preferred,None],bindings[alternate,None])
                 if not saved_merges.isdisjoint(original_roles):
@@ -3276,8 +3281,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
                                      basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
-                    if basis=='self_identified_full_name':
-                        self_identified_redirects.update(role for role in original_roles if role!=link['role'])
+                    if basis in ('self_identified_full_name','guest_identified_host'):
+                        receipt_aliases.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias
 
@@ -3473,7 +3478,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if link:=merge_alias(bindings,roles,fixed,name,form,evidence,scope=scope,
                                      distinct=distinct,redirected=redirected,basis=basis):
                     roles[later]['aliases'] = [alias for alias in roles[later]['aliases'] if alias!=label]
-                    self_identified_redirects.add(earlier)
+                    receipt_aliases.add(earlier)
                     if basis=='repeated_named_destination':
                         identified_visitors[scope] = later,label
                     approved.append({**link,'from_role':earlier,'scene':scope})
@@ -4428,8 +4433,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
             **({'source_role_aliases':{role:target for role,(target,_) in redirected.items() if target in roles}}
                if identity_revision>=273 and redirected else {}),
-            **({'self_identified_redirects':{role:redirected[role][0] for role in self_identified_redirects}}
-               if self_identified_redirects else {}),
+            **({'receipt_role_aliases':{role:redirected[role][0] for role in receipt_aliases}}
+               if receipt_aliases else {}),
             **({'narrated_action_groups':narrated_action_groups} if narrated_action_groups else {}),
             'viewpoints':viewpoint_roles,
             'identity_questions':identity_questions,'identity_links':approved,

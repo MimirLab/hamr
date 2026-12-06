@@ -3986,6 +3986,46 @@ def test_self_introduced_full_name_reuses_an_approved_first_name_attribution(cas
         assert not links and quoted['speaker']==short
 
 
+@pytest.mark.parametrize('case',['same_source','changed_range','conflict'])
+def test_guest_identified_host_keeps_saved_exact_attribution(case):
+    from audiobook.core import Block, Document, digest
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+
+    lines = [
+        '“Today we have a special guest!” said Drew Lane.',
+        'Behind him the small audience fell quiet.',
+        '“Joining me is editor Toby Finn! Let’s start with you, Toby. What changed?”',
+        '“Thanks, Drew—I’m glad to be here.” Toby smiled.',
+        '“We’ll continue in a moment,” said Drew.',
+        '***',
+        '“The programme starts at nine.”',
+    ]
+    doc = Document('Local programme','epub','guest-identified-host',[
+        Block(str(index),source,{}) for index,source in enumerate(lines)
+    ])
+    old = Analysis(doc,{},shared_speech=True,identity_revision=for_rules('faithful-437'))
+    short, = [role['id'] for role in old.roles.values() if role['label']=='Drew']
+    full, = [role['id'] for role in old.roles.values() if role['label']=='Drew Lane']
+    target, = [item for item in cast_analysis.targets(old) if item['parts'][0]['block']=='6']
+    review = {'verdict':'tentative','proposed_speaker':short,'reviewed_speaker':short}
+    choice = {'speaker':short,'parts':target['proof'],'request_sha256':'context','attribution_review':review}
+    if case=='changed_range':
+        choice['parts'] = [{**part,'sha256':digest(b'Wrong text.')} for part in target['proof']]
+    if case=='conflict':
+        choice['speaker'] = None
+        review.update(verdict='conflict',reviewed_speaker=full)
+    receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'identity':{},'profile':None,
+               'decisions':{target['id']:choice},'oversized':[],'runs':[
+                   {'request_sha256':'context','targets':[target['id']],
+                    'source':[{'block':'6','start':0,'end':len(lines[-1]),
+                               'visible_sha256':digest(lines[-1].encode())}]}
+               ]}
+    result = plan(doc,{'full_cast':{'analysis':{**receipt,'sha256':key(receipt)}}},rule_revision='faithful-438')
+    fragment, = [row for row in result['full_cast']['quotation_fragments'] if row['id']==target['id']]
+    assert fragment['speaker']==(full if case=='same_source' else None)
+
+
 @pytest.mark.parametrize('case', ['valid', 'another_speaker', 'different_tag', 'short_review_window'])
 def test_tagged_check_in_reply_uses_the_established_speaker_after_a_narrated_action(case):
     from audiobook.core import Block, Document, digest

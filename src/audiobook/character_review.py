@@ -75,6 +75,14 @@ SPOKEN_LINK = re.compile(r'(?:and|but|or|for|while|before|when|although)\b')
 SPEAKER_SELF = re.compile(r'\b(?:I|me|my|myself)\b')
 FULL_NAME = re.compile(
     rf"(?<![\w'’\-])(?P<first>{PERSON_TOKEN})[ \t]+(?P<last>{PERSON_TOKEN})(?![\w'’\-])")
+HOSTED_INTRODUCTION = re.compile(r'\b(?:joining me|here with me) (?:is|are)\b',re.I)
+HOSTED_HANDOFF = re.compile(
+    rf'(?i:\b(?:start|begin|kick (?:it|things) off) with you),[ \t]+(?P<guest>{PERSON_TOKEN})[.!?]')
+GUEST_THANKS = re.compile(
+    rf"(?i:thanks|thank you),[ \t]+(?P<host>{PERSON_TOKEN})[ \t]*[—–][ \t]*"
+    r"I(?:[’']m| am) (?:glad|happy|delighted) to be here[.!]")
+THANKING_GUEST = re.compile(
+    rf'[ \t]+(?P<guest>{PERSON_TOKEN})(?:[ \t]+(?:said|smiled|nodded))(?=[ \t,.])')
 PERSONAL_SIGN = re.compile(
     r'\b[Tt]he (?:hands?|fingers?|eyes?|lips?|brows?|eyebrows?|head|shoulders?) of '
     rf'(?P<bearer>{PERSON_TOKEN})(?:,[ a-z-]{{1,50}},)?[ \t]+'
@@ -851,6 +859,68 @@ def introduced_first_names(scenes, reports, bindings, block_order):
                     and all(digest(owner.source[part['start']:part['end']].encode())==part['sha256']
                             for owner,part in zip((block,opening),proof))):
                 links.setdefault((short,full),(proof,'introduced_full_name'))
+    return links
+
+
+def introduced_host_aliases(scenes, reports, bindings, block_order):
+    """Join a fully reported host to the first name their introduced guest thanks."""
+    from .dialogue_context import protected_ownership
+
+    full_names = defaultdict(set)
+    for name, scope in bindings:
+        first, _, rest = name.partition(' ')
+        if scope is None and rest and first not in TITLES and (first,None) in bindings:
+            full_names[first].add(name)
+    unique = {first: next(iter(names)) for first, names in full_names.items() if len(names)==1}
+    if not unique:
+        return {}
+
+    links = {}
+    for _, text, quotes, locations in scenes:
+        offsets = [start for _,start,_ in locations]
+        for index, (intro, reply) in enumerate(pairwise(quotes)):
+            start, end = intro['start']+1, intro['end']-1
+            if (not (presenting:=HOSTED_INTRODUCTION.search(text,start,end))
+                    or not (handoff:=HOSTED_HANDOFF.search(text,presenting.end(),end))
+                    or not (thanks:=GUEST_THANKS.fullmatch(text,reply['start']+1,reply['end']-1))):
+                continue
+            short = normalize_name(thanks['host'])
+            full = unique.get(short)
+            if not full or bindings[short,None]==bindings[full,None]:
+                continue
+            guest = normalize_name(handoff['guest'])
+            named_guests = [name for name in FULL_NAME.finditer(text,presenting.end(),handoff.start())
+                            if normalize_name(name['first'])==guest]
+            if len(named_guests)!=1:
+                continue
+            opening = bisect_right(offsets,intro['start'])-1
+            response = bisect_right(offsets,reply['start'])-1
+            if (response!=opening+1 or block_order[locations[response][0].id]!=block_order[locations[opening][0].id]+1
+                    or text[intro['end']:reply['start']].strip()
+                    or not (guest_tag:=THANKING_GUEST.match(text,reply['end'],locations[response][2]))
+                    or normalize_name(guest_tag['guest'])!=guest):
+                continue
+            if opening==0 or index==0:
+                continue
+            previous = next((reports[quote['fragment']['id']] for quote in reversed(quotes[:index])
+                             if quote['fragment']['id'] in reports),None)
+            if (not previous or previous['basis']!='explicit_reporting_clause'
+                    or normalize_name(previous['actor'])!=full):
+                continue
+            lead = bisect_right(offsets,previous['scene_mention'][0])-1
+            if (not 1<=opening-lead<=2
+                    or block_order[locations[opening][0].id]-block_order[locations[lead][0].id]!=opening-lead
+                    or not all(locations[i][0].role=='body' for i in range(lead, response+1))):
+                continue
+            spans = (previous['scene_mention'], named_guests[0].span(), handoff.span('guest'),
+                     thanks.span('host'), guest_tag.span('guest'))
+            owners = (lead, opening, opening, response, response)
+            evidence = [witness(locations,offsets,text,*span) for span in spans]
+            if all(part and part['block']==locations[i][0].id
+                   and not protected_ownership(locations[i][0],part)
+                   and digest(locations[i][0].source[part['start']:part['end']].encode())==part['sha256']
+                   for part,i in zip(evidence,owners)):
+                links.setdefault((short,full),(evidence,'guest_identified_host'))
     return links
 
 

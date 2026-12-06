@@ -1793,13 +1793,13 @@ def apply(analysis, receipt=None):
     paragraph_turns = {}
     verified = {}
     source_fallbacks = {}
+    receipt_aliases = analysis.discovery.get('receipt_role_aliases',{})
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if isinstance(choice,dict):
             old = choice.get('speaker')
-            redirects = analysis.discovery.get('self_identified_redirects',{})
             review = choice.get('attribution_review',{})
-            if (isinstance(old,str) and (canonical:=redirects.get(old)) and isinstance(review,dict)
+            if (isinstance(old,str) and (canonical:=receipt_aliases.get(old)) and isinstance(review,dict)
                     and review.get('verdict')=='tentative' and not (review.get('reason') or review.get('witness'))
                     and review.get('proposed_speaker')==review.get('reviewed_speaker')==old):
                 choice = {**choice,'speaker':canonical,
