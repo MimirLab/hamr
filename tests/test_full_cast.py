@@ -89,6 +89,32 @@ def test_briefing_distinguishes_quoted_news_from_a_narrated_arrival(new_arrival)
                    if 'said after they pulled apart' in u['text'] or 'He blinked' in u['text'])
 
 
+@pytest.mark.parametrize('interrupts', [False,True])
+def test_offer_introduction_uses_the_named_visitors_own_words(interrupts):
+    bridge = 'Another visitor entered.' if interrupts else 'They waited for him to finish.'
+    texts = [
+        '“My name is Ivo,” he said. “I am visiting on business.”',
+        '“Did you come to see me?” said Dane.',
+        '“I’ve been taking a tour of the islands.”',
+        '“And what brought you here?” said Lina.',
+        '“Yes,” Ivo’s eyes twinkled. “Before I was Ivo, harbor master, I was a merchant.”',
+        bridge,
+        'He gave a sheepish grin and carried on. “I’m good at spotting potential.”',
+    ]
+    doc = Document('The harbor','text','offer-introduction-witnesses',[
+        Block(str(i),text,{}) for i,text in enumerate(texts)])
+    policy = {'full_cast':{'roles':{name.casefold():{'label':name} for name in ('Ivo','Dane','Lina')}}}
+    before,after = [plan(doc,policy,rule_revision=rev)
+                    for rev in ('faithful-460','faithful-461')]
+    old,new = [p['full_cast']['quotation_fragments'] for p in (before,after)]
+    assert [r['parts'] for r in new] == [r['parts'] for r in old]
+    if interrupts:
+        assert new == old
+    else:
+        assert [r['speaker'] for r in new if r['parts'][0]['block'] in {'2','4','6'}] == ['ivo'] * 4
+        assert any('eyes twinkled' in u['text'] and u['cast']['speaker']=='narrator' for u in after['utterances'])
+
+
 def test_reviewed_span_uses_the_discovered_role_without_changing_neighboring_ownership():
     from audiobook.dialogue_identity import source_role_id
 
