@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast keeps directly witnessed reactions with the character in focus. An isolated italic outcry requires the same named character’s soundless response, and a retreat decision stays with the fighter shown receiving help.
+
 - Full Cast follows directly cued reactions through the same witnessed viewpoint. Intervening dialogue from another identified speaker preserves the narrator’s reading.
 
 - Full Cast grounds speakers in witnessed bout preparations and battle exchanges. Companion, scout and vision voices follow separate source cues through the surrounding action.
