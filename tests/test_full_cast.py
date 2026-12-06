@@ -17145,3 +17145,49 @@ def test_breathed_challenge_keeps_both_clauses_with_the_same_speaker(returning_o
         assert [part['block'] for part in proof] == ['0', '1', '2']
     else:
         assert not found
+
+
+@pytest.mark.parametrize(('handoff', 'next_corner', 'ready_tag', 'second_opener', 'attributed'), [
+    ('', 'red', 'she called.', '“', True),
+    ('', 'red', 'she called.', '"', True),
+    ('A second announcer took over. ', 'red', 'she called.', '“', False),
+    ('', 'blue', 'she called.', '“', False),
+    ('', 'red', 'said Mara.', '“', False),
+])
+def test_arena_presenter_stays_local_to_the_printed_bout(handoff, next_corner, ready_tag, second_opener, attributed):
+    paragraphs = [
+        '“Good evening, ladies and gentlemen!”',
+        'There stood a hooded woman in the center of the ring. She wore a violet cloak. '
+        '“Welcome to the opening bout. Are you ready?”',
+        '“First, in the blue corner, here is Simon!”',
+        f'{second_opener}And second, in the {next_corner} corner, here is Jules!”',
+        'A cheer went up. “Jules! Jules!” Feet stamped against the boards.',
+        handoff + 'The announcer stepped out as the audience fell quiet.',
+        f'“Contestants, are you ready?” {ready_tag}',
+        'Simon and Jules put up their hands.',
+    ]
+    document = Document('Ring night', 'text', 'arena-presenter-witness', [
+        Block(str(index), text, {}) for index, text in enumerate(paragraphs)
+    ])
+    policy = {'full_cast': {'roles': {'mara': {'label': 'Mara'}}}}
+    baseline, candidate = [plan(document, policy, rule_revision=rule)
+                           for rule in ('faithful-530', 'faithful-531')]
+    old, new = [result['full_cast']['quotation_fragments'] for result in (baseline, candidate)]
+    assert [quote['parts'] for quote in new] == [quote['parts'] for quote in old]
+    speakers = {row['id']: row for row in candidate['full_cast']['roles']}
+    roles = [role for role in speakers.values() if role['label'] == 'Unnamed hooded arena announcer']
+    if attributed:
+        role, = roles
+        assert role['scope_scene'] == new[0]['scene']
+        assert [quote['parts'][0]['block'] for quote in new if quote['speaker'] == role['id']] == [
+            '0', '1', '2', '3', '6',
+        ]
+        for quote in new:
+            if quote['speaker'] == role['id']:
+                assert [part['block'] for part in quote['attribution_witness']['parts']] == list('0123456')
+        assert new[4]['speaker'] == old[4]['speaker']
+        assert all(unit['cast']['speaker'] == 'narrator' for unit in candidate['utterances']
+                   if any(part['block'] == '5' for part in unit['cast']['reading_parts']))
+    else:
+        assert not roles
+        assert [quote['speaker'] for quote in new] == [quote['speaker'] for quote in old]

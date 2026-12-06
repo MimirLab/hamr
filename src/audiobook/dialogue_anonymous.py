@@ -928,7 +928,8 @@ def named_adviser_exchange(text, quotes, reports, witness):
 def observations(text, quotes, direct, witness, *, anonymous_replies=False, service_exchanges=False,
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
                  profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
-                 adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False, office_replies=False):
+                 adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False,
+                 office_replies=False, arena_announcers=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -1010,4 +1011,8 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
                 reports[quote] = {**report_from_match(quote,match),'source_scoped_role':True,
                                   'introduction_witness':proof}
                 break
+    if arena_announcers:
+        from .dialogue_live_speech import arena_announcer_reports
+
+        arena_announcer_reports(text, outer, reports, witness)
     return sorted(reports.values(),key=lambda row:row['quote'].start)

@@ -35,6 +35,29 @@ CREATURE_SPEAKS = re.compile(r'(?:Then )?[Tt]he (?P<kind>[a-z-]+) opened its mou
 CREATURE_LAUGHS = re.compile(
     r'The (?P<kind>[a-z-]+) laughed\.(?:[ \t]+It [^"“”\r\n.!?]{4,80}\.)?',re.I)
 CREATURE_EXPRESSION = re.compile(r'It (?:smiled|grinned)(?: [a-z]+ly)?\.[ \t]+')
+ARENA_CROWD_ADDRESS = re.compile(r'(?:Good evening,[ \t]+)?ladies and gentlemen[.!]', re.I)
+ARENA_PRESENTER = re.compile(
+    r'(?:It was|There stood|There was) (?P<actor>an? (?:[a-z-]+ ){0,3}?'
+    r'(?:(?P<appearance>[a-z]+-haired|masked|hooded) )?(?P<person>man|woman|person)) '
+    r'(?:(?:standing|stood) )?in the (?:middle|cent(?:er|re)) of the (?:arena|ring)\.'
+    r'(?:[ \t]+(?:He|She|His|Her) [^.!?"“”\r\n]{1,100}\.){0,3}[ \t]*', re.I)
+ARENA_OPENING = re.compile(
+    r"(?:It[’\x27]s time|Welcome)\b[^\r\n]{0,100}\b(?:fight|bout|match|duel)\b"
+    r"[^\r\n]{0,85}\bare you ready[?!]+", re.I)
+ARENA_FIRST_CORNER = re.compile(
+    r'(?:The (?:fighters|contestants) are entering the (?:ring|arena)[.…][ \t]+)?'
+    r'first[,.…][ \t]+in the (?P<corner>blue|red) corner\b', re.I)
+ARENA_SECOND_CORNER = re.compile(
+    r'(?:And )?second[,.…][ \t]+in the (?P<corner>blue|red) corner\b', re.I)
+ARENA_READY_CALL = re.compile(r'(?:Fighters|Contestants),[ \t]+are you ready\?', re.I)
+ARENA_READY_TAG = re.compile(
+    r'[ \t]+(?P<actor>he|she) (?P<verb>called|asked)(?: out)?[.!][ \t]*(?=\n\n|\Z)', re.I)
+ARENA_PRESENTER_LEAVES = re.compile(
+    r'\bThe announcer (?:stepped|walked|backed) (?:out|away)\b[^.!?"“”\r\n]{0,160}\.[ \t]*\Z', re.I)
+ARENA_PRESENTER_HANDOFF = re.compile(
+    r'\b(?:(?:another|a (?:new|different|second)|the (?:other|new|second)) '
+    r'(?:announcer|presenter|commentator|referee)|(?:announcer|presenter) (?:was replaced|handed over))\b', re.I)
+ARENA_PARAGRAPH_END = re.compile(r'[ \t]*(?=\n\n|\Z)')
 CAPITAL_SPEECH = re.compile(r"[A-Z][A-Z0-9'’—–,;: .!?-]{7,420}[.!?]")
 AUCTION_BID_CONTINUATION = re.compile(
     rf'[ \t]+(?P<verb>roared|called|announced) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]+'
@@ -103,6 +126,68 @@ CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OU
 def paragraph_start(text, offset):
     boundary = text.rfind('\n\n',0,offset)
     return boundary+2 if boundary>=0 else 0
+
+
+def arena_ready_call(text, quote):
+    start = paragraph_start(text, quote.start)
+    if (start < 2 or quote.start != start
+            or not ARENA_READY_CALL.fullmatch(text, quote.content_start, quote.end - 1)
+            or not (tag := ARENA_READY_TAG.match(text, quote.end))):
+        return None
+    prior_end = start - 2
+    prior_start = paragraph_start(text, prior_end)
+    if ARENA_PRESENTER_LEAVES.search(text[prior_start:prior_end]):
+        return tag
+    return None
+
+
+def closed_arena_quote(text, quote):
+    # A complete printed turn may mix straight and curly double quotes.
+    return (not (quote.continued_at or quote.missing_opening)
+            and text[quote.start] in '"“' and text[quote.end - 1] in '"”')
+
+
+def arena_announcer_reports(text, quotes, reports, witness):
+    """Keep one local presenter through a printed bout's introductions and starting call."""
+    for index in range(1, len(quotes) - 3):
+        address, opening, first, second = quotes[index - 1:index + 3]
+        appearance_start = paragraph_start(text, opening.start)
+        if (not ARENA_OPENING.fullmatch(text, opening.content_start, opening.end - 1)
+                or not (presenter := ARENA_PRESENTER.fullmatch(text, appearance_start, opening.start))
+                or address.start != paragraph_start(text, address.start)
+                or text[address.end:appearance_start].strip()
+                or not ARENA_CROWD_ADDRESS.fullmatch(text, address.content_start, address.end - 1)
+                or not (first_corner := ARENA_FIRST_CORNER.match(text, first.content_start, first.end - 1))
+                or not (second_corner := ARENA_SECOND_CORNER.match(text, second.content_start, second.end - 1))
+                or first_corner['corner'].casefold() == second_corner['corner'].casefold()):
+            continue
+        if (any(not closed_arena_quote(text, quote) for quote in (address, opening, first, second))
+                or any(quote in reports or not ARENA_PARAGRAPH_END.match(text, quote.end)
+                       for quote in (address, opening, first, second))
+                or any(quote.start != paragraph_start(text, quote.start) for quote in (first, second))):
+            continue
+        closings = [(quote, tag) for quote in quotes[index + 3:index + 8]
+                    if closed_arena_quote(text, quote) and quote.start - address.start <= 4500
+                    and (tag := arena_ready_call(text, quote))]
+        if len(closings) != 1:
+            continue
+        ready, tag = closings[0]
+        pronoun = tag['actor'].casefold()
+        expected = {'man': 'he', 'woman': 'she'}.get(presenter['person'].casefold(), pronoun)
+        existing = reports.get(ready)
+        if (expected != pronoun or (existing and existing['actor'].casefold() != pronoun)
+                or ARENA_PRESENTER_HANDOFF.search(text, opening.end, ready.start)
+                or not (proof := witness(address.start, tag.end()))):
+            continue
+        style = (presenter['appearance'].casefold() + ' ') if presenter['appearance'] else ''
+        role = {'actor': f'Unnamed {style}arena announcer', 'surface_actor': presenter['actor'],
+                'mention_start': presenter.start('actor'), 'mention_end': presenter.end('actor'),
+                'basis': 'verified_cast_report', 'source_scoped_role': True, 'introduction_witness': proof}
+        for quote in (address, opening, first, second):
+            reports[quote] = {**role, 'quote': quote, 'verb': 'said',
+                              'reporting_start': quote.end, 'reporting_end': quote.end}
+        reports[ready] = {**role, 'quote': ready, 'verb': tag['verb'].casefold(),
+                          'reporting_start': tag.start(), 'reporting_end': tag.end()}
 
 
 def closes_postposed_delivery(text,opening,closing):
