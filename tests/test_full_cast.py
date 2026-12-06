@@ -13245,3 +13245,90 @@ def test_demonstration_separates_opposing_reports_within_one_paragraph():
     assert [r['speaker'] for r in quotes if r['parts'][0]['block']=='15'] == ['lina','lina']
     assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
                if 'told her' in u['text'] or 'through gritted teeth' in u['text'])
+
+
+@pytest.mark.parametrize('echo,expected', [('A minute',True),('An hour',False)])
+def test_an_echoed_time_estimate_preserves_both_partners_after_scene_break(echo,expected):
+    lines = [
+        'Dale shot her a questioning look.',
+        'They had spent the morning on the river.',
+        'The channel curled north.',
+        'The boat creaked softly.',
+        'Twilight cast color across the water.',
+        'The old rudder rasped in its housing.',
+        'The reeds were getting higher.',
+        'He watched the current.',
+        'A stone scraped the hull.',
+        '“We’re close,” said Lina. “I know the bend.”',
+        'She grinned.',
+        'She tapped the map. “We’ll be there in a minute.”',
+        '***',
+        f'‘{echo}’ turned out to be at least three hours on the river.',
+        '“Can you balance in these waves?”',
+        'She squirmed. “I manage when the boat is steady.”',
+        'He studied the pole. “How did you do that on the bank?”',
+        '“That’s my method. The advanced stance keeps me steady.”',
+        '“Advanced stance?”',
+        '“That’s right,” she said proudly.',
+        '“How did you learn that?”',
+        '“You practice on an uneven surface until your knees bend by themselves.”',
+        '“Huh,” he said. “How did you get that much practice?”',
+        '“It’s mostly my training. I used to do this every day.”',
+    ]
+    doc = Document('The river','epub','echoed-passage',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'dale':{'label':'Dale'},'lina':{'label':'Lina'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-462','faithful-463')]
+    before,after = (plan['full_cast']['quotation_fragments'] for plan in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    if expected:
+        named = [row for row in after if int(row['parts'][0]['block'])>=15]
+        assert [row['speaker'] for row in named]==[
+            'lina','dale','lina','dale','lina','dale','lina','dale','dale','lina',
+        ]
+        for row in named:
+            for part in row['attribution_witness']['parts']:
+                source = lines[int(part['block'])][part['start']:part['end']]
+                assert digest(source.encode())==part['visible_sha256']
+    else:
+        assert before==after
+
+
+@pytest.mark.parametrize('changes,expected', [
+    ('Her skin grew green. He knew it was an illusion.',True),
+    ('The wall lit up. He knew someone else was in the room.',False),
+])
+def test_the_illusion_keeps_the_person_who_visibly_takes_its_form(changes,expected):
+    lines = [
+        'He turned to face Lina with her arms crossed. “You got out of that too fast!”',
+        '“It was a good trick,” he said. “Did you think I was trapped?”',
+        '“Perhaps.”',
+        'He studied the receding glow.',
+        '“Watch closely,” she said. “That was a pocket mirage.” She snapped her fingers, and she started to warp.',
+        changes,
+        '“Stop there!” it said in a voice like tearing paper. “Wait, can you see me?”',
+        '“It’s an impressive trick,” he offered.',
+        'It stepped back from the window.',
+        'She shrank back to normal human size and sighed. “You’re hard to impress.”',
+        'He smiled at her.',
+        'They turned back to the narrow path.',
+        'He looked down at the road.',
+        '“You said you fought the person on the ridge.”',
+        '“Yes, he beat me.”',
+        '“How strong is he?” said Dale. “Could you take him now?”',
+    ]
+    doc = Document('The ridge','epub','illusion-speaker',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'dale':{'label':'Dale'},'lina':{'label':'Lina'}}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-462','faithful-463')]
+    before,after = (plan['full_cast']['quotation_fragments'] for plan in (old,new))
+    assert [row['parts'] for row in before]==[row['parts'] for row in after]
+    former,latter = ([row for row in group if row['parts'][0]['block']=='6'] for group in (before,after))
+    if expected:
+        assert [row['speaker'] for row in latter]==['lina','lina']
+        assert all(row['attribution_witness']['kind']=='exchange' for row in latter)
+    else:
+        assert former==latter
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if 'skin grew' in unit['text'])
