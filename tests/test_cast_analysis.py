@@ -5246,3 +5246,27 @@ def test_temporal_outlook_review_requires_a_recall_of_the_same_view(later,standi
     result = cast_claims.accepted([packet],ledger)['inez']
     resolved, = result['claims'].values()
     assert resolved['scope']==validity[claim_id]
+
+
+
+@pytest.mark.parametrize(('continuation', 'supported'), [
+    ('“It is worse than I expected.”', False),
+    ('“I regularly struggle to find my singing voice.”', True),
+])
+def test_lasting_self_report_uses_the_characters_spoken_predicate(continuation, supported):
+    from audiobook.cast_claims import witness_supports_actor
+
+    opening = '“It’s—”'
+    lead = 'Nora regularly struggles to find her singing voice.'
+    text = ' '.join((opening, lead, continuation))
+    begin = text.index(continuation)
+    role = 'nora'
+    line = {'source':{'text':text}, 'mentions':[],
+            'speech':[{'speaker':role,'basis':'manual','start':0,'end':len(opening)},
+                      {'speaker':role,'basis':'manual','start':begin,'end':len(text)}],
+            'reporting':[{'start':len(opening)+1,'end':begin}]}
+    claim = {'role':role,'facet':'speech_behavior','scope':'recurring_habit','basis':'self_report',
+             'statement':'Nora regularly struggles to find her singing voice.'}
+    proof = [{'evidence':'line','start':0,'end':len(text)}]
+    assert witness_supports_actor(claim,proof,{'line':line},source_roles=True)
+    assert witness_supports_actor(claim,proof,{'line':line},source_roles=True,check_spoken_claim_basis=True)==supported

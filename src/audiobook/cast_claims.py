@@ -563,7 +563,8 @@ def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False):
     return any(witnesses) if one_witness else all(witnesses)
 
 
-def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False):
+def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portrayal_owner=False,
+                           check_spoken_claim_basis=False):
     """Check the owner and basis of the exact lines selected by the reviewer."""
     if source_roles and any(crosses_unverified_evidence(evidence[part['evidence']],part['start'],part['end'])
                             for part in proof):
@@ -615,7 +616,11 @@ def witness_supports_actor(claim, proof, evidence, *, source_roles=False, portra
             continue
         owned |= named or role in direct
     if basis=='self_report':
-        return first_person
+        if not first_person:
+            return False
+        standing = claim.get('scope') in ('identity','recurring_habit','narrative_phase')
+        return not (source_roles and check_spoken_claim_basis and standing
+                    and predicate_only_in_narration(claim,proof,evidence))
     if basis=='third_party_report':
         return third_party
     if basis=='narrator_assertion' and claim['scope'] in ('identity','recurring_habit') and not narrative:
@@ -916,6 +921,31 @@ def predicate_triples(text):
     words = [word for word in re.findall(r'[^\W\d_]{3,}',text.casefold())
              if word not in PREDICATE_FUNCTION_WORDS]
     return set(zip(words,words[1:],words[2:]))
+
+
+def predicate_only_in_narration(claim, proof, evidence):
+    """Catch a lasting self-report whose literal predicate appears only in adjacent narration."""
+    identifiers = {part['evidence'] for part in proof}
+    if len(identifiers)!=1:
+        return False
+    row = evidence[next(iter(identifiers))]
+    role = claim['role']
+    if row.get('viewpoint',{}).get('speaker')==role:
+        return False
+    predicate = predicate_triples(claim.get('statement',''))
+    source = row['source']['text']
+    dialogue = [mark for mark in row['speech'] if mark['speaker']!='narrator']
+    narrated = set()
+    spoken = set()
+    for part in proof:
+        left,right = part['start'],part['end']
+        narrated.update(predicate_triples(witness_narration(row,left,right,dialogue)))
+        for mark in dialogue:
+            if mark['speaker']==role and mark['basis'] in DIRECT:
+                start,end = max(left,mark['start']),min(right,mark['end'])
+                if start<end:
+                    spoken.update(predicate_triples(source[start:end]))
+    return bool(predicate & narrated) and not (predicate & spoken)
 
 
 def earlier_prose_subject(row, start, names, pronoun, labels):
@@ -1488,7 +1518,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('named_subject_witnesses')
                     and not witness_supports_actor({**row,'scope':scope},witnesses[row['id']],by_id,
                                                    source_roles=source_roles,
-                                                   portrayal_owner=packet.get('check_portrayal_owner',False))):
+                                                   portrayal_owner=packet.get('check_portrayal_owner',False),
+                                                   check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False))):
                 verdict = 'ambiguous'
             if verdict=='supported' and scoped:
                 grounded,witnesses[row['id']] = proof_scope(
@@ -1869,7 +1900,8 @@ def accepted(packets, ledger):
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,
                                                        source_roles=packet.get('source_role_witnesses',False),
-                                                       portrayal_owner=packet.get('check_portrayal_owner',False))):
+                                                       portrayal_owner=packet.get('check_portrayal_owner',False),
+                                                       check_spoken_claim_basis=packet.get('check_spoken_claim_basis',False))):
                     verdict = 'ambiguous'
                 if verdict=='supported' and packet.get('claim_scope'):
                     grounded,proof = proof_scope(
