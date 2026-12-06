@@ -12728,3 +12728,38 @@ def test_past_lesson_opening_identifies_the_child_by_later_named_exchange(addres
         assert spoken['attribution_witness']['kind']=='exchange'
     else:
         assert before==after
+
+
+@pytest.mark.parametrize('signed_by,prefix,expected',[
+    ('Ari','',True),
+    ('Ari','From someone else it might’ve sounded odd, but ',True),
+    ('Ari','Someone else stepped inside. ',False),
+    ('Nina','',False),
+])
+def test_the_signed_card_and_repeated_prop_identify_the_giver(signed_by,prefix,expected):
+    lines = [
+        'There were Ari and Nina. There was a red streamer in Ari’s mouth. “You did it!” he exclaimed.',
+        'Then he bent over, put down the streamer, and picked up a parcel. “Look! I made it for you.”',
+        f'It was a card. The lettering said, “Enjoy the evening! —your friend {signed_by}.”',
+        f'{prefix}Liam knew Ari meant every word of it. He grinned. “Thanks. I’ll enjoy this.”',
+        '“Mhm!”',
+        'Nina wrinkled her nose at Ari. “See, now you’re making me look bad.”',
+    ]
+    doc = Document('The card','epub','signed-gift',[
+        Block(str(i),source,{}) for i,source in enumerate(lines)
+    ])
+    recipe = {'roles':{label.casefold():{'label':label} for label in ('Ari','Liam','Nina')}}
+    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-447','faithful-448')]
+    before,after = (entry['full_cast']['quotation_fragments'] for entry in (old,new))
+    assert [part['parts'] for part in before]==[part['parts'] for part in after]
+    if not expected:
+        assert before==after
+        return
+    owners = {'1':'ari','3':'liam','4':'ari'}
+    for fragment in after:
+        block = fragment['parts'][0]['block']
+        if block in owners:
+            assert fragment['speaker']==owners[block]
+            assert fragment['attribution_witness']['kind']=='exchange'
+    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances']
+               if 'Enjoy the evening' in unit['text'] or 'The lettering said' in unit['text'])
