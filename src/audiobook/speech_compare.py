@@ -68,7 +68,8 @@ BOUNDARY_COMPOUNDS=(
     ('iron','work'),('jelly','fish'),('letter','press'),('man','servant'),
     ('mid','air'),('mid','day'),('mini','map'),('motor','car'),('note','paper'),('pen','holder'),
     ('pigeon','holes'),('pin','cushion'),('plain','clothes'),('plain','spoken'),
-    ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),('school','books'),('second','hand'),
+    ('pocket','book'),('port','cullis'),('pow','wow'),('rain','water'),
+    ('re','summon'),('re','summoned'),('re','summoning'),('re','summons'),('school','books'),('second','hand'),
     ('spy','glasses'),('stable','yard'),('table','cloth'),('tea','pot'),('title','page'),
     ('trades','people'),('trap','door'),('tree','line'),('two','score'),('waste','paper'),('window','sill'),
 )

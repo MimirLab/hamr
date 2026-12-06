@@ -168,6 +168,17 @@ def test_saint_place_and_attested_compound_keep_surrounding_words():
     assert compare('The Saint spoke.','The St. spoke.')=='The St. spoke.'
 
 
+def test_resummoning_spelling_keeps_the_action_and_its_neighbors():
+    from audiobook.speech_compare import notation_observation as compare
+
+    for verb in ('summon','summoned','summoning','summons'):
+        expected = f'They watched her re-{verb} the creature.'
+        assert c(compare(expected,f'They watched her re{verb} the creature.'))==c(expected)
+        assert c(compare(expected,f'They watched her {verb} the creature.'))!=c(expected)
+        assert c(compare(expected,f'They watched him re{verb} the creature.'))!=c(expected)
+    assert c(compare('She will re-sign the letter.','She will resign the letter.'))!=c('She will re-sign the letter.')
+
+
 def test_isolated_hesitation_spelling_keeps_other_interjections_and_measurements_distinct():
     from audiobook.speech_compare import notation_observation
 
