@@ -60,6 +60,9 @@ ACT_BEFORE_VOCAL_REPORT = re.compile(
     rf'(?:^|[”"!?.][ \t]+)(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) '
     r'(?:nodded|smiled|straightened|took a breath|braced (?:himself|herself))\.[ \t]*\n\n\Z')
 CONTINUED_OUTCRY = re.compile(r'(?:h[iaey]+|ah+|oh+|u[ghr]+)[!]+',re.I)
+WAITING_OUTCRY = re.compile(r'(?:wait|hold on|please wait)[!]+',re.I)
+INTERRUPTED_FIRST_PERSON_RESPONSE = re.compile(
+    r"I[—–-]I (?:did not|didn['’]t) (?:mean|intend)\b[^.!?;:“”\x22]{0,52}[—–]",re.I)
 DECLINES_AN_OFFER = re.compile(r"\b(?:won[’']t be necessary|no need|don[’']t need (?:that|it))\b",re.I)
 RHETORICAL_DELIVERY_ASIDE = re.compile(
     r"\s*(?:It|This) (?:was|is|would be) (?:just|only) [^,!?\n“”\"]{1,95},"
@@ -201,7 +204,8 @@ def completed_delivery_beat(gap, report_ending, role):
     return True
 
 
-def continued_delivery_witness(left, right, following, report, text, locations, blocks, roles, next_start):
+def continued_delivery_witness(left, right, following, report, text, locations, blocks, roles, next_start,
+                               *, witnessed_cutoff=False):
     """Find the printed delivery or source action that carries a quote across its interruption."""
     from .dialogue_context import SHORT_REPLY, compatible, protected_ownership
 
@@ -234,13 +238,21 @@ def continued_delivery_witness(left, right, following, report, text, locations, 
     if (recipient:=address(content)) and normalize_name(recipient[0]) in names:
         return None
     if actor in ('he','she'):
-        before = text[max(0,start-180):start]
-        named = ACT_BEFORE_VOCAL_REPORT.search(before)
-        if (not named or normalize_name(named['actor']) not in names or not compatible(role,actor)
-                or report['verb'] not in ('cried','shouted','yelled','roared','exclaimed')
-                or gap.strip() or tail or text[stop-1]!='.' or not CONTINUED_OUTCRY.fullmatch(content)):
+        if (not compatible(role,actor) or report['verb'] not in ('cried','shouted','yelled','roared','exclaimed')
+                or gap.strip() or tail or text[stop-1]!='.'):
             return None
-        start = max(0,start-180)+named.start('actor')
+        interruption = (
+            witnessed_cutoff and first.get('attribution_witness',{}).get('kind')=='exchange'
+            and WAITING_OUTCRY.fullmatch(text[start+1:left['end']-1])
+            and INTERRUPTED_FIRST_PERSON_RESPONSE.fullmatch(content)
+        )
+        if not interruption:
+            before = text[max(0,start-180):start]
+            named = ACT_BEFORE_VOCAL_REPORT.search(before)
+            if (not named or normalize_name(named['actor']) not in names
+                    or not CONTINUED_OUTCRY.fullmatch(content)):
+                return None
+            start = max(0,start-180)+named.start('actor')
     elif (actor in ('they','it','i','you','we')
           or first.get('basis') not in ('explicit_reporting_clause','verified_cast_report')):
         return None

@@ -12882,3 +12882,31 @@ def test_typed_result_recovers_the_technicians_incomplete_reporting_verb(announc
     assert label=='The technician'
     assert fragment['basis']=='explicit_reporting_clause'
     assert any(unit['cast']['speaker']=='narrator' and 'cleared her throat' in unit['text'] for unit in new['utterances'])
+
+
+@pytest.mark.parametrize('ending,owner',[
+    ('“I—I didn’t mean—”', 'dale'),
+    ('“I—I didn’t mean—” said Cleo.', 'cleo'),
+    ('“Do you mean me—”', None),
+])
+def test_witnessed_outcry_preserves_the_speakers_interrupted_retraction(ending,owner):
+    lines = [
+        f'And suddenly Dale was worried. “Wait!” He cried. {ending}',
+        'Cleo smiled and waved at him.',
+    ]
+    doc = Document('The station','epub','interrupted-retraction',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)
+    ])
+    recipe = {'roles':{'cleo':{'label':'Cleo'},'dale':{'label':'Dale'}}}
+    old,new = (plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-451','faithful-452'))
+    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
+    assert [quote['parts'] for quote in before] == [quote['parts'] for quote in after]
+    assert after[0]['speaker']=='dale' and after[1]['speaker']==owner
+    if owner=='dale':
+        witness = after[1]['attribution_witness']
+        assert witness['kind']=='exchange'
+        for span in witness['parts']:
+            source = lines[int(span['block'])][span['start']:span['end']]
+            assert digest(source.encode())==span['visible_sha256']
+    else:
+        assert before==after
