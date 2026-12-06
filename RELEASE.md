@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows the named defender through a call for help and the named companion through objections. After a shared danger, a party leader’s printed actions ground the response.
+
 - Full Cast identifies the maker and recipient in a gift exchange from the printed dialogue. Marked combat reactions follow the named viewpoint and the action immediately around the line.
 
 - Full Cast follows witnessed pursuit and apology dialogue, keeps a named speaker’s outcries with that speaker, and follows explicitly credited presenters through a field report.
