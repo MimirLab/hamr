@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can recover a malformed quotation before a narrated interruption when the source identifies both the continuing speaker and the person who answers. Named speakers can also retain corroborated continuations through brief reactions.
+
 - Full Cast can attribute additional unquoted skill invocations when a printed skill notice and nearby action establish who used the skill. The action and any Game Interface notice retain their own readings.
 
 - Speech review matches “on-ramp” and “onramp” when the surrounding words support the same printed occurrence.

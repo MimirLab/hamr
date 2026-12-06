@@ -62,6 +62,31 @@ ECHOED_REMARK = re.compile(
     r'(?:harrumphed|muttered|said|grumbled)\.')
 ECHO_PERSPECTIVE = {'he':'i','she':'i','his':'my','her':'my','took':'take','got':'get','won':'win',
                     'held':'hold','could':'can','was':'am','would':'will'}
+DISCUSSION_LEAD = re.compile(
+    r'(?P<subject>He|She) (?:pursed|pressed) (?P<possessive>his|her) lips(?: together)?\.[ \t]+')
+SUBJECT_POSSESSIVES = {'he': 'his', 'she': 'her'}
+RESUMED_DISCUSSION = re.compile(
+    r'(?P<opening>"I was thinking [^"“”\r\n]{35,310}\.)[ \t]*\n\n'
+    rf'(?P<listener>{PERSON_TOKEN}) nodded(?: again)?\.[ \t]+(?:He|She) liked that\.[ \t]+'
+    rf'(?P<speaker>{PERSON_TOKEN}) kept (?:rambling|talking|explaining|speaking)\b'
+    r'[^"“”\r\n.!?]{10,190}\bas (?P<speaking_subject>she|he) spoke\.[^"“”\r\n]{0,170}\n\n'
+    r'(?P<first>“[^"“”\r\n]{15,310}[.!?…]”)[ \t]*\n\n'
+    r'(?P<second>“[^"“”\r\n]{15,310}[.!?…]”)[ \t]+(?P<pronoun>She|He) '
+    r'(?:frowned|winced|shrugged) at that\.[ \t]*\n\n'
+    rf'(?P<answer>“[^"“”\r\n]{{10,175}}[.!?]”)[ \t]+said (?P=listener)\.')
+RESPONDENT_SIGH = re.compile(
+    r'[^"“”\r\n]{10,350}\n\n(?:Gingerly )?(?:[Hh]e|[Ss]he) (?:lay|laid|rested) '
+    r'(?:his|her) head (?:back )?down on (?P<lap>her|his) lap\.[ \t]*\n\n'
+    rf'(?P<sigh>“Oh (?P<name>{PERSON_TOKEN}),”)[ \t]+(?P<subject>she|he) sighed\.')
+NAMED_VOICE_QUALITY = re.compile(
+    rf'[ \t]+(?P<verb>screamed|shouted|yelled) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}),'
+    r'[ \t]+(?:his |her )?voice (?:hoarse|ragged|cracking|unsteady)\.[ \t]*')
+COMMENTARY_HEADSHAKE = re.compile(r'[ \t]*\n\n(?P<subject>He|She) shook (?P<head>his|her) head\.[ \t]*')
+COMMENTARY_CRACK = re.compile(r'[ \t]*\n\n(?P<possessive>His|Her) voice cracked as (?P<subject>he|she) '
+                              r'(?:yelled|shouted|cried)\.[ \t]*')
+REPORTING_RESUMPTION = re.compile(rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) went on\.[ \t]*')
+RESUMPTION_UNCERTAINTY = re.compile(r'[ \t]+(?P<subject>He|She) shook (?P<head>his|her) head\.[ \t]*')
+SPOKEN_UNCERTAINTY = re.compile(r"I(?: don[’\x27]t know|[’\x27]m not sure)\.")
 
 CAPITAL_CONVERSATION = re.compile(r'^(?:SO|GREETINGS|HELLO)\b|\b(?:I|ME|MY|WE|OUR|YOU|YOUR)\b')
 
@@ -71,7 +96,20 @@ def paragraph_start(text, offset):
     return boundary+2 if boundary>=0 else 0
 
 
-def repaired_public_speech(text,quotes,observations,witness):
+def resumed_discussion(text,opening):
+    lead = DISCUSSION_LEAD.fullmatch(text, paragraph_start(text, opening), opening)
+    if not lead or lead['possessive'] != SUBJECT_POSSESSIVES[lead['subject'].casefold()]:
+        return None
+    discussion = RESUMED_DISCUSSION.match(text, opening)
+    if (discussion and person_name(discussion['listener']) and person_name(discussion['speaker'])
+            and normalize_name(discussion['listener']) != normalize_name(discussion['speaker'])
+            and lead['subject'] == discussion['pronoun']
+            and lead['subject'].casefold() == discussion['speaking_subject']):
+        return discussion
+    return None
+
+
+def repaired_public_speech(text,quotes,observations,witness,*,discussion_restarts=False):
     """Corroborate recovered turns with a named bid caller or a named contestant."""
     reports = {row['quote']:row for row in observations}
     outer = [quote for quote in quotes if not quote.depth]
@@ -123,6 +161,54 @@ def repaired_public_speech(text,quotes,observations,witness):
         assign(thanks,name,attack.span('name'),(voice.start('report'),text.index('.',voice.start('report'))+1),
                'said',proof,('he','she'))
         assign(last,name,attack.span('name'),(last.end,last.end),'said',proof)
+    if discussion_restarts:
+        by_span = {(quote.start,quote.end):quote for quote in outer}
+        for first,middle,last in zip(outer,outer[1:],outer[2:]):
+            if first.continued_at or middle.continued_at or last.continued_at:
+                continue
+            resume = REPORTING_RESUMPTION.fullmatch(text,first.end,middle.start)
+            if (resume and (name:=person_name(resume['actor'])) and text[first.end-2]=='?'
+                    and (shake:=RESUMPTION_UNCERTAINTY.fullmatch(text,middle.end,last.start))
+                    and shake['head']==SUBJECT_POSSESSIVES[shake['subject'].casefold()]
+                    and SPOKEN_UNCERTAINTY.fullmatch(text,last.start+1,last.end-1)
+                    and len(proof:=witness(first.start,last.end))==1):
+                pronoun = shake['subject'].casefold()
+                for turn in first,middle,last:
+                    tag = (resume.start('actor'),middle.start) if turn==first else (turn.end,turn.end)
+                    assign(turn,name,resume.span('actor'),tag,'went on',proof,(pronoun,))
+            voice = NAMED_VOICE_QUALITY.fullmatch(text,first.end,middle.start)
+            if (voice and (name:=person_name(voice['actor'])) and text[first.end-2]==','
+                    and person_name(text[first.start+1:first.end-2])
+                    and text[middle.end-2]=='!'
+                    and (shake:=COMMENTARY_HEADSHAKE.fullmatch(text,middle.end,last.start))):
+                subject = shake['subject'].casefold()
+                after = next((q for q in outer if q.start>=last.end),None)
+                if (not after or not (crack:=COMMENTARY_CRACK.fullmatch(text,last.end,after.start))
+                        or shake['head']!=SUBJECT_POSSESSIVES[subject]
+                        or crack['subject']!=subject or crack['possessive'].casefold()!=SUBJECT_POSSESSIVES[subject]
+                        or text[after.end-2]!='!' or last.end-last.start<100
+                        or not (proof:=witness(first.start,after.end)) or len(proof)!=3):
+                    continue
+                for turn in first,middle,last,after:
+                    tag = (voice.start('verb'),middle.start) if turn==first else (turn.end,turn.end)
+                    assign(turn,name,voice.span('actor'),tag,voice['verb'],proof,(subject.casefold(),))
+        for quote in outer:
+            if (not quote.mixed_delimiters or not (discussion:=resumed_discussion(text,quote.start))
+                    or quote.end!=discussion.end('opening')):
+                continue
+            turns = [by_span.get(discussion.span(key)) for key in ('first','second','answer')]
+            if any(turn is None for turn in turns) or len(proof:=witness(quote.start,discussion.end()))!=5:
+                continue
+            first,second,answer = turns
+            name = discussion['speaker']
+            subject = discussion['pronoun'].casefold()
+            for turn in quote,first,second:
+                assign(turn,name,discussion.span('speaker'),(turn.end,turn.end),'continued',proof,(subject,))
+            if ((sigh:=RESPONDENT_SIGH.match(text,discussion.end()))
+                    and sigh['subject']==subject and sigh['lap']==SUBJECT_POSSESSIVES[subject]
+                    and sigh['name']==discussion['listener']
+                    and (reaction:=by_span.get(sigh.span('sigh'))) and (support:=witness(quote.start,sigh.end()))):
+                assign(reaction,name,discussion.span('speaker'),(reaction.end,sigh.end()),'sighed',support,(subject,))
     return sorted(reports.values(),key=lambda row:row['quote'].start)
 
 

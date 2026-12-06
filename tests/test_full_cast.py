@@ -11861,3 +11861,68 @@ def test_rank_and_active_marker_leave_the_name_available_for_later_invocation():
     turn, = [q for q in cast['quotation_fragments'] if q.get('quoted') is False]
     assert labels[turn['speaker']]=='Dana'
     assert turn['parts']==[{'block':'invocation','start':0,'end':len(skill)}]
+
+
+@pytest.mark.parametrize('tag,aside_subject,revision,expected', [
+    ('said Dorian.', 'she', 'faithful-430', True),
+    ('said Marek.', 'she', 'faithful-430', False),
+    ('said Dorian.', 'he', 'faithful-430', False),
+    ('said Dorian.', 'she', 'faithful-429', False),
+])
+def test_restart_after_a_named_narrated_aside_preserves_the_two_speakers(
+        tag, aside_subject, revision, expected):
+    before = 'She pursed her lips. '
+    opening = '"I was thinking we could take the whole crew and leave at sunset tomorrow.'
+    aside = f'Dorian nodded again. He liked that. Dana kept explaining, waving at the trail as {aside_subject} spoke.'
+    doc = Document('The trail','epub','restarted-planning-dialogue',[
+        Block('opening',before+opening,{}),
+        Block('aside',aside,{}),
+        Block('first','“I’ve worked out most of the route. We can stop under the cliffs…”',{}),
+        Block('second','“You’ll have to lead up the last steep section.” She frowned at that.',{}),
+        Block('answer',f'“That’s all right. I’ve done it many times.” {tag} He settled back down again.',{}),
+        Block('pause','Gingerly he lay his head back down on her lap.',{}),
+        Block('sigh','“Oh Dorian,” she sighed.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision=revision)
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    fragments = cast['quotation_fragments']
+    if expected:
+        assert [labels.get(q['speaker']) for q in fragments]==['Dana','Dana','Dana','Dorian','Dana']
+        assert fragments[0]['parts']==[{'block':'opening','start':len(before),'end':len(before)+len(opening)}]
+    else:
+        assert not any(q['parts']==[{'block':'opening','start':len(before),'end':len(before)+len(opening)}]
+                       for q in fragments)
+    assert any(aside in u['text'] and u['cast']['label']=='Narrator' for u in result['utterances'])
+
+
+@pytest.mark.parametrize('last_tag,expected',[
+    ('His voice cracked as he yelled.',True),
+    ('Adrian found the microphone.',False),
+    ('His voice cracked as she yelled.',False),
+])
+def test_hoarse_named_report_owns_the_continuing_broadcast(last_tag,expected):
+    doc = Document('The arena','epub','hoarse-commentator-continuation',[
+        Block('start','“Adrian North,” screamed Dorian, voice hoarse. “He waited for that opening!”',{}),
+        Block('explains','He shook his head. “He waited until the crossing opened and stood there without a word. '
+              'We all saw Adrian take that last opening while the rest of us held our breath!”',{}),
+        Block('closing',last_tag+' “That is the man who won the match!”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-430')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert [labels.get(q['speaker']) for q in cast['quotation_fragments']]==(
+        ['Dorian']*4 if expected else [None]*4)
+
+
+def test_named_resume_survives_its_own_uncertain_gesture():
+    doc = Document('The crossing','epub','named-resumption-with-uncertainty',[
+        Block('discussion','“If the tracks are hidden, how can they expect us to follow?” Dana went on. '
+              '“Maybe they want us to work out where the tracks start.” She shook her head. “I don’t know.”',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-430')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    assert [labels.get(q['speaker']) for q in cast['quotation_fragments']]==['Dana']*3
+    assert any('She shook her head.' in unit['text'] and unit['cast']['label']=='Narrator'
+               for unit in result['utterances'])

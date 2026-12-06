@@ -463,7 +463,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
                curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
                silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-               printed_quote_boundaries=False):
+               printed_quote_boundaries=False,discussion_restarts=False):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -490,7 +490,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                            live_speech=live_speech,office_replies=office_replies,
                            witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                            vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                           scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries)
+                           scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
+                           discussion_restarts=discussion_restarts)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -526,7 +527,8 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
                                 live_speech=live_speech,office_replies=office_replies,
                                 witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
                                 vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                                scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries)
+                                scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
+                                discussion_restarts=discussion_restarts)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -831,7 +833,7 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
                     mixed_quote_bridges=False, audible_quote_asides=False, curly_reported_restart=False,
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
                     vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-                    printed_quote_boundaries=False):
+                    printed_quote_boundaries=False,discussion_restarts=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -839,6 +841,8 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
         from .dialogue_live_speech import radio_handoff
     if printed_quote_boundaries:
         from .cast_quotation_use import inscription_label
+    if discussion_restarts:
+        from .dialogue_live_speech import resumed_discussion
 
     result = QuoteScan()
     stack = []
@@ -857,6 +861,12 @@ def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_ope
             continue
         before = text[position-1] if position else ''
         after = text[position+1] if position+1 < len(text) else ''
+        if (discussion_restarts and at_line_start and character=='“' and len(stack)==1
+                and stack[0]['opening']=='"' and not stack[0]['continued_at']
+                and (discussion:=resumed_discussion(text,stack[0]['start']))
+                and discussion.start('first')==position):
+            opening = stack.pop()
+            result.quotations.append(Quotation(opening['start'],discussion.end('opening'),0,None,mixed_delimiters=True))
         if malformed_speech_boundaries:
             if (character=='"' and at_line_start and len(stack)==1
                     and (end:=unclosed_speech_before_echo(text,position,stack[-1]))):
@@ -2458,7 +2468,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           silent_restarts=identity_revision>=290,vocal_restarts=identity_revision>=294,
                           named_voice_restarts=identity_revision>=305,
                           scene_cutoffs=identity_revision>=306,
-                          printed_quote_boundaries=identity_revision>=309)
+                          printed_quote_boundaries=identity_revision>=309,
+                          discussion_restarts=identity_revision>=313)
         native_title_wraps = ()
         if identity_revision>=99 and document.format=='pdf':
             from .pdf_layout import adjacent_native_lines
@@ -2627,7 +2638,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if identity_revision>=309:
                 from .dialogue_live_speech import echoed_outcry_report, repaired_public_speech
 
-                direct = repaired_public_speech(text,scan.quotations,direct,exchange_source)
+                direct = repaired_public_speech(text,scan.quotations,direct,exchange_source,
+                                                discussion_restarts=identity_revision>=313)
                 if len(after:=document.blocks[source_positions[blocks[-1].id]+1:][:2])==2:
                     divider,following = after
                     if (re.fullmatch(r'(?:\*\s*){3,}',divider.source.strip()) and following.role=='body'
