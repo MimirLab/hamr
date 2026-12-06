@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast uses named actions to attribute a cry, a disagreement, and companion dialogue during a demonstration. It keeps the surrounding action in the narrator’s voice.
+
 - Full Cast can retain a defense captain’s identity across a rescue and use a witnessed warning to ground the character’s following styled skill call.
 
 - Full Cast can attribute short reactions to the listener when a news report and its follow-up independently establish both speakers.
