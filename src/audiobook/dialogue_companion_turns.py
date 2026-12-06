@@ -899,3 +899,121 @@ def witnessed_companion_celebrations(sequence):
             yield from companion_reacts_to_the_test_run(sequence, pos, scene, row)
             yield from companions_celebrate_together(sequence, pos, scene, row)
             yield from accepts_the_challenge_at_an_address(sequence, pos, scene, row)
+
+
+SKETCHES_A_PLAN = re.compile(
+    rf'(?:At first )?(?P<name>{REPORT_NAME}) (?:had a plan sketched out|had sketched out a plan)\.')
+EXPLAINS_FORMATIONS = re.compile(
+    r'(?:^|[.!?][ \t]+)(?P<actor>He|She) had\b[^.!?]+\bformations?\b[^.!?]+'
+    r'\bwanted them (?:all )?to (?:memorize|learn)\.[ \t]*$')
+BUILDS_ON_THE_PLAN = re.compile(r'We can build from there,', re.I)
+LOOKS_AT_THE_PLAN = re.compile(rf'(?P<name>{REPORT_NAME}) (?:squinted|looked) at it\.')
+CONTINUES_THE_EXPLANATION = re.compile(r'(?P<actor>He|She) thought about it\.[ \t]*')
+COMPANION_IS_SPECIAL = re.compile(r"\bThere[’\x27]s something special about you\.", re.I)
+QUIET_PAUSE = re.compile(r'["“]?(?:…|\.{3})["”]?')
+REASSURES_ABOUT_TEAM_ROLE = re.compile(
+    r"It[’\x27]s a good thing![ \t]+It means you[’\x27]ll be an even better\b", re.I)
+PATS_ON_THE_HEAD = re.compile(r'[ \t]*(?P<actor>He|She) had to\b[^.!?]+\bto pat (?:him|her) on the head\.[ \t]*')
+CHECKS_WOUNDED_COMPANION = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:was still checking up on|went to check on) (?:him|her)\.[ \t]*')
+ASKS_IF_ALL_RIGHT = re.compile(r'Are you (?:all right|alright|okay)\?', re.I)
+HOLDS_WOUNDED_COMPANION = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|asked), holding (?:him|her) by the shoulders\.')
+PRAISES_THE_COMBATANT = re.compile(r'You did well,', re.I)
+PRAISES_SOFTLY = re.compile(
+    r'(?P<actor>he|she) wanted to say something,?[^.!?]{0,85}\.[ \t]+'
+    r'In the end,?[ \t]+(?P=actor)[ \t]+(?:just|finally|simply) said softly,[ \t]*', re.I)
+KISSES_AFTER_PRAISE = re.compile(r'[ \t]*and gave (?:him|her) a kiss\.[ \t]*')
+NAMES_WORRIED_COMPANION = re.compile(
+    rf'\b(?P<name>{REPORT_NAME}) felt like [^.!?]+\baround (?:his|her) heart\.')
+NAME_IN_SIGH = re.compile(rf'Oh, (?P<name>{REPORT_NAME}),')
+SIGHS_AND_SOOTHES = re.compile(
+    r'[ \t]*(?P<actor>he|she) sighed\.[ \t]+(?:He|She) ran a gentle hand down (?:his|her) face\.[ \t]*')
+NAMED_TIRED_COMPANION = re.compile(
+    rf'(?:At first )?(?P<name>{REPORT_NAME}) had been determined to (?:stick it through|see it through)\b')
+NAMED_OBSERVES_COMPANION = re.compile(rf'(?P<name>{REPORT_NAME}) wondered if (?:he|she) had\b')
+ASKS_TO_COME_CLOSER = re.compile(r'Come over here,', re.I)
+TIRED_COMPANION_MURMURS = re.compile(
+    r'[ \t]*(?P<actor>he|she) murmured\b[^.!?]+\bcouldn[’\x27]t feel (?:his|her) legs\.[ \t]+'
+    r'(?:He|She) did\.[ \t]+(?:He|She) laid (?:his|her) head on (?:his|her) chest\b')
+
+
+def presents_a_sketched_plan(sequence, pos, scene, line):
+    preparation = SKETCHES_A_PLAN.match(line.before)
+    speaker = person(sequence, scene, preparation)
+    description = EXPLAINS_FORMATIONS.search(line.before)
+    tag = REPORT.fullmatch(line.after)
+    listener = person(sequence, scene, LOOKS_AT_THE_PLAN.match(sequence.text(pos + 1) or ''))
+    if (speaker and listener and speaker != listener and description and tag
+            and description['actor'].casefold() == tag['actor'].casefold()
+            and compatible(sequence.roles[speaker], tag['actor'].casefold())
+            and (proof := sequence.proof(pos, pos + 1, scene, {speaker, listener}, narrated_transitions=True))):
+        yield assignments(speaker, line), proof, ()
+
+
+def reassures_after_explaining_the_role(sequence, pos, scene, reply):
+    opening, compares = sequence.row(pos - 3, scene, 2), sequence.row(pos - 2, scene, 1)
+    speaker = explicit_owner(opening)
+    gesture = PATS_ON_THE_HEAD.fullmatch(reply.after)
+    thinking = CONTINUES_THE_EXPLANATION.fullmatch(compares.before) if compares else None
+    if (not reply.before.strip() and speaker and gesture and thinking
+            and COMPANION_IS_SPECIAL.search(opening.words()) and QUIET_PAUSE.fullmatch(sequence.text(pos - 1) or '')
+            and thinking['actor'].casefold() == gesture['actor'].casefold()
+            and compatible(sequence.roles[speaker], gesture['actor'].casefold())
+            and (proof := sequence.proof(pos - 3, pos, scene, {speaker},
+                                         nonparticipants={'everyone'}, narrated_transitions=True))):
+        yield assignments(speaker, reply), proof, ()
+
+
+def asks_how_the_wounded_companion_feels(sequence, pos, scene, question):
+    speaker = person(sequence, scene, CHECKS_WOUNDED_COMPANION.fullmatch(sequence.text(pos - 1) or ''))
+    report = HOLDS_WOUNDED_COMPANION.match(question.after)
+    if (speaker and report and not question.before.strip()
+            and compatible(sequence.roles[speaker], report['actor'])
+            and (proof := sequence.proof(pos - 1, pos, scene, {speaker}, narrated_transitions=True))):
+        yield assignments(speaker, question), proof, ()
+
+
+def praises_and_soothes_the_wounded_companion(sequence, pos, scene, praise):
+    admission = PRAISES_SOFTLY.fullmatch(praise.before)
+    if not admission or not KISSES_AFTER_PRAISE.fullmatch(praise.after):
+        return
+    soothing = sequence.row(pos + 4, scene, 1)
+    if not soothing or soothing.before.strip():
+        return
+    speaker = person(sequence, scene, NAMES_WORRIED_COMPANION.search(sequence.text(pos + 1) or ''))
+    listener = person(sequence, scene, NAME_IN_SIGH.fullmatch(soothing.words()))
+    sigh = SIGHS_AND_SOOTHES.fullmatch(soothing.after)
+    actor = admission['actor'].casefold()
+    if (speaker and listener and speaker != listener and sigh and sigh['actor'] == actor
+            and compatible(sequence.roles[speaker], actor)
+            and (proof := sequence.proof(pos, pos + 4, scene, {speaker, listener}, narrated_transitions=True))):
+        yield [*assignments(speaker, praise), *assignments(speaker, soothing)], proof, ()
+
+
+def calls_the_companion_closer(sequence, pos, scene, invitation):
+    speaker = person(sequence, scene, NAMED_TIRED_COMPANION.match(sequence.text(pos - 4) or ''))
+    listener = person(sequence, scene, NAMED_OBSERVES_COMPANION.match(sequence.text(pos - 2) or ''))
+    report = TIRED_COMPANION_MURMURS.match(invitation.after)
+    if (speaker and listener and speaker != listener and report and not invitation.before.strip()
+            and compatible(sequence.roles[speaker], report['actor'])
+            and (proof := sequence.proof(pos - 4, pos, scene, {speaker, listener}, narrated_transitions=True))):
+        yield assignments(speaker, invitation), proof, ()
+
+
+def witnessed_companion_planning_and_care(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if not (row := sequence.row(pos, scene, 1)):
+            continue
+        words = row.words()
+        if BUILDS_ON_THE_PLAN.fullmatch(words):
+            yield from presents_a_sketched_plan(sequence, pos, scene, row)
+        elif REASSURES_ABOUT_TEAM_ROLE.match(words):
+            yield from reassures_after_explaining_the_role(sequence, pos, scene, row)
+        elif ASKS_IF_ALL_RIGHT.fullmatch(words):
+            yield from asks_how_the_wounded_companion_feels(sequence, pos, scene, row)
+        elif PRAISES_THE_COMBATANT.fullmatch(words):
+            yield from praises_and_soothes_the_wounded_companion(sequence, pos, scene, row)
+        elif ASKS_TO_COME_CLOSER.fullmatch(words):
+            yield from calls_the_companion_closer(sequence, pos, scene, row)

@@ -10,6 +10,7 @@ from .dialogue_context import addressed_owners, compatible, protected_ownership
 from .dialogue_continuity import verified_parts
 from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import PERSON_TOKEN, normalize_name
+from .dialogue_lessons import explicit_owner
 from .dialogue_reactions import gap
 from .dialogue_role_exchanges import person
 from .spoken_forms import ONES, TENS
@@ -419,3 +420,86 @@ def witnessed_interrupted_demonstrations(sequence):
         scene = group[0]['scene']
         if (row := sequence.row(pos, scene, 2)) and CHALLENGER_DEMONSTRATES.search(row.words()):
             yield from demonstrates_then_gets_interrupted(sequence, pos, scene, row)
+
+
+SHRUG_BEFORE_REFUSAL = re.compile(r'[ \t]*(?P<subject>He|She) shrugged\.[ \t]*')
+REFUSES_TRUST = re.compile(r"\bI (?:don[’\x27]t|do not) trust you\b", re.I)
+QUESTIONED_ALLIANCE = re.compile(
+    r"And I (?:don[’\x27]t|do not) like you\.[ \t]+You tried to (?:hurt|kill) me\b"
+    r"[^.!?]{0,60}\.[ \t]+Now you want to be my (?:ally|friend)\?", re.I)
+VEIN_IN_FOREHEAD = re.compile(
+    rf"[ \t]*A vein (?:bulged|throbbed) in {NAMED_VOICE}[’\x27]s forehead\.[ \t]*")
+CALLS_BACK_VISITOR = re.compile(r'Wait[,.!]', re.I)
+TURNS_TO_REPLY = re.compile(rf'[ \t]*{NAMED_VOICE} turned(?: slowly)?\.[ \t]*')
+SIMPLE_ACKNOWLEDGMENT = re.compile(r'(?:That is so|It is|Yes)[.!]', re.I)
+ACCUSES_VISITOR = re.compile(
+    r"So you(?:[’\x27]ve| have) (?:come and )?threatened\b[^.!?]{6,130}[.!]"
+    r"[ \t]+And you (?:believe|think) you can\b[^!?]{3,70}\?", re.I)
+SMILES_AFTER_ACCUSATION = re.compile(
+    rf"[ \t]*An amused smile (?:crept|was creeping) (?:up|across) {NAMED_VOICE}[’\x27]s face\.[ \t]*")
+DOUBTS_WHAT_WAS_HEARD = re.compile(
+    rf"[ \t]*{NAMED_VOICE} looked like (?:he|she) couldn[’\x27]t believe what (?:he|she) was hearing\.[ \t]*")
+CONTAINS_FURY = re.compile(
+    rf"{NAMED_VOICE} twitched\.[ \t]+(?:His|Her) eyes bulged\."
+    r"[^“”\"\r\n]{0,185}\b(?:[Hh]e|[Ss]he) took a deep breath\b")
+SNARLED_THREAT = re.compile(r"You(?:[’\x27]ll| will) die for that[.!]", re.I)
+SNARL = re.compile(r'[ \t]*(?P<subject>he|she) snarled\.[ \t]*')
+MEETS_THE_ATTACK = re.compile(
+    rf"(?:His|Her) (?:glaive|spear|sword|blade) flashed\b[^.!?]{{0,55}}\b(?:he|she) leapt\.[ \t]+"
+    rf"{NAMED_VOICE} (?:swung up|raised)\b[^.!?]{{3,65}}\bto meet (?:the man|the woman|him|her)\.")
+
+
+def rejects_a_former_attacker(sequence, pos, scene, row):
+    shrug = SHRUG_BEFORE_REFUSAL.fullmatch(row.before)
+    if not shrug or row.after.strip() or not QUESTIONED_ALLIANCE.fullmatch(row.words()):
+        return
+    previous = sequence.row(pos - 1, scene, 2)
+    response = sequence.row(pos + 1, scene, 1)
+    speaker = explicit_owner(previous)
+    opponent = unique_owner(VEIN_IN_FOREHEAD.fullmatch(response.before), sequence.names(scene)) if response else None
+    if (speaker and opponent and speaker != opponent and REFUSES_TRUST.search(previous.words())
+            and compatible(sequence.roles[speaker], shrug['subject'].casefold())
+            and response.words().casefold().startswith('you ')
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {speaker, opponent}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def challenges_a_visitor_leaving(sequence, pos, scene, row):
+    if row.before.strip() or not ACCUSES_VISITOR.fullmatch(row.words()):
+        return
+    names = sequence.names(scene)
+    speaker = unique_owner(SMILES_AFTER_ACCUSATION.fullmatch(row.after), names)
+    question = sequence.row(pos - 2, scene, 2)
+    answer = sequence.row(pos - 1, scene, 1)
+    response = sequence.row(pos + 1, scene, 2)
+    if not speaker or speaker != explicit_owner(question) or not answer or not response:
+        return
+    opponent = unique_owner(TURNS_TO_REPLY.fullmatch(answer.before), names)
+    if (opponent and speaker != opponent and CALLS_BACK_VISITOR.fullmatch(question.words(0))
+            and question.words().endswith('?') and SIMPLE_ACKNOWLEDGMENT.fullmatch(answer.words())
+            and opponent == unique_owner(DOUBTS_WHAT_WAS_HEARD.fullmatch(response.before), names)
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {speaker, opponent}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def threatens_after_containing_fury(sequence, pos, scene, row):
+    report = SNARL.fullmatch(row.after)
+    if row.before.strip() or not report or not SNARLED_THREAT.fullmatch(row.words()):
+        return
+    names = sequence.names(scene)
+    speaker = unique_owner(CONTAINS_FURY.match(sequence.text(pos - 1) or ''), names)
+    defender = unique_owner(MEETS_THE_ATTACK.match(sequence.text(pos + 1) or ''), names)
+    if (speaker and defender and speaker != defender
+            and not sequence.turns.get(pos - 1) and not sequence.turns.get(pos + 1)
+            and compatible(sequence.roles[speaker], report['subject'])
+            and (proof := sequence.proof(pos - 1, pos + 1, scene, {speaker, defender}))):
+        yield assignments(speaker, row), proof, ()
+
+
+def witnessed_negotiation_confrontations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(pos, scene, 1):
+            yield from rejects_a_former_attacker(sequence, pos, scene, row)
+            yield from challenges_a_visitor_leaving(sequence, pos, scene, row)
+            yield from threatens_after_containing_fury(sequence, pos, scene, row)

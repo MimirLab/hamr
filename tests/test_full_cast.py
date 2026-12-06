@@ -16647,3 +16647,95 @@ def test_the_surprised_companion_and_the_whistling_companion_keep_their_respecti
     (assigned, proof, _), = witnessed_companion_celebrations(sequence)
     assert assigned == [(fragments[0], 'ivo'), (fragments[1], 'lina')]
     assert [part['block'] for part in proof] == ['0', '1', '2']
+
+
+@pytest.mark.parametrize('third_participant', [False, True])
+def test_confrontation_follows_named_opponents_across_actions(third_participant):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_confrontation import witnessed_negotiation_confrontations
+
+    exchanges = [
+        ('“I know why you came,” said Ivo. “I do not trust you or your offer.”',
+         'He shrugged. “And I do not like you. You tried to hurt me yesterday. Now you want to be my friend?”',
+         'A vein throbbed in Soren’s forehead. “You would be a fool to refuse!”'),
+        ('“Wait,” said Ivo. “Did you mean to take our home?”',
+         'Soren turned. “That is so.”',
+         '“So you have threatened my people. And you think you can just leave?” An amused smile crept across Ivo’s face.',
+         'Soren looked like he couldn’t believe what he was hearing. “I have my reasons,” he said. “I am leaving.”'),
+        ('Soren twitched. His eyes bulged. He took a deep breath.',
+         '“You will die for that!” he snarled.',
+         'His blade flashed, and he leapt. Ivo raised his shield to meet him.'),
+    ]
+    targets = [1, 2, 1]
+    for lines, target, speaker, interruption in zip(exchanges, targets, ('ivo', 'ivo', 'soren'), (0, 1, 2)):
+        if third_participant:
+            lines = list(lines)
+            lines[interruption] += ' Marek stepped between them.'
+        blocks = [Block(str(index), line, {}) for index, line in enumerate(lines)]
+        roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Soren', 'Marek')}
+        fragments = [
+            {'scene': 0, 'continued': False,
+             'speaker': 'ivo' if index == 0 and 'said Ivo' in line else None,
+             'basis': 'explicit_reporting_clause' if index == 0 and 'said Ivo' in line else None,
+             'parts': [{'block': str(index), 'start': match.start(), 'end': match.end()}]}
+            for index, line in enumerate(lines) for match in re.finditer('“[^”]+”', line)
+        ]
+        sequence = SourceSequence(
+            blocks, {block.id: index for index, block in enumerate(blocks)},
+            {block.id: 0 for block in blocks}, roles, fragments)
+        found = list(witnessed_negotiation_confrontations(sequence))
+        if third_participant:
+            assert found == []
+        else:
+            (assigned, proof, _), = found
+            assert [(fragment['parts'][0]['block'], role) for fragment, role in assigned] == [(str(target), speaker)]
+            assert [part['block'] for part in proof] == list(map(str, range(len(lines))))
+
+
+@pytest.mark.parametrize(('clause', 'actor'), [
+    ('In the end she just said softly,', 'she'),
+    ('In the end, he finally replied,', 'he'),
+    ('In the end Lina said softly,', 'Lina'),
+])
+def test_final_adjunct_does_not_become_a_speaker_label(clause, actor):
+    from audiobook.dialogue_analysis import direct_evidence, quotations
+
+    text = f'The room went quiet. {clause} “We can begin.”'
+    reports = direct_evidence(
+        text, quotations(text).quotations, 'said|replied',
+        r'he|she|Lina|the(?: [a-z]+){1,3}', final_adjunct_reports=True)
+    report, = reports
+    assert report['actor'] == actor
+    assert text[report['mention_start']:report['mention_end']] == actor
+
+
+@pytest.mark.parametrize('extra_speaker', ['', ' Iris stepped between them.'])
+def test_companion_praise_and_comfort_require_an_uninterrupted_exchange(extra_speaker):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_companion_turns import witnessed_companion_planning_and_care
+
+    lines = [
+        'She wanted to say something, but hesitated. In the end she just said softly, '
+        '“You did well,” and gave him a kiss.',
+        'Lina felt like a vise was tightening around her heart.',
+        'He was still trying to catch his breath.' + extra_speaker,
+        'Ivo sat back and closed his eyes.',
+        '“Oh, Ivo,” she sighed. She ran a gentle hand down his face.',
+    ]
+    blocks = [Block(str(index), source, {}) for index, source in enumerate(lines)]
+    roles = {name.casefold(): {'label': name} for name in ('Ivo', 'Lina', 'Iris')}
+    fragments = [
+        {'scene': 0, 'continued': False, 'speaker': None,
+         'parts': [{'block': block.id, 'start': match.start(), 'end': match.end()}]}
+        for block in blocks for match in re.finditer('“[^”]+”', block.source)
+    ]
+    sequence = SourceSequence(
+        blocks, {block.id: index for index, block in enumerate(blocks)},
+        {block.id: 0 for block in blocks}, roles, fragments)
+    evidence = list(witnessed_companion_planning_and_care(sequence))
+    if extra_speaker:
+        assert not evidence
+    else:
+        (owners, proof, _), = evidence
+        assert owners == [(fragments[0], 'lina'), (fragments[1], 'lina')]
+        assert [part['block'] for part in proof] == ['0', '1', '2', '3', '4']

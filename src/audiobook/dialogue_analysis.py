@@ -33,6 +33,10 @@ NOMINAL_HEAD = re.compile(r'[ \t]+(?:bloke|fellow|man|woman|boy|girl)\b(?=[ \t]*
 VOCAL_MANNER = re.compile(r'\s+(hoarsely|huskily|tremulously|breathlessly|faintly)\s*[,.;:!?…—–]*\s*$')
 REPORTING_ADVERB = re.compile(r'\s+(?:[a-z]+ly|right now|now)(?:\s+(?:[a-z]+ly|now))*$')
 REPORTING_COMPLEMENT_SUBJECT = re.compile(r'that\s+(?P<subject>he|she|they|it|we|you|I)')
+PRONOUN_DELIVERY_AFTER_FINAL_ADJUNCT = re.compile(
+    r'(?:^|(?<=[.!?])[ \t]+)In the end,?[ \t]+(?P<actor>he|she|they|I|we)[ \t]+'
+    r'(?:just|finally|simply)[ \t]+(?P<verb>said|asked|answered|replied)'
+    r'(?:[ \t]+[a-z]+ly)?[,:][ \t]*$')
 WRAPPED_REPORT_ONSET = re.compile(r'\s*[a-z]+ly\s*[:,]\s*')
 REPORTING_MANNER_PHRASE = re.compile(
     r'\s+(?:in\s+an?\s+(?:[a-z-]+\s+){1,3}(?:manner|tone|voice)|with\s+(?:enthusiasm|sobriety|decision))$')
@@ -1491,7 +1495,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
                     named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
-                    direct_vocal_witnesses=False):
+                    direct_vocal_witnesses=False, final_adjunct_reports=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1941,6 +1945,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 prior_paragraph = True
                 prefix_match = candidate
                 prefix = previous_paragraph+'\n\n'+prefix
+        if final_adjunct_reports:
+            adjunct_report = PRONOUN_DELIVERY_AFTER_FINAL_ADJUNCT.search(prefix)
+            if adjunct_report is not None:
+                prefix_match = adjunct_report
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
         match = suffix_match or prefix_match
@@ -2695,7 +2703,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  responsive_delivery=identity_revision>=295,
                                  narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
                                  adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334,
-                                 direct_vocal_witnesses=identity_revision>=339)
+                                 direct_vocal_witnesses=identity_revision>=339,
+                                 final_adjunct_reports=identity_revision>=408)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
@@ -4690,6 +4699,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_companion_turns import witnessed_companion_celebrations
 
             handoffs = chain(witnessed_companion_celebrations(sequence), handoffs)
+        if identity_revision>=408:
+            from .dialogue_companion_turns import witnessed_companion_planning_and_care
+            from .dialogue_confrontation import witnessed_negotiation_confrontations
+
+            handoffs = chain(witnessed_companion_planning_and_care(sequence),
+                             witnessed_negotiation_confrontations(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs
