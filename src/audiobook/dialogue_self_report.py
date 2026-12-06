@@ -1102,7 +1102,8 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                          unmarked_skill_releases=False,skill_after_companion_instruction=False,witnessed_thoughts=False,
                          marked_decisions=False,cued_reactions=False,direct_reactions=False,witnessed_battle_skills=False,
                          applied_skill_reactions=False,combat_reactions=False,private_reflections=False,
-                         encounter_reactions=False,solo_actions=False,narrated_decisions=False):
+                         encounter_reactions=False,solo_actions=False,narrated_decisions=False,
+                         health_alert_reactions=False):
     """Require the printed self-report and an independently established subject."""
     occupied = {part['block'] for fragment in fragments for part in fragment['parts']}
     cached_names = {}
@@ -1401,4 +1402,5 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                                               applied_skills=applied_skill_notices if applied_skill_reactions else None,
                                               combat_reactions=combat_reactions,private_reflections=private_reflections,
                                               encounter_reactions=encounter_reactions,solo_actions=solo_actions,
-                                              narrated_decisions=narrated_decisions)
+                                              narrated_decisions=narrated_decisions,
+                                              health_alert_reactions=health_alert_reactions)

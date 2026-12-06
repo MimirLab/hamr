@@ -134,6 +134,8 @@ Full Cast can give stronger projection to an attached shriek or a recalled outbu
 
 When a named speaker is still out of breath and the next quoted turn is interrupted by an attached gasp, Full Cast can direct the speaker to take short, urgent breaths. It keeps the reporting clause with the narrator.
 
+A separately styled reaction to a game health alert can use the character’s voice when the display names its recipient and the surrounding prose follows that person from seeing the alert to checking their injury. The alert keeps its configured reading voice.
+
 The same rules recognize locally attached speaker descriptions, such as “whispered the night watchman,” “the doctor replied firmly,” and “her brother answered quietly.” Those descriptions identify the turn being directed.
 
 Voice descriptions attached to the reporting clause can also direct one quotation. “She said, her voice barely audible” asks for softer speech when the possessive refers to the same speaker. An introduction such as “She said, in a whisper:” directs the quotation that follows. Hamr records the reporting verb, voice description and quoted span together.

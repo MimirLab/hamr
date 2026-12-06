@@ -523,9 +523,10 @@ DUNGEON_JOURNEY_CONTINUES = re.compile(
     r'(?:[A-Z][a-z]+|\d+) dungeons and (?:[a-z]+|\d+) hours later, (?:he|she) saw the edge of the final dungeon[—–]')
 BRINGS_AXE_BACK = re.compile(rf'\bSo (?P<name>{ACTOR}) brought (?:his|her) Axe back around, looped it wide, and threw\b')
 ENDS_WITH_INTENDED_DESTINATION = re.compile(r'(?:He|She) was ready for [A-Z][^.!?]{4,60}\.')
+DUNGEON_ENTRY_DISPLAY = re.compile(r'You have entered:[ \t]+Dungeon:[ \t]+[^.!?]+ \([A-Z]\)')
 TRAVEL_PROOF_ENTRY_EXCEPTIONS = (
     re.compile(r'Then (?:his|her) other (?:Axe|Blade) came in from the opposite side and finished the job\.'),
-    re.compile(r'You have entered:[ 	]+Dungeon:[ 	]+[^.!?]+ \([A-Z]\)'),
+    DUNGEON_ENTRY_DISPLAY,
 )
 
 
@@ -741,10 +742,75 @@ def witnessed_narrated_decision(blocks, index, scene, scenes, names, text, marks
         return with_named_viewpoint(cue, actor, -1, 5)
 
 
+HEALTH_ALERT_REACTION = re.compile(r'(?:Wait|Hold on|Hang on)[ \t,.…—–]+what\?', re.I)
+PERSONAL_DISPLAY_GREETING = re.compile(rf'Welcome,[ \t]+(?P<name>{ACTOR})!')
+OBJECTIVE_PROGRESS = re.compile(r'Objectives met:[ \t]+\d{1,2}/(?P<total>[1-9]\d?)')
+PERSONAL_DISPLAY_FOLLOWS = re.compile(
+    r'\b(?:followed|moved with) (?P<possessive>his|her) head when (?P<subject>he|she) (?:turned|moved)\b', re.I)
+HEALTH_ALARM = re.compile(
+    r'(?P<subject>He|She) (?:felt|was feeling) (?:[a-z]+ ){0,5}(?:panic|alarm|fear|dizzy|faint)\b')
+INSPECTS_INJURY = re.compile(
+    r'(?P<subject>He|She) (?:glanced|looked) down\.[ \t]+(?P<possessive>His|Her) '
+    r'(?:leg|arm|wrist|ankle|hand|foot) (?:was|looked) '
+    r'(?:bent|broken|dislocated|bleeding|swollen)\b')
+
+
+def witnessed_health_alert_reaction(blocks, index, scene, scenes, names, roles, text, quotations):
+    """Tie a marked answer to the recipient of a personal display."""
+    if not HEALTH_ALERT_REACTION.fullmatch(text) or index < 6 or index + 2 >= len(blocks):
+        return None
+    projection, warning, _, alarm, inspection = [visible_source(block) for block in blocks[index-2:index+3]]
+    follows = PERSONAL_DISPLAY_FOLLOWS.search(projection)
+    feels = HEALTH_ALARM.match(alarm)
+    injury = INSPECTS_INJURY.match(inspection)
+    if not (follows and HEALTH_WARNING.fullmatch(warning) and feels and injury):
+        return None
+    subject = follows['subject'].casefold()
+    possessive = 'his' if subject == 'he' else 'her'
+    if (feels['subject'].casefold() != subject or injury['subject'].casefold() != subject
+            or follows['possessive'].casefold() != possessive or injury['possessive'].casefold() != possessive):
+        return None
+
+    for first in range(index-6, max(-1, index-17), -1):
+        greeting = PERSONAL_DISPLAY_GREETING.fullmatch(visible_source(blocks[first]))
+        if not greeting:
+            continue
+        display = [visible_source(block) for block in blocks[first+1:index-2]]
+        if (len(display) < 4 or not DUNGEON_ENTRY_DISPLAY.fullmatch(display[0])
+                or display[1] != 'Clearance objectives:' or not (progress := OBJECTIVE_PROGRESS.fullmatch(display[-1]))):
+            return None
+        objectives = display[2:-1]
+        if (len(objectives) != int(progress['total'])
+                or any(not re.fullmatch(rf'{number}\.[ \t]+[^.!?\n“”"]+', row)
+                       for number, row in enumerate(objectives, start=1))):
+            return None
+        recipient = greeting['name']
+        owners = addressed_owners(recipient, names)
+        if not owners and ' ' in recipient:
+            given = recipient.split()[0]
+            owners = addressed_owners(given, names)
+            if any(label.startswith(given + ' ') and person_name(label) and role not in owners
+                   for label, role in names.items()):
+                return None
+        if len(owners) != 1:
+            return None
+        owner, = owners
+        scope = blocks[first:index+3]
+        if (not compatible(roles[owner], subject) or any(scenes[block.id] != scene for block in scope)
+                or any(speaker not in (None, owner) for block in scope for _, speaker in quotations.get(block.id, ()))
+                or any(role != owner and person_name(label)
+                       and re.search(rf'(?<!\w){re.escape(label)}(?!\w)', paragraph)
+                       for label, role in names.items() for paragraph in (projection, alarm, inspection))):
+            return None
+        if proof := continuing_combat_proof(scope, entry_exceptions=(DUNGEON_ENTRY_DISPLAY,)):
+            return (0, len(text)), owner, proof
+        return None
+
+
 def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cued_reactions=False,
                                direct_reactions=False,applied_skills=None,combat_reactions=False,
                                private_reflections=False,encounter_reactions=False,solo_actions=False,
-                               narrated_decisions=False):
+                               narrated_decisions=False,health_alert_reactions=False):
     from .dialogue_direct_reactions import witnessed_combat_reactions, witnessed_direct_reactions
 
     quotations = {}
@@ -787,13 +853,16 @@ def witnessed_marked_decisions(blocks,scenes,roles,fragments,occupied,seen,*,cue
                     reactions[span] = (speaker,span,first,last)
                     combat.add(span)
         narrated = None
+        full_span = (0, len(text))
         if narrated_decisions:
             narrated = witnessed_narrated_decision(
                 blocks, index, scene, scenes, labels[scene], text, marks, quotations)
-            if narrated and narrated[0] not in spans:
-                spans = (narrated[0], *spans)
+        if narrated is None and health_alert_reactions and full_span in marks:
+            narrated = witnessed_health_alert_reaction(
+                blocks, index, scene, scenes, labels[scene], roles, text, quotations)
+        if narrated and narrated[0] not in spans:
+            spans = (narrated[0], *spans)
         reflection = None
-        full_span = (0, len(text))
         if private_reflections and marks:
             reflection = witnessed_private_reflection(
                 blocks,index,scene,scenes,labels[scene],text,marks,quotations)

@@ -17041,6 +17041,50 @@ def test_split_italic_reaction_is_joined_only_when_the_menu_lists_the_term(term_
         assert [item['block'] for item in proof] == list(map(str, range(len(lines))))
     else:
         assert not found
+@pytest.mark.parametrize('variation,expected', [
+    ('personal alert', 'mara'),
+    ('same given name', 'narrator'),
+    ('unmarked prose', 'narrator'),
+    ('another recipient', 'narrator'),
+    ('intervening speaker', 'narrator'),
+    ('incomplete display', 'narrator'),
+])
+def test_personal_health_alert_assigns_only_the_marked_reaction(variation, expected):
+    thought = 'Hang on—what?'
+    texts = [
+        'Welcome, Mara Quinn!',
+        'You have entered: Dungeon: North Vale (D)',
+        'Clearance objectives:',
+        '1. Find the east gate',
+        'Objectives met: 0/1',
+        'It was a strange projection. It followed her head when she turned.',
+        'Warning! Health under 40%!',
+        thought,
+        'She felt a twinge of fear.',
+        'She looked down. Her wrist was broken.',
+    ]
+    roles = {'mara': {'label': 'Mara'}, 'iva': {'label': 'Iva'}}
+    if variation == 'same given name':
+        roles['other-mara'] = {'label': 'Mara Ash'}
+    if variation == 'another recipient':
+        texts[5] = 'Iva watched the projection. It followed her head when she turned.'
+    if variation == 'intervening speaker':
+        texts[8] = 'Iva asked, “Are you all right?”'
+    if variation == 'incomplete display':
+        texts[4] = 'Objectives met: 0/2'
+    blocks = [Block(str(i), text, {}) for i, text in enumerate(texts)]
+    if variation != 'unmarked prose':
+        blocks[7].locator['inline_semantics'] = [
+            {'kind': 'font_style', 'style': 'italic', 'source_start': 0, 'source_end': len(thought),
+             'source': thought}
+        ]
+    document = Document('The gate', 'text', 'personal-health-alert', blocks)
+    cast = plan(document, {'full_cast': {'roles': roles}})
+    readings = {source: unit['cast']['speaker'] for unit in cast['utterances'] for source in unit['sources']}
+    assert readings['7'] == expected
+    assert all(readings[str(i)] == 'narrator' for i in (0, 1, 2, 3, 4, 5, 6, 9))
+
+
 @pytest.mark.parametrize('last_listener', ['Dane','Ivo'])
 def test_repeated_questions_stay_with_the_witnessed_listener_after_a_third_voice(last_listener):
     texts = [
