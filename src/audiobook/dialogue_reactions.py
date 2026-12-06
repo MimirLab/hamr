@@ -4,7 +4,7 @@ import re
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, DIRECTIVE, REPORT, assignments, bare
 from .dialogue_context import addressed_owners, compatible, vocative
 from .dialogue_continuity import verified_parts
-from .dialogue_identity import PERSON_TOKEN, person_name, scene_scope
+from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name, scene_scope
 
 
 NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
@@ -534,3 +534,86 @@ def witnessed_breakthrough_reactions(sequence):
                 or any(vocative(row.words(index), names) == owner for index in range(len(group)))):
             continue
         yield assignments(owner, row), verified_parts(blocks), set()
+
+
+CHOKES_OFF = re.compile(r'(?P<actor>He|She) choked off\.[ \t]*')
+FALTERING_EXCLAMATION = re.compile(r'(?:Oh|Ah)(?:…|\.{3}|[.!])', re.I)
+NARROWS_EYES = re.compile(r'(?P<possessive>His|Her) eyes narrowed(?: (?:just )?(?:a tad|a little))?\.[ \t]*')
+REPEATS_BEING_CAUGHT_OFF_GUARD = re.compile(
+    r"I (?:do not|don[’\x27]t) like (?:being )?caught off guard[.!]", re.I)
+RECALLS_CATCHING_OFF_GUARD = re.compile(r"\byou caught me off guard\b", re.I)
+ASKS_ABOUT_MOTIVE = re.compile(
+    rf"When (?P<listener>{NAME}) asked why (?:he|she)[’\x27]d done that, "
+    rf"(?P<name>{NAME}) (?:frowned|scowled)\.[ \t]*")
+HESITATES_AND_SNORTS = re.compile(rf"(?:Then )?(?P<name>{NAME}) hesitated\.[ \t]+Snorted\.[ \t]*")
+DEPARTS_AFTER_SPEAKING = re.compile(rf"[ \t]+(?P<name>{NAME}) left\.[ \t]*")
+PARTING_COMPLAINT = re.compile(r"You(?:[’\x27]re| are) such a pain to (?:fight|train with), ", re.I)
+
+
+def resumes_after_choking_off(sequence, position, scene, row):
+    action = CHOKES_OFF.fullmatch(row.before)
+    if not action or not FALTERING_EXCLAMATION.fullmatch(row.words()):
+        return
+    from .dialogue_lessons import explicit_owner
+
+    previous = sequence.row(position - 1, scene, 2)
+    owner = explicit_owner(previous)
+    if (owner and previous.words().endswith(('—', '–', '--'))
+            and not previous.after.strip()
+            and compatible(sequence.roles[owner], action['actor'].casefold())
+            and (proof := sequence.proof(position - 1, position, scene, {owner}))):
+        yield assignments(owner, row), proof, ()
+
+
+def repeats_a_sparring_complaint(sequence, position, scene, row):
+    reaction = NARROWS_EYES.fullmatch(row.before)
+    if not reaction or not REPEATS_BEING_CAUGHT_OFF_GUARD.fullmatch(row.words()):
+        return
+    from .dialogue_lessons import explicit_owner
+
+    introduction = sequence.row(position - 2, scene, 2)
+    explanation = sequence.row(position - 1, scene, 2)
+    owner = explicit_owner(introduction)
+    if not owner or not explanation or not RECALLS_CATCHING_OFF_GUARD.search(explanation.words()):
+        return
+    question = ASKS_ABOUT_MOTIVE.fullmatch(explanation.before)
+    report = REPORT.fullmatch(gap(explanation))
+    if not question or not report:
+        return
+    pronoun = report['actor'].casefold()
+    if reaction['possessive'].casefold() != POSSESSIVE_BY_ACTOR.get(pronoun):
+        return
+    short_name = normalize_name(question['name'])
+    full_name = normalize_name(sequence.roles[owner]['label'])
+    names = sequence.names(scene)
+    reported = addressed_owners(question['name'], names)
+    listener = addressed_owners(question['listener'], names)
+    if (len(reported) == 1 and len(listener) == 1 and owner not in listener and not reported & listener
+            and (reported == {owner} or full_name.endswith(' ' + short_name))
+            and compatible(sequence.roles[owner], pronoun)
+            and (proof := sequence.proof(position - 2, position, scene, {owner, *reported, *listener}))):
+        yield assignments(owner, row), proof, ()
+
+
+def snorts_before_leaving(sequence, position, scene, row):
+    start = HESITATES_AND_SNORTS.fullmatch(row.before)
+    finish = DEPARTS_AFTER_SPEAKING.fullmatch(row.after)
+    if not start or not finish or start['name'] != finish['name'] or not PARTING_COMPLAINT.match(row.words()):
+        return
+    names = sequence.names(scene)
+    owners = addressed_owners(start['name'], names)
+    listener = vocative(row.words(), names)
+    if (len(owners) == 1 and listener and listener not in owners
+            and (proof := sequence.proof(position, position, scene, {*owners, listener}))):
+        yield assignments(next(iter(owners)), row), proof, ()
+
+
+def witnessed_dialogue_followthrough(sequence):
+    for position, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if row := sequence.row(position, scene, 1):
+            if not row.after.strip():
+                yield from resumes_after_choking_off(sequence, position, scene, row)
+                yield from repeats_a_sparring_complaint(sequence, position, scene, row)
+            else:
+                yield from snorts_before_leaving(sequence, position, scene, row)
