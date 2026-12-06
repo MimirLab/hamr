@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows the named speakers through quiet visits, paired questions, and warnings that continue after an arrival.
+
 - Full Cast retains the witnessed speaker after a renewed sparring challenge, a named report, or a group leader’s order.
 
 - Full Cast follows explicitly witnessed sparring participants, recorded speakers, and correspondents. It preserves narration inside a split speech passage and carries a scout's proven short name through the same exchange.
