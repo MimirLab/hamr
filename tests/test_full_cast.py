@@ -3453,6 +3453,27 @@ def test_a_taunt_requires_the_same_named_actor_at_both_ends(speaker):
     assert narrated['cast']['speaker']=='narrator'
 
 
+@pytest.mark.parametrize('extra',['',' Jules stepped in and spoke.'])
+def test_a_biographical_mention_does_not_take_over_the_objectors_turn(extra):
+    rows = {
+        'introduction':'“Please.” A tall man snorted. His name was Omar, and he was in Vera’s retinue. '
+                       'He had just bet on Kai losing.'+extra+' “There is no chance of that.”',
+        'reply':'“Really?” said Nell.',
+        'followup':'“I am sure,” said Omar. “I know the odds.”',
+    }
+    document = Document('The contest','text','named-objector',
+                        [Block(block,text,{}) for block,text in rows.items()])
+    roles = {name.casefold():{'label':name} for name in ('Kai','Nell','Omar','Vera','Jules')}
+    result = plan(document,{'full_cast':{'roles':roles}})
+    introduction = [q for q in result['full_cast']['quotation_fragments'] if q['parts'][0]['block']=='introduction']
+    if extra:
+        assert all(not q.get('attribution_witness') for q in introduction)
+    else:
+        assert len(introduction)==2
+        assert all(q['speaker']=='omar' and q.get('attribution_witness') for q in introduction)
+    assert all(unit['cast']['speaker']=='narrator' for unit in result['utterances'] if 'Vera' in unit['text'])
+
+
 @pytest.mark.parametrize('case',['matched','changed_container','named_interruption'])
 def test_two_physical_gifts_bind_the_giver_and_the_second_recipient(case):
     paragraphs = {

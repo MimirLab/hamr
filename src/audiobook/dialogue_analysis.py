@@ -4323,6 +4323,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_gifts import witnessed_gift_exchanges
 
             handoffs = chain(witnessed_gift_exchanges(sequence),handoffs)
+        if identity_revision>=337:
+            from .dialogue_challenges import witnessed_challenges
+
+            handoffs = chain(witnessed_challenges(sequence),handoffs)
         if identity_revision>=333:
             from .dialogue_commands import witnessed_commands
 
