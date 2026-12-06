@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast can attribute cries and interrupted speech to an injured character when the surrounding action establishes who was hurt and who heard or approached them.
+
 - Full Cast can keep speech with a named actor when their physical or vocal action and the surrounding source support the continuation.
 - Full Cast repairs certain mixed quotation marks around written signs and witnessed dialogue. It can recover a missing quotation opener when a named auctioneer repeats the bid.
 - A source-verified creature voice now carries its narrated form and durable voice description into the casting dossier and Breeze direction.

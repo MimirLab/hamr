@@ -11748,3 +11748,52 @@ def test_a_named_observer_needs_a_distinct_reaction_before_owning_the_reply(refl
     if expected:
         roles = {role['id']:role['label'] for role in result['full_cast']['roles']}
         assert [roles[q['speaker']] for q in proven]==['Dorian','Dorian']
+
+
+@pytest.mark.parametrize('responder,interruption,revision,expected', [
+    ('Dorian', 'He looked up.', 'faithful-428', 'Dorian'),
+    ('Marek', 'He looked up.', 'faithful-428', None),
+    ('Dorian', 'He looked up. “I heard it too,” said Adrian.', 'faithful-428', None),
+    ('Dorian', 'He looked up.', 'faithful-427', None),
+])
+def test_repeated_pain_sounds_belong_to_the_named_injured_actor(responder, interruption, revision, expected):
+    doc = Document('The pass','epub','identified-injured-voice',[
+        Block('duelist','“I am ready,” said Dorian.',{}),
+        Block('witness','“Then start,” said Adrian.',{}),
+        Block('third','“I will watch,” said Marek.',{}),
+        Block('begin','Sure enough, he heard a cry—“AARGH!”',{}),
+        Block('reaction',interruption,{}),
+        Block('strike','Adrian struck the ground beside Dorian.',{}),
+        Block('tries','He was close now.',{}),
+        Block('cries','Again and again—cries of “AHHH!” “HRNG!” “GAH!” echoed down the pass.',{}),
+        Block('result','Now that he was hurting the guy—and turning the ridge into a furnace—'
+              'he’d expected Dorian to slow down a little.',{}),
+        Block('confirmation',f'But {responder} was too furious to care. '
+              'Adrian watched the guy run through the flames and stumble against the rock. '
+              'He cried out with pain, let out a howl—but rushed on.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision=revision)
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    cries = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] in ('begin','cries')]
+    assert [labels.get(q['speaker']) for q in cries]==[expected]*4
+
+
+@pytest.mark.parametrize('striker,expected', [('Adrian', 'Dorian'), ('Dorian', None)])
+def test_the_chaser_does_not_own_the_injured_actors_croaked_appeal(striker, expected):
+    doc = Document('The pass','epub','injured-forced-to-stop',[
+        Block('duelist','“I am ready,” said Dorian.',{}),
+        Block('opponent','“Then start,” said Adrian.',{}),
+        Block('injury','Dorian goggled; his eyes bulged; his mouth hung open, choking, '
+              'and then he went shrieking, flying toward the wall.',{}),
+        Block('stops','He flopped to a halt outside the ring.',{}),
+        Block('appeal','Adrian marched after him. Somehow, he managed to prop himself up to his elbows—'
+              '“Elizabeth,” he croaked, blood running out of the cuts on his face. But he clung onto hope. '
+              '“Help me stand!”',{}),
+        Block('strike',f'{striker} kicked him in the head again. He shrieked.',{}),
+    ])
+    result = plan(doc,{'full_cast':True},rule_revision='faithful-428')
+    cast = result['full_cast']
+    labels = {role['id']:role['label'] for role in cast['roles']}
+    quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block']=='appeal']
+    assert [labels.get(q['speaker']) for q in quotes]==[expected,expected]

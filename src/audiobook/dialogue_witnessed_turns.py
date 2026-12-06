@@ -5,7 +5,7 @@ from .boundaries import sentence_spans
 from .cast_attribution import REPORTING_WITNESS
 from .cast_sequence import ACKNOWLEDGMENT, ASKS_WHAT_HAPPENED, REPORT, assignments, bare
 from .dialogue_actions import NAMED_OUTCRY
-from .dialogue_context import compatible
+from .dialogue_context import addressed_owners, compatible
 from .dialogue_continuity import verified_parts
 from .dialogue_identity import PERSON_TOKEN, scene_scope
 from .dialogue_reactions import gap, started_by
@@ -13,6 +13,44 @@ from .spoken_forms import number
 
 
 NAME = rf'{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}'
+SEES_REMAINS = re.compile(
+    rf'(?:Then )?(?P<name>{NAME}) saw where (?:he|she|they) (?:was|were) looking[—–]and turned\.[ \t]+'
+    r'(?P<subject>He|She) saw the (?:first|nearest) pile of (?:ash|dust),? and gasped\.[ \t]*')
+GRIEF_WHISPER = re.compile(r'[ \t]*(He|She) whispered\.[ \t]*')
+GRIEF_PAUSE = re.compile(r'For a (?:second|moment) (he|she) just stood there in shock\.[ \t]+'
+                         r'Then (?:he|she) sank (?:slowly )?to (?:his|her) knees\.')
+GATHERS_REMAINS = re.compile(r'(He|She) reached out a trembling hand, grasped a handful of (?:dust|ash)'
+                            r'[—–]it slipped between (?:his|her) fingers\.[ \t]*')
+MORE_REMAINS = re.compile(
+    r'[ \t]*(He|She) croaked\.[ \t]+\1 turned[—–]and saw the next (?:ash|dust) pile\.'
+    r'[ \t]+\1 choked\.[ \t]*')
+CALLS_NAMES = re.compile(r"(?:[A-Z][A-Za-z’'-]+![ \t]*){1,6}")
+HEARD_PAIN = re.compile(
+    r'(?:Sure enough, |Then )?(?P<listener>he|she) heard a (?:sharp |pained )?(?:cry|howl)[—–][ \t]*')
+REPEATED_CRIES = re.compile(r'(?:And (?:he|she) did\.[ \t]+)?Again and again[—–]cries of[ \t]*')
+CRY_ECHO = re.compile(r'[ \t]+echoed (?:down|over|across|through) [a-z ]{3,50}\.')
+PAIN_SOUND = re.compile(r'(?:A+R*G?H+|G+A+H+|H+R*N+G+|U+R*G+H+|O+W+)!')
+HURTS_OPPONENT = re.compile(
+    rf'Now that (?:he|she) was hurting (?:the (?:guy|man|woman)|him|her)'
+    rf'(?:[—–][^"“”\r\n.!?]{{6,85}}[—–]|,[ \t]+)(?:he|she)[’\x27]d expected (?P<name>{NAME}) to '
+    r'(?:slow down|back off|retreat|pull back)\b')
+LOUD_PAIN_RESPONSE = re.compile(
+    rf'But (?P<injured>{NAME}) was (?:just )?too (?:angry|furious) to care\.[ \t]+'
+    rf'(?P<listener>{NAME}) watched (?:the (?:guy|man|woman)|him|her) [^"“”\r\n.!?]{{10,135}}\.[ \t]+'
+    r'(?P<victim>He|She) [a-z ]{3,32}with pain, let out a (?:howl|cry|shriek)[—–]')
+INJURED_SPEAKER = re.compile(
+    rf'(?:^|[.!?][ \t]+)(?P<name>{NAME}) goggled; (?:his|her) eyes bulged; (?:his|her) mouth hung open, '
+    r'choking,[^"“”\r\n.!?]{0,80}\b(?:he|she) went (?:shriek|scream)ing, flying\b')
+INJURED_STOPS = re.compile(r'(He|She) (?:flopped|slid|rolled|tumbled) to a halt\b[^.!?\r\n]{0,60}\.')
+INJURED_RISES = re.compile(
+    rf'(?P<opponent>{NAME}) (?:marched|strode|walked) after (?:him|her)\.[ \t]+'
+    r'Somehow, (?P<subject>he|she) managed to prop (?:himself|herself) up (?:to|on) (?:his|her) elbows[—–]')
+INJURED_CROAK = re.compile(
+    r'[ \t]*(he|she) croaked, blood (?:dribbling|dripping|running) out (?:of )?[^"“”\r\n]{10,145}\.'
+    r'[ \t]+But \1 clung onto hope\.[ \t]*')
+OPPONENT_STRIKES = re.compile(
+    rf'(?P<name>{NAME}) (?:punted|kicked|struck|hit) (?:him|her) in the head again\.[ \t]+'
+    r'(?:He|She) (?:shrieked|screamed|cried out)\.')
 REPORTER = r'(?:said|asked|called|cried|whispered|mumbled|muttered|replied|answered)'
 DESCRIPTION = r'boy|girl|man|woman|child|stranger'
 DESCRIBED_REPORT = re.compile(
@@ -780,6 +818,76 @@ def answers_between_tagged_turns(sequence, pos, scene):
         yield assignments(actor,row),proof,set()
 
 
+def calls_out_to_fallen_companions(sequence,pos,scene):
+    first = sequence.row(pos,scene,2)
+    last = sequence.row(pos+2,scene,3)
+    if (not first or not last or first.after.strip() or last.after.strip()
+            or not (named:=SEES_REMAINS.fullmatch(first.before))
+            or not all(re.fullmatch(r'no(?:\.{3}|…|!)',first.words(i),re.I) for i in range(2))
+            or not (pause:=GRIEF_PAUSE.fullmatch(sequence.text(pos+1) or ''))
+            or not (gather:=GATHERS_REMAINS.fullmatch(last.before))
+            or not all(CALLS_NAMES.fullmatch(last.words(i)) for i in range(3))):
+        return
+    a,b = first.parts
+    x,y,z = last.parts
+    whisper = GRIEF_WHISPER.fullmatch(first.text,a['end'],b['start'])
+    more = MORE_REMAINS.fullmatch(last.text,x['end'],y['start'])
+    subject = named['subject'].casefold()
+    if (not whisper or not more or any(m[1].casefold()!=subject for m in (whisper,pause,gather,more))
+            or last.text[y['end']:z['start']].strip() not in ('Then the next, and the next—','Then the next—')):
+        return
+    owners = addressed_owners(named['name'],sequence.names(scene))
+    if len(owners)==1:
+        owner, = owners
+        if compatible(sequence.roles[owner],subject) and (proof:=sequence.proof(pos,pos+2,scene,{owner})):
+            yield assignments(owner,first,last),proof,()
+
+
+def identifies_the_voice_in_pain(sequence,pos,scene):
+    first,last = sequence.row(pos,scene,1),sequence.row(pos+4,scene,3)
+    if (not first or not last or not (heard := HEARD_PAIN.fullmatch(first.before)) or first.after.strip()
+            or any(sequence.turns.get(index) for index in range(pos+1, pos+4))
+            or not REPEATED_CRIES.fullmatch(last.before) or not CRY_ECHO.fullmatch(last.after)
+            or not PAIN_SOUND.fullmatch(first.words())
+            or not all(PAIN_SOUND.fullmatch(last.words(i)) for i in range(3))
+            or any(last.text[a['end']:b['start']].strip() for a,b in zip(last.parts,last.parts[1:]))
+            or not (impact:=HURTS_OPPONENT.match(sequence.text(pos+5) or ''))
+            or not (response:=LOUD_PAIN_RESPONSE.match(sequence.text(pos+6) or ''))):
+        return
+    names = sequence.names(scene)
+    injured = addressed_owners(impact['name'],names)
+    listener = addressed_owners(response['listener'],names)
+    if len(injured)!=1 or len(listener)!=1 or injured&listener or addressed_owners(response['injured'],names)!=injured:
+        return
+    victim, = injured
+    witness, = listener
+    if (compatible(sequence.roles[victim], response['victim'])
+            and compatible(sequence.roles[witness], heard['listener'])
+            and (proof := sequence.proof(pos, pos+6, scene, injured | listener))):
+        yield assignments(victim, first, last), proof, ()
+
+
+def injured_supplication(sequence,pos,scene):
+    row = sequence.row(pos,scene,2)
+    if not row or not (rise := INJURED_RISES.fullmatch(row.before)) or row.after.strip():
+        return
+    first,last = row.parts
+    if (not (tag:=INJURED_CROAK.fullmatch(row.text,first['end'],last['start']))
+            or not (stops:=INJURED_STOPS.fullmatch(sequence.text(pos-1) or ''))
+            or not (hurts:=INJURED_SPEAKER.search(sequence.text(pos-2) or ''))
+            or not (strike:=OPPONENT_STRIKES.match(sequence.text(pos+1) or ''))
+            or tag[1]!=rise['subject'] or stops[1].casefold()!=rise['subject']):
+        return
+    names = sequence.names(scene)
+    injured = addressed_owners(hurts['name'],names)
+    opponent = addressed_owners(rise['opponent'],names)
+    if len(injured)!=1 or len(opponent)!=1 or injured&opponent or addressed_owners(strike['name'],names)!=opponent:
+        return
+    owner, = injured
+    if compatible(sequence.roles[owner],tag[1]) and (proof:=sequence.proof(pos-2,pos+1,scene,injured|opponent)):
+        yield assignments(owner,row),proof,()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -806,10 +914,15 @@ def witnessed_turns(sequence, *, identity_revision=0):
                 yield from corrects_own_words_after_a_group_reaction(sequence,pos,scene)
             if identity_revision>=286:
                 yield from answers_between_tagged_turns(sequence,pos,scene)
+            if identity_revision>=311:
+                yield from identifies_the_voice_in_pain(sequence,pos,scene)
         elif len(group)==2:
             yield from refuses_addressed_instruction(sequence,pos,scene)
             yield from explains_own_comparison(sequence,pos,scene)
             if identity_revision>=243:
                 yield from greeting_after_silence(sequence,pos,scene,confirm_addressee=identity_revision>=247)
+            if identity_revision>=311:
+                yield from calls_out_to_fallen_companions(sequence,pos,scene)
+                yield from injured_supplication(sequence,pos,scene)
         elif len(group)==3:
             yield from repeats_out_loud(sequence,pos,scene)
