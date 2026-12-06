@@ -4564,6 +4564,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             auctions = list(witnessed_auction_catalogue(sequence))
             indefinite_descriptions.update(identifier for _, _, identifiers in auctions for identifier in identifiers)
             handoffs = chain(auctions, handoffs)
+        if identity_revision>=382:
+            from .dialogue_challenges import witnessed_arena_challenges
+            from .dialogue_companion_turns import witnessed_celebrations
+
+            arena_challenges = list(witnessed_arena_challenges(sequence))
+            indefinite_descriptions.update(identifier for _, _, identifiers in arena_challenges for identifier in identifiers)
+            handoffs = chain(arena_challenges, witnessed_celebrations(sequence), handoffs)
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

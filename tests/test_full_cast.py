@@ -14813,3 +14813,78 @@ def test_auction_bidder_recognition_checks_the_next_named_counterbid(counterbid)
         assert [q for q in new if q['parts'][0]['block']=='other'] == [q for q in old if q['parts'][0]['block']=='other']
     else:
         assert new == old
+
+
+
+@pytest.mark.parametrize('recognized', ['Pavel Maron', 'Hans Maron'])
+def test_challenger_uses_the_surname_role_when_the_opponent_recognizes_the_entrant(recognized):
+    lines = [
+        'Oren was loving it; he took a victory lap.',
+        '“Who’s next!” He roared. He even beat his chest. “Who’s next? I could beat any fighter alive!”',
+        'Several fighters leaned forward.',
+        'It turned out someone felt the same way. Because those words had hardly left Oren’s mouth '
+        'when an uneasy feeling rose from the other side of the crowd.',
+        'The feeling was unmistakable.',
+        '“Is that so?” said a deep, measured voice.',
+        'A powerful presence washed over the ring.',
+        'It silenced the crowd.',
+        'A man walked in from the edge of the crowd.',
+        'Pavel Maron',
+        'Essence Level 99',
+        'Signature Title: The Bear',
+        'The crowd fell silent.',
+        'Pavel leapt—and landed in the ring.',
+        'Then he looked at Oren. And spoke.',
+        '“I’m next.”',
+        '2. The Duel',
+        f'“{recognized}!” said Oren. “What a surprise!”',
+        'Silence followed.',
+        'Maron nodded. He met Oren’s eyes.',
+    ]
+    doc = Document('The arena', 'epub', 'crowd-challenge-and-recognition', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        'oren': {'label': 'Oren'}, 'maron': {'label': 'Maron'},
+        'full': {'label': 'Pavel Maron'},
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-494', 'faithful-499')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    assert [q['speaker'] for q in new if q['parts'][0]['block'] == '1'] == ['oren', 'oren']
+    response, = [q for q in new if q['parts'][0]['block'] == '5']
+    assert response['speaker'] == ('maron' if recognized == 'Pavel Maron' else 'full')
+    last_witness = response['attribution_witness']['parts'][-1]['block']
+    assert last_witness == ('19' if recognized == 'Pavel Maron' else '15')
+
+
+
+@pytest.mark.parametrize('apologizes', ['Lina', 'Felix'])
+def test_congratulations_after_a_hug_and_question_from_the_storyteller(apologizes):
+    lines = [
+        'Felix, meanwhile, gave him a big hug.',
+        '“You did it!” He beamed. He was so excited. “You saved the whole town!”',
+        'They all sat down.',
+        'Felix wanted to know how the fight went, so Pavel told him; Felix gasped the whole time. '
+        'Lina, meanwhile, fell off her chair laughing when he said how he ended up tripping Omar. '
+        'He frowned at her. “What?”',
+        f'“Sorry,” gasped {apologizes}. “You should never change.”',
+    ]
+    doc = Document('Dinner', 'epub', 'witnessed-celebration', [
+        Block(str(pos), line, {}) for pos, line in enumerate(lines)
+    ])
+    policy = {'full_cast': {'roles': {
+        name.casefold(): {'label': name} for name in ('Felix', 'Lina', 'Omar', 'Pavel')
+    }}}
+    before, after = [plan(doc, policy, rule_revision=rule)
+                     for rule in ('faithful-494', 'faithful-499')]
+    old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
+    assert [q['parts'] for q in new] == [q['parts'] for q in old]
+    assert [q['speaker'] for q in new if q['parts'][0]['block'] == '1'] == ['felix', 'felix']
+    question, = [q for q in new if q['parts'][0]['block'] == '3']
+    if apologizes == 'Lina':
+        assert question['speaker'] == 'pavel'
+        assert question['attribution_witness']['parts'][-1]['block'] == '4'
+    else:
+        assert question == next(q for q in old if q['parts'][0]['block'] == '3')

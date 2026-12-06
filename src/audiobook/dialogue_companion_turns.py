@@ -333,3 +333,71 @@ def witnessed_reunions(sequence):
             row = _source_paragraph((quotes[1],),scene,sequence.blocks,sequence.order,sequence.manual)
             if row and (favorite:=EXPRESSES_A_FAVORITE.fullmatch(row.words())):
                 yield from reacts_to_a_favorite_subject(sequence,pos,scene,row,favorite)
+
+
+GREETS_WITH_HUG = re.compile(
+    rf'(?P<name>{REPORT_NAME})(?:, meanwhile,)? (?:gave (?:him|her) a (?:big |quick )?hug|hugged (?:him|her))\.')
+CELEBRATES_SUCCESS = re.compile(r"you (?:did it|won|made it)[.!]", re.I)
+BEAMS_WITH_EXCITEMENT = re.compile(
+    r'[ \t]*(?P<speaker>He|She) beamed\.[ \t]+(?P=speaker) was (?:all |so |very )?excited\.[ \t]*')
+PRAISES_THE_FEAT = re.compile(r'\byou (?:saved|rescued|won|defeated|beat)\b', re.I)
+RETELLS_FIGHT = re.compile(
+    rf'(?P<listener>{REPORT_NAME}) (?:asked|wanted to know)\b[^.!?]{{3,95}}, '
+    rf'so (?P<name>{REPORT_NAME}) told (?:him|her)(?:[;,.][^.!?]{{6,125}})?\.')
+LAUGHS_AT_ACCOUNT = re.compile(
+    rf'(?:^|[.!?][ \t]+)(?P<name>{REPORT_NAME})(?:, meanwhile,)? [^.!?]{{3,100}}'
+    r'\blaugh(?:ing|ed) when (?:he|she) (?:said|told|described)\b')
+FROWNS_AT_LISTENER = re.compile(r'\b(?P<storyteller>He|She) frowned at (?P<listener>him|her)\.[ \t]*$')
+MENTIONED_OPPONENT = re.compile(
+    rf'\b(?:hitting|tripping|knocking down) (?P<name>{REPORT_NAME})\.')
+ASKS_WHY_LAUGH = re.compile(r'(?:what|what is it|why are you laughing)\?', re.I)
+APOLOGIZES_FOR_LAUGHING = re.compile(
+    rf'[ \t]*(?:gasped|said|stammered) (?P<name>{REPORT_NAME})\.[ \t]*')
+
+
+def cheered_after_hug(sequence, pos, scene, congratulations):
+    supporter = person(sequence, scene, GREETS_WITH_HUG.fullmatch(sequence.text(pos - 1) or ''))
+    beat = BEAMS_WITH_EXCITEMENT.fullmatch(gap(congratulations))
+    if (not supporter or not beat or congratulations.before.strip() or congratulations.after.strip()
+            or not compatible(sequence.roles[supporter], beat['speaker'].casefold())
+            or not PRAISES_THE_FEAT.search(congratulations.words())):
+        return
+    if proof := sequence.proof(pos - 1, pos, scene, {supporter}):
+        yield assignments(supporter, congratulations), proof, ()
+
+
+def storyteller_questions_laughter(sequence, pos, scene, question):
+    reaction = sequence.row(pos + 1, scene, 2)
+    account = RETELLS_FIGHT.match(question.before)
+    if (not reaction or not account or question.after.strip()
+            or reaction.before.strip() or reaction.after.strip()
+            or reaction.words(0).rstrip(',!.').casefold() != 'sorry'):
+        return
+    storyteller = person(sequence, scene, account)
+    entertained = person(sequence, scene, LAUGHS_AT_ACCOUNT.search(question.before))
+    listener = person(sequence, scene, {'name': account['listener']})
+    posture = FROWNS_AT_LISTENER.search(question.before)
+    if (not storyteller or not entertained or not listener or not posture
+            or len({storyteller, entertained, listener}) != 3
+            or entertained != person(sequence, scene, APOLOGIZES_FOR_LAUGHING.fullmatch(gap(reaction)))
+            or not compatible(sequence.roles[storyteller], posture['storyteller'].casefold())
+            or not compatible(sequence.roles[entertained], {'him':'he','her':'she'}[posture['listener']])):
+        return
+    participants = {storyteller, entertained, listener}
+    if referenced := person(sequence, scene, MENTIONED_OPPONENT.search(question.before)):
+        participants.add(referenced)
+    if proof := sequence.proof(pos, pos + 1, scene, participants):
+        yield assignments(storyteller, question), proof, ()
+
+
+def witnessed_celebrations(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2:
+            row = sequence.row(pos, scene, 2)
+            if row and CELEBRATES_SUCCESS.fullmatch(row.words(0)):
+                yield from cheered_after_hug(sequence, pos, scene, row)
+        elif len(group) == 1:
+            row = sequence.row(pos, scene, 1)
+            if row and ASKS_WHY_LAUGH.fullmatch(row.words()):
+                yield from storyteller_questions_laughter(sequence, pos, scene, row)

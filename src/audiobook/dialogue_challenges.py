@@ -5,6 +5,7 @@ import re
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
+from .dialogue_continuity import verified_parts
 from .dialogue_explanations import FIRST_PERSON
 from .dialogue_exchange import SECOND_PERSON
 from .dialogue_reactions import gap
@@ -409,3 +410,114 @@ def witnessed_group_orders(sequence):
         elif row:=sequence.row(pos,scene,2):
             yield from catches_breath_before_a_command(sequence,pos,scene,row)
             yield from reveals_a_location_after_deliberating(sequence,pos,scene,row)
+
+
+TAKES_VICTORY_LAP = re.compile(
+    rf'(?P<name>{REPORT_NAME}) (?:was loving it; he |grinned[.,][ \t]+(?:he |then )?)'
+    r'took (?:a little |a )victory lap\.')
+CALLS_NEXT_CHALLENGER = re.compile(r"(?:who(?:['’]s| is) next|any other challenger)[!?]", re.I)
+ROARS_AND_BEATS_CHEST = re.compile(
+    r'[ \t]*(?:He|She) (?:roared|bellowed|shouted)\.[ \t]+'
+    r'(?:He|She) (?:even )?beat (?:his|her) chest\.[ \t]*')
+BOASTS_HE_CAN_WIN = re.compile(r'\bI could beat (?:any|every)\b', re.I)
+PUBLIC_CHALLENGE_VOICE = re.compile(
+    r'[ \t]*said (?P<label>a (?:deep|low|clear|quiet))(?:, [a-z-]+)? voice\.[ \t]*')
+CHALLENGE_FROM_CROWD = re.compile(
+    rf"\bthose words had (?:hardly|just) left (?P<name>{REPORT_NAME})[’\x27]s mouth\b"
+    r'[^.!?]{3,180}\b(?:other side|edge|back) of the crowd\b')
+STEPS_OUT_FROM_CROWD = re.compile(
+    r'A (?:man|woman|figure) (?:strode|stepped|walked) (?:in |forward )?from the (?:edge|back|side) of the crowd\.')
+IDENTITY_LEVEL = re.compile(r'(?:Essence )?Level [0-9]+')
+TAKES_POSITION = re.compile(
+    rf'(?P<name>{REPORT_NAME})[—– ](?:leapt|stepped|walked|strode)(?:[—–]and landed| into| onto)'
+    r'[^.!?]{3,70}\b(?:ring|arena)\.')
+ADDRESSES_CHAMPION = re.compile(
+    rf'Then (?:he|she) (?:leveled (?:his|her) eyes at|looked at|faced) (?P<name>{REPORT_NAME})\.[ \t]+'
+    r'And spoke\.')
+DECLARES_NEXT = re.compile(r"I(?:['’]m| am) next[.!]", re.I)
+
+ARENA_SECTION = re.compile(r'[0-9]+\.[ \t]+[A-Z][^.!?\r\n]{3,90}')
+RECOGNIZES_CHALLENGER = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.')
+CHALLENGER_NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
+
+
+def arena_surname_confirmation(sequence, pos, full_name, challenger, opponent):
+    """Confirm a separate stored surname role when the same opponent names the entrant."""
+    if ' ' not in full_name or not ARENA_SECTION.fullmatch(sequence.text(pos + 11) or ''):
+        return None
+    group = sequence.turns.get(pos + 12, ())
+    if len(group) != 2:
+        return None
+    next_scene = group[0]['scene']
+    greeting = sequence.row(pos + 12, next_scene, 2)
+    nod = CHALLENGER_NODS.match(sequence.text(pos + 14) or '')
+    surname = full_name.rsplit(' ', 1)[-1]
+    if (not greeting or greeting.words(0).rstrip(',.!') != full_name
+            or person(sequence, next_scene, RECOGNIZES_CHALLENGER.match(gap(greeting))) != opponent
+            or not nod or nod['name'] != surname or sequence.turns.get(pos + 13)):
+        return None
+    short_role = person(sequence, next_scene, nod)
+    if short_role and short_role not in (challenger, opponent):
+        proof = sequence.proof(pos + 12, pos + 14, next_scene, {challenger, short_role, opponent})
+        if proof:
+            return short_role, verified_parts(sequence.blocks[pos + 11:pos + 12]) + proof
+
+
+def calls_for_next_challenger(sequence, pos, scene, call):
+    champion = person(sequence, scene, TAKES_VICTORY_LAP.fullmatch(sequence.text(pos - 1) or ''))
+    second_start = call.words().partition('?')[0] + '?'
+    if (not champion or call.before.strip() or call.after.strip()
+            or not CALLS_NEXT_CHALLENGER.fullmatch(second_start)
+            or not ROARS_AND_BEATS_CHEST.fullmatch(gap(call))
+            or not BOASTS_HE_CAN_WIN.search(call.words())):
+        return
+    if proof := sequence.proof(pos - 1, pos, scene, {champion}):
+        yield assignments(champion, call), proof, ()
+
+
+def challenger_emerges_from_crowd(sequence, pos, scene, reply):
+    origin = CHALLENGE_FROM_CROWD.search(sequence.text(pos - 2) or '')
+    opponent = person(sequence, scene, origin)
+    enters = sequence.text(pos + 3) or ''
+    identity = sequence.text(pos + 4) or ''
+    name = TAKES_POSITION.fullmatch(sequence.text(pos + 8) or '')
+    addresses = ADDRESSES_CHAMPION.fullmatch(sequence.text(pos + 9) or '')
+    declaration = sequence.row(pos + 10, scene, 1)
+    if (not opponent or not STEPS_OUT_FROM_CROWD.match(enters) or not name
+            or not IDENTITY_LEVEL.fullmatch(sequence.text(pos + 5) or '')
+            or person(sequence, scene, addresses) != opponent
+            or not bare(declaration) or not DECLARES_NEXT.fullmatch(declaration.words())
+            or any(sequence.turns.get(p) for p in range(pos + 1, pos + 10))):
+        return
+    challenger = person(sequence, scene, {'name': identity})
+    if (not challenger or challenger == opponent
+            or name['name'] not in {identity, identity.split()[0], identity.split()[-1]}):
+        return
+    fragment, = reply.quotes
+    current = sequence.roles.get(fragment['speaker'], {})
+    voice = PUBLIC_CHALLENGE_VOICE.fullmatch(reply.after)
+    participants = {opponent, challenger}
+    replaceable = ()
+    if current.get('label', '').casefold() == voice['label'] and current.get('scope_scene') == scene:
+        participants.add(fragment['speaker'])
+        replaceable = {fragment['id']}
+    if proof := sequence.proof(pos - 2, pos + 10, scene, participants,
+                               nonparticipants={'someone'}):
+        canonical = arena_surname_confirmation(sequence, pos, identity, challenger, opponent)
+        if canonical:
+            challenger, confirmation = canonical
+            proof.extend(confirmation)
+        yield assignments(challenger, reply), proof, replaceable
+
+
+def witnessed_arena_challenges(sequence):
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        if len(group) == 2:
+            row = sequence.row(pos, scene, 2)
+            if row and CALLS_NEXT_CHALLENGER.fullmatch(row.words(0)):
+                yield from calls_for_next_challenger(sequence, pos, scene, row)
+        elif len(group) == 1:
+            row = sequence.row(pos, scene, 1)
+            if row and not row.before.strip() and COUNTERS.fullmatch(row.words()) and PUBLIC_CHALLENGE_VOICE.fullmatch(row.after):
+                yield from challenger_emerges_from_crowd(sequence, pos, scene, row)
