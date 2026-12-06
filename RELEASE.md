@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows directly cued reactions through the same witnessed viewpoint. Intervening dialogue from another identified speaker preserves the narrator’s reading.
+
 - Full Cast grounds speakers in witnessed bout preparations and battle exchanges. Companion, scout and vision voices follow separate source cues through the surrounding action.
 
 - Full Cast uses emphasis together with named action to distinguish a character’s decisions from surrounding dialogue and narration.
