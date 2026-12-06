@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast follows a named actor through the actions around a reply, departure, or warning. Array result announcements follow the technician established for the same run.
+
 - Full Cast follows the named defender through a call for help and the named companion through objections. After a shared danger, a party leader’s printed actions ground the response.
 
 - Full Cast identifies the maker and recipient in a gift exchange from the printed dialogue. Marked combat reactions follow the named viewpoint and the action immediately around the line.
