@@ -213,6 +213,8 @@ The pronunciation router recognizes General American English, Indian English, an
 
 The biography writer and its reviewer use short excerpts of the character's attributed speech from different scenes. Hamr writes and checks the main character portrait separately from supporting biography sections. The portrait cites a recurring disposition or evidence from independent situations. A source statement about the speaker's pronunciation can reach voice design through an exact source range even when the biography omits it. A nearby introduction can also establish the speaking age and presentation when it clearly belongs to the person in the reporting clause.
 
+Hamr checks that a retrieved turning point belongs to the character whose biography it is writing. A description such as “she stays calm regardless of the danger” needs reviewed evidence that her composure is an enduring trait across levels of danger. Scenes showing how she responds to specific dangers can support a portrait grounded in those situations. The dossier flags uncertain material for review.
+
 A printed roster of high-schoolers can supply a youthful speaking age for an unambiguously named member who speaks in that scene. This source cue sets age alone and keeps the character’s other voice properties open.
 
 A character can give their speaking age in explicitly attributed dialogue. A short answer such as “I’m nine” needs an immediately preceding age question or estimate. When a child or teenager has one supported age in the portrayal, Hamr carries the exact age into the proposed voice brief. The dossier retains the age statement and any supporting question or estimate.
