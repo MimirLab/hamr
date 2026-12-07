@@ -138,3 +138,23 @@ def test_dimension_routing_rebinds_review_while_retaining_the_original_proposals
         assert packet['disposition_subject_revision']==prior['disposition_subject_revision']==3
     assert [p for p in before if 'disposition' not in p['facets']]==[
         p for p in after if not p.get('disposition_dimension_revision')]
+
+
+def test_narrated_property_checks_reuse_extraction_but_rebind_quoted_reviews():
+    doc=Document('The quay','text','quoted-properties',[
+        Block('intro','Mira greeted Jon at the quay.',{}),
+        Block('speech','“You have wings,” said Mira.',{})])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    before=list(cast_evidence.packets(graph,4096,role_evidence_revision=60))
+    after=list(cast_evidence.packets(graph,4096,role_evidence_revision=61))
+    old={packet['id']:packet for packet in before}
+    guarded=[packet for packet in after if packet.get('narrated_property_revision')]
+    assert guarded
+    for packet in guarded:
+        previous=old[packet['extraction_packet']]
+        assert packet['id']!=previous['id'] and packet['evidence']==previous['evidence']
+        assert packet['facets']==previous['facets'] and any(row['speech'] for row in packet['evidence'])
+    assert [packet for packet in before if not any(row['speech'] for row in packet['evidence'])]==[
+        packet for packet in after if not packet.get('narrated_property_revision')]

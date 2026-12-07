@@ -1,5 +1,7 @@
 # hamr development
 
+- Narrated biography properties receive an independent source check when their witnesses include dialogue. Body, background and acoustic descriptions stay separate from what somebody says about an addressee, while actual speech acts and quoted wording keep their own evidence route. Saved judgments refresh without replacing selected actors.
+
 - Semantically retrieved character passages require their own source identity witness before supplying biography facts. An unrelated pronoun paragraph no longer supplies personality, public demeanor or physical traits merely because it ranked highly in retrieval; named, spoken and verified viewpoint links remain usable.
 
 - Character evidence can retain a skill, magical aptitude, physical description or public persona in its appropriate biography category. A separate dimension judgment prevents a proposed personality claim from turning competence into temperament, while the original proposal and independent source review remain available.

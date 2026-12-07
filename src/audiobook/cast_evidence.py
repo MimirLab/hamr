@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 60
+ROLE_EVIDENCE_REVISION = 61
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1251,6 +1251,9 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         and row['retrieval'].get('character_link')=='candidate' for row in evidence):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     boundary['check_retrieved_subject'] = True
+                if role_evidence_revision>=61 and any(row['speech'] for row in evidence):
+                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    boundary['narrated_property_revision'] = 1
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,

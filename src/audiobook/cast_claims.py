@@ -2148,6 +2148,23 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                     verdicts[identifier] = 'ambiguous'
             if ownership:
                 observed = {**(observed or {}),'disposition_subject_reviews':ownership}
+        if packet.get('narrated_property_revision') and not subject_repair:
+            from . import cast_narrated_property
+
+            property_reviews = {}
+            for row in eligible.values():
+                identifier = row['id']
+                if verdicts[identifier]!='supported':
+                    continue
+                prepared = cast_narrated_property.request(proposed[identifier],witnesses[identifier],by_id,labels)
+                if prepared is None:
+                    continue
+                audit = cast_narrated_property.review(acquire,prepared)
+                property_reviews[identifier] = audit
+                if not cast_narrated_property.confirmed(audit,prepared,row['role']):
+                    verdicts[identifier] = 'ambiguous'
+            if property_reviews:
+                observed = {**(observed or {}),'narrated_property_reviews':property_reviews}
         if packet.get('review_exact_witnesses') and not subject_repair:
             checks = review_reused_witnesses(acquire,eligible.values(),verdicts,validity,witnesses,by_id)
             if checks:
@@ -2229,7 +2246,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
             result = review(acquire,packet,evidence,claims)
         primed = full_window and result[-1] is not None and not (
             {'subject_scope_retry','portrayal_scope_review','exact_witness_review','outlook_time_review',
-             'disposition_subject_reviews','character_dimension_reviews'} & result[-1].keys())
+             'disposition_subject_reviews','character_dimension_reviews','narrated_property_reviews'} & result[-1].keys())
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
@@ -2550,6 +2567,14 @@ def accepted(packets, ledger):
                     if prepared is not None:
                         audit = (window.get('judgment') or {}).get('disposition_subject_reviews',{}).get(claim['id'])
                         if not cast_disposition_subject.confirmed(audit,prepared,claim['role']):
+                            verdict = 'ambiguous'
+                if verdict=='supported' and packet.get('narrated_property_revision'):
+                    from . import cast_narrated_property
+
+                    prepared = cast_narrated_property.request(proposed_claim,proof,evidence,packet['labels'])
+                    if prepared is not None:
+                        audit = (window.get('judgment') or {}).get('narrated_property_reviews',{}).get(claim['id'])
+                        if not cast_narrated_property.confirmed(audit,prepared,claim['role']):
                             verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'

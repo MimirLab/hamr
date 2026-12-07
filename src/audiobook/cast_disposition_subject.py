@@ -31,11 +31,16 @@ PROMPT = (
 
 def request(claim, proof, evidence, labels, *, revision=1):
     """Check multi-person narration and newer dispositions supported by speech."""
+    if claim['facet']!='disposition' or claim['basis'] not in ('narrator_assertion','observed_behavior'):
+        return None
+    return narrated_property(claim,proof,evidence,labels,revision=revision)
+
+
+def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty=False, include_reporting=False):
+    """Build an owner-neutral property check from the exact unspoken witnesses."""
     from .cast_claims import NARRATOR_FRAME,printed_subject,witness_narration
     from .cast_evidence import NAME_CONTINUATION
 
-    if claim['facet']!='disposition' or claim['basis'] not in ('narrator_assertion','observed_behavior'):
-        return None
     sources=[]
     roles=set()
     spoken_roles=set()
@@ -44,7 +49,8 @@ def request(claim, proof, evidence, labels, *, revision=1):
     for span in proof:
         row=evidence[span['evidence']]
         start,end=span['start'],span['end']
-        spoken=[*row['speech'],*row.get('reporting',()),*row.get('unresolved_reports',())]
+        spoken=[*row['speech'],*(row.get('reporting',()) if not include_reporting else ()),
+                *row.get('unresolved_reports',())]
         if revision>=2:
             for speech in row['speech']:
                 if start<speech['end'] and speech['start']<end:
@@ -82,7 +88,7 @@ def request(claim, proof, evidence, labels, *, revision=1):
             break
         end=word.end()
     property_text=statement[end:].strip()
-    if not property_text or not sources:
+    if not property_text or not sources and not allow_empty:
         return {'error':'unresolved_property_source'}
     state={'property':property_text,'exact_narration':sources,'people':list(choices)}
     return {'input_sha256':key([revision,state,choices]),'state':state,'choices':choices,
