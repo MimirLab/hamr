@@ -4496,7 +4496,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=355:
             from .dialogue_challenges import witnessed_group_orders
 
-            handoffs = chain(witnessed_group_orders(sequence),handoffs)
+            handoffs = chain(witnessed_group_orders(sequence,include_opening=identity_revision>=430),handoffs)
         if identity_revision>=356:
             from .cast_sequence import witnessed_quiet_visit
 

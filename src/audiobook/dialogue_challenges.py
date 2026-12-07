@@ -364,13 +364,13 @@ def confronts_a_bystander(sequence, pos, scene, query):
         yield [*assignments(role,query,response),(complaint.quotes[1],role)],proof,()
 
 
-def catches_breath_before_a_command(sequence, pos, scene, row):
+def catches_breath_before_a_command(sequence, pos, scene, row, *, include_opening=False):
     if row.before.strip() or not CALMS_THE_GROUP.search(row.words()) or not (tag:=BREATHLESS_TAG.fullmatch(gap(row))):
         return
     role = person(sequence,scene,CATCHES_BREATH.search(sequence.text(pos-1) or ''))
     if (role and compatible(sequence.roles[role],tag['subject'].casefold())
             and (proof:=sequence.proof(pos-1,pos,scene,{role}))):
-        yield [(row.quotes[1],role)],proof,()
+        yield (assignments(role,row) if include_opening else [(row.quotes[1],role)]),proof,()
 
 
 def laughs_before_offering_item(sequence, pos, scene, row):
@@ -401,14 +401,14 @@ def reveals_a_location_after_deliberating(sequence, pos, scene, row):
         yield assignments(role,row),proof,()
 
 
-def witnessed_group_orders(sequence):
+def witnessed_group_orders(sequence, *, include_opening=False):
     for pos,quotes in sequence.turns.items():
         scene = quotes[0]['scene']
         if row:=sequence.row(pos,scene,1):
             yield from confronts_a_bystander(sequence,pos,scene,row)
             yield from laughs_before_offering_item(sequence,pos,scene,row)
         elif row:=sequence.row(pos,scene,2):
-            yield from catches_breath_before_a_command(sequence,pos,scene,row)
+            yield from catches_breath_before_a_command(sequence,pos,scene,row,include_opening=include_opening)
             yield from reveals_a_location_after_deliberating(sequence,pos,scene,row)
 
 

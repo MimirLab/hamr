@@ -1,5 +1,7 @@
 # hamr development
 
+- An interrupted, gasped command keeps both quoted halves with its source-witnessed speaker, while the reporting clause stays with the narrator.
+
 - Full Cast distinguishes explicitly narrated hyperventilation from ordinary breathlessness, asking for a tight, shaky opening and short breaths in the character's existing voice.
 
 - Full Cast writes smaller analysis checkpoints during intake and dossier repairs. Existing checkpoints remain resumable, and each saved decision keeps its original verification digest.
