@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 54
+ROLE_EVIDENCE_REVISION = 55
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1213,9 +1213,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         and any(has_role_narration(row,role,outside_dialogue=True) for row in evidence)):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     boundary['review_exact_witnesses'] = True
+                # A bounded narrator-description window is not a choice episode.
+                # Its named subject can be an apposition inside another actor's
+                # sentence; the ordinary source/subject review still applies.
                 if role_evidence_revision>=29 and episode is not None:
                     previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
                     boundary['check_episode_actor'] = True
+                    if role_evidence_revision>=55 and boundary.get('narrated_disposition'):
+                        previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                        boundary.pop('check_episode_actor')
                 if group=='outlook':
                     boundary['check_episode_actor'] = True
                     if role_evidence_revision>=32:

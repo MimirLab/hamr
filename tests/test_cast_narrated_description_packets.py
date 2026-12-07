@@ -69,3 +69,29 @@ def test_new_topic_retains_description_and_preserves_all_earlier_packets():
     # Retrieval cannot assign a voice or change the original document.
     assert graph.blocks['intro'].source==intro
     assert graph.discovery['quotation_fragments']==owners
+
+
+def test_bounded_narrator_description_is_not_an_action_episode():
+    intro=('Jon escaped with help from Mira Vale, a cheerful, prank-playing '
+           'new friend, and defeated the tyrant.')
+    doc=Document('The quay','text','apposition-not-episode',[
+        Block('intro',intro,{}),
+        *[Block('b'+str(i),f'“Turn to page {i+1},” said Mira.',{}) for i in range(10)]])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    before=list(cast_evidence.packets(graph,4096,role_evidence_revision=54))
+    after=list(cast_evidence.packets(graph,4096,role_evidence_revision=55))
+    old=next(p for p in before if p.get('narrated_disposition'))
+    current=next(p for p in after if p.get('narrated_disposition'))
+    assert old['check_episode_actor']
+    assert 'check_episode_actor' not in current
+    for guard in ('named_subject_witnesses','claim_scope','check_narrated_subject','review_exact_witnesses'):
+        assert current.get(guard)==old.get(guard)
+    assert current['named_subject_witnesses']
+    assert current['review_exact_witnesses']
+    assert current['extraction_packet']==old['id']
+    assert current['evidence']==old['evidence']
+    # All ordinary/choice packets keep their exact identities and guards.
+    assert [p for p in before if not p.get('narrated_disposition')]==[
+        p for p in after if not p.get('narrated_disposition')]
