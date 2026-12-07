@@ -422,6 +422,8 @@ For a narrated observation introduced by a time clause, the dossier also checks 
 
 A quoted title stays with the person who uses it. The dossier checks that direction when a passive description of the address continues into a reply.
 
+A feeling attributed to “you” in dialogue describes the listener. It needs a separate first-person statement, a named narrator observation, or an explicit self-address before it can establish the same feeling for the speaker. Fresh and saved dossier judgments receive this check.
+
 First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
 When a saved cast has stale evidence, `hamr resume JOB` refreshes the affected dossiers before rendering. Hamr checks for stale evidence during book preparation and after reading and speaker repairs. It reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.

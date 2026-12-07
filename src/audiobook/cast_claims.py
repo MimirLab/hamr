@@ -64,6 +64,18 @@ PASSIVE_QUOTED_ADDRESS_AS = re.compile(
     r'\s+(?:is|was|are|were|(?:has|have|had) been)\s+(?:addressed as|called|hailed as)\s+'
     r'["“‘\'](?P<title>[^"”‘’\'\n]{1,64})["”’\']\s+by\s+(?P<sender>[^.!?]{1,80}?)'
     r'(?=\s*(?:[,;.!?]|(?:and|but|while|whereas)\b|$))',re.I)
+EXPERIENCER_STATE = re.compile(
+    r"\s*(?:…|\.{2,}|—)?\s*(?:am|is|are|was|were|has been|have been|had been|['’](?:m|re|s))"
+    r"(?P<contracted_not>n['’]t)?\s+(?:(?P<negative>not|never)\s+)?"
+    r'(?:(?:really|very|quite|so|still)\s+){0,2}'
+    r'(?P<state>afraid|scared|frightened|terrified|angry|furious|worried|concerned|'
+    r'proud|ashamed|jealous|envious|fond|impressed|disappointed|annoyed|grateful|'
+    r'happy|sad|excited|bored|confident|nervous|calm)\b',re.I)
+SPOKEN_STATE_PERSON = re.compile(
+    r'(?:^|(?<=[.!?;,]))\W*(?:(?:and|but|well|then)\s+)?(?P<person>I|you)\b',re.I)
+SELF_ADDRESS = re.compile(
+    r'\s+(?:(?:told|assured|reminded)\s+|(?:said|whispered|muttered)\s+to\s+)'
+    r'(?:himself|herself|themselves)\b',re.I)
 CLAIMED_COMPARISON = re.compile(r'\s+(?:compar(?:e[sd]?)|liken(?:s|ed)?)\b',re.I)
 CLAIMED_VIEWING_CLAUSE = re.compile(
     r'\b(?:while|when)\s+(?:observing|seeing|watching|looking at)\b',re.I)
@@ -1447,10 +1459,69 @@ def borrowed_narrated_perspective(claim, proof, evidence, labels):
     return unanchored
 
 
+def borrowed_spoken_state(claim, proof, evidence, labels):
+    """A feeling attributed to 'you' does not establish the speaker's feeling."""
+    if claim['stance'] not in ('asserted','claimed','inferred'):
+        return False
+    role = claim['role']
+    statement = NARRATOR_FRAME.sub('',claim['statement'])
+    subject,offset = printed_subject(statement,{labels[role]:role})
+    state = EXPERIENCER_STATE.match(statement,offset)
+    if subject!=role or not state:
+        return False
+
+    def same_state(match):
+        return (match and match['state'].casefold()==state['state'].casefold()
+                and bool(match['negative'] or match['contracted_not'])
+                    ==bool(state['negative'] or state['contracted_not']))
+
+    borrowed = False
+    for part in proof:
+        row = evidence[part['evidence']]
+        source = row['source']['text']
+        start,end = part['start'],part['end']
+        spans = [*row['speech'],*row.get('reporting',())]
+        boundaries = sorted({start,end,*(max(start,min(end,mark[edge]))
+                                        for mark in spans for edge in ('start','end'))})
+        for first,last in zip(boundaries,boundaries[1:]):
+            if (crosses_unverified_evidence(row,first,last)
+                    or any(mark['start']<last and first<mark['end'] for mark in spans)):
+                continue
+            for sentence in sentence_spans(source[first:last]):
+                text = source[first+sentence['start']:first+sentence['end']]
+                actor,offset = printed_subject(text,{labels[role]:role})
+                if actor==role and same_state(EXPERIENCER_STATE.match(text,offset)):
+                    return False
+        for speech in row['speech']:
+            first,last = max(start,speech['start']),min(end,speech['end'])
+            if (first>=last or speech['speaker']!=role
+                    or not witnessed_participant_speech(row,speech,proof)):
+                continue
+            text = source[first:last]
+            for person in SPOKEN_STATE_PERSON.finditer(text):
+                if not same_state(EXPERIENCER_STATE.match(text,person.end())):
+                    continue
+                if person['person'].casefold()=='i':
+                    return False
+                # Explicitly addressing oneself can also establish the experiencer.
+                for tag in row.get('reporting',()):
+                    if (speech['end']<=tag['start']<tag['end']
+                            and not source[speech['end']:tag['start']].strip()
+                            and any(p['evidence']==row['id']
+                                    and p['start']<=tag['start']<tag['end']<=p['end'] for p in proof)
+                            and any(mark['role']==role and tag['start']<=mark['start']<mark['end']<=tag['end']
+                                    and SELF_ADDRESS.match(source,mark['end'],tag['end'])
+                                    for mark in row['mentions'])):
+                        return False
+                borrowed = True
+    return borrowed
+
+
 def missing_claim_participant(claim, proof, evidence, labels):
     return (reversed_address(claim,proof,evidence,labels)
             or borrowed_spoken_inference(claim,proof,evidence,labels)
-            or borrowed_narrated_perspective(claim,proof,evidence,labels))
+            or borrowed_narrated_perspective(claim,proof,evidence,labels)
+            or borrowed_spoken_state(claim,proof,evidence,labels))
 
 
 def another_characters_motive(claim, packet, *, reason_clause=True):

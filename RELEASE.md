@@ -1,5 +1,7 @@
 # hamr development
 
+- Character dossiers keep a feeling attributed to “you” separate from the speaker's own state, including in saved model judgments. Independent first-person or named narration can still establish that state.
+
 - Character evidence retrieval searches the same characterization questions used by dossier extraction, including narrated contrasts between a public persona and the person beneath it.
 
 - Character dossiers preserve who uses a quoted title when a passive description continues into a reply.
