@@ -12,6 +12,7 @@ from audiobook.planner import plan
     ('Mira was panting.', 'she gasped,', '', True),
     ('Mira was no longer hyperventilating.', 'she gasped,', '', False),
     ('Mira remembered that Nora was hyperventilating.', 'she gasped,', '', False),
+    ('Mira was still hyperventilating.', 'he gasped,', '', False),
     ('Mira was still hyperventilating.', 'Nora gasped,', '', False),
     ('Mira was still hyperventilating.', 'she gasped,', ' said Nora.', False),
     ('Mira was still hyperventilating. Nora walked over.', 'she gasped,', '', False),

@@ -364,13 +364,36 @@ def confronts_a_bystander(sequence, pos, scene, query):
         yield [*assignments(role,query,response),(complaint.quotes[1],role)],proof,()
 
 
+def conflicting_reported_pronoun(sequence, pos, scene, role, pronoun):
+    """Protect an earlier named speech tag followed directly by He or She."""
+    for index in range(max(0,pos-4),pos):
+        prior = sequence.row(index,scene,1)
+        if (not prior or prior.quotes[0]['speaker']!=role
+                or prior.quotes[0].get('basis')!='explicit_reporting_clause'):
+            continue
+        for start,end,subject in sequence.subjects(index,scene):
+            if subject!=role or start<prior.parts[0]['end']:
+                continue
+            left,right = prior.text[prior.parts[0]['end']:start],prior.text[end:]
+            if not left.strip():
+                report = re.match(r'[ \t]+(?:said|asked|replied|answered)\.[ \t]+(?P<pronoun>He|She)\b',right)
+            elif re.fullmatch(r'[ \t]*(?:said|asked|replied|answered)[ \t]+',left):
+                report = re.match(r'\.[ \t]+(?P<pronoun>He|She)\b',right)
+            else:
+                continue
+            if report and report['pronoun'].casefold()!=pronoun:
+                return True
+    return False
+
+
 def catches_breath_before_a_command(sequence, pos, scene, row, *, include_opening=False):
     if row.before.strip() or not CALMS_THE_GROUP.search(row.words()) or not (tag:=BREATHLESS_TAG.fullmatch(gap(row))):
         return
     role = person(sequence,scene,CATCHES_BREATH.search(sequence.text(pos-1) or ''))
     if (role and compatible(sequence.roles[role],tag['subject'].casefold())
             and (proof:=sequence.proof(pos-1,pos,scene,{role}))):
-        yield (assignments(role,row) if include_opening else [(row.quotes[1],role)]),proof,()
+        opening = include_opening and not conflicting_reported_pronoun(sequence,pos,scene,role,tag['subject'])
+        yield (assignments(role,row) if opening else [(row.quotes[1],role)]),proof,()
 
 
 def laughs_before_offering_item(sequence, pos, scene, row):

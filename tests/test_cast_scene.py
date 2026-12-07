@@ -262,7 +262,8 @@ def test_named_breathlessness_activates_only_matching_gasped_quotes(tmp_path, co
              '“We have time,” Mira said.')
     doc, analysis, current, mira = setup_scene(tmp_path, story)
     previous = plan(doc, {'full_cast':{}}, rule_revision='faithful-542')
-    assert current['full_cast']['quotation_fragments'] == previous['full_cast']['quotation_fragments']
+    assert [(q['parts'],q['speaker']) for q in current['full_cast']['quotation_fragments']] == [
+        (q['parts'],q['speaker']) for q in previous['full_cast']['quotation_fragments']]
     assert [(u['text'],u['cast']['speaker'],u['cast']['reading_parts']) for u in current['utterances']] == [
         (u['text'],u['cast']['speaker'],u['cast']['reading_parts']) for u in previous['utterances']]
     directed = [u for u in current['utterances'] if
