@@ -82,13 +82,13 @@ def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty
     statement=NARRATOR_FRAME.sub('',claim['statement'])
     subject,end=printed_subject(statement,names)
     possessive=False
-    if subject is None and allow_possessive:
+    if allow_possessive:
         # Possessors are not grammatical action subjects. Keep this support
         # local to property review and retain the whole possessed predicate;
         # "her daughter's wings" must never turn into "she has wings".
         for name in sorted(names,key=len,reverse=True):
             match=re.match(re.escape(name)+r"['’]s\b",statement,re.I)
-            if match:
+            if match and match.end()>end:
                 subject,end=names[name],match.end()
                 possessive=True
                 break
