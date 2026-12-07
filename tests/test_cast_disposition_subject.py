@@ -104,3 +104,82 @@ def test_quoted_descriptions_are_excluded_from_the_independent_narrator_request(
     row['speech']=[{'speaker':'nola','basis':'direct_attribution','start':18,'end':len(row['source']['text'])}]
     prepared=cast_disposition_subject.request(claim,proof,{'line':row},packet['labels'])
     assert 'cheerful' not in ' '.join(prepared['state']['exact_narration'])
+
+
+def quoted_fixture(statement='Mira is stubborn.', *, basis='narrator_assertion', narration='She nodded sagely.'):
+    words='“You would refuse to lose. You are too stubborn,” '
+    text=words+narration
+    row={'id':'line','source':{'block':'line','start':0,'end':len(text),'text':text},
+         'chapter':'one','scene':1,'mentions':[],
+         'speech':[{'speaker':'mira','basis':'direct_attribution','start':0,'end':len(words)}]}
+    packet={'id':'quoted','role':'mira','labels':{'mira':'Mira','jon':'Jon'},'evidence':[row],
+            'facets':['disposition'],'question':'Describe this person.',
+            'review_disposition_subject':True,'disposition_subject_revision':2}
+    claim={'facet':'disposition','basis':basis,'scope':'unclear','stance':'asserted',
+           'statement':statement,'role':'mira','related_role':'jon','support':['line']}
+    claim['id']=key(claim)[:24]
+    return packet,claim,[{'evidence':'line','start':0,'end':len(text)}]
+
+
+class QuotedReviewer:
+    def __init__(self,people=()):self.people=list(people);self.requests=[]
+
+    def decide(self,messages,schema,tokens):
+        self.requests.append((messages,schema))
+        if 'people' in schema['properties']:
+            state=json.loads(messages[1]['content'])
+            assert state['people']==['Mira']
+            assert state['exact_narration']==['She nodded sagely.']
+            assert 'You' not in ' '.join(state['exact_narration'])
+            return {'people':self.people},{}
+        lines=schema['properties']['c1']['properties']['witnesses']['items']['enum']
+        return {'c1':{'verdict':'supported','scope':'unclear','witnesses':lines}},{}
+
+
+@pytest.mark.parametrize('statement',['Mira is stubborn.','Mira refuses to lose.'])
+def test_second_person_disposition_is_not_given_to_its_speaker_in_fresh_or_cached_review(statement):
+    packet,claim,_=quoted_fixture(statement)
+    original_speech=deepcopy(packet['evidence'][0]['speech'])
+    model=QuotedReviewer()
+    result=cast_claims.review(lambda:model,packet,packet['evidence'],[claim])
+    assert result[0][claim['id']]=='ambiguous'
+    assert len(model.requests)==2
+    saved=ledger(packet,claim,result)
+    assert not cast_claims.accepted([packet],saved)['mira']['claims']
+    window=next(iter(saved['packets']['quoted']['windows'].values()))
+    window['verdicts'][claim['id']]='supported'
+    window['judgment'].pop('disposition_subject_reviews')
+    assert not cast_claims.accepted([packet],saved)['mira']['claims']
+    assert packet['evidence'][0]['speech']==original_speech
+
+
+def test_empty_narration_cannot_establish_a_narrated_disposition():
+    packet,claim,proof=quoted_fixture(narration='')
+    prepared=cast_disposition_subject.request(claim,proof,{'line':packet['evidence'][0]},
+                                             packet['labels'],revision=2)
+    assert prepared=={'error':'unresolved_property_source'}
+
+
+def test_first_person_self_report_keeps_its_separate_source_review():
+    packet,claim,proof=quoted_fixture(statement='Mira refuses to lose.',basis='self_report')
+    packet['evidence'][0]['source']['text']=packet['evidence'][0]['source']['text'].replace('You','I  ')
+    assert cast_disposition_subject.request(claim,proof,{'line':packet['evidence'][0]},
+                                             packet['labels'],revision=2) is None
+
+
+def test_revision_one_keeps_its_previous_no_named_narrator_contract():
+    packet,claim,proof=quoted_fixture()
+    assert cast_disposition_subject.request(claim,proof,{'line':packet['evidence'][0]},packet['labels']) is None
+    named,claim,proof=fixture()
+    prepared=cast_disposition_subject.request(claim,proof,{'line':named['evidence'][0]},named['labels'])
+    assert prepared['input_sha256']==key([1,prepared['state'],prepared['choices']])
+
+
+def test_a_quote_does_not_erase_an_independently_named_narrator_trait():
+    packet,claim,proof=quoted_fixture(narration='Mira was a stubborn, irrepressible companion.')
+    row=packet['evidence'][0];start=row['source']['text'].index('Mira')
+    row['mentions']=[{'role':'mira','start':start,'end':start+4}]
+    prepared=cast_disposition_subject.request(claim,proof,{'line':row},packet['labels'],revision=2)
+    assert prepared['state']['exact_narration']==['Mira was a stubborn, irrepressible companion.']
+    audit={'input_sha256':prepared['input_sha256'],'people':['mira']}
+    assert cast_disposition_subject.confirmed(audit,prepared,'mira')

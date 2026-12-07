@@ -2110,7 +2110,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 identifier = row['id']
                 if verdicts[identifier]!='supported':
                     continue
-                prepared = cast_disposition_subject.request(row,witnesses[identifier],by_id,labels)
+                prepared = cast_disposition_subject.request(row,witnesses[identifier],by_id,labels,
+                    revision=packet.get('disposition_subject_revision',1))
                 if prepared is None:
                     continue
                 audit = cast_disposition_subject.review(acquire,prepared)
@@ -2492,7 +2493,8 @@ def accepted(packets, ledger):
                 if verdict=='supported' and packet.get('review_disposition_subject'):
                     from . import cast_disposition_subject
 
-                    prepared = cast_disposition_subject.request(claim,proof,evidence,packet['labels'])
+                    prepared = cast_disposition_subject.request(claim,proof,evidence,packet['labels'],
+                        revision=packet.get('disposition_subject_revision',1))
                     if prepared is not None:
                         audit = (window.get('judgment') or {}).get('disposition_subject_reviews',{}).get(claim['id'])
                         if not cast_disposition_subject.confirmed(audit,prepared,claim['role']):

@@ -1,5 +1,7 @@
 # hamr development
 
+- Narrated personality checks keep a quoted description of an addressee separate from the speaker's own disposition, including saved judgments. Uncertain dispositions stay outside the central archetype; independent narration and self-reports keep their existing evidence routes.
+
 - Listening packs can target the dedicated cast review without appearing in the general listening mailbox. Moving a registered pack preserves its recordings, choices, comments and completion history.
 
 - Full Cast recognizes bounded audience reactions from printed crowd and vocal cues. Anonymous onlookers receive a local supporting cast role, keeping the person they discuss and nearby narrator prose separate without inventing a shared personal biography.

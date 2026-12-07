@@ -46,6 +46,13 @@ def test_explicit_personality_is_not_crowded_out_by_routine_claims():
     assert next(iter(selected))=='temperament'
 
 
+def test_an_unclear_disposition_cannot_ride_along_with_a_supported_archetype():
+    cards={'temperament':trait(),'unclear':{**trait('unclear'),'id':'unclear',
+                                          'statement':'Mira is stubborn.'}}
+    assert list(cast_persona.archetype_claims(cards,evidence()))==['temperament']
+    assert 'unclear' in cast_persona.archetype_claims(cards,evidence(),disposition_scope=False)
+
+
 def test_direct_trait_survives_an_abstaining_biography_writer_and_does_not_act_every_scene():
     biography={'claims':[trait()],'sections':[]}
     projection,_=cast_actor.project({'id':'mira','label':'Mira'},biography,casting_inference=True)

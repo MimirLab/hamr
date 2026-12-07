@@ -95,3 +95,25 @@ def test_bounded_narrator_description_is_not_an_action_episode():
     # All ordinary/choice packets keep their exact identities and guards.
     assert [p for p in before if not p.get('narrated_disposition')]==[
         p for p in after if not p.get('narrated_disposition')]
+
+
+def test_quote_subject_review_has_a_new_packet_binding_and_reuses_only_extraction():
+    doc=Document('The quay','text','quoted-personality',[
+        Block('intro','Mira, a cheerful newcomer, greeted Jon.',{}),
+        Block('speech','“You are too stubborn,” said Mira.',{})])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    old=list(cast_evidence.packets(graph,4096,role_evidence_revision=56))
+    new=list(cast_evidence.packets(graph,4096,role_evidence_revision=57))
+    before={p['id']:p for p in old}
+    changed=[p for p in new if p.get('disposition_subject_revision')==2]
+    assert changed
+    for packet in changed:
+        previous=before[packet['extraction_packet']]
+        assert previous['review_disposition_subject']
+        assert 'disposition_subject_revision' not in previous
+        assert packet['id']!=previous['id']
+        assert packet['evidence']==previous['evidence']
+    assert [p for p in new if not p.get('review_disposition_subject')]==[
+        p for p in old if not p.get('review_disposition_subject')]

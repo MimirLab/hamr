@@ -13,7 +13,7 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 31
+REVISION = 32
 # Revision 24 changes the archetype request; saved earlier writing stays source-bound.
 WRITING_REVISION = 24
 CHARACTER_FACETS = {'disposition', 'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
@@ -609,11 +609,12 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
     return sections,observation
 
 
-def archetype_claims(claims, evidence, *, repeated_sites=None):
+def archetype_claims(claims, evidence, *, repeated_sites=None, disposition_scope=True):
     """Keep recurring character evidence and give independent situations room in the request."""
     candidates = [claim for claim in claims.values()
                   if claim['facet'] in TOPIC_FACETS['archetype']
                   and claim['scope']!='temporary_state'
+                  and not (disposition_scope and claim['facet']=='disposition' and claim['scope']=='unclear')
                   and not body_outcome(claim,evidence)
                   and claim['stance'] not in ('denied','hypothetical')]
     candidates.sort(key=lambda claim: (claim['facet']!='disposition',claim['facet'] not in CHARACTER_FACETS,
@@ -845,7 +846,8 @@ def complete(acquire, results, labels, ledger, checkpoint, *, series=None):
                 item['error'] = error.code
             checkpoint()
 
-        candidates = archetype_claims(claims,row['evidence'],repeated_sites=repeated_sites)
+        candidates = archetype_claims(claims,row['evidence'],repeated_sites=repeated_sites,
+                                     disposition_scope=ledger.get('persona_revision',REVISION)>=32)
         if linked or relevant_topic('archetype',candidates.values(),row['evidence'],repeated_sites=repeated_sites):
             section_group(candidates,archetype=True)
         if claims:
