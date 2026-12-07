@@ -970,7 +970,7 @@ def test_a_narrator_aside_stays_in_context_without_becoming_actor_action(tmp_pat
 def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(tmp_path):
     from reportlab.pdfgen.canvas import Canvas
 
-    from audiobook import cast_claims, cast_persona, cast_scene
+    from audiobook import cast_claims, cast_persona, cast_scene, cast_narrated_property
     from audiobook.cast_evidence import ROLE_EVIDENCE_REVISION, packets
     from audiobook.full_cast import Analysis
 
@@ -1014,8 +1014,26 @@ def test_a_narrated_action_supports_the_resumed_turn_without_inventing_a_habit(t
         witnesses[identifier] = proof
 
     wrong,misclassified,_,habit = claims
+    class PropertyReader:
+        def decide(self,messages,schema,budget):
+            fields=set(schema['properties'])
+            if fields=={'kind'}:
+                return {'kind':'property'},{}
+            if fields=={'stated'}:
+                source=json.loads(messages[1]['content'])
+                assert source['exact_narration']
+                return {'stated':'yes'},{}
+            assert fields=={'people'}
+            return {'people':['Vera']},{}
+
+    audits={}
+    for claim in claims[2:]:
+        prepared=cast_narrated_property.request(claim,witnesses[claim['id']],evidence,packet['labels'])
+        assert prepared is not None
+        audits[claim['id']]=cast_narrated_property.review(lambda:PropertyReader(),prepared)
     window = {'evidence':list(evidence),'claims':claims,'witnesses':witnesses,
-              'verdicts':dict.fromkeys(witnesses,'supported')}
+              'verdicts':dict.fromkeys(witnesses,'supported'),
+              'judgment':{'narrated_property_reviews':audits}}
     ledger = {'revision':cast_claims.REVISION,'personas':{},
               'packets':{packet['id']:{'windows':{'proof':window}}}}
     dossier = cast_claims.accepted([packet],ledger)
@@ -1263,7 +1281,7 @@ def test_titled_names_inside_a_quote_do_not_supply_narrated_family_evidence(tmp_
 
 
 @pytest.mark.parametrize('previous_revision',[5,6])
-def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(
+def test_historical_dossiers_upgrade_without_repeating_speaker_reviews(
     tmp_path,local_model,monkeypatch,previous_revision,
 ):
     from audiobook import cast_evidence
@@ -1287,6 +1305,9 @@ def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(
     assert cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)['full_cast']['analysis']['sha256']==saved['sha256']
     writejson(checkpoint,{**saved,'complete':False})
     local_model.clear()
+    # This fixture covers the original 5/6→7 upgrade, where Jon's packet
+    # stays identical. Later source-review revisions intentionally rebind it.
+    monkeypatch.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',7)
     result = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     receipt = result['full_cast']['analysis']
     assert receipt['role_evidence_revision']==cast_evidence.ROLE_EVIDENCE_REVISION
@@ -2371,6 +2392,8 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
     def deliberate(self,messages,schema,limit):
         payload = json.loads(messages[1]['content'])
         calls.append(payload)
+        if set(schema['properties'])=={'dimension'}:
+            return {'dimension':'knowledge' if 'knew how' in payload['statement'] else 'embodiment'},{}
         if 'permitted_facets' in payload:
             if payload['character']!='Mira':
                 return {'claims':[]},{}
