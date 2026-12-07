@@ -29,6 +29,7 @@ SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 PHRASING_TOPICS = {'archetype','speech_behavior'}
 PHRASING_REVISION = 1
 CASTING_PORTRAYAL_REVISION = 1
+CASTING_CUE_SCOPE_REVISION = 1
 REVIEWED_PORTRAYAL_GUIDANCE = (
     ' Read the reviewed series observations directly; a rewritten portrait can lose their '
     'defining quality. Make that disposition audible in ordinary speech. Local portrait paragraphs '
@@ -110,6 +111,14 @@ WITHDRAWN_PORTRAYAL = re.compile(
     r'\b(?:no|not|never|without|avoid|used to|formerly|once|rather than|instead of)\b',re.I)
 WITHDRAWN_PLAYFUL_DISPOSITION = re.compile(
     WITHDRAWN_PORTRAYAL.pattern+r'|\bavoid(?:s|ed|ing)\b',re.I)
+SCOPED_WITHDRAWN_PORTRAYAL = re.compile(
+    r'\b(?:no|not|never|without|used to|formerly|once|rather than|instead of)\b',re.I)
+AVOIDED_TRAIT = re.compile(
+    r'\bavoid(?:s|ed|ing)?\s+'
+    r'(?:(?:being|sounding|speaking|talking|acting|using|showing|seeming)\s+'
+    r'(?:(?:with|in|like)\s+)?)?'
+    r'(?:(?!(?:and|but|yet|by|with|while|because|rather|to)\b)'
+    r"[^\W\d_]+(?:[-’'][^\W\d_]+)*\s+){0,8}$",re.I)
 HABITS = {
     'lisp':(r'\blisp(?:s|ed|ing)?\b', 'Keep the character’s lisp audible and the words intelligible.'),
     'stammer':(r'\b(?:stamm|stutt)er(?:s|ed|ing)?\b', 'Keep the established stammer as part of the voice.'),
@@ -505,6 +514,7 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
 
         result.update(casting_inference_revision=inference_revision,
                       casting_presentation_revision=PRESENTATION_REVISION,
+                      casting_cue_scope_revision=CASTING_CUE_SCOPE_REVISION,
                       casting_names=list(dict.fromkeys(name.strip() for name in
                           (role['label'],*role.get('aliases',())) if isinstance(name,str) and name.strip())),
                       casting_setting=casting_setting)
@@ -1468,7 +1478,13 @@ def phrasing_options(projection, *, series=(), expanded=True):
     evidence.extend(card['statement'] for card in projection.get('reviewed_series_portrayal',()))
     clauses = [clause for text in evidence for clause in PORTRAYAL_CLAUSE.split(text)]
     def supported(cue,withdrawn=WITHDRAWN_PORTRAYAL):
-        return any(not withdrawn.search(clause,0,match.start())
+        def negated(clause,match):
+            if projection.get('casting_cue_scope_revision'):
+                return (SCOPED_WITHDRAWN_PORTRAYAL.search(clause,0,match.start())
+                        or AVOIDED_TRAIT.search(clause[:match.start()]))
+            return withdrawn.search(clause,0,match.start())
+
+        return any(not negated(clause,match)
                    for clause in clauses for match in cue.finditer(clause))
     eligible = [gesture for gesture,cue in PORTRAYAL_CUES.items() if supported(cue)]
     if (expanded and 'playful turns' not in eligible
@@ -1641,7 +1657,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             same_pronunciation = any(field in projection and row.get('input_sha256')==key(
                 {name:value for name,value in projection.items() if name!=field})
                 for field in ('narrated_ages','portrayal_observations','specific_edition_ages',
-                              'casting_presentation_revision'))
+                              'casting_presentation_revision','casting_cue_scope_revision'))
             pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
             row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
             if ledger['revision']!=REVISION:
