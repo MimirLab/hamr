@@ -175,6 +175,14 @@ def local_model(monkeypatch):
         def decide(self,messages,schema,limit):
             payload = json.loads(messages[1]['content'])
             events.append(payload)
+            if set(schema['properties'])=={'culture','basis','cue'}:
+                return {'culture':'General American','basis':'setting','cue':'Synthetic test setting.'},{}
+            if set(schema['properties'])=={'placement','cue'}:
+                return {'placement':'feminine','cue':'Synthetic actor fixture.'},{}
+            if payload.get('pronunciation_fixed'):
+                return {name:spec['enum'][0] for name,spec in schema['properties'].items()},{}
+            if set(schema['properties'])=={'choice'} and 'shared_categories' in payload:
+                return {'choice':'keep'},{}
             if payload.get('task')=='identify_with_source':
                 return {slot:{'speaker':'unclear','witness':'none'} for slot in payload['requested']},{}
             if 'question' in payload:

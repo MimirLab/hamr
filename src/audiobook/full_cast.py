@@ -872,6 +872,9 @@ class Analysis:
 
         creature_frames = self.source_voice_fit>=CREATURE_VOICE_FIT
         specific_edition_ages = self.discovery['identity_revision']>=EXPLICIT_AGE_BRIEF_REVISION
+        from .cast_actor import casting_inference_enabled, casting_setting
+
+        inference = casting_inference_enabled(self)
         dossiers = build(self.blocks, list(voices(utterances)), self.discovery['block_scenes'],
                          self.discovery['quotation_fragments'],fit_sources=self.source_voice_fit)
         displayed_dossiers = {role:dossiers.pop(role) for role in self.displayed_roles if role in dossiers}
@@ -930,6 +933,8 @@ class Analysis:
                                                name_actor_forms=self.name_actor_forms,
                                                creature_frames=creature_frames,
                                                specific_edition_ages=specific_edition_ages,
+                                               casting_inference=inference,
+                                               casting_setting=casting_setting(self) if inference else '',
                                                register_descriptions=(*self.named_descriptions.get(role,()),
                                                                       *self.named_bodies.get(role,())),
                                                pronunciation_witnesses=pronunciation.get(role,()),
@@ -990,6 +995,16 @@ class Analysis:
         if self.source_voice_fit>=8:
             from .cast_reference import separate_identical_directions
 
+            if inference:
+                for role,dossier in dossiers.items():
+                    if role==NARRATOR or self.roles[role].get('voice') or not dossier.get('spoken_words'):
+                        continue
+                    proposal = dossier.get('actor_proposal',{})
+                    if not proposal.get('casting_inference_revision'):
+                        if proposal:
+                            dossier['source_actor_proposal'] = proposal
+                        dossier['actor_proposal'] = {**proposal,'status':'needs_refresh',
+                                                     'reason':'casting_inference_pending'}
             separate_identical_directions(dossiers,self.roles)
         use_names = self.source_voice_fit>=4
         profiles = (palette_profiles(self.palette)

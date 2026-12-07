@@ -238,7 +238,9 @@ def test_source_only_actor_proposal_preserves_unambiguous_pronunciation(brief,se
     role = {'label':'Ivy',**({'brief':brief} if brief else {})}
     policy = {'full_cast':{'roles':{'ivy':role}}}
     old = plan(doc,policy,rule_revision='faithful-332')['full_cast']['dossiers']['ivy']['actor_proposal']
-    new = plan(doc,policy)['full_cast']['dossiers']['ivy']['actor_proposal']
+    dossier = plan(doc,policy)['full_cast']['dossiers']['ivy']
+    assert dossier['actor_proposal']['status']=='needs_refresh'
+    new = dossier['source_actor_proposal']
     assert 'accent' not in old['profile']
     assert new['profile'].get('accent_authority')==authority
     if authority=='explicit_voice':
@@ -2087,7 +2089,10 @@ def test_reviewed_whole_turn_can_carry_a_narrated_fantasy_form(introduction,star
                             for row in plan['utterances']]
     assert project(previous)==project(current)
     assert previous['full_cast']['quotation_fragments']==current['full_cast']['quotation_fragments']
-    before,after = [row['full_cast']['dossiers']['speaker']['actor_proposal'] for row in (previous,current)]
+    before = previous['full_cast']['dossiers']['speaker']['actor_proposal']
+    dossier = current['full_cast']['dossiers']['speaker']
+    assert dossier['actor_proposal']['status']=='needs_refresh'
+    after = dossier['source_actor_proposal']
     assert 'embodiment' not in before
     if not supported:
         assert after==before
@@ -2125,7 +2130,10 @@ def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected)
     before = planner.plan(doc,{'full_cast':config},rule_revision='faithful-334')
     after = planner.plan(doc,{'full_cast':config})
     assert before['utterances']==after['utterances']
-    prior,current = [row['full_cast']['dossiers'][role]['actor_proposal'] for row in (before,after)]
+    prior = before['full_cast']['dossiers'][role]['actor_proposal']
+    dossier = after['full_cast']['dossiers'][role]
+    assert dossier['actor_proposal']['status']=='needs_refresh'
+    current = dossier['source_actor_proposal']
     assert current['embodiment']['name']==prior['embodiment']['name']=='minotaur'
     if not expected:
         directions = {'reference_direction','voice_routes'}

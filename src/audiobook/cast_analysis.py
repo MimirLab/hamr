@@ -2693,7 +2693,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             ledger = {**ledger,'complete':False}
         actors = partial.get('actors',{})
         if actors.get('revision')!=cast_actor.REVISION:
-            actors = {'revision':cast_actor.REVISION,'profiles':{}}
+            actors = {'revision':cast_actor.REVISION,'profiles':{},'casting_inference_revision':1}
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
         if not cast_actor.contrast_current(actors):

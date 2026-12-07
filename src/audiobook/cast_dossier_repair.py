@@ -119,7 +119,11 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
 
-    original = config['analysis']
+    original = config.get('analysis')
+    if not original:
+        raise Error('cast_analysis_setup','Original character voices need local casting analysis.',
+                    'Run hamr setup --cast-analysis and open the source with --full-cast --cast-analysis enhanced, '
+                    'or select an explicit voice for each character.')
     options = {'identity_revision':for_rules(rules),'shared_speech':rules in SHARED_SPEECH_RULES,
                'source_voice_fit':CAST_SOURCE_VOICE_FIT.get(rules,0)}
     analysis = Analysis(doc,config,**options)
@@ -159,6 +163,7 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
 
             receipt['last_actor_repair'] = {'roles':sorted(actor_roles),'profile':profile}
             actors = receipt['actors']
+            actors['casting_inference_revision'] = 1
             # Each saved design has its own exact input hash. Keep it available
             # for targeted phrasing/contrast repair; changed source refreshes below.
             refresh_contrasts(actors,set(actor_roles))

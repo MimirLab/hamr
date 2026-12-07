@@ -443,7 +443,8 @@ def repeated_pronunciation(reply, accent):
 
 def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            creature_frames=False, specific_edition_ages=False):
+            creature_frames=False, specific_edition_ages=False, casting_inference=False,
+            casting_setting=''):
     """Use accepted biography and claims, without copying excerpts or other dossiers."""
     if revision>=7 and identity_witnesses:
         narration = (*narration,*identity_witnesses)
@@ -491,6 +492,14 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
               'identity':identity,
               'durable_facts':{identifier:durable[identifier] for identifier in priority},
               'portrayal':[{name:section[name] for name in ('topic','text','claims')} for section in context]}
+    if casting_inference:
+        from .cast_pronunciation_inference import REVISION as inference_revision, PRESENTATION_REVISION
+
+        result.update(casting_inference_revision=inference_revision,
+                      casting_presentation_revision=PRESENTATION_REVISION,
+                      casting_names=list(dict.fromkeys(name.strip() for name in
+                          (role['label'],*role.get('aliases',())) if isinstance(name,str) and name.strip())),
+                      casting_setting=casting_setting)
     if revision>=8 and (linked:=[observation for section in context
                                  for observation in section.get('series_observations',())]):
         result['series_observations'] = linked
@@ -627,7 +636,7 @@ def source_pronunciation(analysis, ledger):
     return getattr(analysis,field,{})
 
 
-def voice_biographies(analysis, biographies, *, pronunciation=()):
+def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None):
     series = getattr(analysis,'series_portrayal',{})
     for role in series.keys() | getattr(analysis,'series_embodiment',{}).keys():
         if role not in analysis.roles or analysis.roles[role].get('voice'):
@@ -636,7 +645,29 @@ def voice_biographies(analysis, biographies, *, pronunciation=()):
     for role in pronunciation:
         if role in analysis.roles and not analysis.roles[role].get('voice'):
             biographies.setdefault(role, {'claims':[],'sections':[]})
+    inference = casting_inference_enabled(analysis) if inference is None else inference
+    if inference:
+        speaking = {row.get('speaker') for row in analysis.discovery.get('quotation_fragments',())}
+        speaking.update(span.get('speaker') for spans in getattr(analysis,'manual',{}).values() for span in spans)
+        for role in sorted(speaking-{None,'narrator'}):
+            if role in analysis.roles and not analysis.roles[role].get('voice'):
+                biographies.setdefault(role, {'claims':[],'sections':[]})
     return biographies
+
+
+def casting_inference_enabled(analysis):
+    actors = getattr(analysis,'config',{}).get('analysis',{}).get('actors',{})
+    return (analysis.discovery.get('identity_revision',0)>=435
+            or actors.get('casting_inference_revision')==1)
+
+
+def casting_setting(analysis):
+    document = getattr(analysis,'document',None)
+    if document is None:
+        return ''
+    metadata = document.metadata
+    return {name:value for name,value in (
+        ('title',document.title),('setting',metadata.get('story_setting',metadata.get('setting','')))) if value}
 
 
 def documented_habits(projection):
@@ -750,11 +781,14 @@ def validate(reply, projection):
     authority = reply['accent_authority']
     citations = reply['accent_claims']
     accent_facts = pronunciation_facts(projection['durable_facts'])
-    if (authority not in ACCENT_AUTHORITY or not isinstance(citations,list) or len(citations)>3
+    inferred = authority=='casting_inference' and bool(projection.get('casting_inference_revision'))
+    if (authority not in ACCENT_AUTHORITY and not inferred
+            or projection.get('casting_inference_revision') and authority=='editorial'
+            or not isinstance(citations,list) or len(citations)>3
             or any(not isinstance(item,str) or item not in accent_facts for item in citations)
             or (authority in ('explicit_voice','speech_history','cultural_default'))!=bool(citations)
             or authority=='edition_direction' and not edition_cues(projection)
-            or not accent_facts and not projection['edition_direction']
+            or not inferred and not accent_facts and not projection['edition_direction']
             and reply['accent']!=EDITORIAL_ACCENT):
         raise Error('local_text_reply','A casting reply did not ground its accent choice.')
     directions = [('accent',17)]
@@ -883,7 +917,12 @@ def pronunciation(runtime, projection, *, compact=False):
     if printed:=printed_pronunciation(projection):
         return printed
     if routed:=routed_pronunciation(projection):
-        return routed
+        if not projection.get('casting_inference_revision') or routed[0]['accent_authority']!='editorial':
+            return routed
+    if projection.get('casting_inference_revision'):
+        from .cast_pronunciation_inference import infer
+
+        return infer(runtime,projection,compact=compact)
     durable = projection['durable_facts']
     eligible = pronunciation_facts(durable)
     identifiers = [identifier for identifier in durable if identifier in eligible]
@@ -949,11 +988,13 @@ def pronunciation(runtime, projection, *, compact=False):
     return default_pronunciation(projection,history)
 
 
-def request(runtime, projection, *, compact=False, original=None, avoid=None, accent=None):
+def request(runtime, projection, *, compact=False, original=None, avoid=None, accent=None, presentation=None):
     durable = projection['durable_facts']
     if accent is None:
         accent = ({field:original[field] for field in ('accent','accent_authority','accent_claims')}
                   if original else pronunciation(runtime,projection,compact=compact)[0])
+    if original and presentation is None and projection.get('casting_presentation_revision'):
+        presentation = {'placement':original['placement']}
     # Symbolic citations keep the evidence usable at smaller context sizes.
     slots = {f'f{index+1}': identifier for index,identifier in enumerate(durable)}
     if compact:
@@ -980,6 +1021,12 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             fields[name] = enumeration([value])
         for name,item in fixed.items():
             fields[name] = enumeration([item['value']])
+        if projection.get('casting_presentation_revision') and 'placement' not in fixed and 'placement' not in body:
+            if presentation is None:
+                from .cast_pronunciation_inference import presentation as infer_presentation
+
+                presentation,_ = infer_presentation(runtime,projection,compact=compact)
+            fields['placement'] = enumeration([presentation['placement']])
     else:
         fields.update(character_sound={'type':'string'},signature={'type':'string'})
     schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
@@ -998,9 +1045,12 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             state['explicit_voice_properties'] = {name:item['value'] for name,item in fixed.items()}
         if body:
             state['established_vocal_body'] = {'type':projection['body']['name'],'properties':body}
-        if presentation:=projection.get('narrator_presentation'):
-            state['narrator_presentation'] = [{name:row[name] for name in ('scope','value')} for row in presentation]
+        if narrator_presentation:=projection.get('narrator_presentation'):
+            state['narrator_presentation'] = [{name:row[name] for name in ('scope','value')}
+                                            for row in narrator_presentation]
         habits = documented_habits(projection)
+        if presentation:
+            state['casting_presentation'] = presentation
     if original:
         state['acoustic_revision'] = {
             'purpose':'Keep this character’s established identity and revise only open acoustic properties.',
@@ -1048,6 +1098,8 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
                     any(reply[name] not in field['enum'] for name,field in fields.items() if 'enum' in field)):
                 raise Error('local_text_reply','A casting reply changed a fixed acoustic property.')
             profile = validate({**reply,**accent,**({'habits':habits} if typed else {})},projection)
+            if presentation and profile['placement']!=presentation['placement']:
+                raise Error('local_text_reply','A casting reply changed the selected vocal presentation.')
             if typed:
                 return profile,observed
             if echoed := repeated_pronunciation(profile,accent['accent']):
@@ -1080,9 +1132,13 @@ def compile_direction(profile, *, include_pitch=True, embodiment=None):
 
 
 def reference_direction(profile, body, neutral, *, guided=False, brief='', creature_frames=False,
-                        explicit_voice_properties=(), register=None):
+                        explicit_voice_properties=(), register=None, contemporary=False):
     """Keep the reviewed embodiment and the actor's other acoustic choices."""
     routes = {}
+    if contemporary:
+        from .cast_pronunciation_inference import studio_direction
+
+        neutral = studio_direction(neutral)
     degree_cue = f"Use a {register['degree']} {register['pitch']} speaking register. " if register else ''
     register_evidence = {'reference_register':register} if register else {}
     accent = profile.get('accent','').rstrip('. ') + '.'
@@ -1120,6 +1176,10 @@ def reference_direction(profile, body, neutral, *, guided=False, brief='', creat
     texture = profile.get('texture','bright ringing edge')
     gesture = profile.get('gesture','connected sweep')
     directions = ['An enchanting siren speaking softly at close range.']
+    if contemporary:
+        from .cast_pronunciation_inference import STUDIO_DIRECTION
+
+        directions.insert(0,STUDIO_DIRECTION)
     sweep = 'with liquid legato, a gently curling rise and fall, and light airy releases.'
     if texture=='bright ringing edge':
         vowels = 'A clear, warm vowel tone flows from word to word'
@@ -1504,16 +1564,22 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     series_bodies = getattr(analysis,'series_embodiment',{})
     creature_frames = getattr(analysis,'source_voice_fit',0)>=CREATURE_VOICE_FIT
     specific_edition_ages = analysis.discovery.get('identity_revision',0)>=EXPLICIT_AGE_BRIEF_REVISION
+    inference = casting_inference_enabled(analysis) or ledger.get('casting_inference_revision')==1
+    if inference:
+        ledger['casting_inference_revision'] = 1
     # Keep the pronunciation witness policy of older ledgers when repairing them.
     if ledger['revision']==REVISION:
         ledger['reviewed_pronunciation'] = True
     witnesses = source_pronunciation(analysis,ledger)
     biographies = voice_biographies(analysis,dict(biographies),
-                                    pronunciation=witnesses if ledger.get('reviewed_pronunciation') else ())
+                                    pronunciation=witnesses if ledger.get('reviewed_pronunciation') else (),
+                                    inference=inference)
     for identifier,biography in biographies.items():
         if identifier not in analysis.roles:
             continue
-        if not (biography['claims'] or identifier in series or identifier in series_bodies
+        if inference and (identifier=='narrator' or analysis.roles[identifier].get('voice')):
+            continue
+        if not (inference or biography['claims'] or identifier in series or identifier in series_bodies
                 or witnesses.get(identifier)):
             if identifier in ledger['profiles']:
                 ledger['profiles'].pop(identifier)
@@ -1526,6 +1592,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                       registers=registers,source_age=fit>=9,source_voice_fit=fit,
                       series_body=series_bodies.get(identifier),creature_frames=creature_frames,
                       specific_edition_ages=specific_edition_ages,
+                      casting_inference=inference,casting_setting=casting_setting(analysis) if inference else '',
                       pronunciation_witnesses=witnesses.get(identifier,()),
                       identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         row = ledger['profiles'].get(identifier,{})
@@ -1550,7 +1617,8 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                 binding = key(projection)
             same_pronunciation = any(field in projection and row.get('input_sha256')==key(
                 {name:value for name,value in projection.items() if name!=field})
-                for field in ('narrated_ages','portrayal_observations','specific_edition_ages'))
+                for field in ('narrated_ages','portrayal_observations','specific_edition_ages',
+                              'casting_presentation_revision'))
             pronunciation_fields = ('pronunciation','pronunciation_observation') if same_pronunciation else ()
             row = {'input_sha256':binding,**{name:row[name] for name in pronunciation_fields if name in row}}
             if ledger['revision']!=REVISION:
@@ -1560,7 +1628,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             continue
         try:
             if 'pronunciation' not in row:
-                runtime = (acquire() if pronunciation_facts(projection['durable_facts'])
+                runtime = (acquire() if inference or pronunciation_facts(projection['durable_facts'])
                            or edition_cues(projection) else None)
                 try:
                     try:
@@ -1569,17 +1637,37 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                         row['pronunciation'],row['pronunciation_observation'] = pronunciation(
                             runtime,projection,compact=True)
                 except Error as error:
+                    if inference:
+                        raise
                     if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
                         raise
                     row['pronunciation'] = editorial_pronunciation()
                     row['pronunciation_observation'] = {'error':error.code}
                 ledger['profiles'][identifier] = row
                 checkpoint('after_cast_actor_pronunciation')
+            if inference and 'presentation' not in row:
+                fixed = fixed_properties(projection)
+                body = body_properties(projection,fixed)
+                if 'placement' in fixed or 'placement' in body:
+                    row['presentation'] = {'placement':fixed['placement']['value']
+                                           if 'placement' in fixed else body['placement']}
+                    row['presentation_observation'] = {'method':'established_voice'}
+                else:
+                    from .cast_pronunciation_inference import presentation as infer_presentation
+
+                    try:
+                        row['presentation'],row['presentation_observation'] = infer_presentation(acquire(),projection)
+                    except ContextLimit:
+                        row['presentation'],row['presentation_observation'] = infer_presentation(
+                            acquire(),projection,compact=True)
+                ledger['profiles'][identifier] = row
+                checkpoint('after_cast_actor_presentation')
             try:
-                row['design'],row['observation'] = request(acquire(),projection,accent=row['pronunciation'])
+                row['design'],row['observation'] = request(acquire(),projection,accent=row['pronunciation'],
+                                                          presentation=row.get('presentation'))
             except ContextLimit:
                 row['design'],row['observation'] = request(acquire(),projection,compact=True,
-                                                          accent=row['pronunciation'])
+                                                          accent=row['pronunciation'],presentation=row.get('presentation'))
                 row['compact'] = True
         except ContextLimit:
             row['error'] = 'context_limit'
@@ -1715,7 +1803,8 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
-            name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=()):
+            name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=(),
+            casting_inference=False,casting_setting=''):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     row = ledger['profiles'][role['id']]
@@ -1723,7 +1812,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                                registers=registers,source_age=source_age,
                                source_voice_fit=source_voice_fit,series_body=series_body,
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
-                               creature_frames=creature_frames,specific_edition_ages=specific_edition_ages)
+                               creature_frames=creature_frames,specific_edition_ages=specific_edition_ages,
+                               casting_inference=casting_inference,casting_setting=casting_setting)
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene,
                 **({'reason':'voice_phrasing_changed'} if phrasing_upgrade(row,projection) else {})}
@@ -1737,6 +1827,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     if not contrast_current(ledger,role['id']):
         return {'status':'needs_refresh','reason':'voice_contrast_changed','scene_evidence':scene}
     profile = validate(contrast.get('design',row['design']),projection)
+    if casting_inference and row.get('presentation',{}).get('placement')!=profile['placement']:
+        raise Error('cast_analysis_receipt','A saved actor changed its selected vocal presentation.')
     input_sha = row['input_sha256']
     series_receipt = None
     if series:
@@ -1776,7 +1868,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     neutral = compile_direction(profile,include_pitch=include_pitch and register is None,
                                 embodiment=shape if name_actor_forms else None)
     reference = reference_direction(profile,shape,neutral,guided=guided,brief=brief,creature_frames=creature_frames,
-                                    explicit_voice_properties=fixed,register=register)
+                                    explicit_voice_properties=fixed,register=register,contemporary=casting_inference)
     if not include_pitch:
         reference['reference_pitch_open'] = True
     if (source_voice_fit==14 and profile['pitch']=='low'
@@ -1794,6 +1886,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
         pronunciation_evidence = {'edition_clause':witness}
     return {'status':'proposed','input_sha256':input_sha,'profile':profile,
+            **({'casting_inference_revision':projection['casting_inference_revision']} if casting_inference else {}),
             **reference,
             'scene_evidence':scene,
             **({'portrayal_observations':projection['portrayal_observations']}
