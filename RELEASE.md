@@ -1,5 +1,7 @@
 # hamr development
 
+- Character dossiers preserve who uses a quoted title when a passive description continues into a reply.
+
 - Character dossiers check the named main participant after temporal introductions, keeping another person's unrelated actions out of the biography.
 
 - Managed text models keep diagnostic and temporary files in their owned runtime workspace, preserving the verified program directory across launches.

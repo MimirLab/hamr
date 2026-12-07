@@ -56,6 +56,14 @@ DIRECT_DESCRIPTION = re.compile(r"\s+(?:is|was|were|are|look(?:s|ed)?|sound(?:s|
 PASSIVE_ADDRESS_AS = re.compile(
     r'\s+(?:is|was|are|were|(?:has|have|had) been)\s+(?:addressed as|called|hailed as)\s+'
     r'(?P<title>[^.!?]{1,64}?)\s+by\s+(?P<sender>[^.!?]+)\s*[.!?]?$',re.I)
+PASSIVE_ADDRESS_BY_AS = re.compile(
+    r'\s+(?:is|was|are|were|(?:has|have|had) been)\s+(?:addressed|called|hailed)\s+by\s+'
+    r'(?P<sender>[^.!?]{1,80}?)\s+as\s+["“‘\'](?P<title>[^"”‘’\'\n]{1,64})["”’\']'
+    r'(?=\s*(?:[,;.!?]|(?:and|but|while|whereas)\b|$))',re.I)
+PASSIVE_QUOTED_ADDRESS_AS = re.compile(
+    r'\s+(?:is|was|are|were|(?:has|have|had) been)\s+(?:addressed as|called|hailed as)\s+'
+    r'["“‘\'](?P<title>[^"”‘’\'\n]{1,64})["”’\']\s+by\s+(?P<sender>[^.!?]{1,80}?)'
+    r'(?=\s*(?:[,;.!?]|(?:and|but|while|whereas)\b|$))',re.I)
 CLAIMED_COMPARISON = re.compile(r'\s+(?:compar(?:e[sd]?)|liken(?:s|ed)?)\b',re.I)
 CLAIMED_VIEWING_CLAUSE = re.compile(
     r'\b(?:while|when)\s+(?:observing|seeing|watching|looking at)\b',re.I)
@@ -1319,10 +1327,13 @@ def reversed_address(claim, proof, evidence, labels):
     statement = NARRATOR_FRAME.sub('',claim['statement'])
     roles_by_name = {name:actor for actor,name in labels.items()}
     actor,offset = printed_subject(statement,roles_by_name)
-    if actor!=role or not (address:=PASSIVE_ADDRESS_AS.fullmatch(statement,offset)):
+    address = (PASSIVE_ADDRESS_AS.fullmatch(statement,offset)
+               or PASSIVE_ADDRESS_BY_AS.match(statement,offset)
+               or PASSIVE_QUOTED_ADDRESS_AS.match(statement,offset))
+    if actor!=role or not address:
         return False
     sender,sender_end = printed_subject(address['sender'],roles_by_name)
-    title = address['title'].strip(' "\u201c\u201d\u2018\u2019')
+    title = address['title'].strip(' "\'\u201c\u201d\u2018\u2019')
     if not sender or sender==role or address['sender'][sender_end:].strip() or not title:
         return False
     honorific = r'(?<!\w)'+r'\s+'.join(map(re.escape,title.split()))+r'(?!\w)'
