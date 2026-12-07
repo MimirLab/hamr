@@ -10,11 +10,21 @@ from audiobook.core import Store, key
 from audiobook.cast_review import apply, edited_recipe, preview
 
 
-def prepared(tmp_path):
+def create_reference_job(store,source,policy,*,rules='faithful-552'):
+    from functools import partial
+
+    with pytest.MonkeyPatch.context() as control:
+        control.setattr(jobs,'finalize_intake',partial(jobs.finalize_intake,rule_revision=rules))
+        return jobs.create(store,source,'cast:nigel-thornberry',policy)
+
+
+def prepared(tmp_path, *, rules='faithful-552'):
     source=tmp_path/'scenes.txt'
     source.write_text('“Bring the lantern,” Mira said.\n\n“Keep it high,” Jon replied to Mira.\n')
     store=Store(tmp_path/'state')
-    queued=jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})
+    # These lifecycle controls retain the historical source-only designs. The
+    # current inference-required path has its own pending-design control below.
+    queued=create_reference_job(store,source,{'full_cast':{}},rules=rules)
     job=store.get(queued['job'])
     roles={row['label']:row['id'] for row in job['plan']['full_cast']['roles'] if row['id']!='narrator'}
     assert {'Mira','Jon'} <= roles.keys()
@@ -202,6 +212,60 @@ def test_resumed_reference_yields_to_a_pinned_voice(tmp_path,monkeypatch,occupie
     assert Path(pinned['reference']).is_file()
     if occupied_by=='explicit_role':
         assert resumed['cast_voices'][jon]==pinned and jon not in resumed['actor_references']
+
+
+@pytest.mark.parametrize('selected', [False, True])
+def test_changed_brief_cannot_reuse_an_old_automatic_reference_while_design_is_pending(selected):
+    from copy import deepcopy
+
+    role, other = 'character:rejected', 'character:retained'
+    previous = {'roles':[{'id':role,'brief':'Earlier direction'}, {'id':other}]}
+    original = {'reference_sha256':'rejected-recording'}
+    retained = {'reference_sha256':'retained-recording'}
+    job = {'plan':{'policy':{'full_cast':{'roles':{
+        role:({'voice':'cast:garak'} if selected else {})}}},
+        'full_cast':{'identity_revision':435,
+            'roles':[{'id':role,'brief':'New direction'}, {'id':other}],
+            'dossiers':{role:{'actor_proposal':{'status':'needs_refresh'}}}}},
+        'actor_references':{role:{'status':'verified','voice':original},
+                            other:{'status':'verified','voice':retained}},
+        'cast_voices':{role:original, other:retained},
+        'cast_voice_selections':{role:('cast:garak' if selected else 'automatic'),other:'automatic'}}
+    before = deepcopy(job)
+
+    assert cast_reference.proposed(job,role) is None
+    assert cast_reference.discard_edited_references(job,previous)==(set() if selected else {role})
+    if selected:
+        assert job==before
+    else:
+        for field in ('actor_references','cast_voices','cast_voice_selections'):
+            assert job[field]=={other:before[field][other]}
+        assert job['plan']==before['plan']
+
+
+def test_current_brief_edit_releases_rejected_reference_before_design_is_ready(tmp_path,monkeypatch):
+    from audiobook.core import Error
+
+    store,job,roles=prepared(tmp_path,rules='faithful-553')
+    _,factory=fake_transport(monkeypatch)
+    assert cast_reference.prepare(store,job,'python','asr',None,factory)
+    full_cast.bind(store,job)
+    store.save(job)
+    role,other=roles['Mira'],roles['Jon']
+    old_reference=job['cast_voices'][role]
+    operation={'action':'role','role':role,'brief':'Use clear close studio acoustics.'}
+    draft=preview(store,job['id'],job['revision'],operation)
+    assert draft['affected'] and all(row['after'].get('reference_pending') for row in draft['affected'])
+    apply(store,job['id'],job['revision'],operation,draft['preview_sha256'])
+    revised=store.get(job['id'])
+    assert role not in revised['actor_references']
+    assert revised['cast_voices'][other]==job['cast_voices'][other]
+    assert revised['cast_voices'].get(role)!=old_reference
+    assert role in cast_reference.stale_roles(revised)
+    with pytest.raises(Error) as error:
+        cast_reference.require_current_actors(revised)
+    assert error.value.code=='cast_actor_refresh'
+    assert Path(old_reference['reference']).is_file()
 
 
 def test_explicit_brief_refreshes_only_its_automatic_actor(tmp_path,monkeypatch):
@@ -434,7 +498,7 @@ def test_equal_printed_voice_directions_use_distinct_recoverable_seeds(tmp_path,
                       'Jon had a low-pitched voice.\n\n“Keep it high,” Jon replied to Mira.\n')
     store=Store(tmp_path/'state')
     policy={'full_cast':{}}
-    job=store.get(jobs.create(store,source,'cast:nigel-thornberry',policy)['job'])
+    job=store.get(create_reference_job(store,source,policy)['job'])
     job['backend']={'test':'Breeze'}
     actors=cast_reference.pending(job)
     assert len(actors)==2
@@ -473,7 +537,7 @@ def test_voice_only_refresh_keeps_a_verified_take_when_an_equal_request_leaves(t
     source.write_text('Mira had a low-pitched voice.\n\n“Bring the lantern,” Mira said.\n\n'
                       'Jon had a low-pitched voice.\n\n“Keep it high,” Jon replied to Mira.\n')
     store=Store(tmp_path/'state')
-    jid=jobs.create(store,source,'cast:nigel-thornberry',{'full_cast':{}})['job']
+    jid=create_reference_job(store,source,{'full_cast':{}})['job']
     job=store.get(jid)
     job['backend']={'test':'Breeze'}
     actors=cast_reference.pending(job)

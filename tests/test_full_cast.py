@@ -2372,7 +2372,12 @@ def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
         '“There is very little time,” said Rowan.',
     ]
     doc = Document('The dock','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
-    reading = plan(doc,{'full_cast':True})
+    reading = plan(doc,{'full_cast':True},rule_revision='faithful-552')
+    current = plan(doc,{'full_cast':True})
+    assert not pending({'plan':current,'document':{'metadata':{}}})
+    assert all(row['actor_proposal']['status']=='needs_refresh'
+               for role,row in current['full_cast']['dossiers'].items() if role!='narrator')
+    assert current['utterances']==reading['utterances']
     old = plan(doc,{'full_cast':True},rule_revision='faithful-64')
     assert not pending({'plan':old,'document':{'metadata':{}}})
     names = {row['id']:row['label'] for row in reading['full_cast']['roles']}
@@ -4058,7 +4063,7 @@ def test_code_cast_keeps_stable_body_and_voice_properties_without_rewriting_text
     ]
     source = Document('Sea trial','text','edition',blocks)
     old = plan(source,{'full_cast':True},rule_revision='faithful-54')
-    new = plan(source,{'full_cast':True})
+    new = plan(source,{'full_cast':True},rule_revision='faithful-552')
     role = next(row['id'] for row in new['full_cast']['roles'] if row['label']=='Bram')
     assert 'actor_proposal' not in old['full_cast']['dossiers'][role]
     assert [(u['text'],u['cast']['speaker']) for u in new['utterances']] == [
@@ -4073,7 +4078,10 @@ def test_code_cast_keeps_stable_body_and_voice_properties_without_rewriting_text
     assert pending.pop(role)==actor
     other, = pending
     assert new['full_cast']['dossiers'][other]['actor_proposal']['method']=='editorial_baseline'
-    pinned = plan(source,{'full_cast':{'roles':{role:{'voice':'narrator'}}}})
+    current = plan(source,{'full_cast':True})
+    assert current['full_cast']['dossiers'][role]['source_actor_proposal']['profile']==actor['profile']
+    assert not cast_reference.pending({'plan':current,'document':{'metadata':{}}})
+    pinned = plan(source,{'full_cast':{'roles':{role:{'voice':'narrator'}}}},rule_revision='faithful-552')
     assert set(cast_reference.pending({'plan':pinned,'document':{'metadata':{}}}))=={other}
 
 
@@ -5521,12 +5529,17 @@ def test_cast_render_recovers_checked_takes_and_publishes_actor_timeline(tmp_pat
     from audiobook.backend import validate_pcm
     from audiobook.core import RATE, loadjson
 
-    source, _ = authored_document(tmp_path)
+    source, doc = authored_document(tmp_path)
     state = tmp_path/'state'
     store = Store(state)
     output = tmp_path/'books'
     output.mkdir()
-    created = create(store,source,voice='cast:james-burke',output=output,policy={'full_cast':{}})
+    # This transport/packaging control selects its actors explicitly. Original
+    # automatic voice design is qualified by the local-model lifecycle tests.
+    choices={'Mara Reed':'cast:garak','Ada Reed':'cast:peggy-hill'}
+    pins={row['id']:choices[row['label']] for row in plan(doc,{'full_cast':{}})['full_cast']['roles']
+          if row['label'] in choices}
+    created = create(store,source,voice='cast:james-burke',output=output,policy={'full_cast':{'roles':pins}})
     job = store.get(created['job'])
     job['backend']={'fixture':'transport and packaging only'}
     job['audio_gate']=False

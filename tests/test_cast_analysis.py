@@ -1299,7 +1299,8 @@ def test_unfinished_dossiers_upgrade_without_repeating_speaker_reviews(
     assert receipt['dossier']['packets'][identifier]==legacy['dossier']['packets'][identifier]
     calls = [row for row in local_model if isinstance(row,dict)]
     assert all('requested' not in row for row in calls)
-    assert bool(calls)==(previous_revision==5)
+    dossier_calls = [row for row in calls if 'permitted_facets' in row or 'accepted_claims' in row]
+    assert bool(dossier_calls)==(previous_revision==5)
 
 
 def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
@@ -1613,8 +1614,13 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
     doc = inspect_source(source)
     store = Store(tmp_path/'store')
 
+    original = local_text.LocalTextRuntime.decide
+
     def small_context(self,messages,schema,limit):
         template = json.loads(messages[1]['content'])
+        if (set(schema['properties']) in ({'culture','basis','cue'}, {'placement','cue'}, {'choice'})
+                or template.get('pronunciation_fixed')):
+            return original(self,messages,schema,limit)
         if 'permitted_facets' in template:
             return {'claims':[]},{}
         if template.get('task')=='identify_with_source':
@@ -2043,8 +2049,15 @@ def test_speaker_repair_refreshes_changed_dossiers_without_rerunning_attribution
                  if row['role']==roles['Jon']}
     assert unchanged and all(result['dossier']['packets'][identifier]==row
                              for identifier,row in unchanged.items())
-    assert after['plan']['full_cast']['dossiers'][roles['Jon']]==(
-        edited['plan']['full_cast']['dossiers'][roles['Jon']])
+    from copy import deepcopy
+
+    # A corrected neighbor can change the reported exchange count, without
+    # changing this actor, its biography or the reference-generation request.
+    unchanged_before = deepcopy(edited['plan']['full_cast']['dossiers'][roles['Jon']])
+    unchanged_after = deepcopy(after['plan']['full_cast']['dossiers'][roles['Jon']])
+    for dossier in (unchanged_before,unchanged_after):
+        dossier['actor_proposal'].get('scene_contrast',{}).pop('exchanges',None)
+    assert unchanged_after==unchanged_before
     config = after['plan']['policy']['full_cast']
     analysis = Analysis(jobs.document(after),config)
     rows = [row for packet in cast_analysis.dossier_packets(analysis,result)
@@ -2177,8 +2190,8 @@ def test_speech_resumes_only_after_stale_automatic_actors_refresh(
 
 
 @pytest.mark.parametrize('error', ['context_limit', 'local_text_reply'])
-def test_finished_actor_design_error_keeps_the_source_voice(tmp_path, local_model, monkeypatch, capsys, error):
-    from audiobook.cast_reference import pending
+def test_finished_actor_design_error_holds_the_role_and_keeps_source_evidence(tmp_path, local_model, monkeypatch, capsys, error):
+    from audiobook.cast_reference import pending, stale_roles
     from audiobook.core import Error
 
     source = tmp_path/'dialogue.txt'
@@ -2218,10 +2231,11 @@ def test_finished_actor_design_error_keeps_the_source_voice(tmp_path, local_mode
     assert dossiers[mira]['actor_proposal']['profile']['pitch']=='low'
     assert dossiers[jon]['actor_proposal']['status']=='proposed'
     assert 'actor_analysis' not in dossiers[jon]
-    assert set(pending(job))=={mira,jon}
+    assert set(pending(job))=={jon}
+    assert stale_roles(job)==[mira]
     receipt = plan_after['policy']['full_cast']['analysis']
     old = plan(inspect_source(source),{**policy,'full_cast':{'analysis':receipt}},rule_revision='faithful-152')
-    assert old['full_cast']['dossiers'][mira]['actor_proposal']['status']==error
+    assert old['full_cast']['dossiers'][mira]['actor_proposal']['status']=='needs_refresh'
     assert cli.main(['--home',str(store.root),'cast','dossier',job['id'],'--role','Mira'])==0
     out = capsys.readouterr().out
     assert 'Proposed actor direction' in out and 'Local voice analysis' in out
@@ -2392,11 +2406,10 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
         if 'accepted_claims' in payload:
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}
-        if 'durable_facts' in payload:
+        if payload.get('pronunciation_fixed'):
             assert not payload['durable_facts'] and not payload['portrayal']
             assert payload['pronunciation_fixed']
-            return ({field:values[0] for field,values in cast_actor.OPTIONS.items()} | {
-                'texture':'clean and direct','gesture':'weight the landing'}),{}
+            return {field:values['enum'][0] for field,values in schema['properties'].items()},{}
         return original(self,messages,schema,limit)
 
     def interrupt(stage):
@@ -2419,11 +2432,15 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
         controls.setattr(cast_analysis,'fault',stop_after_actor)
         with pytest.raises(InterruptedError):
             cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
-    cast_calls = [row for row in calls if 'durable_facts' in row]
+    cast_calls = [row for row in calls if row.get('pronunciation_fixed')]
     assert len(cast_calls)==1
     config = cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint)
     assert calls.count(first)==1
-    assert [row for row in calls if 'durable_facts' in row]==cast_calls
+    resumed_calls = [row for row in calls if row.get('pronunciation_fixed')]
+    assert resumed_calls.count(cast_calls[0])==1
+    # Sparse Jon now needs his own original actor too; interruption can happen
+    # after that role, before Mira. Neither completed role is designed twice.
+    assert [row['character'] for row in resumed_calls]==['Jon','Mira']
     result = plan(doc,config)
     identity = next(row['id'] for row in result['full_cast']['roles'] if row['label']=='Mira')
     diary = result['full_cast']['dossiers'][identity]['biography']
