@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 52
+ROLE_EVIDENCE_REVISION = 53
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -130,6 +130,17 @@ CHARACTERIZATION = (
     'Use at most one claim about the same incident unless two sides of a contrast appear there. '
     'Describe the observed behavior and attribute any other character’s opinion to its speaker.'
 )
+NARRATED_DESCRIPTION_QUESTION = (
+    'What does the narrator directly describe about this character’s disposition, values or '
+    'ordinary way of meeting people? Retain the actual descriptive qualities even when they '
+    'appear in an introduction or recap. An explicit enduring narrated trait does not require '
+    'a second incident or a difficult choice. Keep negation and qualifications. A rank, age, '
+    'species or relationship alone does not establish temperament. Do not invent a private '
+    'cause, concealed motive or public mask. Treat quotations and hypothetical descriptions '
+    'according to their actual source and scope.'
+)
+NAME_CONTINUATION = re.compile(r"\s+([^\W\d_]+(?:[-’'][^\W\d_]+)*)")
+DESCRIPTION_APPOSITION = re.compile(r'\s*,\s*(?:a|an|the)\s+',re.I)
 CHARACTERIZATION_SIGNALS = (
     r'\b(?:usually|habitually|always been|kind of (?:person|man|woman)|used to|every time|never before)\b',
     r'\b(?:tried to (?:sound|look|act)|pretend\w*|played .{1,18} off|forced (?:a|the) (?:smile|laugh)|'
@@ -905,6 +916,30 @@ def named_windows(analysis, role, group, descriptions):
         yield {**row,'id':key(row)[:24]}
 
 
+def narrated_description_rows(rows, role):
+    """Retain named descriptions as model evidence, independently of topic keywords.
+
+    This is retrieval, not a typed character fact or a speaker assignment. The
+    normal claim review still establishes the described subject and scope.
+    """
+    for row,weight in rows:
+        if weight<2:
+            continue
+        text=row['source']['text']
+        spoken=[*row['speech'],*row.get('unresolved_reports',())]
+        for mark in row['mentions']:
+            if mark['role']!=role or any(mark['start']<s['end'] and s['start']<mark['end'] for s in spoken):
+                continue
+            end=mark['end']
+            for _ in range(3):
+                if not (word:=NAME_CONTINUATION.match(text,end)) or not word[1][0].isupper():
+                    break
+                end=word.end()
+            if DESCRIPTION_APPOSITION.match(text,end):
+                yield row
+                break
+
+
 def dossier_questions(revision):
     """Share the extraction topics with semantic retrieval at the same evidence revision."""
     questions = PORTRAYAL_QUESTIONS if revision>=13 else QUESTIONS
@@ -1007,6 +1042,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         groups.extend(('choices_and_responses',
                        (('wants_and_costs','relationships','public_mask'),None,CHOICE_QUESTION), window)
                       for window in episodes.get(role,()))
+        if role_evidence_revision>=53:
+            portrayal_descriptions=list(narrated_description_rows(rows,role))
+            size=max(1,min(4,context//1400))
+            groups.extend(('characterization',(CHARACTERIZATION[0],None,NARRATED_DESCRIPTION_QUESTION),
+                           portrayal_descriptions[start:start+size])
+                          for start in range(0,len(portrayal_descriptions),size))
         for group,(wanted,cue,prompt),episode in groups:
             candidates = rows
             signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()

@@ -1,0 +1,71 @@
+"""Literal narrated character descriptions need a topic that can retain their qualities."""
+from copy import deepcopy
+
+import pytest
+
+from audiobook import cast_evidence,dialogue_identity,planner
+from audiobook.core import Block,Document
+from audiobook.full_cast import Analysis
+
+
+def row(text,*,name='Mira',spoken=False):
+    start=text.index(name)
+    return {'id':'description','source':{'text':text,'block':'intro','start':0,'end':len(text)},
+            'mentions':[{'role':'mira','start':start,'end':start+len(name)}],
+            'speech':[{'speaker':'jon','start':0,'end':len(text)}] if spoken else [],
+            'chapter':'one','scene':1}
+
+
+@pytest.mark.parametrize('text',[
+    'Mira, a playful newcomer, entered.',
+    'Mira Vale, an irreverent, prank-playing, cruelty-hating companion, helped them escape.',
+    'Mira Éloïse Durand, a whimsical visitor, laughed.',
+    'Mira, the gentle minotaur, lifted the child.',
+])
+def test_narrated_named_apposition_is_available_without_trait_keyword_lists(text):
+    source=row(text)
+    assert list(cast_evidence.narrated_description_rows([(source,3)],'mira'))==[source]
+
+
+@pytest.mark.parametrize('text',[
+    'Mira greeted Alia, a playful newcomer.',
+    'Mira’s companion, a playful newcomer, entered.',
+    'Mira warned the host about a playful newcomer.',
+])
+def test_another_persons_description_is_not_retrieved_for_the_nearby_name(text):
+    assert not list(cast_evidence.narrated_description_rows([(row(text),3)],'mira'))
+
+
+def test_spoken_description_is_not_treated_as_a_narrator_apposition():
+    source=row('“Mira, a stern officer, will come,” said Jon.',spoken=True)
+    assert not list(cast_evidence.narrated_description_rows([(source,3)],'mira'))
+    assert not list(cast_evidence.narrated_description_rows([(row('Mira, a stern officer, arrived.'),0)],'mira'))
+
+
+def test_description_after_a_known_speakers_reporting_tag_is_retrieved():
+    source=row('“Welcome,” said Mira, a cheerful host.')
+    source['speech']=[{'speaker':'mira','start':0,'end':10}]
+    source['reporting']=[{'start':11,'end':20}]
+    assert list(cast_evidence.narrated_description_rows([(source,3)],'mira'))==[source]
+
+
+def test_new_topic_retains_description_and_preserves_all_earlier_packets():
+    intro='Mira Vale, an irreverent, prank-playing, cruelty-hating companion, helped the party escape.'
+    doc=Document('The quay','text','narrated-trait-packet',[
+        Block('intro',intro,{}),
+        *[Block('b'+str(i),f'“Turn to page {i+1},” said Mira.',{}) for i in range(10)]])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    owners=deepcopy(graph.discovery['quotation_fragments'])
+    old=list(cast_evidence.packets(graph,4096,role_evidence_revision=52))
+    new=list(cast_evidence.packets(graph,4096,role_evidence_revision=53))
+    added=[p for p in new if p['id'] not in {r['id'] for r in old}]
+    assert added
+    assert all(p['question']==cast_evidence.NARRATED_DESCRIPTION_QUESTION for p in added)
+    assert any(e['source']['text']==intro for p in added for e in p['evidence'])
+    assert all('public_mask' in p['facets'] for p in added)
+    assert {p['id']:p for p in old}.items()<={p['id']:p for p in new}.items()
+    # Retrieval cannot assign a voice or change the original document.
+    assert graph.blocks['intro'].source==intro
+    assert graph.discovery['quotation_fragments']==owners
