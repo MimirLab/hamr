@@ -79,7 +79,7 @@ def discard_edited_references(job, prior_cast):
     for role in job['plan'].get('full_cast',{}).get('roles',()):
         identifier = role['id']
         if (identifier in previous and previous[identifier]!=role.get('brief','')
-                and automatic(job,identifier) and proposed(job,identifier)):
+                and automatic(job,identifier)):
             job.get('actor_references',{}).pop(identifier,None)
             job.get('cast_voices',{}).pop(identifier,None)
             job.get('cast_voice_selections',{}).pop(identifier,None)

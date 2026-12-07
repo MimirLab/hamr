@@ -204,6 +204,35 @@ def test_resumed_reference_yields_to_a_pinned_voice(tmp_path,monkeypatch,occupie
         assert resumed['cast_voices'][jon]==pinned and jon not in resumed['actor_references']
 
 
+@pytest.mark.parametrize('selected', [False, True])
+def test_changed_brief_cannot_reuse_an_old_automatic_reference_while_design_is_pending(selected):
+    from copy import deepcopy
+
+    role, other = 'character:rejected', 'character:retained'
+    previous = {'roles':[{'id':role,'brief':'Earlier direction'}, {'id':other}]}
+    original = {'reference_sha256':'rejected-recording'}
+    retained = {'reference_sha256':'retained-recording'}
+    job = {'plan':{'policy':{'full_cast':{'roles':{
+        role:({'voice':'cast:garak'} if selected else {})}}},
+        'full_cast':{'identity_revision':435,
+            'roles':[{'id':role,'brief':'New direction'}, {'id':other}],
+            'dossiers':{role:{'actor_proposal':{'status':'needs_refresh'}}}}},
+        'actor_references':{role:{'status':'verified','voice':original},
+                            other:{'status':'verified','voice':retained}},
+        'cast_voices':{role:original, other:retained},
+        'cast_voice_selections':{role:('cast:garak' if selected else 'automatic'),other:'automatic'}}
+    before = deepcopy(job)
+
+    assert cast_reference.proposed(job,role) is None
+    assert cast_reference.discard_edited_references(job,previous)==(set() if selected else {role})
+    if selected:
+        assert job==before
+    else:
+        for field in ('actor_references','cast_voices','cast_voice_selections'):
+            assert job[field]=={other:before[field][other]}
+        assert job['plan']==before['plan']
+
+
 def test_explicit_brief_refreshes_only_its_automatic_actor(tmp_path,monkeypatch):
     store,job,roles=prepared(tmp_path)
     events,factory=fake_transport(monkeypatch)
