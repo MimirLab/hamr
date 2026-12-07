@@ -15,6 +15,7 @@ from threading import Lock
 
 
 COMMENT_LIMIT = 4000
+DESTINATIONS = ('listening', 'cast')
 
 PAGE = Template("""<!doctype html>
 <html lang="en">
@@ -365,20 +366,44 @@ class Inbox:
             )''')
             if 'comment' not in {row['name'] for row in db.execute('PRAGMA table_info(entries)')}:
                 db.execute("ALTER TABLE entries ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+            if 'destination' not in {row['name'] for row in db.execute('PRAGMA table_info(entries)')}:
+                db.execute("ALTER TABLE entries ADD COLUMN destination TEXT NOT NULL DEFAULT 'listening'")
 
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         return db
 
-    def entries(self, *, completed=False):
+    def entries(self, *, completed=False, destination=None):
+        if destination is not None and destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
         query = 'SELECT id, sample, source, pick, comment, resolution FROM entries'
+        filters = []
         if not completed:
-            query += ' WHERE resolution IS NULL'
+            filters.append('resolution IS NULL')
+        if destination is not None:
+            filters.append('destination = ?')
+        if filters:
+            query += ' WHERE ' + ' AND '.join(filters)
         with closing(self.connect()) as db:
-            return [{**row, 'sample': json.loads(row['sample'])} for row in db.execute(query + ' ORDER BY rowid')]
+            return [{**row, 'sample': json.loads(row['sample'])} for row in db.execute(
+                query + ' ORDER BY rowid', () if destination is None else (destination,))]
 
-    def add(self, directory):
+    def set_destination(self, identifiers, destination):
+        identifiers = list(dict.fromkeys(identifiers))
+        if destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if any(not db.execute('SELECT 1 FROM entries WHERE id=?', (identifier,)).fetchone()
+                   for identifier in identifiers):
+                raise ValueError('Choose registered review entries.')
+            db.executemany('UPDATE entries SET destination=? WHERE id=? AND destination<>?',
+                           ((destination, identifier, destination) for identifier in identifiers))
+
+    def add(self, directory, *, destination=None):
+        if destination is not None and destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
         directory = directory.resolve()
         pack, files = load_pack(directory)
         pairs = {pair['id']: pair for pair in pack['pairs']}
@@ -400,8 +425,10 @@ class Inbox:
                 prior = db.execute('SELECT sample FROM entries WHERE id = ?', (review_id,)).fetchone()
                 if prior and prior['sample'] != value:
                     raise ValueError(f'{review_id} already exists with different material. Use a new ID for changed audio or prose.')
-                db.execute('INSERT OR IGNORE INTO entries (id, sample, source) VALUES (?, ?, ?)',
-                           (review_id, value, str(directory)))
+                db.execute('INSERT OR IGNORE INTO entries (id, sample, source, destination) VALUES (?, ?, ?, ?)',
+                           (review_id, value, str(directory), destination or 'listening'))
+                if destination is not None:
+                    db.execute('UPDATE entries SET destination=? WHERE id=?', (destination, review_id))
                 if key in picks:
                     db.execute('UPDATE entries SET pick = ? WHERE id = ? AND pick IS NULL AND resolution IS NULL',
                                (picks[key], review_id))
@@ -410,7 +437,7 @@ class Inbox:
                                (comments[key], review_id))
 
     def snapshot(self, *, include_comments=False):
-        entries = self.entries()
+        entries = self.entries(destination='listening')
         pack = {'id': 'hamr-listening-inbox', 'pairs': [row['sample'] for row in entries]}
         names = {pair[side] for pair in pack['pairs'] for side in take_options(pair)}
         files = {name: self.audio / Path(name).name for name in names}
@@ -419,9 +446,10 @@ class Inbox:
             return (*snapshot, {row['id']: row['comment'] for row in entries if row['comment']})
         return snapshot
 
-    def record(self, picks, *, imported=False, comments=None):
+    def record(self, picks, *, imported=False, comments=None, destination=None):
         comments = {} if comments is None else comments
-        if not isinstance(picks, dict) or not isinstance(comments, dict):
+        if (destination is not None and destination not in DESTINATIONS
+                or not isinstance(picks, dict) or not isinstance(comments, dict)):
             return 400
         with closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
@@ -429,6 +457,9 @@ class Inbox:
                 row = db.execute('SELECT sample, pick, comment, resolution FROM entries WHERE id = ?', (review_id,)).fetchone()
                 if not row:
                     return 400
+                if destination is not None and db.execute(
+                        'SELECT destination FROM entries WHERE id=?', (review_id,)).fetchone()[0] != destination:
+                    return 409
                 pair = {review_id: json.loads(row['sample'])}
                 if review_id in picks and not check_picks({review_id: picks[review_id]}, pair):
                     return 400
@@ -463,8 +494,12 @@ def inbox_main(argv):
     commands = parser.add_subparsers(dest='command', required=True)
     add = commands.add_parser('add', help='Enqueue one pack without resetting existing picks')
     add.add_argument('pack', type=Path)
+    add.add_argument('--destination', choices=DESTINATIONS, help='Review surface; existing routing is retained when omitted')
     listing = commands.add_parser('list', help='Read open entries and picks')
     listing.add_argument('--all', action='store_true', help='Include completed entries')
+    route = commands.add_parser('route', help='Move registered entries between review surfaces while retaining feedback')
+    route.add_argument('entries', nargs='+')
+    route.add_argument('--destination', choices=DESTINATIONS, required=True)
     importer = commands.add_parser('import-picks', help='Import picks downloaded from a registered pack or the inbox')
     importer.add_argument('file', type=Path)
     complete = commands.add_parser('complete', help='Remove a processed entry from the inbox and retain its history')
@@ -478,7 +513,9 @@ def inbox_main(argv):
     inbox = Inbox(args.directory.resolve())
     try:
         if args.command == 'add':
-            inbox.add(args.pack)
+            inbox.add(args.pack, destination=args.destination)
+        elif args.command == 'route':
+            inbox.set_destination(args.entries, args.destination)
         elif args.command == 'list':
             print(json.dumps(inbox.entries(completed=args.all), ensure_ascii=False, indent=2))
         elif args.command == 'import-picks':
@@ -495,7 +532,8 @@ def inbox_main(argv):
         elif args.command == 'complete':
             inbox.complete(args.entry, args.pick, args.result, expected_comment=args.expect_comment)
         else:
-            serve(lambda: inbox.snapshot(include_comments=True), inbox.record, args.port, inbox=True)
+            serve(lambda: inbox.snapshot(include_comments=True),
+                  lambda picks, **kwargs: inbox.record(picks, destination='listening', **kwargs), args.port, inbox=True)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
 

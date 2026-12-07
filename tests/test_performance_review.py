@@ -1,4 +1,5 @@
 import json
+from pathlib import Path
 import wave
 
 import pytest
@@ -17,6 +18,66 @@ def pack(tmp_path, name, *, single=False):
     entry = {'id': 'opening', 'title': name, 'prompt': 'Listen to the transition.', 'words': 'The door closed.', **takes}
     (directory / 'listening-pack.json').write_text(json.dumps({'id': name, 'pairs': [entry]}))
     return directory
+
+
+def test_cast_reviews_keep_feedback_and_audio_outside_the_listening_mailbox(tmp_path):
+    inbox = Inbox(tmp_path/'inbox')
+    casting, listening = pack(tmp_path,'characters'), pack(tmp_path,'transition')
+    inbox.add(casting,destination='cast')
+    inbox.add(listening)
+    assert inbox.record({'characters:opening':'B'},comments={'characters:opening':'Keep this actor.'}) is None
+    before = inbox.entries(completed=True)
+    page,files,picks = inbox.snapshot()
+    assert [p['id'] for p in page['pairs']] == ['transition:opening']
+    assert picks == {} and files
+    assert inbox.entries(destination='cast')[0]['comment'] == 'Keep this actor.'
+    assert all((inbox.audio/Path(name).name).is_file()
+               for name in inbox.entries(destination='cast')[0]['sample'].values()
+               if isinstance(name,str) and name.startswith('/audio/'))
+    inbox.add(casting)
+    assert inbox.entries(destination='cast')[0]['pick'] == 'B'
+    assert inbox.entries(completed=True) == before
+    assert inbox.record({'characters:opening':'A'},destination='listening') == 409
+    assert inbox.entries(completed=True) == before
+    assert inbox.record({'characters:opening':'A'},destination='cast') is None
+
+
+def test_routing_existing_reviews_preserves_completed_and_unprocessed_history(tmp_path):
+    inbox = Inbox(tmp_path/'inbox')
+    inbox.add(pack(tmp_path,'cast'))
+    inbox.add(pack(tmp_path,'completed'))
+    inbox.record({'cast:opening':'A','completed:opening':'B'},comments={'cast:opening':'Revisit this voice.'})
+    inbox.complete('completed:opening','B','Already used')
+    before = inbox.entries(completed=True)
+    inbox.set_destination(['cast:opening','completed:opening'],'cast')
+    assert inbox.entries(completed=True) == before
+    assert inbox.snapshot()[0]['pairs'] == []
+    assert len(inbox.entries(completed=True,destination='cast')) == 2
+    inbox.set_destination(['cast:opening'],'listening')
+    assert inbox.snapshot()[2] == {'cast:opening':'A'}
+    assert inbox.entries(completed=True) == before
+
+
+def test_unknown_review_does_not_partially_route_a_batch(tmp_path):
+    inbox = Inbox(tmp_path/'inbox')
+    inbox.add(pack(tmp_path,'kept'))
+    with pytest.raises(ValueError,match='registered'):
+        inbox.set_destination(['kept:opening','unknown'],'cast')
+    assert inbox.snapshot()[0]['pairs'][0]['id'] == 'kept:opening'
+    with pytest.raises(ValueError,match='destination'):
+        inbox.add(tmp_path/'kept',destination='unknown')
+
+
+def test_cli_routes_cast_entries_without_resolving_them(tmp_path,capsys):
+    from tools.performance_review import inbox_main
+    casting = pack(tmp_path,'actors')
+    directory = tmp_path/'inbox'
+    inbox_main([str(directory),'add',str(casting),'--destination','cast'])
+    inbox_main([str(directory),'route','actors:opening','--destination','listening'])
+    inbox_main([str(directory),'list','--all'])
+    row, = json.loads(capsys.readouterr().out)
+    assert row['resolution'] is None and row['pick'] is None
+    assert Inbox(directory).snapshot()[0]['pairs'][0]['id'] == 'actors:opening'
 
 
 def test_inbox_keeps_picks_until_processed_and_retains_history(tmp_path):

@@ -1,5 +1,7 @@
 # hamr development
 
+- Listening packs can target the dedicated cast review without appearing in the general listening mailbox. Moving a registered pack preserves its recordings, choices, comments and completion history.
+
 - Full Cast recognizes bounded audience reactions from printed crowd and vocal cues. Anonymous onlookers receive a local supporting cast role, keeping the person they discuss and nearby narrator prose separate without inventing a shared personal biography.
 
 - Speaker reports can resolve an expected descriptive role within the quotation's source scene using `--local-role`. Repeated unnamed labels stay distinct during verification and shared claims; existing reports retain their original identity matching.

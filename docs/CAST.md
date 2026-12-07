@@ -115,6 +115,8 @@ Append `#characters` to the local review URL for character auditions. Choose a r
 
 Choose **Accept casting** after listening to a saved reference. The character list marks accepted voices, and **Undo acceptance** reopens the review. A different reference for the same role awaits its own review.
 
+Use the book's cast review for character auditions. When registering a pack with the private review helper, pass `inbox DIRECTORY add PACK --destination cast`. Its audio and feedback remain available to the cast page and are excluded from the general listening mailbox. Move existing entries with `inbox DIRECTORY route ENTRY_ID... --destination cast`; this preserves choices, comments and completion history.
+
 ### Track speaker attribution defects
 
 Applying a speaker correction records a local development ticket. Hamr also records one when source verification recovers a different speaker from the one proposed. The ticket retains the wrong and expected labels, the saved planner revision, and the exact source ranges and available witnesses. The same correction at the same printed occurrence reuses its ticket.
