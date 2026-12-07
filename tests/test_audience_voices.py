@@ -114,6 +114,14 @@ def test_two_scenes_do_not_turn_their_audiences_into_one_person():
     assert len(groups)==2 and groups[0]['scope_scene']!=groups[1]['scope_scene']
 
 
+def test_a_bounded_audience_does_not_become_a_nearby_unproved_speaker():
+    doc=document([*lines(),'"Wait one moment."'],'bounded-audience')
+    result=plan(doc,{'full_cast':True})
+    group,=[r for r in result['full_cast']['roles'] if r['label']==LABEL]
+    last=result['full_cast']['quotation_fragments'][-1]
+    assert last['speaker']!=group['id'] and group['id'] not in last.get('candidates',[])
+
+
 def test_accepted_voice_and_brief_keep_their_authority():
     doc=document(lines(),'chosen-audience')
     prior=plan(doc,{'full_cast':True})
