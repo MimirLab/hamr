@@ -410,6 +410,8 @@ A tag such as “came Mira’s voice from the next room” identifies the owner 
 
 An explicit vocal direction in a reporting tag follows the dialogue it describes. In “Put the lantern out,” Mira said hoarsely, Mira’s line carries the hoarseness and the narrator reads the tag. Other scenes, including an earlier telling of the same line, use their own evidence.
 
+Literal descriptions in a verified reporting tag also inform the generated voice. “The male reporter” supplies a masculine presentation; “a curly-haired blonde lady” supplies a feminine one. A name or an occupation alone leaves that choice open. Descriptions of a different person, conflicting terms and uncertain speaker ownership do not supply this evidence.
+
 When the narration explicitly describes terror in the same actor whose pleas surround a sob, Hamr scopes the frightened delivery to those lines and keeps the sob report with the narrator. The plan records the passage that establishes the terror.
 
 When the speaker is unverified, Hamr sets the reporting tag aside as evidence about named relationships. The dossier can still use the surrounding narration, and the tag stays in the audiobook and cast review.

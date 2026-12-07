@@ -36,6 +36,15 @@ EXACT_REPORT_BASIS = 'exact_owned_report'
 DESCRIBED_REPORTER = re.compile(
     r'(?:a|an|the|this|that)\s+(?:(?:young|old|little|elderly|tall|short|[a-z]+-looking)\s+){0,2}'
     r'(?P<noun>girl|woman|lady|boy|man|gentleman)',re.I)
+DESCRIBED_PRESENTATION_REVISION = 431
+PERSON_DESCRIPTION = re.compile(
+    r'(?:a|an|the|this|that)\s+(?P<words>[a-z]+(?:-[a-z]+)*(?:\s+[a-z]+(?:-[a-z]+)*){0,5})',re.I)
+DESCRIPTION_RELATION = {'and','or','of','to','for','from','with','without','like','as','who','whose',
+                        'whom','that','which','wearing','carrying','beside','behind','near','not'}
+DESCRIBED_PRESENTATION = {
+    **dict.fromkeys(('male','man','boy','gentleman'),'masculine'),
+    **dict.fromkeys(('female','woman','girl','lady'),'feminine'),
+}
 OWNED_REPORTING_PRONOUN = re.compile(
     r'\s+(?P<pronoun>he|she)\s+'
     r'(?:said|asked|replied|whispered|murmured|cried|sobbed|screamed|answered|rasped|stammered)'
@@ -109,8 +118,20 @@ def recurring_traits(blocks, fragments, effective_turns):
     return evidence
 
 
+def described_presentation(label):
+    """Read a short literal person description without borrowing a dependent person's traits."""
+    if not (match:=PERSON_DESCRIPTION.fullmatch(label)):
+        return None
+    words = match['words'].casefold().split()
+    if DESCRIPTION_RELATION.intersection(words):
+        return None
+    values = {DESCRIBED_PRESENTATION[word] for word in words if word in DESCRIBED_PRESENTATION}
+    return next(iter(values)) if len(values)==1 else None
+
+
 def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False,
-                       narrated_subjects=None, reporting_actions=False, exact_portrayal=False):
+                       narrated_subjects=None, reporting_actions=False, exact_portrayal=False,
+                       described_presentations=False):
     from .dialogue_analysis import visible_source
     from .dialogue_identity import KINSHIP_PRESENTATION, person_name
 
@@ -175,6 +196,8 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
             noun = subject['noun'].casefold()
             value = 'feminine' if noun in ('girl','woman','lady') else 'masculine'
             proposed[role].append((value,'reported_subject',part))
+        elif described_presentations and (value:=described_presentation(label)):
+            proposed[role].append((value,'reported_subject',part))
         if fragment.get('kinship_report') and (value:=KINSHIP_PRESENTATION.get(label.split()[-1].casefold())):
             add(role,'presentation',value,'reported_subject',part)
         if titled_portrayal and (name:=person_name(label)):
@@ -221,7 +244,8 @@ def source_presentation(analysis):
     rows = voice_fit_evidence(analysis.blocks,discovery['quotation_fragments'],owners,{},
                               titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'],
                               reporting_actions=analysis.source_voice_fit>=10,
-                              exact_portrayal=discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION)
+                              exact_portrayal=discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION,
+                              described_presentations=discovery['identity_revision']>=DESCRIBED_PRESENTATION_REVISION)
     from .cast_descriptions import named_descriptions
 
     for role,descriptions in named_descriptions(analysis,possessives=True).items():
