@@ -61,6 +61,9 @@ CLAIMED_VIEWING_CLAUSE = re.compile(
     r'\b(?:while|when)\s+(?:observing|seeing|watching|looking at)\b',re.I)
 COMPARISON_EXPERIENCER = re.compile(r"\bremind(?:s|ed)?\s+",re.I)
 PERCEPTION_TIME_LEAD = re.compile(r'^\s*(?:when|as|after|while|once)\b[^,.;!?]{1,95},\s*',re.I)
+NARRATED_TIME_CLAUSE = re.compile(
+    r'^\s*(?:when|whenever|as|after|before|while|once|(?:every|each)\s+time)\b'
+    r'[^,.;!?]{1,120},\s*',re.I)
 REPORT_TAIL = re.compile(r'^\W*(?:(?:on|to|at)\s+(?:the|my|his|her)\s+(?:left|right)|\w+ly)?\W*$',re.I)
 REPORT_CONTINUATION = re.compile(r'(?:,\s+(?:and|but|while|whereas)\s+|;\s+(?:(?:and|but)\s+)?)',re.I)
 COMPARISON_RELATIVE = re.compile(
@@ -1073,6 +1076,17 @@ def earlier_prose_subject(row, start, names, pronoun, labels):
     return None
 
 
+def narrated_main_subject(text, names):
+    """Find a named main-clause subject after a bounded temporal introduction."""
+    subject,_ = printed_subject(text,names)
+    if subject is not None:
+        return subject
+    text = EPISODE_TIME_LEAD.sub('',text[NAME_LEAD.match(text).end():])
+    if lead:=NARRATED_TIME_CLAUSE.match(text):
+        text = text[lead.end():]
+    return printed_subject(text,names)[0]
+
+
 def narrated_subject_supported(claim, proof, evidence, labels):
     """Keep an exact narrated predicate with the person it describes."""
     if claim['basis'] not in ('narrator_assertion','observed_behavior'):
@@ -1092,7 +1106,7 @@ def narrated_subject_supported(claim, proof, evidence, labels):
     lines = [witness_narration(row,start,end,[*row['speech'],*row.get('reporting',())])
              for row,start,end in spans]
     if subject!=role:
-        if not any(printed_subject(line,names)[0]==subject for line in lines):
+        if not any(narrated_main_subject(line,names)==subject for line in lines):
             return True
         if any(actor==role and re.search(r'(?<!\w)'+re.escape(name)+r'(?!\w)',statement,re.I)
                for name,actor in names.items()):

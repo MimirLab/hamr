@@ -1,5 +1,7 @@
 # hamr development
 
+- Character dossiers check the named main participant after temporal introductions, keeping another person's unrelated actions out of the biography.
+
 - Managed text models keep diagnostic and temporary files in their owned runtime workspace, preserving the verified program directory across launches.
 
 - Full Cast compiles source-reported warnings and reassurances into local phrasing directions, checking pace and projection against separate printed cues.

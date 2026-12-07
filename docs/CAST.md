@@ -416,6 +416,8 @@ When the speaker is unverified, Hamr sets the reporting tag aside as evidence ab
 
 Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.
 
+For a narrated observation introduced by a time clause, the dossier also checks the named subject of the main clause. Another person's action needs evidence of the character's participation before it can enter that character's biography.
+
 First-person lines keep their actor, with the listener-facing name shown from its source reveal. Authored and manual assignments take precedence. The job saves completed indexing and analysis batches for `hamr resume JOB` and releases the text model before rendering. If you set up cast analysis before retrieval was added, run setup again to enable it for new books.
 
 When a saved cast has stale evidence, `hamr resume JOB` refreshes the affected dossiers before rendering. Hamr checks for stale evidence during book preparation and after reading and speaker repairs. It reuses evidence whose source and ownership still match, keeps pinned voices and reuses matching speech takes. The cast editor shows when a change needs this refresh.
