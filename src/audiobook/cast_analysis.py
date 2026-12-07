@@ -2503,11 +2503,22 @@ def verify_attributions(runtime,passages,batch,context,receipt):
         receipt['decisions'][identifier] = {**choice,'speaker':speaker,'attribution_review':review}
 
 
+def dossier_packet_context(receipt):
+    """Keep a bounded evidence window distinct from the inference allocation."""
+    context = (receipt.get('profile') or {}).get('context',2048)
+    ledger = receipt.get('dossier',{})
+    if 'packet_context' not in ledger:
+        return context
+    saved = ledger['packet_context']
+    if type(saved) is not int or type(context) is not int or not 2048<=saved<=context:
+        raise Error('cast_analysis_receipt','The saved dossier packet window is outside its analysis context.')
+    return saved
+
+
 def dossier_packets(analysis, receipt):
     from .cast_evidence import packets
 
-    context = (receipt['profile'] or {}).get('context',2048)
-    return packets(analysis,context,receipt.get('retrieval'),
+    return packets(analysis,dossier_packet_context(receipt),receipt.get('retrieval'),
                    role_evidence_revision=receipt.get('role_evidence_revision',0))
 
 
@@ -2553,10 +2564,14 @@ def refresh_dossier_work(packets, receipt, changed):
         scenes['complete'] = False
 
 
-def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None, progress=None):
+def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None, progress=None,
+                      packet_context=None):
     from . import cast_actor, cast_claims, cast_persona, cast_scene
 
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
+    if packet_context is not None:
+        dossier_packet_context({'profile':profile,'dossier':{'packet_context':packet_context}})
+        ledger['packet_context'] = packet_context
     if ledger.get('persona_revision')!=cast_persona.REVISION:
         if ledger.get('persona_revision') not in range(cast_persona.WRITING_REVISION,cast_persona.REVISION):
             ledger['personas'] = {}

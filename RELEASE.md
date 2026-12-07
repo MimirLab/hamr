@@ -1,5 +1,7 @@
 # hamr development
 
+- Bounded dossier preparations preserve their evidence packet window separately from the model allocation, so later inspection and repair reconstruct the same source packets without changing the attribution profile. Ordinary preparation keeps its existing window.
+
 - Voice repairs reconcile completed biographies, actor designs and scene directions against the accepted claims, reusing matching requests and preserving the original attribution profile.
 
 - Full Cast carries literal speaker descriptions such as “the male reporter” and “a curly-haired blonde lady” into the generated voice request, while leaving unnamed or conflicting presentation unresolved.

@@ -9,6 +9,41 @@ from audiobook import cast_actor,cast_analysis,cast_claims,cast_persona,cast_sce
 from audiobook.core import digest,key
 
 
+def test_saved_evidence_window_reconstructs_completed_packets_without_retagging_the_model():
+    from audiobook import cast_evidence,dialogue_identity,planner
+    from audiobook.core import Block,Document
+    from audiobook.full_cast import Analysis
+
+    doc=Document('The quay','text','packet-window-control',[
+        Block('b'+str(i),f'Mira smiled at the guest. “Welcome to the quay, visitor {i},” said Mira.',{})
+        for i in range(14)])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    profile={'profile':'verified-text-model','context':65536}
+    receipt={'profile':profile,'role_evidence_revision':cast_evidence.ROLE_EVIDENCE_REVISION,
+             'dossier':{'packet_context':4096,'packets':{}}}
+    bounded=list(cast_evidence.packets(graph,4096,role_evidence_revision=receipt['role_evidence_revision']))
+    ordinary=list(cast_evidence.packets(graph,65536,role_evidence_revision=receipt['role_evidence_revision']))
+    assert key(bounded)!=key(ordinary)
+    receipt['dossier']['packets']={p['id']:{'completed':True} for p in bounded}
+    assert list(cast_analysis.dossier_packets(graph,receipt))==bounded
+    assert not cast_analysis.missing_dossier_roles(bounded,receipt)
+    legacy=deepcopy(receipt)
+    del legacy['dossier']['packet_context']
+    restored=list(cast_analysis.dossier_packets(graph,legacy))
+    assert restored==ordinary and cast_analysis.missing_dossier_roles(restored,legacy)
+    assert receipt['profile']==profile
+
+
+@pytest.mark.parametrize('value',[True,0,1024,65537,'4096'])
+def test_invalid_saved_evidence_window_is_not_silently_reinterpreted(value):
+    from audiobook.core import Error
+
+    with pytest.raises(Error,match='packet window'):
+        cast_analysis.dossier_packet_context({'profile':{'context':65536},'dossier':{'packet_context':value}})
+
+
 @pytest.fixture
 def portrayal(monkeypatch):
     roles={role:{'id':role,'label':role.title()} for role in ('mira','jon')}
@@ -112,6 +147,23 @@ def test_unchanged_complete_stages_reuse_every_model_request(portrayal):
     assert finish(portrayal)==before
     assert portrayal[2]==saved
     assert portrayal[4]==calls
+
+
+def test_bounded_native_stage_checkpoints_its_packet_window_and_reuses_requests(portrayal):
+    analysis,packets,receipt,acquire,calls,_=portrayal
+    receipt['profile']={'profile':'verified-model','context':65536}
+    profile=deepcopy(receipt['profile'])
+    snapshots=[]
+    save=lambda *args:snapshots.append(deepcopy(receipt))
+    cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,
+                                    profile=profile,packet_context=4096)
+    assert snapshots and all(r['dossier']['packet_context']==4096 for r in snapshots)
+    assert receipt['profile']==profile and cast_analysis.dossier_packet_context(receipt)==4096
+    previous=deepcopy(receipt)
+    count=Counter(calls)
+    cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,
+                                    profile=profile,packet_context=4096)
+    assert receipt==previous and calls==count
 
 
 def test_losing_the_last_claim_releases_the_stale_model_design(portrayal):
