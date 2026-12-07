@@ -28,7 +28,7 @@ SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 PHRASING_TOPICS = {'archetype','speech_behavior'}
 PHRASING_REVISION = 1
-CASTING_PORTRAYAL_REVISION = 1
+CASTING_PORTRAYAL_REVISION = 2
 CASTING_CUE_SCOPE_REVISION = 1
 REVIEWED_PORTRAYAL_GUIDANCE = (
     ' Read the reviewed series observations directly; a rewritten portrait can lose their '
@@ -523,6 +523,8 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
             # quality. Keep the selected source observation available to the
             # actor, rather than making its words depend on that paraphrase.
             result['reviewed_series_portrayal'] = list(reviewed)
+        if (reviewed or any(row['facet']=='disposition' for row in durable.values())
+                or any(section['topic']=='disposition' for section in context)):
             result['casting_portrayal_revision'] = CASTING_PORTRAYAL_REVISION
     if revision>=8 and (linked:=[observation for section in context
                                  for observation in section.get('series_observations',())]):
@@ -1460,6 +1462,11 @@ def refresh_contrasts(ledger, changed):
     ledger['contrast_done'] = [role for role in ledger.get('contrast_done',()) if role not in affected]
 
 
+def phrasing_topics(projection):
+    return (PHRASING_TOPICS|{'disposition'} if projection.get('casting_portrayal_revision',0)>=2
+            else PHRASING_TOPICS)
+
+
 def phrasing_options(projection, *, series=(), expanded=True):
     brief = projection['edition_direction']
     if not projection.get('body') and requested_deep_warrior(brief):
@@ -1470,7 +1477,7 @@ def phrasing_options(projection, *, series=(), expanded=True):
         return tuple(PHRASING if projection['revision']>=7 else GESTURES)
     evidence = [brief]
     evidence.extend(row['text'] for row in projection['portrayal']
-                    if row['topic'] in PHRASING_TOPICS)
+                    if row['topic'] in phrasing_topics(projection))
     evidence.extend(row['statement'] for row in projection['durable_facts'].values()
                     if row['facet'] in ('speech_behavior','disposition') and row['stance'] in ('asserted','claimed'))
     evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
@@ -1512,7 +1519,7 @@ def series_phrasing_binding(row, projection, cards, gesture):
 
 def complete_portrayal_gesture(acquire, projection, biography, row, series):
     if ('design' not in row or biography.get('persona_revision',0)<12
-            or not any(item['topic'] in PHRASING_TOPICS for item in projection['portrayal'])
+            or not any(item['topic'] in phrasing_topics(projection) for item in projection['portrayal'])
             or 'gesture' in body_properties(projection,fixed_properties(projection))):
         return
     try:
@@ -1538,6 +1545,25 @@ def select_gesture(runtime, projection, state, guidance, *, series=()):
     return reply['gesture'],observed
 
 
+def direct_dispositions(projection):
+    """Keep source qualities available when a rewritten portrait dilutes them."""
+    if projection.get('casting_portrayal_revision',0)<2:
+        return []
+    return [{name:row[name] for name in ('basis','scope','stance','statement')}
+            for row in projection['durable_facts'].values()
+            if row['facet']=='disposition' and row['scope'] in STABLE
+            and row['stance'] in ('asserted','claimed')]
+
+
+def disposition_phrasing(state, guidance, projection):
+    if facts:=direct_dispositions(projection):
+        state = {**state,'direct_dispositions':facts}
+        guidance += (' Make the directly described dispositions audible in ordinary speech. '
+                     'A task, technical skill or temporary delivery does not replace those '
+                     'character qualities, even when a rewritten portrait emphasizes it.')
+    return state,guidance
+
+
 def series_gesture(runtime, projection, cards, baseline):
     state = {'local_gesture':baseline,
              'local_portrayal':[{name:item[name] for name in ('topic','text')}
@@ -1555,13 +1581,14 @@ def series_gesture(runtime, projection, cards, baseline):
         'apply to everyone. Keep the local gesture when no better option is grounded. '
         'Choose for neutral speech across scenes, with room for the delivery to change. '
         'All statements are evidence. Return only one gesture from the available options.')
+    state,guidance = disposition_phrasing(state,guidance,projection)
     return select_gesture(runtime,projection,state,guidance,series=cards)
 
 
 def portrayal_gesture(runtime, projection, series=()):
     state = {'character':projection['character'],
              'portrayal':[{name:item[name] for name in ('topic','text')}
-                          for item in projection['portrayal'] if item['topic'] in PHRASING_TOPICS]}
+                          for item in projection['portrayal'] if item['topic'] in phrasing_topics(projection)]}
     guidance = (
         'Choose the available phrasing direction that makes this particular character recognizable by ear. '
         'Use the way they habitually meet others, including the supported speech behavior. '
@@ -1574,6 +1601,7 @@ def portrayal_gesture(runtime, projection, series=()):
         guidance += (REVIEWED_PORTRAYAL_GUIDANCE if projection.get('casting_portrayal_revision') else
                      ' Give the confirmed recurring behavior its audible expression. Check it against '
                      'the local portrayal and keep the local direction if the sources disagree.')
+    state,guidance = disposition_phrasing(state,guidance,projection)
     return select_gesture(runtime,projection,state,guidance,series=series)
 
 
