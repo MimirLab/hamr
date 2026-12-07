@@ -1,0 +1,12 @@
+# Casting quality target
+
+Automatic casting should synthesize a recognizable character and an iconic voice. The target is fidelity to the character's concept, not a source-cited biography. Invented traits, motivations, background details and metaphors are acceptable when they make that concept more coherent and playable. Fabrication by itself is not a casting defect.
+
+Use all available cues: source dialogue and behavior, whole-book and series context, names, cultural signals, physical and fantastic form, and the listener's reviews. Establish the defining temperament and archetypal pattern, then build a rich synthetic persona around it. A playful trickster should become more vivid through that synthesis. Technical expertise should not automatically turn the trickster into a solemn scholar.
+
+Evaluate portraits and voices for whether they preserve the defining character, whether their imaginative choices support one coherent persona, and whether the performance conveys it. Compare repeated generations and held-out characters, including sparse roles and fantastic beings. Review feedback is evidence for improving the general engine. A verifier's factual approval and a single successful audition are insufficient quality measures; complete-book listening is part of the loop.
+
+Source attribution and creative casting have different outputs. Keep literal source text and identity evidence available for deciding who speaks. Use the synthetic persona to direct an actor and the speech engine. Preserve that distinction in data contracts so creative additions can enrich casting without becoming alleged source evidence in later dialogue identification.
+
+This is a development requirement. Current prompts and evaluators that reject creative material merely for being invented need to be brought into line with it. Qualify the resulting character and voice behavior before claiming automatic casting meets the target.
+

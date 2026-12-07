@@ -1,5 +1,7 @@
 # Operating hamr for a user
 
+For automatic casting development, follow the [casting quality target](../../docs/CASTING_QUALITY.md): synthesize the character's essence and voice, allowing imaginative details that support the concept. Evaluate recognizable character and performance rather than treating invention itself as an error. Preserve the source records used for dialogue attribution separately.
+
 Read the installed contract with `hamr agent capabilities` or `hamr --help-json`. Pass arguments as an array. Use the installed command from any working directory. `--home DIRECTORY` belongs before the command.
 
 1. Run `hamr doctor --json` and `hamr voice cast --json`. Use the user's voice choice and output directory. For authorized setup, run `hamr setup --profile PROFILE --json` with an implemented profile. Setup downloads the selected engine and the CPU checker. These downloads are the only time normal processing needs the network.
