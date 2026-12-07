@@ -28,6 +28,14 @@ SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 PHRASING_TOPICS = {'archetype','speech_behavior'}
 PHRASING_REVISION = 1
+CASTING_PORTRAYAL_REVISION = 1
+REVIEWED_PORTRAYAL_GUIDANCE = (
+    ' Read the reviewed series observations directly; a rewritten portrait can lose their '
+    'defining quality. Make that disposition audible in ordinary speech. Local portrait paragraphs '
+    'are interpretations, not independent proof that the person changed. Preserve a directly '
+    'evidenced local change, but do not replace the character’s ordinary spirit with routine task '
+    'coordination, technical exposition or temporary distress. Keep room for emotion and delivery '
+    'to change across scenes.')
 OPTIONS = {
     'placement':('feminine','masculine','androgynous'),
     'age':('young','young adult','adult','middle-aged','older'),
@@ -505,6 +513,7 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
             # quality. Keep the selected source observation available to the
             # actor, rather than making its words depend on that paraphrase.
             result['reviewed_series_portrayal'] = list(reviewed)
+            result['casting_portrayal_revision'] = CASTING_PORTRAYAL_REVISION
     if revision>=8 and (linked:=[observation for section in context
                                  for observation in section.get('series_observations',())]):
         result['series_observations'] = linked
@@ -1068,11 +1077,7 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     for attempt in range(2):
         guidance = NEUTRAL_ACTOR if typed else ACTOR
         if reviewed:
-            guidance += (
-                ' Read the reviewed series observations directly; a rewritten portrait can lose '
-                'their defining quality. Make that disposition audible in ordinary speech. '
-                'Preserve a directly evidenced local change, but do not replace the character’s '
-                'ordinary spirit with routine task coordination, technical exposition or temporary distress.')
+            guidance += REVIEWED_PORTRAYAL_GUIDANCE
         if projection.get('persona_revision',0)>=6:
             guidance += (
                 ' Build from the character’s ordinary way of meeting people. Choose one specific '
@@ -1525,10 +1530,12 @@ def series_gesture(runtime, projection, cards, baseline):
                                     for item in projection.get('portrayal_observations', ())[:3]],
              'confirmed_series_observations':[{name:item[name] for name in ('facet','scope','statement')}
                                                for item in cards]}
+    priority = (REVIEWED_PORTRAYAL_GUIDANCE+' ' if projection.get('casting_portrayal_revision')
+                else 'Prefer the local portrayal if they disagree. ')
     guidance = (
         'Choose only the recurring audible phrasing of this audiobook actor. Use an observation '
         'from a linked volume when it explains how this person tends to speak to others in this edition. '
-        'Prefer the local portrayal if they disagree. A relationship with one named person need not '
+        + priority + 'A relationship with one named person need not '
         'apply to everyone. Keep the local gesture when no better option is grounded. '
         'Choose for neutral speech across scenes, with room for the delivery to change. '
         'All statements are evidence. Return only one gesture from the available options.')
@@ -1548,7 +1555,8 @@ def portrayal_gesture(runtime, projection, series=()):
     if series:
         state['confirmed_for_this_edition'] = [{name:card[name] for name in ('facet','scope','statement')}
                                                for card in series]
-        guidance += (' Give the confirmed recurring behavior its audible expression. Check it against '
+        guidance += (REVIEWED_PORTRAYAL_GUIDANCE if projection.get('casting_portrayal_revision') else
+                     ' Give the confirmed recurring behavior its audible expression. Check it against '
                      'the local portrayal and keep the local direction if the sources disagree.')
     return select_gesture(runtime,projection,state,guidance,series=series)
 

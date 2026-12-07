@@ -61,3 +61,25 @@ def test_withdrawn_series_playfulness_does_not_enable_the_playful_route():
     role,biography=inputs('Mira is no longer whimsical; she speaks formally now.')
     projection,_=cast_actor.project(role,biography,casting_inference=True)
     assert 'playful turns' not in cast_actor.phrasing_options(projection)
+
+
+def test_followup_phrasing_stages_keep_reviewed_personality_available():
+    role,biography=inputs()
+    projection,_=cast_actor.project(role,biography,casting_inference=True)
+    cards=biography['reviewed_series_portrayal']
+
+    class Phrasing:
+        calls=[]
+
+        def decide(self,messages,schema,tokens):
+            state=json.loads(messages[1]['content'])
+            self.calls.append(state)
+            assert any(cards[0]['statement']==item['statement'] for value in state.values()
+                       if isinstance(value,list) for item in value if 'statement' in item)
+            assert 'playful turns' in schema['properties']['gesture']['enum']
+            return {'gesture':'playful turns'},{}
+
+    model=Phrasing()
+    assert cast_actor.portrayal_gesture(model,projection,cards)[0]=='playful turns'
+    assert cast_actor.series_gesture(model,projection,cards,'compact turns')[0]=='playful turns'
+    assert len(model.calls)==2
