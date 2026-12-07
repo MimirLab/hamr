@@ -2102,6 +2102,23 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             observed = {**(observed or {}),'subject_scope_retry':{
                 'attempted':list(unanchored),'accepted':accepted,'verdicts':reconsidered,
                 'observation':measurement}}
+        if packet.get('review_disposition_subject') and not subject_repair:
+            from . import cast_disposition_subject
+
+            ownership = {}
+            for row in eligible.values():
+                identifier = row['id']
+                if verdicts[identifier]!='supported':
+                    continue
+                prepared = cast_disposition_subject.request(row,witnesses[identifier],by_id,labels)
+                if prepared is None:
+                    continue
+                audit = cast_disposition_subject.review(acquire,prepared)
+                ownership[identifier] = audit
+                if not cast_disposition_subject.confirmed(audit,prepared,row['role']):
+                    verdicts[identifier] = 'ambiguous'
+            if ownership:
+                observed = {**(observed or {}),'disposition_subject_reviews':ownership}
         if packet.get('review_exact_witnesses') and not subject_repair:
             checks = review_reused_witnesses(acquire,eligible.values(),verdicts,validity,witnesses,by_id)
             if checks:
@@ -2472,6 +2489,14 @@ def accepted(packets, ledger):
                 if (verdict=='supported' and packet.get('check_claim_participant')
                         and missing_claim_participant(claim,proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
+                if verdict=='supported' and packet.get('review_disposition_subject'):
+                    from . import cast_disposition_subject
+
+                    prepared = cast_disposition_subject.request(claim,proof,evidence,packet['labels'])
+                    if prepared is not None:
+                        audit = (window.get('judgment') or {}).get('disposition_subject_reviews',{}).get(claim['id'])
+                        if not cast_disposition_subject.confirmed(audit,prepared,claim['role']):
+                            verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
                 review_reason = None
