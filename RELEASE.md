@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast links a directly witnessed self-introduction to its printed short name and can recognize a professional title declared by that speaker. Compatible native roster entries keep the chosen actor; conflicting voice choices, distinct participants and successors remain separate.
+
 - Casting recognizes playful dispositions such as jokey, fun-loving and whimsical when offering vocal phrasing choices. Cached actors can reconsider phrasing while retaining their acoustic design and pronunciation, including linked series observations.
 
 - Cast separation can retain a character's accepted design or make one optional acoustic distinction. Shared category labels no longer force every overlapping voice trait to change. Superseded cached contrasts are marked for native refresh while chosen voice references stay pinned.

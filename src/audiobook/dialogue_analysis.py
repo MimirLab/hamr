@@ -3098,6 +3098,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in witnessed_surname_replies(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    if identity_revision>=432:
+        from .dialogue_declared_names import aliases as declared_name_aliases
+
+        source_aliases.update(declared_name_aliases(scenes,identity_reports,bindings))
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -3383,11 +3387,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 original_roles = (bindings[preferred,None],bindings[alternate,None])
                 if not saved_merges.isdisjoint(original_roles):
                     continue
-                if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
-                                     basis=basis,redirected=redirected,distinct=distinct):
+                if identity_revision>=432 and basis in ('vocal_self_identified_name','self_declared_occupation'):
+                    from .dialogue_declared_names import merge_exported
+
+                    link = merge_exported(bindings,roles,fixed,preferred,alternate,evidence,document.source_sha256,
+                                          basis=basis,redirected=redirected,distinct=distinct)
+                else:
+                    link = merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
+                                       basis=basis,redirected=redirected,distinct=distinct)
+                if link:
                     approved.append(link)
                     if basis in ('self_identified_full_name','guest_identified_host','narrated_scouting_partner',
-                                 'witnessed_surname_reply'):
+                                 'witnessed_surname_reply','vocal_self_identified_name','self_declared_occupation'):
                         receipt_aliases.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias
