@@ -1,7 +1,7 @@
 """Join source names through a speaker's directly witnessed self-identification."""
 
 from bisect import bisect_right
-from collections import defaultdict
+from collections import Counter,defaultdict
 import re
 
 from .core import digest
@@ -117,25 +117,43 @@ def aliases(scenes, reports, bindings):
     return links
 
 
-def merge_exported(bindings,roles,fixed,preferred,alternate,evidence,source,*,basis,redirected,distinct=None):
-    """A native exported roster may retain one compatible, explicitly chosen actor."""
-    from .character_review import merge_alias
+def apply(analysis, saved_merge_roles=()):
+    """Converge identities after source and saved-model attribution resolution.
 
-    pair = [bindings[form,None] for form in (preferred,alternate)]
-    if pair[0]==pair[1] or any(role!=source_role_id(source,roles[role]['label'],None) for role in pair):
-        return None
-    fields = ('voice','brief')
-    for field in fields:
-        if len({roles[role][field] for role in pair if roles[role].get(field)})>1:
-            return None
-    keep = next((role for role in pair if roles[role].get('voice')),
-                next((role for role in pair if roles[role].get('brief')),pair[0]))
-    drop = next(role for role in pair if role!=keep)
-    guarded = (set(fixed)-{drop})|{keep}
-    retained = {field:roles[drop][field] for field in fields if roles[drop].get(field)}
-    if link:=merge_alias(bindings,roles,guarded,preferred,alternate,evidence,basis=basis,
-                         redirected=redirected,distinct=distinct):
-        for field,value in retained.items():
-            roles[keep].setdefault(field,value)
-        return {**link,'from_role':drop}
-    return None
+    A roster change must not change which model decisions are eligible, remove
+    disagreement flags, or feed a newly merged roster back into the guesser.
+    """
+    from .cast_role_merge import apply as apply_merges
+
+    graph,roles = analysis.discovery,analysis.roles
+    source = analysis.document.source_sha256
+    redirects,links = {},{}
+    reserved = set(saved_merge_roles)
+    candidates = graph.get('declared_name_links',())
+    uses = Counter(role for candidate in candidates for role in candidate['roles'])
+    for candidate in candidates:
+        pair = candidate['roles']
+        if (pair[0]==pair[1] or any(role not in roles or role in reserved
+                                  or uses[role]>1
+                                  or role!=source_role_id(source,roles[role]['label'],None) for role in pair)):
+            continue
+        fields = ('voice','brief')
+        if any(len({roles[role][field] for role in pair if roles[role].get(field)})>1 for field in fields):
+            continue
+        keep = next((role for role in pair if roles[role].get('voice')),
+                    next((role for role in pair if roles[role].get('brief')),pair[0]))
+        drop = next(role for role in pair if role!=keep)
+        # Resolve disjoint witnessed pairs; leave overlapping chains for an
+        # explicit identity decision instead of choosing an iteration order.
+        for field in fields:
+            if roles[drop].get(field):
+                roles[keep].setdefault(field,roles[drop][field])
+        redirects[drop] = keep
+        links[drop] = {'kind':'alias','role':keep,'from_role':drop,
+                       'forms':[roles[keep]['label'],roles[drop]['label']],
+                       'evidence':candidate['evidence'],'basis':candidate['basis']}
+    if redirects:
+        apply_merges(analysis,redirects,identity_links=links)
+        aliases = graph.setdefault('source_role_aliases',{})
+        aliases.update({old:redirects.get(target,target) for old,target in list(aliases.items())})
+        aliases.update(redirects)

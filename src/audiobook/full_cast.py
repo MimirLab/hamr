@@ -374,6 +374,10 @@ class Analysis:
         if config.get('analysis') is not None:
             from .cast_analysis import apply
             self.enhanced = apply(self)
+        if self.discovery['identity_revision']>=432:
+            from .dialogue_declared_names import apply as apply_declared_names
+
+            apply_declared_names(self,saved_merge_roles)
         # Binding a reviewed line must not invalidate the automatic decision for
         # the rest of its quotation or change the roles available to discovery.
         source_aliases = self.discovery.get('source_role_aliases',{})

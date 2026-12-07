@@ -39,7 +39,7 @@ def shared_group(group, redirects, *, overridden=False):
     return {**group,'members':list(members.values())}
 
 
-def apply(analysis, redirects):
+def apply(analysis, redirects, *, identity_links=None):
     roles = analysis.roles
     graph = analysis.discovery
     overridden = {row['shared_dialogue']['id'] for block,spans in graph['spans'].items()
@@ -63,7 +63,8 @@ def apply(analysis, redirects):
         if forms:
             canonical['aliases'] = list(dict.fromkeys([*canonical.get('aliases',()),*forms]))
         for role in retired:
-            graph['identity_links'].append({'kind':'reader_merge','role':target,'from_role':role['id'],
+            graph['identity_links'].append(identity_links[role['id']] if identity_links is not None else
+                                          {'kind':'reader_merge','role':target,'from_role':role['id'],
                                            'forms':[role['label'],canonical['label']]})
 
     def rewrite(row):

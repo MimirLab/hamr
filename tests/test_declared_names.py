@@ -112,8 +112,18 @@ def test_old_edition_keeps_the_exported_roster():
         (q['parts'],q.get('speaker')) for q in prior['full_cast']['quotation_fragments']]
 
 
-@pytest.mark.parametrize('conflict',[False,True])
-def test_saved_alias_decision_follows_identity_but_not_an_unaccepted_choice(conflict):
+def test_overlapping_identity_proposals_require_a_single_explicit_resolution():
+    doc = document('name')
+    doc.blocks.extend((
+        Block('profession','Mira cleared her throat. "My name is Mira, a Senior Auctioneer of the Guild."',{}),
+        Block('title','"Here is the first lot," continued Auctioneer Mira.',{})))
+    current = plan(doc,{'full_cast':True})['full_cast']
+    assert not [row for row in current.get('identity_links',())
+                if row.get('basis') in ('vocal_self_identified_name','self_declared_occupation')]
+
+
+@pytest.mark.parametrize('review_case',['tentative','conflict','unclear'])
+def test_saved_alias_decision_follows_identity_but_not_an_unaccepted_choice(review_case):
     from audiobook import cast_analysis
     from audiobook.core import key
     from audiobook.dialogue_identity import for_rules
@@ -126,9 +136,11 @@ def test_saved_alias_decision_follows_identity_but_not_an_unaccepted_choice(conf
     target, = [row for row in cast_analysis.targets(prior) if row['parts'][0]['block']=='later']
     old,new = ids['Mira Vale'],ids['Mira']
     review = {'verdict':'tentative','proposed_speaker':old,'reviewed_speaker':old}
-    if conflict:
+    if review_case=='conflict':
         review.update(verdict='conflict',reviewed_speaker=new)
-    choice = {'speaker':None if conflict else old,'parts':target['proof'],
+    elif review_case=='unclear':
+        review.update(verdict='unclear',reviewed_speaker=None)
+    choice = {'speaker':None if review_case=='conflict' else old,'parts':target['proof'],
               'request_sha256':'context','attribution_review':review}
     receipt = {'revision':cast_analysis.REVISION,'source_sha256':doc.source_sha256,'identity':{},'profile':None,
                'decisions':{target['id']:choice},'oversized':[],
@@ -140,4 +152,7 @@ def test_saved_alias_decision_follows_identity_but_not_an_unaccepted_choice(conf
         'analysis':{**receipt,'sha256':key(receipt)}}
     current = plan(doc,{'full_cast':config})['full_cast']
     quote, = [row for row in current['quotation_fragments'] if row['id']==target['id']]
-    assert quote['speaker']==(None if conflict else new)
+    assert quote['speaker']==(None if review_case=='conflict' else new)
+    if review_case=='unclear':
+        assert any(row['fragment']==target['id'] and row['verdict']=='unclear'
+                   for row in current['analysis']['attribution_flags'])

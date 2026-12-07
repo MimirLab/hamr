@@ -3098,10 +3098,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         for pair,proof in witnessed_surname_replies(scenes,identity_reports,bindings,block_order).items():
             source_aliases.setdefault(pair,proof)
+    declared_names = []
     if identity_revision>=432:
         from .dialogue_declared_names import aliases as declared_name_aliases
 
-        source_aliases.update(declared_name_aliases(scenes,identity_reports,bindings))
+        for (short,long),(evidence,basis) in declared_name_aliases(scenes,identity_reports,bindings).items():
+            pair = (bindings[short,None],bindings[long,None])
+            if not (distinct and distinct(*pair)):
+                declared_names.append({'roles':list(pair),'forms':[short,long],'evidence':evidence,'basis':basis})
     for short,(label,evidence) in call_names.items():
         full = label.casefold()
         if (short,None) in bindings and (full,None) in bindings:
@@ -3387,18 +3391,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 original_roles = (bindings[preferred,None],bindings[alternate,None])
                 if not saved_merges.isdisjoint(original_roles):
                     continue
-                if identity_revision>=432 and basis in ('vocal_self_identified_name','self_declared_occupation'):
-                    from .dialogue_declared_names import merge_exported
-
-                    link = merge_exported(bindings,roles,fixed,preferred,alternate,evidence,document.source_sha256,
-                                          basis=basis,redirected=redirected,distinct=distinct)
-                else:
-                    link = merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
-                                       basis=basis,redirected=redirected,distinct=distinct)
-                if link:
+                if link:=merge_alias(bindings,roles,fixed,preferred,alternate,evidence,
+                                     basis=basis,redirected=redirected,distinct=distinct):
                     approved.append(link)
                     if basis in ('self_identified_full_name','guest_identified_host','narrated_scouting_partner',
-                                 'witnessed_surname_reply','vocal_self_identified_name','self_declared_occupation'):
+                                 'witnessed_surname_reply'):
                         receipt_aliases.update(role for role in original_roles if role!=link['role'])
         if contractions:
             from .character_review import merge_alias
@@ -4992,6 +4989,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if 'reported_turns' in span:
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            **({'declared_name_links':declared_names} if declared_names else {}),
             **({'source_role_aliases':{role:target for role,(target,_) in redirected.items() if target in roles}}
                if identity_revision>=273 and redirected else {}),
             **({'receipt_role_aliases':{role:redirected[role][0] for role in receipt_aliases}}
