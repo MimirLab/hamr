@@ -1,5 +1,7 @@
 # hamr development
 
+- Saved character evidence preserves an exact identity anchor for a separately named observer without treating that observer as the dossier subject. Fresh review and replay agree on the supporting source, while independent unresolved pronouns remain uncertain.
+
 - Character dossier upgrades can reuse raw evidence extractions across skipped, compatible review revisions. Exact source windows stay bound to their character, while the current source judgments run again and incompatible extraction changes start fresh.
 
 - Narrated biography properties receive an independent source check when their witnesses include dialogue. Body, background and acoustic descriptions stay separate from what somebody says about an addressee, while actual speech acts and quoted wording keep their own evidence route. Saved judgments refresh without replacing selected actors.

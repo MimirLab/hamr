@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 63
+ROLE_EVIDENCE_REVISION = 64
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -957,7 +957,7 @@ def dossier_questions(revision):
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     from .cast_claims import (PORTRAYAL_SCOPE_FACETS, claim_scope_needed, continued_qualities, has_role_narration,
                               motive_ownership_needed, narrated_followthrough_needed, narrated_subject_needed,
-                              pronoun_bridge_needed)
+                              pronoun_bridge_needed, context_bridge_needed)
     from .dialogue_identity import in_scene, scene_scope
 
     questions = dossier_questions(role_evidence_revision)
@@ -1266,6 +1266,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 if role_evidence_revision>=62 and boundary.get('narrated_property_revision'):
                     retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['narrated_property_revision'] = 2
+                if (role_evidence_revision>=64 and boundary.get('claim_scope')
+                        and any(context_bridge_needed(row,role,labels) for row in evidence)):
+                    retain_extraction(key([*packet_binding,boundary])[:24])
+                    boundary['keep_context_bridges'] = True
                 if extraction_priors:
                     current = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     aliases = list(dict.fromkeys(identifier for identifier in reversed(extraction_priors)
