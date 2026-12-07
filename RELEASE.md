@@ -1,5 +1,7 @@
 # hamr development
 
+- Local greeters, guards and announcing officials can enter the cast from their printed vocal actions. Exact source witnesses keep the worker's speech separate from named visitors and announced names, without extending the new identity through weak nearby dialogue cues.
+
 - Full Cast links a directly witnessed self-introduction to its printed short name and can recognize a professional title declared by that speaker. Compatible native roster entries keep the chosen actor; conflicting voice choices, distinct participants and successors remain separate.
 
 - Casting recognizes playful dispositions such as jokey, fun-loving and whimsical when offering vocal phrasing choices. Cached actors can reconsider phrasing while retaining their acoustic design and pronunciation, including linked series observations.

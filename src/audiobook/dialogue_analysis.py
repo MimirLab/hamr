@@ -2783,7 +2783,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                         profiled_conversations=identity_revision>=278,
                                         parent_comparisons=identity_revision>=278,
                                         live_speech=identity_revision>=279,office_replies=identity_revision>=281,
-                                        arena_announcers=identity_revision>=414)
+                                        arena_announcers=identity_revision>=414,
+                                        service_speakers=identity_revision>=433)
         if identity_revision>=276 and contacts[0]:
             direct = apply_planned_call(text,scan.quotations,direct,exchange_source,contacts,
                                         source_positions,works_by_scene[scene])
@@ -2972,7 +2973,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     reports = {row['turn']:row for row in observations if not row.get('rejoinder')}
     identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
     context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')
-                       and not row.get('account_resumption')} if identity_revision>=2 else reports
+                       and not row.get('account_resumption')
+                       and not row.get('bounded_service_speaker')} if identity_revision>=2 else reports
     for row in context_reports.values():
         name = row['actor'].casefold()
         deferred_exclaim_names.difference_update(((name,None),(name,row.get('portrayal_scope',row['scene']))))
@@ -3244,8 +3246,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     introduced = {role for role in deferred_viewpoints.values() if roles[role].get('discovery')=='narrator_identity'
                   and role not in initial_roles and roles[role]['label'].casefold() not in prior_names}
     new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
-    context_roles = {role:value for role,value in roles.items() if role not in introduced|new_names|new_report_roles
+    bounded_service_roles = {bindings.get(reported_name(row)) for row in reports.values()
+                             if row.get('bounded_service_speaker')}
+    context_roles = {role:value for role,value in roles.items()
+                     if role not in introduced|new_names|new_report_roles|bounded_service_roles
                      and value.get('discovery')!='narrated_family_member'}
+    context_descriptions = {role:value for role,value in roles.items() if role not in bounded_service_roles}
     antecedents = set()
     narrated_subjects = {}
     source_blocks = {block.id:block for block in document.blocks} if identity_revision>=63 else None
@@ -3273,7 +3279,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if text[report['reporting_end']-1:report['reporting_end']]==';'}
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
-                               description_roles=roles if identity_revision>=10 else None,
+                               description_roles=context_descriptions if identity_revision>=10 else None,
                                report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17,
                                count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42,
                                anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,

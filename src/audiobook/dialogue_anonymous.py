@@ -929,10 +929,14 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
                  profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
                  adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False,
-                 office_replies=False, arena_announcers=False):
+                 office_replies=False, arena_announcers=False, service_speakers=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
+    if service_speakers:
+        from .dialogue_service_speakers import observations as service_reports
+
+        service_reports(text,outer,reports,witness)
     if ranked_exchanges:
         ranked_observer_exchange(text,outer,reports,witness)
     if adviser_exchanges:
