@@ -1,5 +1,7 @@
 # hamr development
 
+- Voice repairs reconcile completed biographies, actor designs and scene directions against the accepted claims, reusing matching requests and preserving the original attribution profile.
+
 - Full Cast carries literal speaker descriptions such as “the male reporter” and “a curly-haired blonde lady” into the generated voice request, while leaving unnamed or conflicting presentation unresolved.
 
 - Character dossiers keep a feeling attributed to “you” separate from the speaker's own state, including in saved model judgments. Independent first-person or named narration can still establish that state.

@@ -2572,21 +2572,23 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
                                  reuse_review_prefix=cast_claims.review_prefix_fit(profile))
     evidence = accepted_dossier_evidence(analysis,packets,ledger)
     series = getattr(analysis,'series_portrayal',{})
-    if not ledger.get('complete') and (series or any(row['claims'] for row in evidence.values())):
+    # Each stage binds its saved requests to the current accepted inputs. A
+    # completed stage may still need new work after a source guard changes them.
+    if series or any(row['claims'] for row in evidence.values()):
         if progress:
             progress('biographies')
         labels = {role:row['label'] for role,row in analysis.roles.items()}
         cast_persona.complete(acquire,evidence,labels,ledger,save,series=series)
     ledger['complete'] = True
     biographies = list(cast_persona.biographies(evidence,ledger,series=series))
-    if actors.get('revision') in cast_actor.READABLE_REVISIONS and not actors.get('complete'):
+    if actors.get('revision') in cast_actor.READABLE_REVISIONS:
         if progress:
             progress('voices')
         cast_actor.complete(acquire,biographies,analysis,actors,save,
                             source_registers=receipt.get('role_evidence_revision',0)>=26,
                             source_voice_fit=actor_source_fit(analysis,receipt))
         actors['complete'] = True
-    if scenes.get('revision')==cast_scene.REVISION and not scenes.get('complete'):
+    if scenes.get('revision')==cast_scene.REVISION:
         if progress:
             progress('scenes')
         cast_scene.complete(acquire,biographies,analysis,scenes,save)

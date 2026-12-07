@@ -1467,9 +1467,14 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     biographies = voice_biographies(analysis,dict(biographies),
                                     pronunciation=witnesses if ledger.get('reviewed_pronunciation') else ())
     for identifier,biography in biographies.items():
-        if identifier not in analysis.roles or not (biography['claims'] or identifier in series
-                                                    or identifier in series_bodies
-                                                    or witnesses.get(identifier)):
+        if identifier not in analysis.roles:
+            continue
+        if not (biography['claims'] or identifier in series or identifier in series_bodies
+                or witnesses.get(identifier)):
+            if identifier in ledger['profiles']:
+                ledger['profiles'].pop(identifier)
+                refresh_contrasts(ledger,{identifier})
+                checkpoint('after_cast_actor')
             continue
         role = analysis.roles[identifier]
         registers = analysis.source_registers.get(identifier) if source_registers else None

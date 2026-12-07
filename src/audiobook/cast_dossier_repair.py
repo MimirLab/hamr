@@ -157,6 +157,7 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
         if actor_roles:
             from .cast_actor import refresh_contrasts
 
+            receipt['last_actor_repair'] = {'roles':sorted(actor_roles),'profile':profile}
             actors = receipt['actors']
             for role in actor_roles:
                 actors['profiles'].pop(role,None)
