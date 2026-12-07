@@ -1,5 +1,7 @@
 # hamr development
 
+- Semantically retrieved character passages require their own source identity witness before supplying biography facts. An unrelated pronoun paragraph no longer supplies personality, public demeanor or physical traits merely because it ranked highly in retrieval; named, spoken and verified viewpoint links remain usable.
+
 - Character evidence can retain a skill, magical aptitude, physical description or public persona in its appropriate biography category. A separate dimension judgment prevents a proposed personality claim from turning competence into temperament, while the original proposal and independent source review remain available.
 
 - Narrated personality checks keep a quoted description of an addressee separate from the speaker's own disposition, including saved judgments. Uncertain dispositions stay outside the central archetype; independent narration and self-reports keep their existing evidence routes.

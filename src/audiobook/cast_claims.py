@@ -632,14 +632,16 @@ def action_bound(proof, evidence):
                                      part['start']:part['end']]) for part in proof)
 
 
-def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False):
+def retrieved_portrayal_supported(claim, proof, evidence, *, one_witness=False, candidate_only=False):
     """A search hit needs an exact role anchor before it supplies portrayal facts."""
     role = claim['role']
     named = named_subject_witnesses(proof,evidence,role)
 
     def anchored(part):
         row = evidence[part['evidence']]
-        if row.get('retrieval',{}).get('channel')!='semantic' or row['id'] in named:
+        retrieval=row.get('retrieval',{})
+        if (retrieval.get('channel')!='semantic' or row['id'] in named
+                or candidate_only and retrieval.get('character_link')!='candidate'):
             return True
         start,end = part['start'],part['end']
         if any(mark['speaker']==role and mark['basis'] in DIRECT
@@ -2093,6 +2095,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             if (verdict=='supported' and packet.get('check_claim_participant')
                     and missing_claim_participant(row,witnesses[row['id']],by_id,labels)):
                 verdict = 'ambiguous'
+            if (verdict=='supported' and packet.get('check_retrieved_subject')
+                    and not retrieved_portrayal_supported(row,witnesses[row['id']],by_id,candidate_only=True)):
+                verdict = 'ambiguous'
             if verdict=='supported' and replaces_continued_quality(row,witnesses[row['id']],packet):
                 verdict = 'contradicted'
             verdicts[row['id']] = verdict
@@ -2473,6 +2478,7 @@ def accepted(packets, ledger):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
                 dimension_audit=None
                 dimension_uncertain=False
+                retrieval_uncertain=False
                 if packet.get('disposition_dimension_revision') and cast_character_dimension.request(claim,evidence):
                     dimension_audit=(window.get('judgment') or {}).get('character_dimension_reviews',{}).get(claim['id'])
                     effective=cast_character_dimension.apply(claim,dimension_audit,evidence)
@@ -2532,6 +2538,10 @@ def accepted(packets, ledger):
                 if (verdict=='supported' and packet.get('check_claim_participant')
                         and missing_claim_participant(claim,proof,evidence,packet['labels'])):
                     verdict = 'ambiguous'
+                if (verdict=='supported' and packet.get('check_retrieved_subject')
+                        and not retrieved_portrayal_supported(claim,proof,evidence,candidate_only=True)):
+                    verdict='ambiguous'
+                    retrieval_uncertain=True
                 if verdict=='supported' and packet.get('review_disposition_subject'):
                     from . import cast_disposition_subject
 
@@ -2543,7 +2553,8 @@ def accepted(packets, ledger):
                             verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
-                review_reason = 'character_dimension_uncertain' if dimension_uncertain else None
+                review_reason = ('unanchored_semantic_subject' if retrieval_uncertain else
+                                 'character_dimension_uncertain' if dimension_uncertain else None)
                 if verdict=='supported' and proof:
                     if (persona_revision>=21
                             and has_unwitnessed_origin({**claim,'scope':scope},proof,evidence,packet['labels'])):
