@@ -1,5 +1,7 @@
 # hamr development
 
+- Character evidence can retain a skill, magical aptitude, physical description or public persona in its appropriate biography category. A separate dimension judgment prevents a proposed personality claim from turning competence into temperament, while the original proposal and independent source review remain available.
+
 - Narrated personality checks keep a quoted description of an addressee separate from the speaker's own disposition, including saved judgments. Uncertain dispositions stay outside the central archetype; independent narration and self-reports keep their existing evidence routes.
 
 - Listening packs can target the dedicated cast review without appearing in the general listening mailbox. Moving a registered pack preserves its recordings, choices, comments and completion history.

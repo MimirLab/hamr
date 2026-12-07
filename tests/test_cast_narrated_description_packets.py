@@ -117,3 +117,24 @@ def test_quote_subject_review_has_a_new_packet_binding_and_reuses_only_extractio
         assert packet['evidence']==previous['evidence']
     assert [p for p in new if not p.get('review_disposition_subject')]==[
         p for p in old if not p.get('review_disposition_subject')]
+
+
+def test_dimension_routing_rebinds_review_while_retaining_the_original_proposals():
+    doc=Document('The quay','text','character-dimensions',[
+        Block('intro','Mira, a gifted navigator, greeted Jon.',{}),
+        Block('speech','“Turn to the east,” said Mira.',{})])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    before=list(cast_evidence.packets(graph,4096,role_evidence_revision=58))
+    after=list(cast_evidence.packets(graph,4096,role_evidence_revision=59))
+    old={p['id']:p for p in before}
+    routed=[p for p in after if p.get('disposition_dimension_revision')]
+    assert routed
+    for packet in routed:
+        prior=old[packet['extraction_packet']]
+        assert packet['id']!=prior['id']
+        assert packet['evidence']==prior['evidence'] and packet['facets']==prior['facets']
+        assert packet['disposition_subject_revision']==prior['disposition_subject_revision']==3
+    assert [p for p in before if 'disposition' not in p['facets']]==[
+        p for p in after if not p.get('disposition_dimension_revision')]

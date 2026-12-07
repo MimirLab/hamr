@@ -1893,6 +1893,27 @@ def review_reused_witnesses(acquire, claims, verdicts, validity, witnesses, evid
 
 
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
+    from . import cast_character_dimension
+
+    proposed={row['id']:row for row in claims}
+    dimension_reviews={}
+    dimension_uncertain=set()
+    if packet.get('disposition_dimension_revision') and not subject_repair:
+        by_id={row['id']:row for row in evidence}
+        routed=[]
+        for row in claims:
+            prepared=cast_character_dimension.request(row,by_id)
+            if prepared is None:
+                routed.append(row)
+                continue
+            audit=cast_character_dimension.review(acquire,prepared)
+            dimension_reviews[row['id']]=audit
+            effective=cast_character_dimension.apply(row,audit,by_id)
+            if effective is None:
+                dimension_uncertain.add(row['id'])
+            else:
+                routed.append(effective)
+        claims=routed
     state,slots,_ = evidence_state(packet,evidence)
     source_roles = packet.get('source_role_witnesses',False)
     scoped = packet.get('claim_scope',False)
@@ -1901,7 +1922,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
     eligible = {f'c{idx+1}':row for idx,row in enumerate(claims)
                 if 'rejection' not in row and not another_characters_motive(row,packet)}
     admitted = {row['id'] for row in eligible.values()}
-    verdicts = {row['id']:'unsupported' for row in claims if row['id'] not in admitted}
+    verdicts = {identifier:'ambiguous' if identifier in dimension_uncertain else 'unsupported'
+                for identifier in proposed if identifier not in admitted}
     validity = {}
     witnesses = {}
     observed = None
@@ -1955,7 +1977,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
         for slot in [slot for slot in eligible if (source_roles or scoped) and not choices[slot]]:
             verdicts[eligible.pop(slot)['id']] = 'unsupported'
         if not eligible:
-            return verdicts,validity,witnesses,observed
+            return verdicts,validity,witnesses,(
+                {'character_dimension_reviews':dimension_reviews} if dimension_reviews else observed)
         state['claims'] = {slot:{'statement':row['statement'],'basis':row['basis'],'stance':row['stance'],
                                  'scope':row['scope'],'references':[to_slot[item] for item in row['support']],
                                  'concerns':labels.get(row['related_role'])} for slot,row in eligible.items()}
@@ -2110,7 +2133,7 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 identifier = row['id']
                 if verdicts[identifier]!='supported':
                     continue
-                prepared = cast_disposition_subject.request(row,witnesses[identifier],by_id,labels,
+                prepared = cast_disposition_subject.request(proposed[identifier],witnesses[identifier],by_id,labels,
                     revision=packet.get('disposition_subject_revision',1))
                 if prepared is None:
                     continue
@@ -2165,6 +2188,11 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 if audit.get('confirmed'):
                     validity[identifier] = 'recurring_habit'
                     witnesses[identifier] = [{**item,'end':recall['end']} if item==value else item for item in proof]
+    if dimension_reviews:
+        for identifier,audit in dimension_reviews.items():
+            if identifier in validity:
+                validity[identifier]=cast_character_dimension.scope(audit,validity[identifier])
+        observed={**(observed or {}),'character_dimension_reviews':dimension_reviews}
     return verdicts,validity,witnesses,observed
 
 
@@ -2186,7 +2214,7 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
     def review_window(acquire,packet,evidence,claims):
         nonlocal primed
         full_window = evidence is packet['evidence']
-        reuse = full_window and primed
+        reuse = full_window and primed and not packet.get('disposition_dimension_revision')
         primed = False
         try:
             result = review(acquire,packet,evidence,claims,cache_prompt=reuse)
@@ -2195,7 +2223,8 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
                 raise
             result = review(acquire,packet,evidence,claims)
         primed = full_window and result[-1] is not None and not (
-            {'subject_scope_retry','portrayal_scope_review','exact_witness_review','outlook_time_review'} & result[-1].keys())
+            {'subject_scope_retry','portrayal_scope_review','exact_witness_review','outlook_time_review',
+             'disposition_subject_reviews','character_dimension_reviews'} & result[-1].keys())
         return result
 
     for _,group in groupby(packets,itemgetter('role')):
@@ -2404,6 +2433,7 @@ def retain_continued_qualities(packet,dossier):
 def accepted(packets, ledger):
     """Replay only judgments whose exact packet, stance and proof still match the source."""
     from .cast_origin import has_unwitnessed_origin
+    from . import cast_character_dimension
 
     persona_revision = ledger.get('persona_revision',0)
     results = defaultdict(lambda:{'claims':{},'evidence':{},'review':{},'unresolved':[]})
@@ -2423,6 +2453,7 @@ def accepted(packets, ledger):
             if 'error' in window:
                 dossier['unresolved'].append({'packet':packet['id'],'reason':window['error']})
             for claim in window.get('claims',()):
+                proposed_claim=claim
                 if (claim['role']!=packet['role'] or any(item not in evidence for item in claim['support'])
                         or claim['id']!=key({name:value for name,value in claim.items()
                                              if name not in ('id','rejection')})[:24]):
@@ -2440,6 +2471,17 @@ def accepted(packets, ledger):
                         or ledger['revision']==REVISION and verdict=='supported' and not proof
                         or any(not valid_witness(part,claim['support'],evidence) for part in proof)):
                     raise Error('cast_analysis_receipt','A saved character judgment lacks its exact source lines.')
+                dimension_audit=None
+                dimension_uncertain=False
+                if packet.get('disposition_dimension_revision') and cast_character_dimension.request(claim,evidence):
+                    dimension_audit=(window.get('judgment') or {}).get('character_dimension_reviews',{}).get(claim['id'])
+                    effective=cast_character_dimension.apply(claim,dimension_audit,evidence)
+                    if effective is None:
+                        dimension_uncertain=True
+                        verdict='ambiguous'
+                    else:
+                        claim=effective
+                        scope=cast_character_dimension.scope(dimension_audit,scope)
                 if (verdict=='supported' and packet.get('check_reply_content')
                         and unspecified_reply({**claim,'scope':scope},packet['labels'])):
                     verdict = 'unsupported'
@@ -2493,7 +2535,7 @@ def accepted(packets, ledger):
                 if verdict=='supported' and packet.get('review_disposition_subject'):
                     from . import cast_disposition_subject
 
-                    prepared = cast_disposition_subject.request(claim,proof,evidence,packet['labels'],
+                    prepared = cast_disposition_subject.request(proposed_claim,proof,evidence,packet['labels'],
                         revision=packet.get('disposition_subject_revision',1))
                     if prepared is not None:
                         audit = (window.get('judgment') or {}).get('disposition_subject_reviews',{}).get(claim['id'])
@@ -2501,7 +2543,7 @@ def accepted(packets, ledger):
                             verdict = 'ambiguous'
                 if verdict=='supported' and replaces_continued_quality(claim,proof,packet):
                     verdict = 'contradicted'
-                review_reason = None
+                review_reason = 'character_dimension_uncertain' if dimension_uncertain else None
                 if verdict=='supported' and proof:
                     if (persona_revision>=21
                             and has_unwitnessed_origin({**claim,'scope':scope},proof,evidence,packet['labels'])):
@@ -2519,6 +2561,7 @@ def accepted(packets, ledger):
                 if verdict=='supported':
                     if packet.get('check_portrayal_phase'):
                         scope = witnessed_portrayal_phase(claim,scope,proof,evidence)
+                    scope=cast_character_dimension.scope(dimension_audit,scope)
                     resolved = {name:value for name,value in claim.items() if name!='id'} | {'scope':scope}
                     if packet.get('printed_motives') and printed_lasting_motive(claim,scope,proof,evidence):
                         resolved['facet'] = 'wants_and_costs'
@@ -2528,7 +2571,7 @@ def accepted(packets, ledger):
                     dossier['claims'][identifier] = {**resolved,'id':identifier,
                                                     **({'witnesses':proof} if proof else {})}
                 if verdict in ('ambiguous','contradicted'):
-                    dossier['unresolved'].append({'claim':claim,'reason':review_reason or verdict,
+                    dossier['unresolved'].append({'claim':proposed_claim,'reason':review_reason or verdict,
                                                   'reviewed_evidence':window['evidence']})
                     dossier['evidence'].update((item,evidence[item]) for item in window['evidence'])
                 dossier['review'][verdict] = dossier['review'].get(verdict,0)+1
