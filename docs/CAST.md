@@ -925,3 +925,5 @@ Relentless helpfulness for cheerful dystopias. He is delighted to be involved.
 Different books make different demands. You might want a voice that disappears into the telling, or one that makes the most ordinary sentence an event. Try a few. The right choice is the one that makes you want another chapter.
 
 [Back to hamr](../README.md) · [Making your first book](../README.md#epub-to-audiobook-in-three-commands) · [The field guide](USAGE.md)
+
+When an automatic actor's brief changes, its previous reference binding is released even if the replacement design is still pending. The review preview identifies the affected performances as awaiting a new reference. Cached recordings remain available, and explicitly selected voices keep their bindings.
