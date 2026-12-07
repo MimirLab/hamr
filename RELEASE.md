@@ -1,5 +1,7 @@
 # hamr development
 
+- Cast separation can retain a character's accepted design or make one optional acoustic distinction. Shared category labels no longer force every overlapping voice trait to change. Superseded cached contrasts are marked for native refresh while chosen voice references stay pinned.
+
 - Bounded dossier preparations preserve their evidence packet window separately from the model allocation, so later inspection and repair reconstruct the same source packets without changing the attribution profile. Ordinary preparation keeps its existing window.
 
 - Voice repairs reconcile completed biographies, actor designs and scene directions against the accepted claims, reusing matching requests and preserving the original attribution profile.

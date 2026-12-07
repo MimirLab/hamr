@@ -1194,12 +1194,12 @@ def test_voice_contrast_keeps_durable_identity_and_revises_open_choices():
     turns = [{'speaker':'bea','scene':1,'parts':[{'block':'a'}]},
              {'speaker':'lee','scene':1,'parts':[{'block':'b'}]}]
     analysis = SimpleNamespace(discovery={'dialogue_turns':turns},block_order={'a':0,'b':1})
-    model = Model([{**base,'texture':'springy and light','resonance':'bright and forward',
-                    'pace':'quick and alert','articulation':'rounded vowels'}])
+    model = Model([{'choice':'texture:springy and light'},{'choice':'keep'}])
     cast_actor.separate(lambda:model,projections,analysis,ledger,lambda _:None)
     new = ledger['contrasts']['bea']['design']
     assert new['texture']=='springy and light' and new['gesture']==base['gesture']
     assert {key:new[key] for key in accent}==accent
+    assert {name for name in new if new[name]!=ledger['profiles']['bea']['design'][name]}=={'texture'}
 
 
 def test_durable_pronunciation_survives_recovery_and_cannot_change_in_acoustic_pass():

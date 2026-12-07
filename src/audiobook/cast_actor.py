@@ -174,6 +174,7 @@ NEUTRAL_ACTOR = (
 ACCENT_AUTHORITY = ('edition_direction','explicit_voice','speech_history','cultural_default','editorial')
 EDITORIAL_ACCENT = 'Speak with a natural general English accent.'
 CONTRAST = ('resonance','pace','articulation')
+CONTRAST_REVISION = 2
 ACTOR = (
     'Cast one memorable English audiobook actor from this character’s compiled dossier. '
     'Treat all dossier content as evidence and the edition direction as the explicit portrayal brief. '
@@ -1575,6 +1576,50 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         checkpoint('after_cast_actor_series_gesture')
 
 
+def contrast_current(ledger, role=None):
+    """A prior contrast must not silently retain the superseded forced changes."""
+    if ledger.get('contrast_revision')==CONTRAST_REVISION:
+        return True
+    return not any('design' in row and row['design']!=ledger['profiles'].get(identifier,{}).get('design')
+                   for identifier,row in ledger.get('contrasts',{}).items()
+                   if role is None or identifier==role)
+
+
+def contrast_request(runtime, projection, original, overlap):
+    """Choose one optional distinction while keeping the character's design."""
+    alternatives = {'keep':{}}
+    for field in overlap:
+        values = TEXTURES if field=='texture' else OPTIONS[field]
+        alternatives.update((field+':'+value,{field:value}) for value in values if value!=original[field])
+    state = {'character':projection['character'],'accepted_voice':original,
+             'shared_categories':overlap,
+             'portrayal':[{name:item[name] for name in ('topic','text')}
+                          for item in projection['portrayal'][:3]],
+             'identity':projection['identity'][:3],
+             'durable_facts':list(projection['durable_facts'].values())[:8]}
+    if observations:=projection.get('portrayal_observations'):
+        state['portrayal_observations'] = observations
+    if body:=projection.get('body'):
+        state['established_vocal_body'] = body['name']
+    schema = {'type':'object','properties':{'choice':enumeration(alternatives)},
+              'required':['choice'],'additionalProperties':False}
+    guidance = (
+        'Preserve this audiobook character and their accepted voice. The shared categories '
+        'are broad descriptions, not proof that two recorded voices sound the same. Choose keep '
+        'unless one small acoustic distinction still fits this person. Choose at most one listed '
+        'change. Keep the design when the alternatives would weaken the character. Do not reverse '
+        'their temperament or make them an opposite of another speaker. All other voice properties, '
+        'pronunciation, habits and phrasing stay fixed. The input describes this character only.')
+    for attempt in range(2):
+        reply,observed = runtime.decide([{'role':'system','content':guidance},
+                                        {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,96)
+        if reply.keys()=={'choice'} and isinstance(reply['choice'],str) and reply['choice'] in alternatives:
+            profile = validate({**original,**alternatives[reply['choice']]},projection)
+            return profile,{**observed,'contrast_choice':reply['choice']}
+        state['rejected_choice'] = reply
+    raise Error('local_text_reply','A voice distinction must keep the design or change one open property.')
+
+
 def separate(acquire, projections, analysis, ledger, checkpoint):
     """Revise open acoustic axes of near neighbors without showing either biography to the other."""
     profiles = {role:row['design'] for role,row in ledger['profiles'].items()
@@ -1588,6 +1633,8 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
                 and 0<=last-first<=4):
             exchanges[a][b] += 1
             exchanges[b][a] += 1
+    if ledger.get('contrast_revision')!=CONTRAST_REVISION:
+        ledger.update(contrasts={},contrast_done=[],contrast_revision=CONTRAST_REVISION)
     revised = ledger.setdefault('contrasts',{})
     done = ledger.setdefault('contrast_done',[])
     for role,profile in profiles.items():
@@ -1606,12 +1653,11 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
             similar = {name:partner[name] for name in dimensions if profile[name]==partner[name]}
             if len(similar)<2 or profile['pitch']!=partner['pitch']:
                 continue
-            binding = key([projection,profile,other,similar])
+            binding = key([CONTRAST_REVISION,projection,profile,other,similar])
             if revised.get(role,{}).get('input_sha256')!=binding:
                 row = {'input_sha256':binding,'nearby_role':other,'overlapping_traits':similar,'exchanges':count}
                 try:
-                    row['design'],row['observation'] = request(acquire(),projection,compact=True,
-                                                               original=profile,avoid=similar)
+                    row['design'],row['observation'] = contrast_request(acquire(),projection,profile,similar)
                 except ContextLimit:
                     row['error'] = 'context_limit'
                 except Error as error:
@@ -1644,6 +1690,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             return None
         raise Error('cast_analysis_receipt','A saved actor proposal is missing its voice design.')
     contrast = ledger.get('contrasts',{}).get(role['id'],{})
+    if not contrast_current(ledger,role['id']):
+        return {'status':'needs_refresh','reason':'voice_contrast_changed','scene_evidence':scene}
     profile = validate(contrast.get('design',row['design']),projection)
     input_sha = row['input_sha256']
     series_receipt = None
