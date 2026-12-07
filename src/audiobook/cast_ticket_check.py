@@ -5,7 +5,7 @@ from copy import deepcopy
 
 from . import cast_tickets, jobs, planner
 from .core import Error, digest
-from .dialogue_identity import normalize_name
+from .dialogue_identity import in_scene,normalize_name,scene_scope
 from .source_projection import SpanProjection
 
 
@@ -63,7 +63,20 @@ def _checked_speakers(ticket,blocks,decisions,readings):
     return actors
 
 
-def _speaker_result(ticket,roles,blocks,decisions,readings,identity_links=()):
+def _ticket_scene(ticket,fragments):
+    """Derive the expected local scope from source positions, never the chosen actor."""
+    scenes = set()
+    for part in ticket['parts']:
+        found = {row['scene'] for row in fragments if any(
+            p['block']==part['block'] and p['start']<part['end'] and part['start']<p['end']
+            for p in row['parts'])}
+        if len(found)!=1:
+            return None
+        scenes.update(found)
+    return next(iter(scenes)) if len(scenes)==1 else None
+
+
+def _speaker_result(ticket,roles,blocks,decisions,readings,identity_links=(),*,scene=None):
     actors = _checked_speakers(ticket,blocks,decisions,readings)
     if not actors:
         return {'status':'inconclusive','reason':'The exact reading range could not be verified.'}
@@ -79,6 +92,11 @@ def _speaker_result(ticket,roles,blocks,decisions,readings,identity_links=()):
         expected = linked or {
             actor for actor,role in roles.items()
             if normalize_name(target['label']) in {normalize_name(form) for form in (role['label'],*role.get('aliases',()))}}
+    if 'scope' in target:
+        if target['scope']!='occurrence_scene' or scene is None:
+            return {**result,'status':'inconclusive','reason':'The expected local role needs one verified quotation scene.'}
+        expected = {role for role in expected if in_scene(scene_scope(roles[role]),scene)}
+        result['expected_scene'] = scene
     if len(expected)>1:
         return {**result,'status':'inconclusive','reason':'The expected speaker matches more than one role.'}
     return {**result,'status':'already_correct' if actors==expected else 'still_wrong'}
@@ -112,5 +130,7 @@ def verify(store,ids,*,source_only=False):
         checks.extend({'ticket':row['id'],'expected':row['expected'],'rule_revision':plan['rule_revision'],
                        'plan_sha256':plan['plan_sha256'],'mode':mode,
                        **_speaker_result(row,roles,blocks,decisions,readings,
-                                         plan['full_cast'].get('identity_links',()))} for row in tickets)
+                                         plan['full_cast'].get('identity_links',()),
+                                         scene=_ticket_scene(row,plan['full_cast'].get('quotation_fragments',()))
+                                         if row['expected'].get('scope')=='occurrence_scene' else None)} for row in tickets)
     return {'schema_version':1,'checks':checks}

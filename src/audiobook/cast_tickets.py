@@ -149,7 +149,7 @@ def source_target(job, occurrence):
     return {'speaker':speakers.pop(), 'parts':parts}
 
 
-def report(store, job_id, revision, occurrence, expected, reason):
+def report(store, job_id, revision, occurrence, expected, reason, *, local_role=False):
     from .cast_review import targets
 
     job = store.get(job_id)
@@ -158,20 +158,26 @@ def report(store, job_id, revision, occurrence, expected, reason):
            else next((row for row in targets(job) if row['id'] == occurrence), None))
     role_labels = labels(job)
     prior = observed_speaker(job,row) if row else None
-    if (prior not in role_labels or not isinstance(expected, str) or not expected.strip()
+    if (type(local_role) is not bool or prior not in role_labels or not isinstance(expected, str) or not expected.strip()
             or not isinstance(reason, str) or not reason.strip()):
         raise Error('cast_ticket', 'Choose an occurrence with a saved reading, the expected speaker, and a reason.')
     expected = expected.strip()
+    if local_role and expected in role_labels:
+        raise Error('cast_ticket','Use a descriptive label with --local-role; an exact role ID already identifies a speaker.')
     if expected in role_labels:
         expected_id, expected_label = expected, role_labels[expected]
     else:
         expected_label = expected
         matches = [role for role, label in role_labels.items() if label.casefold() == expected.casefold()]
-        expected_id = matches[0] if len(matches) == 1 else None
-    if prior == expected_id or (expected_id is None and expected_label.casefold() == role_labels[prior].casefold()):
+        expected_id = matches[0] if len(matches) == 1 and not local_role else None
+    if prior == expected_id or (not local_role and expected_id is None
+                               and expected_label.casefold() == role_labels[prior].casefold()):
         raise Error('cast_ticket', 'The expected speaker matches the saved speaker label.')
+    desired = {'id':expected_id,'label':expected_label}
+    if local_role:
+        desired['scope'] = 'occurrence_scene'
     issue = ticket(job, row['parts'], {'id': prior, 'label': role_labels[prior]},
-                   {'id': expected_id, 'label': expected_label},
+                   desired,
                    reason.strip(), origin='operator_report')
     with store.db:
         save(store.db, [issue])

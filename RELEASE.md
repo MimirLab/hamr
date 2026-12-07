@@ -1,5 +1,7 @@
 # hamr development
 
+- Speaker reports can resolve an expected descriptive role within the quotation's source scene using `--local-role`. Repeated unnamed labels stay distinct during verification and shared claims; existing reports retain their original identity matching.
+
 - Local greeters, guards and announcing officials can enter the cast from their printed vocal actions. Exact source witnesses keep the worker's speech separate from named visitors and announced names, without extending the new identity through weak nearby dialogue cues.
 
 - Full Cast links a directly witnessed self-introduction to its printed short name and can recognize a professional title declared by that speaker. Compatible native roster entries keep the chosen actor; conflicting voice choices, distinct participants and successors remain separate.

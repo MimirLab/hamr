@@ -127,6 +127,8 @@ hamr cast report JOB OCCURRENCE --expect-revision N --expected 'Mara' --reason '
 
 Use `--scan` to recover tickets from a previously saved cast analysis. Use `cast report` to file a confirmed error while leaving the saved cast as it is. Get the occurrence ID from `hamr cast review JOB --json`. Use `BLOCK:START:END` with the original source offsets when the dialogue is missing from that review. If two actors share a label, pass the intended role ID to `--expected`. Tickets stay in local state and can contain source excerpts and spoilers.
 
+For an unnamed local speaker, add `--local-role` with a descriptive `--expected` label. Verification matches that label within the quotation's source scene, so another scene's guard or audience voice cannot satisfy the report. A range that does not establish one quotation scene remains inconclusive. Existing reports retain their original matching behavior.
+
 When multiple workers are fixing attribution, give each worker a unique owner ID and point them at the same claims file on shared local storage. Each worker can still use its own `--home` for replay. Claim a ticket before changing the engine or reviewed plan.
 
 ```sh

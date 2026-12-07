@@ -459,6 +459,7 @@ def parser():
     z.add_argument('occurrence',help='Exact occurrence ID from cast review')
     z.add_argument('--expect-revision',type=int,required=True)
     z.add_argument('--expected',required=True,help='Correct speaker label or exact role ID')
+    z.add_argument('--local-role',action='store_true',help='Resolve the expected descriptive label within this quotation’s source scene')
     z.add_argument('--reason',required=True,help='Source evidence that establishes the correction')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('claim',help='Reserve one or more speaker tickets in a shared claims file')
@@ -855,7 +856,8 @@ def dispatch(argv=None):
                           if a.claim_store is not None else verify(s,a.tickets,source_only=a.source_only))
                 emit(result,True)
             else:
-                emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason),True)
+                emit(cast_tickets.report(s,a.job,a.expect_revision,a.occurrence,a.expected,a.reason,
+                                         local_role=a.local_role),True)
         elif a.command=='cast':
             j=s.get(a.job)
             if 'full_cast' not in j['plan']:
