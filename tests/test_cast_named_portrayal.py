@@ -119,4 +119,3 @@ def test_conflicting_age_descriptions_leave_the_speaking_age_open():
     projection,_=cast_actor.project(graph.roles[role],{'claims':[],'sections':[]},
         narration=graph.source_presentations[role],source_age=True)
     assert 'age' not in cast_actor.fixed_properties(projection)
-
