@@ -155,15 +155,12 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
             receipt['decisions'].pop(identifier,None)
             receipt.get('proposals',{}).pop(identifier,None)
         if actor_roles:
-            from .cast_actor import contrast_current, refresh_contrasts
+            from .cast_actor import refresh_contrasts
 
             receipt['last_actor_repair'] = {'roles':sorted(actor_roles),'profile':profile}
             actors = receipt['actors']
-            for role in actor_roles:
-                # Reconsider superseded contrast choices against the same raw
-                # character design. Changed source inputs still refresh below.
-                if contrast_current(actors,role):
-                    actors['profiles'].pop(role,None)
+            # Each saved design has its own exact input hash. Keep it available
+            # for targeted phrasing/contrast repair; changed source refreshes below.
             refresh_contrasts(actors,set(actor_roles))
             actors['complete'] = False
 

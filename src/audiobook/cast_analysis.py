@@ -2654,6 +2654,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and cast_actor.contrast_current(prior_actors)
+                and cast_actor.phrasing_current(prior_actors)
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
     if finished and saved.get('source_voice_fit',0)!=source_voice_fit:
         previous = saved['receipt']
@@ -2696,6 +2697,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
         if not cast_actor.contrast_current(actors):
+            actors = {**actors,'complete':False}
+        if not cast_actor.phrasing_current(actors):
             actors = {**actors,'complete':False}
         scenes = partial.get('scenes',{})
         if scenes.get('revision')!=cast_scene.REVISION:

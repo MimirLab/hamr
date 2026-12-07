@@ -27,6 +27,7 @@ MAX_SERIES_PORTRAYAL = 2
 SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
 PHRASING_TOPICS = {'archetype','speech_behavior'}
+PHRASING_REVISION = 1
 OPTIONS = {
     'placement':('feminine','masculine','androgynous'),
     'age':('young','young adult','adult','middle-aged','older'),
@@ -94,9 +95,13 @@ PORTRAYAL_CUES = {
     ),
 }
 PORTRAYAL_CUES = {gesture:re.compile(pattern,re.I) for gesture,pattern in PORTRAYAL_CUES.items()}
+PLAYFUL_DISPOSITION = re.compile(
+    r'\b(?:jokey|jocular|fun[-‐‑– ]loving|happy[-‐‑– ]go[-‐‑– ]lucky|whimsical(?:ly)?|silly|impish)\b',re.I)
 PORTRAYAL_CLAUSE = re.compile(r'[.!?;]|\b(?:but|however|whereas|yet)\b',re.I)
 WITHDRAWN_PORTRAYAL = re.compile(
     r'\b(?:no|not|never|without|avoid|used to|formerly|once|rather than|instead of)\b',re.I)
+WITHDRAWN_PLAYFUL_DISPOSITION = re.compile(
+    WITHDRAWN_PORTRAYAL.pattern+r'|\bavoid(?:s|ed|ing)\b',re.I)
 HABITS = {
     'lisp':(r'\blisp(?:s|ed|ing)?\b', 'Keep the character’s lisp audible and the words intelligible.'),
     'stammer':(r'\b(?:stamm|stutt)er(?:s|ed|ing)?\b', 'Keep the established stammer as part of the voice.'),
@@ -570,6 +575,8 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                     witnesses.setdefault((row['scope'],row['value']),row)
             if witnesses:
                 result['narrator_presentation'] = list(witnesses.values())
+    if revision>=9 and phrasing_options(result)!=phrasing_options(result,expanded=False):
+        result['phrasing_revision'] = PHRASING_REVISION
     return result,scene
 
 
@@ -1364,7 +1371,7 @@ def refresh_contrasts(ledger, changed):
     ledger['contrast_done'] = [role for role in ledger.get('contrast_done',()) if role not in affected]
 
 
-def phrasing_options(projection, *, series=()):
+def phrasing_options(projection, *, series=(), expanded=True):
     brief = projection['edition_direction']
     if not projection.get('body') and requested_deep_warrior(brief):
         return ('weight the landing','compact turns')
@@ -1380,10 +1387,46 @@ def phrasing_options(projection, *, series=()):
     evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
     evidence.extend(card['statement'] for card in series)
     clauses = [clause for text in evidence for clause in PORTRAYAL_CLAUSE.split(text)]
-    eligible = [gesture for gesture,cue in PORTRAYAL_CUES.items()
-                if any(not WITHDRAWN_PORTRAYAL.search(clause,0,match.start())
-                       for clause in clauses for match in cue.finditer(clause))]
+    def supported(cue,withdrawn=WITHDRAWN_PORTRAYAL):
+        return any(not withdrawn.search(clause,0,match.start())
+                   for clause in clauses for match in cue.finditer(clause))
+    eligible = [gesture for gesture,cue in PORTRAYAL_CUES.items() if supported(cue)]
+    if (expanded and 'playful turns' not in eligible
+            and supported(PLAYFUL_DISPOSITION,WITHDRAWN_PLAYFUL_DISPOSITION)):
+        eligible.append('playful turns')
     return (*GESTURES,*eligible)
+
+
+def phrasing_current(ledger):
+    return ledger.get('phrasing_revision')==PHRASING_REVISION
+
+
+def phrasing_upgrade(row, projection):
+    return (projection.get('phrasing_revision')==PHRASING_REVISION and 'design' in row
+            and row.get('input_sha256')==key({name:value for name,value in projection.items()
+                                             if name!='phrasing_revision'}))
+
+
+def series_phrasing_binding(row, projection, cards, gesture):
+    inputs = [row['input_sha256'],cards,gesture]
+    if phrasing_options(projection,series=cards)!=phrasing_options(projection,series=cards,expanded=False):
+        inputs.append({'phrasing_revision':PHRASING_REVISION})
+    return key(inputs)
+
+
+def complete_portrayal_gesture(acquire, projection, biography, row, series):
+    if ('design' not in row or biography.get('persona_revision',0)<12
+            or not any(item['topic'] in PHRASING_TOPICS for item in projection['portrayal'])
+            or 'gesture' in body_properties(projection,fixed_properties(projection))):
+        return
+    try:
+        gesture,observed = portrayal_gesture(acquire(),projection,series)
+        row['design'] = validate({**row['design'],'gesture':gesture},projection)
+        row['portrayal_gesture'] = {'choice':gesture,'observation':observed}
+    except Error as error:
+        if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+            raise
+        row['portrayal_gesture'] = {'error':error.code}
 
 
 def select_gesture(runtime, projection, state, guidance, *, series=()):
@@ -1489,6 +1532,15 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         revision = projection_revision(ledger,row) if row else REVISION
         projection,_ = project(role,biography,revision=revision,**inputs)
         binding = key(projection)
+        if phrasing_upgrade(row,projection):
+            # A newly available phrasing choice does not require another actor.
+            row = {**row,'input_sha256':binding,'design':dict(row['design'])}
+            refresh_contrasts(ledger,{identifier})
+            complete_portrayal_gesture(acquire,projection,biography,row,series.get(identifier,()))
+            ledger['profiles'][identifier] = row
+            projections[identifier] = projection
+            checkpoint('after_cast_actor')
+            continue
         current = row.get('input_sha256')==binding or matches_earlier_persona(row,projection)
         if not current or (revision!=REVISION and not {'design','error'}.intersection(row)):
             if row:
@@ -1535,17 +1587,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             if error.code!='local_text_reply':
                 raise
             row['error'] = error.code
-        if ('design' in row and biography.get('persona_revision',0)>=12
-                and any(item['topic'] in PHRASING_TOPICS for item in projection['portrayal'])
-                and 'gesture' not in body_properties(projection,fixed_properties(projection))):
-            try:
-                gesture,observed = portrayal_gesture(acquire(),projection,series.get(identifier,()))
-                row['design'] = validate({**row['design'],'gesture':gesture},projection)
-                row['portrayal_gesture'] = {'choice':gesture,'observation':observed}
-            except Error as error:
-                if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
-                    raise
-                row['portrayal_gesture'] = {'error':error.code}
+        complete_portrayal_gesture(acquire,projection,biography,row,series.get(identifier,()))
         ledger['profiles'][identifier] = row
         checkpoint('after_cast_actor')
     separate(acquire,projections,analysis,ledger,checkpoint)
@@ -1554,11 +1596,11 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         if 'design' not in row:
             continue
         profile = ledger.get('contrasts',{}).get(identifier,{}).get('design',row['design'])
-        binding = key([row['input_sha256'], cards, profile['gesture']])
+        projection = projections[identifier]
+        binding = series_phrasing_binding(row,projection,cards,profile['gesture'])
         if row.get('series_gesture',{}).get('input_sha256')==binding:
             continue
         result = {'input_sha256':binding}
-        projection = projections[identifier]
         if 'gesture' in body_properties(projection,fixed_properties(projection)):
             result.update(gesture=profile['gesture'],method='established_body')
         elif (row.get('portrayal_gesture',{}).get('choice')
@@ -1574,6 +1616,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                 result['error'] = error.code
         row['series_gesture'] = result
         checkpoint('after_cast_actor_series_gesture')
+    ledger['phrasing_revision'] = PHRASING_REVISION
 
 
 def contrast_current(ledger, role=None):
@@ -1682,7 +1725,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
                                creature_frames=creature_frames,specific_edition_ages=specific_edition_ages)
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
-        return {'status':'needs_refresh','scene_evidence':scene}
+        return {'status':'needs_refresh','scene_evidence':scene,
+                **({'reason':'voice_phrasing_changed'} if phrasing_upgrade(row,projection) else {})}
     if 'error' in row:
         return {'status':row['error'],'scene_evidence':scene}
     if 'design' not in row:
@@ -1697,7 +1741,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     series_receipt = None
     if series:
         saved = row.get('series_gesture',{})
-        binding = key([row['input_sha256'], series, profile['gesture']])
+        binding = series_phrasing_binding(row,projection,series,profile['gesture'])
+        if (saved and saved.get('input_sha256')!=binding
+                and saved.get('input_sha256')==key([row['input_sha256'],series,profile['gesture']])):
+            return {'status':'needs_refresh','reason':'voice_phrasing_changed','scene_evidence':scene}
         if saved.get('input_sha256')==binding:
             series_receipt = {'baseline_gesture':profile['gesture'],
                               'observations':[card['observation'] for card in series]}

@@ -206,6 +206,61 @@ def test_native_actor_repair_keeps_the_raw_design_when_only_contrast_changed(por
     assert calls==count and repaired['analysis']['profile']==profile
 
 
+def test_native_actor_repair_reconsiders_only_newly_available_phrasing(portrayal,monkeypatch,tmp_path):
+    from audiobook import cast_dossier_repair,cast_setup,local_text
+    from audiobook.core import Document
+
+    original_biographies=cast_persona.biographies
+    def with_portrait(*args,**kwargs):
+        for role,biography in original_biographies(*args,**kwargs):
+            if role=='mira':
+                biography=deepcopy(biography)
+                biography['sections'].insert(0,{'topic':'archetype',
+                    'text':'Mira maintains a jokey, fun-loving manner.',
+                    'claims':[portrayal[5]['mira'][0]]})
+            yield role,biography
+    monkeypatch.setattr(cast_persona,'biographies',with_portrait)
+    biographies=finish(portrayal)
+    graph,packets,receipt,_,calls,_=portrayal
+    current,_=cast_actor.project(graph.roles['mira'],biographies['mira'])
+    assert current.get('phrasing_revision')==cast_actor.PHRASING_REVISION, (current,biographies['mira']['sections'])
+    old={name:value for name,value in current.items() if name!='phrasing_revision'}
+    row=receipt['actors']['profiles']['mira']
+    assert row['input_sha256']==key(current)
+    row['input_sha256']=key(old)
+    receipt['actors'].pop('phrasing_revision',None)
+    before=deepcopy(receipt['actors']['profiles'])
+    count=Counter(calls)
+    requested=[]
+    def choose(runtime,projection,series=()):
+        requested.append(projection['character'])
+        return 'playful turns',{'scope':'phrasing only'}
+    monkeypatch.setattr(cast_actor,'portrayal_gesture',choose)
+    profile={'profile':'verified-model','context':4096}
+    receipt['profile']=profile
+    class Runtime:
+        def __init__(self,*args):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+    monkeypatch.setattr(cast_dossier_repair,'Analysis',lambda *args,**kwargs:graph)
+    monkeypatch.setattr(cast_analysis,'dossier_packets',lambda *args:packets)
+    monkeypatch.setattr(cast_setup,'active',lambda *args:{'identity':profile})
+    monkeypatch.setattr(cast_setup,'verified_recipe',lambda *args:(SimpleNamespace(context=4096),profile))
+    monkeypatch.setattr(cast_setup,'verify_cache',lambda *args:None)
+    monkeypatch.setattr(local_text,'LocalTextRuntime',Runtime)
+    config={'analysis':{**receipt,'sha256':key(receipt)}}
+    repaired=cast_dossier_repair.refresh(SimpleNamespace(root=tmp_path),
+        Document('The quay','text','native-phrasing-control',[]),config,'faithful-549',
+        tmp_path/'repair.json',actor_roles=['mira'])
+    actors=repaired['analysis']['actors']
+    assert requested==['Mira'] and calls==count
+    assert actors['profiles']['jon']==before['jon']
+    assert actors['profiles']['mira']['design']=={**before['mira']['design'],'gesture':'playful turns'}
+    assert actors['profiles']['mira']['pronunciation']==before['mira']['pronunciation']
+    assert actors['profiles']['mira']['observation']==before['mira']['observation']
+    assert cast_actor.phrasing_current(actors) and repaired['analysis']['profile']==profile
+
+
 def test_losing_the_last_claim_releases_the_stale_model_design(portrayal):
     analysis,packets,receipt,_,calls,ids=portrayal
     window=receipt['dossier']['packets'][packets[0]['id']]['windows']['all']
