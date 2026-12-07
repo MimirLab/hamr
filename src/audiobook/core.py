@@ -42,7 +42,13 @@ def atomic(p:Path,data:bytes):
             os.replace(tmp,p); syncdir(p.parent)
     finally:
         if os.path.exists(tmp): os.unlink(tmp)
-def writejson(p:Path,data): atomic(p,dumps(data).encode())
+def writejson(p:Path,data,*,compact=False):
+    if compact:
+        # Keep insertion order because a resumed job can iterate the saved mappings.
+        encoded = json.dumps(data,ensure_ascii=False,separators=(',',':'))+'\n'
+    else:
+        encoded = dumps(data)
+    atomic(p,encoded.encode())
 def loadjson(p:Path): return json.loads(p.read_text(encoding='utf-8'))
 
 

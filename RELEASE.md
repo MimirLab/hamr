@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast writes smaller analysis checkpoints during intake and dossier repairs. Existing checkpoints remain resumable, and each saved decision keeps its original verification digest.
+
 - A resumed natural export keeps measurements and shared-reply speech checks saved by earlier stages, including when the export stops during a later check.
 
 - Natural mastering measures groups of speech regions in one FFmpeg process while keeping each region’s loudness and peak reading independent. Resumed jobs reuse their saved measurements.

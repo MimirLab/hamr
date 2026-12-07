@@ -2632,7 +2632,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         prior_scenes = {**prior_scenes,'revision':cast_scene.REVISION}
         upgraded = {**saved['receipt'],'scenes':prior_scenes}
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
-        writejson(checkpoint,saved)
+        writejson(checkpoint,saved,compact=True)
     finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
@@ -2701,7 +2701,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             if checkpoint:
                 writejson(checkpoint,{'binding':binding,'complete':complete,
                                       'sha256':key(receipt),'receipt':receipt,'progress':progress_state,
-                                      'source_voice_fit':source_voice_fit})
+                                      'source_voice_fit':source_voice_fit},compact=True)
             if stage:
                 fault(stage)
 

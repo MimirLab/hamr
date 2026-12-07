@@ -167,7 +167,7 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
 
     def save(stage=None, *, complete=False):
         writejson(checkpoint,{'binding':binding,'complete':complete,'receipt':receipt,
-                              'sha256':key(receipt),'progress':progress_state})
+                              'sha256':key(receipt),'progress':progress_state},compact=True)
         if stage:
             fault(stage)
 
