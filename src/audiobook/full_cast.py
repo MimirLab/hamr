@@ -857,7 +857,7 @@ class Analysis:
 
         return introductions(self)
 
-    def report(self, utterances, *, breeze_actions=False):
+    def report(self, utterances, *, breeze_actions=False, listener_effects=False):
         from .cast import palette_profiles
         from .cast_allocator import assign
         from .cast_actor import EXPLICIT_AGE_BRIEF_REVISION
@@ -934,6 +934,11 @@ class Analysis:
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')
                     dossiers.setdefault(role,{})[field] = proposal
+        listener_direction = None
+        if listener_effects and receipt.get('listener_effects'):
+            from . import cast_listener
+
+            listener_direction = cast_listener.project(self,utterances,receipt['listener_effects'])
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None
         if scenes or source_reports:
@@ -998,6 +1003,7 @@ class Analysis:
                 **({'evidence_retrieval':{field:retrieval[field] for field in ('profile','chapters')}}
                    if (retrieval:=receipt.get('retrieval')) else {}),
                 **({'scene_direction':scene_direction} if scene_direction else {}),
+                **({'listener_direction':listener_direction} if listener_direction else {}),
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 **({'identity_links':self.discovery['identity_links']} if self.discovery['identity_links'] else {}),
@@ -1101,7 +1107,12 @@ def annotate_performance(plan, document, *, owned_focus=False, context_version=1
         summary['candidates'] += 1
         summary['bound'] = False
 
+    if summary is None and any(unit['cast'].get('listener_effect') for unit in plan['utterances']):
+        summary = plan['performance'] = candidate_summary(mode,0,registry_sha,context_version=context_version,
+                                                           automatic_prose=automatic_prose)
     if summary:
         from .cast_scene import compose
+        from . import cast_listener
 
         compose(plan,document,registry,disabled)
+        cast_listener.compose(plan,document,registry,disabled)

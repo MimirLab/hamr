@@ -7,7 +7,7 @@ from .core import Error, fault, key, loadjson, writejson
 from .dialogue_identity import for_rules
 from .full_cast import Analysis
 from .local_text import DecisionSession
-from .planner import CAST_SOURCE_VOICE_FIT, SHARED_SPEECH_RULES
+from .planner import CAST_SOURCE_VOICE_FIT, LISTENER_EFFECT_RULES, SHARED_SPEECH_RULES
 
 
 def pending_roles(plan):
@@ -226,7 +226,8 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
             prior = receipt.get('last_dossier_repair',{}).get('roles',())
             receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
         if changed or not (receipt['actors'].get('complete') and receipt['scenes'].get('complete')):
-            cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
+            cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress,
+                                            listener_effects=rules in LISTENER_EFFECT_RULES)
     save(complete=True)
     fault('after_cast_dossier_repair')
     return {**config,'analysis':{**receipt,'sha256':key(receipt)}}

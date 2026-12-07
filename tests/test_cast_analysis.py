@@ -151,6 +151,8 @@ def test_printed_third_person_report_cannot_cast_the_first_person_narrator(tmp_p
 
 @pytest.fixture
 def local_model(monkeypatch):
+    from audiobook import cast_listener
+
     events = []
     identity = {'profile':'source-control','context':2048}
     monkeypatch.setattr(cast_setup,'active',lambda store:{'identity':identity})
@@ -185,6 +187,11 @@ def local_model(monkeypatch):
             return {slot:picks.get(name,'unknown') for slot,name in zip(payload['requested'],('Mira','Jon'))},{'preflight_tokens':125}
 
     monkeypatch.setattr(local_text,'LocalTextRuntime',Model)
+    # This fixture controls attribution/dossiers. Effect judgment has independent native
+    # protocol and recovery coverage in test_cast_listener, and defaults to no cue here.
+    monkeypatch.setattr(cast_listener,'request',lambda runtime,target: {
+        'judgment':'not_established','witness':'speech',
+        'source_witnesses':target['parts'],'measurement':{'fixture':True}})
     return events
 
 

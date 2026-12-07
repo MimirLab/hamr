@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=548
+RULE_NUMBER=549
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -25,6 +25,7 @@ CAST_SOURCE_VOICE_FIT = {
     for number in RULE_NUMBERS if first<=number<=last
 }
 BREEZE_ACTION_RULES=rules_since(548)
+LISTENER_EFFECT_RULES=rules_since(549)
 NAMED_ACTOR_FORMS = rules_since(337)
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
@@ -932,7 +933,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     for issue in flow_issues:
         location=next(b.locator for b in doc.blocks if b.id==issue['block'])
         issues.append({**issue,'location':location,'repair':'Use a verified reading for this exact source occurrence.'})
-    cast_report=casting.report(utterances,breeze_actions=rule_revision in BREEZE_ACTION_RULES) if casting else None
+    cast_report=casting.report(utterances,breeze_actions=rule_revision in BREEZE_ACTION_RULES,
+                               listener_effects=rule_revision in LISTENER_EFFECT_RULES) if casting else None
     if casting and rule_revision in CONTINUED_SENTENCE_RULES:
         from .continued_dialogue import partition_following_sentences
 

@@ -247,6 +247,10 @@ Hamr can carry a temporary delivery change through the supported turn or scene. 
 
 A reported warning or reassurance can give the speaker’s next owned turn an emphasis or phrasing direction. Pace and projection require their own printed delivery cues. A warning about a loud object leaves the character’s volume unchanged. Existing onset and pace directions retain their own axes when Hamr adds the action’s phrasing.
 
+The development listener-effect prototype examines an already attributed dialogue turn and its nearby source, including the speaker’s own words. It asks separately whether the performance aims to increase the listeners’ enthusiasm, anticipation or playful engagement. A readiness question can have that effect too. Supported interpretations can add a phrasing direction to the selected actor’s request. An explicit passage instruction takes priority. The interpretation stays with the exact turn and does not become a biography fact or a new speaker assignment.
+
+This stage checkpoints independently of dossiers and voice design. The cast report’s `listener_direction` records supported turns and uncertain or unavailable interpretations. Completed source packets and actor choices remain reusable when the stage is added. The interpretation and its acting outcome are still under model and listening qualification.
+
 When a printed report describes a line as spoken gruffly, Hamr can add that texture to the exact owned quotation. The same actor can return to ordinary delivery in the next quotation, even within the same speaking turn. The staged CUDA recipe sends plain-text scene and passage directions that use its supported speech controls.
 
 A sob narrated directly between two quotations by the same established speaker can add a shaky breath to both lines. The narrator still reads the printed action, and the two actor requests keep the original words.

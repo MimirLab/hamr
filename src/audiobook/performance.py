@@ -1677,7 +1677,8 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
         legacy_direction = candidate.get('instruction') and (recipe in automatic['prose'] or
                             (recipe in automatic['direct_attribution'] and direct_attribution))
         policy_direction = any('policy_cue' in e for e in candidate.get('evidence', ()))
-        scoped_instruction = ('passage_instruction' in candidate or 'scene_score' in candidate)
+        scoped_instruction = ('passage_instruction' in candidate or 'scene_score' in candidate
+                              or 'listener_effect' in candidate)
         cuda_plain_direction = (cuda_instruction and reference is not None and scoped_instruction
                                 and candidate.get('instruction') and not candidate.get('control_labels')
                                 and not candidate.get('event') and not candidate.get('tuning')

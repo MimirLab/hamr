@@ -1,5 +1,7 @@
 # hamr development
 
+- Prototype: Full Cast can checkpoint a source-bound interpretation of a dialogue turn's intended listener enthusiasm and compile it into the existing actor's Breeze request. Speaker attribution, biographies, physical delivery and authored instructions keep their own evidence. Model quality qualification is ongoing; the prototype has not cleared an unattended-book gate.
+
 - Full Cast compiles source-reported warnings and reassurances into local phrasing directions, checking pace and projection against separate printed cues.
 
 - An interrupted, gasped command keeps both quoted halves with its source-witnessed speaker, while the reporting clause stays with the narrator.
