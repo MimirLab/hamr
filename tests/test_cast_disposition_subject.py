@@ -183,3 +183,57 @@ def test_a_quote_does_not_erase_an_independently_named_narrator_trait():
     assert prepared['state']['exact_narration']==['Mira was a stubborn, irrepressible companion.']
     audit={'input_sha256':prepared['input_sha256'],'people':['mira']}
     assert cast_disposition_subject.confirmed(audit,prepared,'mira')
+
+
+def test_property_presence_precedes_a_single_candidate_that_the_owner_model_would_accept():
+    packet,claim,_=quoted_fixture('Mira refuses to lose.')
+    packet['disposition_subject_revision']=3
+
+    class Presence(QuotedReviewer):
+        def decide(self,messages,schema,tokens):
+            if 'stated' in schema['properties']:
+                state=json.loads(messages[1]['content'])
+                assert state=={'property':'refuses to lose.','exact_narration':['She nodded sagely.']}
+                return {'stated':'no'},{}
+            # The earlier owner-only native pilot falsely returned Mira.
+            assert 'people' not in schema['properties']
+            return super().decide(messages,schema,tokens)
+
+    result=cast_claims.review(lambda:Presence(['Mira']),packet,packet['evidence'],[claim])
+    assert result[0][claim['id']]=='ambiguous'
+    audit=result[3]['disposition_subject_reviews'][claim['id']]
+    assert audit['property_support']['stated']=='no' and audit['people']==[]
+    assert not cast_claims.accepted([packet],ledger(packet,claim,result))['mira']['claims']
+
+
+def test_present_quality_still_needs_its_own_person_and_bound_support():
+    packet,claim,proof=fixture(owner='nola',statement='Nola plays pranks.')
+    prepared=cast_disposition_subject.request(claim,proof,{'line':packet['evidence'][0]},
+                                             packet['labels'],revision=3)
+
+    class Presence(Reviewer):
+        def decide(self,messages,schema,tokens):
+            if 'stated' in schema['properties']:
+                assert 'people' not in json.loads(messages[1]['content'])
+                return {'stated':'yes'},{}
+            return super().decide(messages,schema,tokens)
+
+    audit=cast_disposition_subject.review(lambda:Presence(['Nola']),prepared)
+    assert cast_disposition_subject.confirmed(audit,prepared,'nola')
+    assert not cast_disposition_subject.confirmed(audit,prepared,'mira')
+    del audit['property_support']
+    assert not cast_disposition_subject.confirmed(audit,prepared,'nola')
+
+
+@pytest.mark.parametrize('reply',[{'stated':'maybe'},{'stated':True},{}])
+def test_invalid_property_support_cannot_keep_a_disposition(reply):
+    packet,claim,proof=fixture()
+    prepared=cast_disposition_subject.request(claim,proof,{'line':packet['evidence'][0]},
+                                             packet['labels'],revision=3)
+
+    class Bad:
+        def decide(self,*_):return reply,{}
+
+    audit=cast_disposition_subject.review(lambda:Bad(),prepared)
+    assert audit['error']=='local_text_reply'
+    assert not cast_disposition_subject.confirmed(audit,prepared,'mira')
