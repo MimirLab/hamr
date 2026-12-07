@@ -1,0 +1,159 @@
+from copy import deepcopy
+import json
+from types import SimpleNamespace
+
+import pytest
+from audiobook import cast_actor,cast_imagination
+from audiobook.core import Error
+
+
+CONCEPT={'archetype':'Mischief with a generous heart',
+         'essence':'A gleeful trickster treats the world as a playground and makes room for the overlooked.',
+         'defining_qualities':['playful','inventive','generous']}
+PERSONA={'persona':'She keeps an imaginary trophy cabinet of perfectly timed jokes. Every locked door is an invitation to a more entertaining entrance. She makes strangers feel briefly included in her private game, and lets a joke soften the moment before she says something unexpectedly kind.',
+         'speaking_direction':'Use buoyant, lightly sidestepping phrases and an amused lift into the next thought.'}
+
+def inputs():
+    role={'id':'mira','label':'Mira'}
+    biography={'claims':[{'id':'kind','statement':'Mira is a playful prankster.',
+        'facet':'disposition','scope':'identity','basis':'narrator_assertion','stance':'asserted'}],
+        'sections':[],'persona_revision':32}
+    projection={'character':'Mira','edition_direction':'','identity':[],'portrayal':[
+        {'topic':'archetype','text':'An older source portrait.','claims':['kind']}]}
+    return role,biography,projection
+
+class Model:
+    def __init__(self, *, fidelity='fit'):
+        self.calls=[];self.fidelity=fidelity
+    def decide(self,messages,schema,tokens):
+        state=json.loads(messages[1]['content']);self.calls.append((messages[0]['content'],state))
+        fields=set(schema['properties'])
+        if fields=={'archetype','essence','defining_qualities'}:
+            return deepcopy(CONCEPT),{}
+        if fields=={'persona','speaking_direction'}:
+            assert state['casting_concept']==CONCEPT
+            return deepcopy(PERSONA),{}
+        if fields=={'fidelity','coherence','dominant_impression'}:
+            assert state['proposed_casting']=={'concept':CONCEPT,'persona':PERSONA}
+            assert 'casting_concept' not in state
+            assert 'Invented details' in messages[0]['content']
+            return {'fidelity':self.fidelity,'coherence':'coherent',
+                    'dominant_impression':'Playful and generous mischief.'},{}
+        if fields=={'culture','basis','cue'}:
+            return {'culture':'General American','basis':'setting','cue':'Test actor setting.'},{}
+        if fields=={'placement','cue'}:
+            return {'placement':'feminine','cue':'Test actor presentation.'},{}
+        return {name:spec['enum'][0] for name,spec in schema['properties'].items()},{}
+
+def test_imagined_history_can_become_an_accepted_creative_persona():
+    role,bio,projection=inputs();before=deepcopy((role,bio,projection))
+    prepared=cast_imagination.material(role,bio,projection);entry={};model=Model();stages=[]
+    cast_imagination.complete(lambda:model,prepared,entry,stages.append)
+    assert cast_imagination.ready(entry,prepared)
+    assert len(model.calls)==3
+    assert stages==['after_cast_concept','after_cast_persona_imagination','after_cast_persona_fidelity']
+    attached=cast_imagination.attach(projection,entry,prepared)
+    assert attached['creative_casting']['persona']==PERSONA
+    assert attached['portrayal'][0]['claims']==[]
+    assert attached['portrayal'][0]['origin']=='creative_casting'
+    assert 'imaginary trophy cabinet' in attached['portrayal'][0]['text']
+    assert all(row['text']!='An older source portrait.' for row in attached['portrayal'])
+    assert (role,bio,projection)==before
+    attached['creative_casting']['persona']['persona']='Changed outside the ledger.'
+    assert entry['persona']==PERSONA
+
+@pytest.mark.parametrize('stage',['after_cast_concept','after_cast_persona_imagination'])
+def test_interrupted_creative_stages_resume_without_generating_them_again(stage):
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    model=Model();entry={}
+    def stop(current):
+        if current==stage:raise InterruptedError
+    with pytest.raises(InterruptedError):
+        cast_imagination.complete(lambda:model,prepared,entry,stop)
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    assert len(model.calls)==3 and cast_imagination.ready(entry,prepared)
+    cast_imagination.complete(lambda:pytest.fail('A current persona generated again.'),prepared,entry,lambda *_:None)
+
+def test_a_changed_character_source_rebuilds_and_retains_the_earlier_generation():
+    role,bio,projection=inputs();model=Model();entry={}
+    first=cast_imagination.material(role,bio,projection)
+    cast_imagination.complete(lambda:model,first,entry,lambda *_:None)
+    previous=deepcopy(entry)
+    bio['claims'].append({'id':'new','statement':'Mira is patient with children.',
+        'facet':'relationships','scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted'})
+    second=cast_imagination.material(role,bio,projection)
+    assert not cast_imagination.ready(entry,second)
+    cast_imagination.complete(lambda:model,second,entry,lambda *_:None)
+    assert len(model.calls)==6 and entry['previous_generations']==[previous]
+
+@pytest.mark.parametrize('part',['concept','persona'])
+def test_an_altered_creative_artifact_cannot_reuse_its_fidelity_review(part):
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    entry={};cast_imagination.complete(Model,prepared,entry,lambda *_:None)
+    entry[part][next(iter(entry[part]))]='A different character.'
+    assert not cast_imagination.ready(entry,prepared)
+    assert cast_imagination.attach(projection,entry,prepared)['creative_casting']['status']=='needs_review'
+
+def test_prompt_changes_invalidate_the_old_generation(monkeypatch):
+    role,bio,projection=inputs()
+    first=cast_imagination.material(role,bio,projection)
+    monkeypatch.setattr(cast_imagination,'CORE',cast_imagination.CORE+' A revised creative direction.')
+    assert cast_imagination.material(role,bio,projection)['input_sha256']!=first['input_sha256']
+
+def test_name_only_material_gets_a_creative_persona():
+    role,bio,projection=inputs();bio['claims']=[]
+    prepared=cast_imagination.material(role,bio,projection)
+    assert prepared['state']['character_material']=={}
+    entry={};cast_imagination.complete(Model,prepared,entry,lambda *_:None)
+    assert cast_imagination.ready(entry,prepared)
+
+def graph(selected=False):
+    role={'id':'mira','label':'Mira'}
+    if selected:role['voice']='series:accepted'
+    return SimpleNamespace(roles={'mira':role},source_presentations={},source_registers={},
+        source_voice_fit=27,discovery={'identity_revision':435,'dialogue_turns':[],
+            'quotation_fragments':[{'speaker':'mira','kind':'dialogue','parts':[]}]})
+
+
+def test_native_actor_pipeline_and_inspector_use_the_same_creative_persona():
+    source=graph();_,bio,_=inputs();model=Model()
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
+    assert ledger['profiles']['mira'].get('design')
+    proposal=cast_actor.inspect(source.roles['mira'],bio,ledger,
+        source_age=True,source_voice_fit=27,casting_inference=True)
+    assert proposal['status']=='proposed' and proposal['creative_casting']['status']=='ready'
+    actor_calls=[state for _,state in model.calls if state.get('pronunciation_fixed')]
+    assert actor_calls and actor_calls[0]['creative_casting_persona']['persona']==PERSONA
+    cast_actor.complete(lambda:pytest.fail('A completed actor generated again.'),
+                        [('mira',bio)],source,ledger,lambda *_:None)
+
+def test_concept_drift_holds_the_actor_for_review():
+    source=graph();_,bio,_=inputs();model=Model(fidelity='drift')
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
+    assert ledger['profiles']['mira']['error']=='creative_casting_review'
+    assert 'design' not in ledger['profiles']['mira']
+    assert len(model.calls)==3
+
+def test_explicitly_selected_actor_stays_selected_without_new_model_calls():
+    source=graph(selected=True);_,bio,_=inputs()
+    previous={'input_sha256':'selected','design':{'reference':'the approved recording'}}
+    ledger={'revision':cast_actor.REVISION,'profiles':{'mira':deepcopy(previous)}}
+    cast_actor.complete(lambda:pytest.fail('A selected actor was recast.'),[('mira',bio)],source,ledger,
+                        lambda *_:None,creative_casting=True)
+    assert ledger['profiles']['mira']==previous
+    assert 'creative_personas' not in ledger
+
+def test_unselected_creative_stage_keeps_the_previous_projection():
+    role,bio,projection=inputs();ledger={'profiles':{}}
+    assert cast_actor.creative_projection(role,bio,projection,ledger)==projection
+    assert ledger=={'profiles':{}}
+
+def test_invalid_structured_reply_is_preserved_as_an_explicit_failure():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class Invalid:
+        def decide(self,*_):return {'archetype':'Incomplete'},{}
+    with pytest.raises(Error,match='creative casting concept'):
+        cast_imagination.complete(Invalid,prepared,{},lambda *_:None)
+

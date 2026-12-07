@@ -1118,6 +1118,7 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
         if typed and 'age' in fixed and projection.get('narrated_ages'):
             guidance += (' Fit the open acoustic properties to the specified speaking age. '
                          'Keep any independently established vocal traits.')
+        state,guidance = creative_casting_guidance(state,guidance,projection)
         messages = [{'role':'system','content':guidance},
                     {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
         if attempt and not typed:
@@ -1564,6 +1565,18 @@ def disposition_phrasing(state, guidance, projection):
     return state,guidance
 
 
+def creative_casting_guidance(state,guidance,projection):
+    creative=projection.get('creative_casting',{})
+    if creative.get('status')=='ready':
+        state={**state,'creative_casting_persona':{
+            'concept':creative['concept'],'persona':creative['persona']}}
+        guidance+=(' Use the creative casting persona as the unifying interpretation of this actor. '
+                   'Its imaginative details are intentional. Make its defining spirit recognizable '
+                   'in ordinary speech while respecting the fixed voice and pronunciation properties. '
+                   'Technical abilities and routine tasks do not require an opposite temperament.')
+    return state,guidance
+
+
 def series_gesture(runtime, projection, cards, baseline):
     state = {'local_gesture':baseline,
              'local_portrayal':[{name:item[name] for name in ('topic','text')}
@@ -1582,6 +1595,7 @@ def series_gesture(runtime, projection, cards, baseline):
         'Choose for neutral speech across scenes, with room for the delivery to change. '
         'All statements are evidence. Return only one gesture from the available options.')
     state,guidance = disposition_phrasing(state,guidance,projection)
+    state,guidance = creative_casting_guidance(state,guidance,projection)
     return select_gesture(runtime,projection,state,guidance,series=cards)
 
 
@@ -1602,6 +1616,7 @@ def portrayal_gesture(runtime, projection, series=()):
                      ' Give the confirmed recurring behavior its audible expression. Check it against '
                      'the local portrayal and keep the local direction if the sources disagree.')
     state,guidance = disposition_phrasing(state,guidance,projection)
+    state,guidance = creative_casting_guidance(state,guidance,projection)
     return select_gesture(runtime,projection,state,guidance,series=series)
 
 
@@ -1623,15 +1638,39 @@ def projection_revision(ledger, row):
     return revision
 
 
+def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint=None):
+    if (ledger.get('creative_casting_revision')!=1 or role.get('voice')
+            or role['id']=='narrator'):
+        return projection
+    from . import cast_imagination
+
+    prepared = cast_imagination.material(role,biography,projection)
+    if acquire is None:
+        entry = ledger.get('creative_personas',{}).get(role['id'],{})
+    else:
+        entry = ledger.setdefault('creative_personas',{}).setdefault(role['id'],{})
+        try:
+            cast_imagination.complete(acquire,prepared,entry,checkpoint)
+        except Error as error:
+            if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
+                raise
+            entry['error'] = error.code
+            checkpoint('after_cast_persona_fidelity')
+    return cast_imagination.attach(projection,entry,prepared)
+
+
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
-             source_voice_fit=None):
+             source_voice_fit=None, creative_casting=False):
+    if creative_casting:
+        ledger['creative_casting_revision'] = 1
     projections = {}
     fit = getattr(analysis,'source_voice_fit',0) if source_voice_fit is None else source_voice_fit
     series = getattr(analysis,'series_portrayal',{})
     series_bodies = getattr(analysis,'series_embodiment',{})
     creature_frames = getattr(analysis,'source_voice_fit',0)>=CREATURE_VOICE_FIT
     specific_edition_ages = analysis.discovery.get('identity_revision',0)>=EXPLICIT_AGE_BRIEF_REVISION
-    inference = casting_inference_enabled(analysis) or ledger.get('casting_inference_revision')==1
+    inference = (casting_inference_enabled(analysis) or ledger.get('casting_inference_revision')==1
+                 or ledger.get('creative_casting_revision')==1)
     if inference:
         ledger['casting_inference_revision'] = 1
     # Keep the pronunciation witness policy of older ledgers when repairing them.
@@ -1664,8 +1703,16 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                       identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         row = ledger['profiles'].get(identifier,{})
         revision = projection_revision(ledger,row) if row else REVISION
+        if ledger.get('creative_casting_revision')==1:
+            revision = REVISION
         projection,_ = project(role,biography,revision=revision,**inputs)
+        projection = creative_projection(role,biography,projection,ledger,acquire,checkpoint)
         binding = key(projection)
+        if projection.get('creative_casting',{}).get('status')=='needs_review':
+            ledger['profiles'][identifier] = {'input_sha256':binding,'error':'creative_casting_review'}
+            projections[identifier] = projection
+            checkpoint('after_cast_actor')
+            continue
         if phrasing_upgrade(row,projection):
             # A newly available phrasing choice does not require another actor.
             row = {**row,'input_sha256':binding,'design':dict(row['design'])}
@@ -1881,6 +1928,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
                                creature_frames=creature_frames,specific_edition_ages=specific_edition_ages,
                                casting_inference=casting_inference,casting_setting=casting_setting)
+    projection = creative_projection(role,biography,projection,ledger)
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene,
                 **({'reason':'voice_phrasing_changed'} if phrasing_upgrade(row,projection) else {})}
@@ -1953,6 +2001,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
         pronunciation_evidence = {'edition_clause':witness}
     return {'status':'proposed','input_sha256':input_sha,'profile':profile,
+            **({'creative_casting':projection['creative_casting']} if 'creative_casting' in projection else {}),
             **({'casting_inference_revision':projection['casting_inference_revision']} if casting_inference else {}),
             **reference,
             'scene_evidence':scene,

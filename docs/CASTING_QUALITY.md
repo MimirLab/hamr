@@ -10,3 +10,7 @@ Source attribution and creative casting have different outputs. Keep literal sou
 
 This is a development requirement. Current prompts and evaluators that reject creative material merely for being invented need to be brought into line with it. Qualify the resulting character and voice behavior before claiming automatic casting meets the target.
 
+The development actor-preparation API supports `cast_actor.complete(..., creative_casting=True)`. It saves a concept, an expanded synthetic persona and a separate conceptual-fidelity review, then carries the approved creative interpretation into acoustic design and phrasing. The native inspector exposes that artifact as `creative_casting`. Literal dossier claims remain separate. Each stage resumes independently; changed source or prompts start a new generation while retaining the earlier one. Explicitly selected actors stay pinned. A proposal judged to drift remains pending review.
+
+This stage is opt-in during qualification. Its flag is saved in the actor ledger as `creative_casting_revision: 1`; old jobs keep their existing recipe. Conceptual fit, transfer to the intended local models and actual speech still require evaluation before broader activation.
+

@@ -1740,7 +1740,7 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
              'scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted','facet':'relationships'}
     biography['claims'].append(trait)
     biography['sections'] = [{'topic':'archetype','text':trait['statement'],'claims':['trait']}]
-    biography['persona_revision'] = 23
+    biography['persona_revision'] = cast_persona.WRITING_REVISION
     cards = []
     if linked_volume:
         cards.append({'link':'a'*64,'observation':'b'*64,'facet':'relationships',
@@ -1756,7 +1756,7 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
     analysis = SimpleNamespace(roles={'bea':role},source_presentations={},discovery={'dialogue_turns':[]},
                                series_portrayal={'bea':cards} if cards else {})
     before = cast_actor.inspect(role,biography,ledger,series=cards)
-    current = {**biography,'persona_revision':24}
+    current = {**biography,'persona_revision':cast_persona.REVISION}
     settings = {'settings':{'parallel':1}}
 
     def no_model():
@@ -1777,7 +1777,8 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
     assert cast_actor.inspect(role,current,legacy)['status']=='needs_refresh'
 
 
-@pytest.mark.parametrize('revision,reuse', [(22,False),(23,True)])
+@pytest.mark.parametrize('revision,reuse', [
+    (cast_persona.WRITING_REVISION-1,False),(cast_persona.WRITING_REVISION,True)])
 def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reuse):
     from audiobook import cast_analysis, cast_claims
 
