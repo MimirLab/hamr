@@ -3,7 +3,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from audiobook import cast_actor,cast_evidence,cast_persona,cast_scene
+from audiobook import cast_actor,cast_claims,cast_evidence,cast_persona,cast_scene
 
 
 def trait(scope='recurring_habit',*,facet='disposition'):
@@ -52,3 +52,36 @@ def test_direct_trait_survives_an_abstaining_biography_writer_and_does_not_act_e
     assert projection['durable_facts']['temperament']['facet']=='disposition'
     assert 'playful turns' in cast_actor.phrasing_options(projection)
     assert not list(cast_scene.inputs(SimpleNamespace(),biography,{}))
+
+
+def test_narrated_trait_extraction_is_a_bounded_proposal_not_a_relationship_or_change():
+    words='Mira, a cheerful prankster, entered.'
+    source={'id':'intro','source':{'block':'intro','start':0,'end':len(words),'text':words},
+            'chapter':'one','scene':1,'mentions':[{'role':'mira','start':0,'end':4}],'speech':[]}
+    packet={'role':'mira','labels':{'mira':'Mira','jon':'Jon'},'facets':['disposition','narrative_change'],
+            'question':'Describe the narrator’s standing qualities.','narrated_disposition':True}
+
+    class Extractor:
+        def decide(self,messages,schema,tokens):
+            fields=schema['properties']['claims']['items']['properties']
+            assert fields['facet']['enum']==['disposition']
+            assert fields['related']['enum']==['none']
+            return {'claims':[{'facet':'disposition','basis':'narrator_assertion','stance':'asserted',
+                              'scope':'recurring_habit','statement':'Mira is a cheerful prankster.',
+                              'support':['e1'],'related':'none'}]},{}
+
+    claims,_=cast_claims.extract(Extractor(),packet,[source])
+    assert claims[0]['related_role'] is None
+    assert claims[0]['scope']=='recurring_habit'
+
+
+def test_independent_scope_review_can_downgrade_a_proposed_standing_trait():
+    card=trait()
+    source={'intro':{'source':{'text':card['statement']},'speech':[]}}
+    proof=[{'evidence':'intro','start':0,'end':len(card['statement'])}]
+
+    class Scope:
+        def decide(self,*_):return {'answer':'incident'},{}
+
+    audit=cast_claims.review_portrayal_scope(lambda:Scope(),card,proof,source)
+    assert cast_claims.PORTRAYAL_SCOPE_ANSWERS[audit['answer']]=='event'

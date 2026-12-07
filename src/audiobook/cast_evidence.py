@@ -1202,6 +1202,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     previous.pop('formation_prior_packet',None)
                     boundary['review_portrayal_scope'] = True
+                if role_evidence_revision>=54 and prompt==NARRATED_DESCRIPTION_QUESTION:
+                    boundary['narrated_disposition'] = True
                 if (role_evidence_revision>=24 and len(labels)>1 and any(
                     mark['speaker']==role and mark['basis'] in DIRECT for row in evidence for mark in row['speech']
                 )):

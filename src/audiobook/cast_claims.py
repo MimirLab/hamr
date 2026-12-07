@@ -414,8 +414,9 @@ def evidence_state(packet, evidence):
 def extract(runtime, packet, evidence):
     state,slots,relationships = evidence_state(packet,evidence)
     formation = packet.get('formation_only')
+    narrated_disposition = packet.get('narrated_disposition')
     outlook = packet.get('group')=='outlook'
-    bases = ('narrator_assertion',) if formation else (
+    bases = ('narrator_assertion',) if formation or narrated_disposition else (
         ('narrator_assertion','self_report') if outlook else BASIS)
     if source_forms:=packet.get('outlook_bases'):
         for slot,row in slots.items():
@@ -425,13 +426,14 @@ def extract(runtime, packet, evidence):
         if not bases:
             return [],None
     limit = 1 if outlook else 4
-    fields = {'facet':enumeration(packet['facets']),
+    fields = {'facet':enumeration(('disposition',) if narrated_disposition else packet['facets']),
               'basis':enumeration(bases),
-              'stance':enumeration(STANCE),
-              'scope':enumeration(('identity',) if formation else VALIDITY),
+              'stance':enumeration(('asserted',) if narrated_disposition else STANCE),
+              'scope':enumeration(('identity',) if formation else
+                                  ('recurring_habit',) if narrated_disposition else VALIDITY),
               'statement':{'type':'string','maxLength':260},
               'support':{'type':'array','items':enumeration(slots),'minItems':1,'maxItems':3},
-              'related':enumeration(['none',*relationships])}
+              'related':enumeration(['none'] if narrated_disposition else ['none',*relationships])}
     if packet.get('outlook_commitment'):
         del fields['stance']
     fields_schema = {'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
@@ -440,6 +442,13 @@ def extract(runtime, packet, evidence):
     instruction = EXTRACT_OUTLOOK if outlook else EXTRACT
     if 'disposition' in packet['facets']:
         instruction += DISPOSITION_GUIDANCE
+    if narrated_disposition:
+        instruction += (
+            ' This pass proposes only the narrator’s direct standing descriptions of this person. '
+            'Select the actual personality qualities; leave rank, friendship, species, skills and '
+            'temporary moods out. Do not reinterpret a quotation, hypothesis or a momentary state '
+            'as a standing trait. Return no claim when there is no such description. '
+            'The independent source review will check each proposed trait and its temporal scope.')
     if source_forms:
         instruction += OUTLOOK_SOURCE_GUIDANCE
     if packet.get('outlook_commitment'):
