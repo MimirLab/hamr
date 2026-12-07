@@ -2,7 +2,7 @@ import json
 
 import pytest
 
-from audiobook.cast_pronunciation_inference import infer, studio_direction, STUDIO_DIRECTION
+from audiobook.cast_pronunciation_inference import infer, studio_direction, STUDIO_DIRECTION, REVISION
 from audiobook.core import Error
 
 
@@ -46,6 +46,17 @@ def test_uncertain_model_reply_is_retried_instead_of_becoming_generic_english():
                    {'culture': 'Japanese', 'basis': 'name', 'cue': 'Hashimoto'}])
     result, history = infer(model, {'character': 'Hashimoto'})
     assert 'Japanese' in result['accent'] and len(history) == 2
+
+
+def test_overlong_cultural_explanation_is_retried_with_the_actual_output_bound():
+    model=Model([{'culture':'Japanese','basis':'name','cue':'history '*40},
+                 {'culture':'Japanese','basis':'name','cue':'Hashimoto surname'}])
+    result,history=infer(model,{'character':'Hashimoto'})
+    assert 'Japanese' in result['accent'] and len(history)==2
+    first,second=model.requests
+    assert first[1]['properties']['cue']['maxLength']==240
+    assert 'at most twelve words' in first[0][0]['content']
+    assert '240 characters' in json.loads(second[0][1]['content'])['retry']
 
 
 def test_bad_replies_leave_preparation_pending_without_a_default_british_voice():
@@ -98,7 +109,7 @@ def test_native_actor_completion_does_not_skip_a_speaking_name_without_biography
     assert row['design']['accent_authority']=='casting_inference'
     proposal = cast_actor.inspect(graph.roles['person'],{'claims':[],'sections':[]},ledger,
                                   source_age=True,source_voice_fit=27,casting_inference=True)
-    assert proposal['status']=='proposed' and proposal['casting_inference_revision']==1
+    assert proposal['status']=='proposed' and proposal['casting_inference_revision']==REVISION
     assert 'clearly audible Japanese accent' in proposal['reference_direction']
     assert STUDIO_DIRECTION in proposal['reference_direction']
     assert stages==['after_cast_actor_pronunciation','after_cast_actor_presentation','after_cast_actor']
