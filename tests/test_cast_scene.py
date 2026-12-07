@@ -287,6 +287,8 @@ def test_named_breathlessness_activates_only_matching_gasped_quotes(tmp_path, co
         speech, options = performance.request(unit)
         assert speech == unit['text']
         assert cast_scene.SOURCE_DIRECTIONS[change][1] in options['instruction']
+        if change == 'hyperventilating_breath':
+            assert options['instruction'] == cast_scene.HYPERVENTILATING_BREATH
     if change == 'hyperventilating_breath':
         historical = plan(doc, {'full_cast':{}}, rule_revision='faithful-545')
         assert all(u['cast'].get('scene_score',{}).get('changes',{}).get('breath') != change

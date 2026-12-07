@@ -813,6 +813,10 @@ def compose(plan,document,registry,disabled):
             'cfg_scale':1,'contextual':True,'evidence':[],'registry_sha256':key(registry),
             'revision':registry['schema_version'],
         }
+        if (prior.get('recipe') == 'caught_breath'
+                and score['changes'].get('breath') == 'hyperventilating_breath'):
+            # This isolated character line has a complete witnessed breathing direction.
+            candidate.pop('instruction', None)
         instruction=' '.join(filter(None,(candidate.get('instruction'),*added)))
         if len(instruction.encode())>1024:
             continue
