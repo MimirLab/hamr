@@ -158,3 +158,23 @@ def test_narrated_property_checks_reuse_extraction_but_rebind_quoted_reviews():
         assert packet['facets']==previous['facets'] and any(row['speech'] for row in packet['evidence'])
     assert [packet for packet in before if not any(row['speech'] for row in packet['evidence'])]==[
         packet for packet in after if not packet.get('narrated_property_revision')]
+
+
+def test_possessive_property_refresh_retains_the_original_extraction_and_unquoted_packets():
+    doc=Document('The quay','text','possessive-properties',[
+        Block('intro','Mira greeted Jon at the quay.',{}),
+        Block('speech','“You have wings,” said Mira.',{})])
+    graph=Analysis(doc,{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}},
+                   identity_revision=dialogue_identity.for_rules(planner.RULES),
+                   source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[planner.RULES])
+    before=list(cast_evidence.packets(graph,4096,role_evidence_revision=61))
+    after=list(cast_evidence.packets(graph,4096,role_evidence_revision=62))
+    old={packet['id']:packet for packet in before}
+    guarded=[packet for packet in after if packet.get('narrated_property_revision')]
+    assert guarded
+    for packet in guarded:
+        previous=old[packet['extraction_packet']]
+        assert previous['narrated_property_revision']==1 and packet['narrated_property_revision']==2
+        assert packet['evidence']==previous['evidence'] and packet['facets']==previous['facets']
+    assert [packet for packet in before if not packet.get('narrated_property_revision')]==[
+        packet for packet in after if not packet.get('narrated_property_revision')]

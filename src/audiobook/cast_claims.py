@@ -2156,7 +2156,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 identifier = row['id']
                 if verdicts[identifier]!='supported':
                     continue
-                prepared = cast_narrated_property.request(proposed[identifier],witnesses[identifier],by_id,labels)
+                prepared = cast_narrated_property.request(proposed[identifier],witnesses[identifier],by_id,labels,
+                    revision=packet['narrated_property_revision'])
                 if prepared is None:
                     continue
                 audit = cast_narrated_property.review(acquire,prepared)
@@ -2571,7 +2572,8 @@ def accepted(packets, ledger):
                 if verdict=='supported' and packet.get('narrated_property_revision'):
                     from . import cast_narrated_property
 
-                    prepared = cast_narrated_property.request(proposed_claim,proof,evidence,packet['labels'])
+                    prepared = cast_narrated_property.request(proposed_claim,proof,evidence,packet['labels'],
+                        revision=packet['narrated_property_revision'])
                     if prepared is not None:
                         audit = (window.get('judgment') or {}).get('narrated_property_reviews',{}).get(claim['id'])
                         if not cast_narrated_property.confirmed(audit,prepared,claim['role']):

@@ -21,7 +21,7 @@ def fixture(statement='Mira has wings.', *, facet='embodiment', words='You have 
         row['mentions']=[{'role':'mira','start':start,'end':start+4}]
         row['reporting']=[{'start':end+1,'end':len(text)}]
     packet={'id':'packet','role':'mira','labels':{'mira':'Mira','nola':'Nola'},'evidence':[row],
-            'facets':[facet],'question':'Describe this character.','narrated_property_revision':1}
+            'facets':[facet],'question':'Describe this character.','narrated_property_revision':2}
     claim={'role':'mira','facet':facet,'basis':basis,'scope':'unclear','stance':'claimed',
            'statement':statement,'support':['line'],'related_role':None}
     claim['id']=key(claim)[:24]
@@ -177,6 +177,15 @@ def test_explicit_self_reports_keep_their_separate_review_contract():
 def test_unquoted_properties_do_not_start_an_unneeded_dialogue_review():
     packet,claim,proof=fixture();packet['evidence'][0]['speech']=[]
     assert cast_narrated_property.request(claim,proof,{'line':packet['evidence'][0]},packet['labels']) is None
+
+
+def test_legacy_property_receipts_keep_their_prior_subject_contract():
+    packet,claim,proof=fixture("Mira's voice is clipped.",facet='speech_behavior',
+                              narration='Mira said in a clipped voice.')
+    evidence={'line':packet['evidence'][0]}
+    assert cast_narrated_property.request(claim,proof,evidence,packet['labels'],revision=1)=={
+        'error':'unresolved_property_subject'}
+    assert 'error' not in cast_narrated_property.request(claim,proof,evidence,packet['labels'],revision=2)
 
 
 @pytest.mark.parametrize('reply',[{}, {'kind':'person'}, {'kind':True}])
