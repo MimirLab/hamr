@@ -409,7 +409,12 @@ def test_a_destination_pinned_before_form_evidence_still_rejects_a_conflict(tmp_
 def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys):
     from audiobook import cast_actor, cast_analysis, cast_claims, volume_cast, volume_dossier
     from audiobook.full_cast import Analysis
-    from audiobook.planner import CAST_SOURCE_VOICE_FIT, RULES, plan
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.planner import CAST_SOURCE_VOICE_FIT, plan
+
+    # Exercise the pre-cultural-inference actor recipe consistently. A receipt
+    # prepared by that recipe must not be inspected as a current inferred actor.
+    rules = 'faithful-552'
 
     first, second = (tmp_path / name for name in ('first.txt','second.txt'))
     first.write_text('“Open the gate,” said the envoy.', encoding='utf-8')
@@ -418,8 +423,8 @@ def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys
     store = Store(tmp_path / 'state')
     series = volumes.create(store, 'The Envoy', [first,second])
     (_,earlier),(volume,later) = volumes.documents(store,series)
-    original = plan(earlier,{'full_cast':{}})
-    later_plan = plan(later,{'full_cast':{}})
+    original = plan(earlier,{'full_cast':{}},rule_revision=rules)
+    later_plan = plan(later,{'full_cast':{}},rule_revision=rules)
     envoy, = [role['id'] for role in original['full_cast']['roles'] if role['id']!='narrator']
     mara, = [role['id'] for role in later_plan['full_cast']['roles'] if role['id']!='narrator']
     witness = later.blocks[1]
@@ -435,7 +440,7 @@ def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys
     later_plan['full_cast']['dossiers'][mara]['biography'] = {
         'claims':claims,'evidence':[{'id':'proof','source':source}]}
     for edition,book_plan in zip(series['volumes'],(original,later_plan),strict=True):
-        path = volume_cast.record_path(store,series,edition,'enhanced')
+        path = volume_cast.record_path(store,series,edition,'enhanced',rules)
         writejson(path,volume_cast.cast_record(edition,'enhanced',book_plan))
     identity = volume_dossier.link(store,series,'enhanced',[f'1:{envoy}',f'2:{mara}'],
                                   [f'2:{later.blocks[0].id}:0:{len(later.blocks[0].source)}'])
@@ -461,8 +466,8 @@ def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys
     with pytest.raises(Error,match='different portrayal'):
         volume_dossier.actor_file(store,series,'enhanced',1,[],portrayals=[select,select])
 
-    fit = CAST_SOURCE_VOICE_FIT[RULES]
-    source_analysis = Analysis(earlier,recipe,source_voice_fit=fit)
+    fit = CAST_SOURCE_VOICE_FIT[rules]
+    source_analysis = Analysis(earlier,recipe,source_voice_fit=fit,identity_revision=for_rules(rules))
     calls = []
 
     class Model:
@@ -486,7 +491,7 @@ def test_reviewed_later_portrayal_reaches_only_the_linked_actor(tmp_path, capsys
     assert len(calls)==used
     receipt = {'revision':cast_analysis.REVISION,'source_sha256':earlier.source_sha256,'decisions':{},'runs':[],'profile':{},
                'oversized':[],'dossier':{'revision':cast_claims.REVISION,'packets':{},'personas':{}},'actors':ledger}
-    result = plan(earlier,{'full_cast':{**recipe,'analysis':{**receipt,'sha256':key(receipt)}}})
+    result = plan(earlier,{'full_cast':{**recipe,'analysis':{**receipt,'sha256':key(receipt)}}},rule_revision=rules)
     proposal = result['full_cast']['dossiers'][envoy]['actor_proposal']
     baseline = ledger['profiles'][envoy]
     assert proposal['profile']=={**baseline['design'],'gesture':'ease into emphasis'}

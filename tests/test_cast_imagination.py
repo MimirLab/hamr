@@ -10,7 +10,7 @@ from audiobook.core import Error
 CONCEPT={'archetype':'Mischief with a generous heart',
          'essence':'A gleeful trickster treats the world as a playground and makes room for the overlooked.',
          'defining_qualities':['playful','inventive','generous']}
-PERSONA={'persona':'She keeps an imaginary trophy cabinet of perfectly timed jokes. Every locked door is an invitation to a more entertaining entrance. She makes strangers feel briefly included in her private game, and lets a joke soften the moment before she says something unexpectedly kind.',
+PERSONA={'portrait':'She keeps an imaginary trophy cabinet of perfectly timed jokes. Every locked door is an invitation to a more entertaining entrance. She makes strangers feel briefly included in her private game, and lets a joke soften the moment before she says something unexpectedly kind.',
          'speaking_direction':'Use buoyant, lightly sidestepping phrases and an amused lift into the next thought.'}
 
 def inputs():
@@ -30,7 +30,7 @@ class Model:
         fields=set(schema['properties'])
         if fields=={'archetype','essence','defining_qualities'}:
             return deepcopy(CONCEPT),{}
-        if fields=={'persona','speaking_direction'}:
+        if fields=={'portrait','speaking_direction'}:
             assert state['casting_concept']==CONCEPT
             return deepcopy(PERSONA),{}
         if fields=={'fidelity','coherence','dominant_impression'}:
@@ -59,7 +59,7 @@ def test_imagined_history_can_become_an_accepted_creative_persona():
     assert 'imaginary trophy cabinet' in attached['portrayal'][0]['text']
     assert all(row['text']!='An older source portrait.' for row in attached['portrayal'])
     assert (role,bio,projection)==before
-    attached['creative_casting']['persona']['persona']='Changed outside the ledger.'
+    attached['creative_casting']['persona']['portrait']='Changed outside the ledger.'
     assert entry['persona']==PERSONA
 
 @pytest.mark.parametrize('stage',['after_cast_concept','after_cast_persona_imagination'])
@@ -156,4 +156,24 @@ def test_invalid_structured_reply_is_preserved_as_an_explicit_failure():
         def decide(self,*_):return {'archetype':'Incomplete'},{}
     with pytest.raises(Error,match='creative casting concept'):
         cast_imagination.complete(Invalid,prepared,{},lambda *_:None)
+
+
+@pytest.mark.parametrize('changes',[
+    {'portrait':'Asterion'},
+    {'portrait':PERSONA['portrait'].rstrip('.')},
+    {'speaking_direction':'Use buoyant, lightly sidestepping phrases and an amused lift into'},
+])
+def test_incomplete_persona_or_truncated_delivery_does_not_reach_an_actor(changes):
+    source=graph();_,bio,_=inputs()
+    class Incomplete(Model):
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait','speaking_direction'}:
+                return {**PERSONA,**changes},{}
+            return super().decide(messages,schema,tokens)
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(Incomplete,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
+    assert ledger['creative_personas']['mira']['error']=='local_text_reply'
+    assert 'persona' not in ledger['creative_personas']['mira']
+    assert ledger['profiles']['mira']['error']=='creative_casting_review'
+    assert 'design' not in ledger['profiles']['mira']
 
