@@ -799,10 +799,11 @@ class Analysis:
 
     @cached_property
     def named_descriptions(self):
-        from .cast_descriptions import named_descriptions
+        from .cast_descriptions import NAMED_APPOSITION_REVISION, named_descriptions
 
         return named_descriptions(self,possessives=self.source_voice_fit>=4,
-                                  ages=self.source_voice_fit>=9,numerical_ages=self.source_voice_fit>=12)
+                                  ages=self.source_voice_fit>=9,numerical_ages=self.source_voice_fit>=12,
+                                  appositives=self.discovery['identity_revision']>=NAMED_APPOSITION_REVISION)
 
     @cached_property
     def named_bodies(self):

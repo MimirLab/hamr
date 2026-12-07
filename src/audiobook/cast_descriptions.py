@@ -47,6 +47,75 @@ GROUP_AGE = re.compile(r'\s+(?:are|were)\s+(?:all\s+)?(?:still\s+)?children(?=\s
 GROUP_REFERENCE = re.compile(r'\s*(?:but\s+|and\s+|however,\s+)?the children themselves\b',re.I)
 GROUP_SUBJECT = re.compile(r'\s+(?:are|were|will|would|had|have|did|shall|should|could|can|must)\b',re.I)
 GROUP_START = re.compile(r'\s*(?:(?:and|but)\s+)?',re.I)
+NAMED_APPOSITION_REVISION = 436
+APPOSITION = re.compile(
+    r'\s*[,—–]\s+(?P<description>(?:a|an|the)\s+'
+    r'(?P<modifiers>(?:[^\W\d_]+(?:-[^\W\d_]+)*(?:,?\s+)){0,5}?)'
+    r'(?P<person>man|woman|boy|girl|gentleman|lady|person))\b(?![’\x27]s\b)',re.I)
+APPOSITION_RELATION = frozenset(('a','an','the','and','or','of','for','from','to','with','without','like','as',
+    'who','whose','that','in','beside','behind','near','not','never','no','former','formerly',
+    'alleged','allegedly','supposed','supposedly','apparent','apparently','seemingly','pretend',
+    'imaginary','possible','playing','portraying','imitating','impersonating','disguised'))
+APPOSITION_CONDITIONAL = re.compile(r'\b(?:if|suppose|pretend|imagined?|wish|not|never)\b[^.!?;]*$',re.I)
+APPOSITION_CONFLICT = re.compile(
+    r'\s+(?:and|or)\s+(?:(?:a|an|the)\s+)?(?:(?:old|young|elderly|little)\s+)?'
+    r'(?:man|woman|boy|girl|gentleman|lady|person)\b',re.I)
+
+
+def appositive_descriptions(analysis, block, text, scene, names, by_name, occupied, unclosed):
+    """Carry an unambiguously named, narrated personal description into casting."""
+    pattern = re.compile(r'(?<![\w’\x27-])(?P<name>'+'|'.join(names)+r')(?![\w’\x27-])',re.I)
+    for sentence in sentence_spans(text):
+        start,end = sentence['start'],sentence['end']
+        for subject in pattern.finditer(text,start,end):
+            match = APPOSITION.match(text,subject.end(),end)
+            if not match:
+                continue
+            modifiers = set(re.findall(r'[^\W\d_]+(?:-[^\W\d_]+)*',match['modifiers'].casefold()))
+            lead = list(text[start:subject.start()])
+            for part in occupied:
+                first,last = max(start,part['start']),min(subject.start(),part['end'])
+                if first<last:
+                    lead[first-start:last-start] = ' '*(last-first)
+            if (modifiers & APPOSITION_RELATION
+                    or APPOSITION_CONDITIONAL.search(''.join(lead))
+                    or LIMITED.match(text,match.end(),end) or RETRACTED.search(text,match.end(),end)
+                    or APPOSITION_CONFLICT.match(text,match.end(),end)):
+                continue
+            name = ' '.join(subject['name'].casefold().split())
+            roles = [role for role in by_name[name] if in_scene(scene_scope(analysis.roles[role]),scene)]
+            if len(roles)!=1:
+                continue
+            first,last = subject.start(),match.end()
+            if (text[first:last]!=block.source[first:last]
+                    or any(first<part['end'] and part['start']<last for part in occupied)
+                    or scene in unclosed and (analysis.block_order[block.id],last)>unclosed[scene]):
+                continue
+            person = match['person'].casefold()
+            ages = ({'older'} if modifiers & {'old','older','elderly'} or
+                    'aged' in modifiers and 'middle' not in modifiers else set())
+            if 'middle-aged' in modifiers or {'middle','aged'}<=modifiers:
+                ages.add('middle-aged')
+            if modifiers & {'teenage','teenaged'}:
+                ages.add('teenage')
+            elif person in ('boy','girl'):
+                ages.add('child')
+            elif 'young-adult' in modifiers:
+                ages.add('young adult')
+            elif modifiers & {'young','youthful'}:
+                ages.add('young')
+            if len(ages)>1:
+                continue
+            proof = source_part(analysis.blocks,{'block':block.id,'start':first,'end':last})
+            common = {'description':match['description'],'source':proof,'basis':'named_apposition'}
+            role, = roles
+            if person in PRESENTATION:
+                yield role,{'scope':'named_narration','dimension':'presentation',
+                            'value':PRESENTATION[person],**common}
+            if ages:
+                yield role,{'scope':'portrayal_age','dimension':'age','value':next(iter(ages)),**common}
+
+
 def speaking_form(body):
     return re.compile(rf'\s*(?:Then\s+)?the\s+(?P<body>{body})\s+'
                      r"(?:spoke|began to speak|opened (?:its|his|her|their) mouth)[.:]\s*",re.I)
@@ -184,7 +253,7 @@ def linked_bodies(analysis):
 
 
 def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False, numerical_ages=False,
-                       series_forms=False):
+                       series_forms=False, appositives=False):
     """Collect exact subject and description spans for uniquely named speakers."""
     from .cast_embodiment import (CREATURE_DESCRIPTION, CREATURE_FORM_WORD, CREATURE_SERIES_FORM,
                                   DESCRIPTION, FORM_WORD, LIMITED_BODY, SERIES_FORM, body_name)
@@ -236,6 +305,11 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
         scene = scenes[block.id]
         occupied = [*excluded[block.id],*authored_ownership(block.source,block.locator),
                     *analysis.manual.get(block.id,())]
+        if appositives and not (bodies or series_forms):
+            for role,observation in appositive_descriptions(
+                    analysis,block,text,scene,names,by_name,occupied,unclosed):
+                if ages or observation['dimension']=='presentation':
+                    results[role].append(observation)
         sentences = list(sentence_spans(text))
         if groups_possible:
             for line in sentences:

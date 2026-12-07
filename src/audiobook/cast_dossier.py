@@ -246,9 +246,11 @@ def source_presentation(analysis):
                               reporting_actions=analysis.source_voice_fit>=10,
                               exact_portrayal=discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION,
                               described_presentations=discovery['identity_revision']>=DESCRIBED_PRESENTATION_REVISION)
-    from .cast_descriptions import named_descriptions
+    from .cast_descriptions import NAMED_APPOSITION_REVISION, named_descriptions
 
-    for role,descriptions in named_descriptions(analysis,possessives=True).items():
+    appositives = discovery['identity_revision']>=NAMED_APPOSITION_REVISION
+    for role,descriptions in named_descriptions(analysis,possessives=True,
+                                               ages=appositives,appositives=appositives).items():
         rows[role].extend(descriptions)
     for link in discovery['identity_links']:
         if link['kind']!='temporary_portrayal':
