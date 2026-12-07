@@ -2550,6 +2550,7 @@ def refresh_dossier_work(packets, receipt, changed):
     current = {row['id'] for row in packets}
     current.update(row[field] for row in packets for field in ('extraction_packet','formation_prior_packet')
                    if field in row)
+    current.update(identifier for row in packets for identifier in row.get('extraction_prior_packets',()))
     ledger['packets'] = {identifier:row for identifier,row in ledger['packets'].items()
                          if identifier in current}
     for role in changed:

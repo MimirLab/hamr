@@ -2262,16 +2262,44 @@ def complete_packets(acquire, packets, ledger, checkpoint, *, reuse_review_prefi
             complete(acquire,packet,ledger,checkpoint,review_window=review_window if reuse else None)
 
 
+def prior_extraction_windows(packet, packets):
+    """Keep the nearest compatible raw proposal for each exact evidence window."""
+    order={row['id']:index for index,row in enumerate(packet['evidence'])}
+    windows={}
+    for identifier in (packet.get('extraction_packet'),*packet.get('extraction_prior_packets',())):
+        prior=packets.get(identifier,{})
+        if prior.get('role')!=packet['role']:
+            continue
+        for window,row in prior.get('windows',{}).items():
+            if window in windows or not ('claims' in row or 'split' in row):
+                continue
+            ids=row.get('evidence',())
+            if (not ids or any(item not in order for item in ids) or len(set(ids))!=len(ids)
+                    or list(ids)!=sorted(ids,key=order.get)):
+                continue
+            binding = ['narrator_formation',list(ids)] if row.get('formation_only') else list(ids)
+            if window!=key(binding)[:24]:
+                continue
+            if any(claim.get('role')!=packet['role'] or any(item not in ids for item in claim.get('support',()))
+                   for claim in row.get('claims',())):
+                continue
+            windows[window]=deepcopy({field:value for field,value in row.items()
+                if field in ('evidence','claims','extraction','split','formation_only')})
+    return windows
+
+
 def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_window=None):
     """Save extraction and judgment separately, retrying with smaller complete windows."""
     packets = ledger['packets']
     if packet['id'] not in packets:
         earlier = packets.get(packet.get('formation_prior_packet'),{})
         prior = packets.get(packet.get('extraction_packet')) or earlier
-        extracted = {identifier:{field:value for field,value in row.items()
+        extracted = deepcopy({identifier:{field:value for field,value in row.items()
                                  if field in ('evidence','claims','extraction','split','formation_only')}
-                     for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row}
-        if earlier and not packet.get('review_exact_witnesses'):
+                     for identifier,row in prior.get('windows',{}).items() if 'claims' in row or 'split' in row})
+        if packet.get('extraction_prior_packets'):
+            extracted = prior_extraction_windows(packet,packets)
+        elif earlier and not packet.get('review_exact_witnesses'):
             extracted = deepcopy(earlier['windows'])
         packets[packet['id']] = {'role':packet['role'],'completed':False,'windows':extracted}
     entry = packets[packet['id']]

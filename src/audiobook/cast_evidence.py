@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 62
+ROLE_EVIDENCE_REVISION = 63
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1136,8 +1136,16 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 observed = actions.pop(role,())
                 packet_binding = [role,group,wanted,prompt,evidence,labels,*([observed] if observed else [])]
                 previous = {}
+                extraction_priors = []
+
+                def retain_extraction(identifier):
+                    prior = previous.get('extraction_packet')
+                    if role_evidence_revision>=63 and prior and prior!=identifier:
+                        extraction_priors.append(prior)
+                    previous['extraction_packet'] = identifier
+
                 if role_evidence_revision>=7 and any(claim_scope_needed(row,role) for row in evidence):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary = {**boundary,'claim_scope':True}
                 if role_evidence_revision>=9 and any(
                     row.get('viewpoint',{}).get('speaker') not in (None,role) for row in evidence
@@ -1153,40 +1161,40 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 if (role_evidence_revision>=14 and boundary.get('claim_scope')
                         and any(not row['speech'] and any(mark['role']==role for mark in row['mentions'])
                                 for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['repair_subject_witnesses'] = True
                 if (role_evidence_revision>=15 and 'wants_and_costs' in wanted
                         and len({label.casefold() for label in labels.values()})>1
                         and any(motive_ownership_needed(row,role) for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['check_motive_owner'] = True
                 if role_evidence_revision>=17 and (episode is not None or any(
                         row.get('retrieval',{}).get('channel')=='semantic' for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['check_portrayal_owner'] = True
                 if role_evidence_revision>=19 and any(narrated_subject_needed(row,role) for row in evidence):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['check_narrated_subject'] = True
                 if (role_evidence_revision>=20 and boundary.get('claim_scope')
                         and any(pronoun_bridge_needed(row,role,labels) for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['keep_pronoun_bridges'] = True
                 if (role_evidence_revision>=21 and group in ('characterization','character')
                         and boundary.get('claim_scope')
                         and any(narrated_followthrough_needed(row,role,labels) for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary.update(follow_narrated_subject=True,keep_pronoun_bridges=True)
                 if role_evidence_revision>=22 and group in ('characterization','character'):
                     continuity = {row['id']:cues for row in evidence
                                   if (cues:=list(continued_qualities(row,role,labels)))}
                     if continuity:
-                        previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                        retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                         previous.pop('formation_prior_packet',None)
                         boundary['continued_qualities'] = continuity
                 if (role_evidence_revision>=25
@@ -1194,12 +1202,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         and boundary.get('claim_scope')
                         and any(narrated_followthrough_needed(row,role,labels,description=True)
                                 for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['follow_narrated_description'] = True
                 if (getattr(analysis,'source_voice_fit',0)>=22 and PORTRAYAL_SCOPE_FACETS.intersection(wanted)
                         and any(has_role_narration(row,role) for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     previous.pop('formation_prior_packet',None)
                     boundary['review_portrayal_scope'] = True
                 if role_evidence_revision>=54 and prompt==NARRATED_DESCRIPTION_QUESTION:
@@ -1211,16 +1219,16 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     previous['check_dialogue_addressee'] = True
                 if (role_evidence_revision>=26
                         and any(has_role_narration(row,role,outside_dialogue=True) for row in evidence)):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['review_exact_witnesses'] = True
                 # A bounded narrator-description window is not a choice episode.
                 # Its named subject can be an apposition inside another actor's
                 # sentence; the ordinary source/subject review still applies.
                 if role_evidence_revision>=29 and episode is not None:
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['check_episode_actor'] = True
                     if role_evidence_revision>=55 and boundary.get('narrated_disposition'):
-                        previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                        retain_extraction(key([*packet_binding,boundary])[:24])
                         boundary.pop('check_episode_actor')
                 if group=='outlook':
                     boundary['check_episode_actor'] = True
@@ -1229,34 +1237,41 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                                                      if row['id'] in outlook_bases}
                     if role_evidence_revision>=33:
                         previous.pop('extraction_packet',None)
+                        extraction_priors.clear()
                         boundary['outlook_commitment'] = True
                         boundary['review_outlook_time'] = True
                     if role_evidence_revision>=34:
-                        previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                        retain_extraction(key([*packet_binding,boundary])[:24])
                         boundary['numbered_outlook_witness'] = True
                 if role_evidence_revision>=56 and 'disposition' in wanted:
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['review_disposition_subject'] = True
                 if role_evidence_revision>=57 and boundary.get('review_disposition_subject'):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['disposition_subject_revision'] = 2
                 if role_evidence_revision>=58 and boundary.get('review_disposition_subject'):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['disposition_subject_revision'] = 3
                 if role_evidence_revision>=59 and 'disposition' in wanted:
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['disposition_dimension_revision'] = 1
                 if role_evidence_revision>=60 and any(
                         row.get('retrieval',{}).get('channel')=='semantic'
                         and row['retrieval'].get('character_link')=='candidate' for row in evidence):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['check_retrieved_subject'] = True
                 if role_evidence_revision>=61 and any(row['speech'] for row in evidence):
-                    previous['extraction_packet'] = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['narrated_property_revision'] = 1
                 if role_evidence_revision>=62 and boundary.get('narrated_property_revision'):
-                    previous['extraction_packet'] = key([*packet_binding,boundary])[:24]
+                    retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['narrated_property_revision'] = 2
+                if extraction_priors:
+                    current = key([*packet_binding,*([boundary] if boundary else [])])[:24]
+                    aliases = list(dict.fromkeys(identifier for identifier in reversed(extraction_priors)
+                        if identifier not in (current,previous.get('extraction_packet'))))
+                    if aliases:
+                        previous['extraction_prior_packets'] = aliases
                 yield {'id':key([*packet_binding,*([boundary] if boundary else [])])[:24],'role':role,
                        'group':group,'facets':list(wanted),'question':prompt,'evidence':evidence,
                        'labels':labels,**boundary,**previous,
