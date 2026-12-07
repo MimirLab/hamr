@@ -857,7 +857,7 @@ class Analysis:
 
         return introductions(self)
 
-    def report(self, utterances):
+    def report(self, utterances, *, breeze_actions=False):
         from .cast import palette_profiles
         from .cast_allocator import assign
         from .cast_actor import EXPLICIT_AGE_BRIEF_REVISION
@@ -942,7 +942,8 @@ class Analysis:
             scene_direction = cast_scene.projected(self,utterances,scenes or {'revision':cast_scene.REVISION},
                                                    biographies,source_reports=source_reports,
                                                    source_explanations=receipt.get('role_evidence_revision',0)>=37,
-                                                   source_warnings=self.discovery['identity_revision']>=237)
+                                                   source_warnings=self.discovery['identity_revision']>=237,
+                                                   breeze_actions=breeze_actions)
             if not scenes and not scene_direction['events']:
                 scene_direction = None
         if self.source_voice_fit>=3:

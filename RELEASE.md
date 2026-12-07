@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast compiles source-reported warnings and reassurances into local phrasing directions, checking pace and projection against separate printed cues.
+
 - An interrupted, gasped command keeps both quoted halves with its source-witnessed speaker, while the reporting clause stays with the narrator.
 
 - Full Cast distinguishes explicitly narrated hyperventilation from ordinary breathlessness, asking for a tight, shaky opening and short breaths in the character's existing voice.

@@ -80,7 +80,7 @@ def test_printed_warning_reaches_only_its_speakers_adjacent_precaution(
         block = next(b for b in doc.blocks if b.id==cue['block'])
         assert block.source[cue['start']:cue['end']]==witness
         candidate = unit['performance_candidate']
-        assert candidate['instruction']==cast_scene.ACTIONS['warn']
+        assert candidate['instruction']==cast_scene.action_direction('warn',{},breeze=True)
         assert candidate['synthesis']==unit['text']
     else:
         assert not directed
