@@ -116,6 +116,24 @@ def test_a_reporting_clause_can_establish_an_actual_acoustic_property():
     assert cast_claims.accepted([packet],ledger(packet,claim,result))['mira']['claims']
 
 
+@pytest.mark.parametrize('apostrophe',["'",'’'])
+def test_a_possessive_voice_property_keeps_its_original_person(apostrophe):
+    packet,claim,proof=fixture('Mira'+apostrophe+'s voice is clipped.',facet='speech_behavior',
+                              words='Good.',narration='Mira said. One clipped syllable.')
+    prepared=cast_narrated_property.request(claim,proof,{'line':packet['evidence'][0]},packet['labels'])
+    assert prepared['state']['property']=='their voice is clipped.'
+    result=cast_claims.review(lambda:Reviewer(),packet,packet['evidence'],[claim])
+    assert result[0][claim['id']]=='supported'
+    assert cast_claims.accepted([packet],ledger(packet,claim,result))['mira']['claims']
+
+
+def test_possessive_parsing_retains_the_actual_possessed_person_or_property():
+    packet,claim,proof=fixture("Mira's daughter has wings.")
+    prepared=cast_narrated_property.request(claim,proof,{'line':packet['evidence'][0]},packet['labels'])
+    assert prepared['state']['property']=='their daughter has wings.'
+    assert prepared['state']['property']!='has wings.'
+
+
 def test_a_narrator_mention_does_not_borrow_the_property_from_the_quote():
     packet,claim,_=fixture(narration='Mira smiled at the guard.')
     result=cast_claims.review(lambda:Reviewer(present='no'),packet,packet['evidence'],[claim])

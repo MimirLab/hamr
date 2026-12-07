@@ -1,5 +1,6 @@
 """Check a narrated quality without supplying its proposed owner to the model."""
 import json
+import re
 
 from .core import Error,key
 from .local_text import ContextLimit
@@ -36,7 +37,8 @@ def request(claim, proof, evidence, labels, *, revision=1):
     return narrated_property(claim,proof,evidence,labels,revision=revision)
 
 
-def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty=False, include_reporting=False):
+def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty=False,
+                      include_reporting=False, allow_possessive=False):
     """Build an owner-neutral property check from the exact unspoken witnesses."""
     from .cast_claims import NARRATOR_FRAME,printed_subject,witness_narration
     from .cast_evidence import NAME_CONTINUATION
@@ -79,15 +81,28 @@ def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty
         return {'error':'ambiguous_person_labels'}
     statement=NARRATOR_FRAME.sub('',claim['statement'])
     subject,end=printed_subject(statement,names)
+    possessive=False
+    if subject is None and allow_possessive:
+        # Possessors are not grammatical action subjects. Keep this support
+        # local to property review and retain the whole possessed predicate;
+        # "her daughter's wings" must never turn into "she has wings".
+        for name in sorted(names,key=len,reverse=True):
+            match=re.match(re.escape(name)+r"['’]s\b",statement,re.I)
+            if match:
+                subject,end=names[name],match.end()
+                possessive=True
+                break
     if subject!=claim['role']:
         return {'error':'unresolved_property_subject'}
     # A saved role label can be only the first name of the printed full name.
-    for _ in range(3):
+    for _ in range(0 if possessive else 3):
         word=NAME_CONTINUATION.match(statement,end)
         if not word or not word[1][0].isupper():
             break
         end=word.end()
     property_text=statement[end:].strip()
+    if possessive:
+        property_text='their '+property_text
     if not property_text or not sources and not allow_empty:
         return {'error':'unresolved_property_source'}
     state={'property':property_text,'exact_narration':sources,'people':list(choices)}

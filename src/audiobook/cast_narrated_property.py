@@ -42,7 +42,7 @@ def request(claim, proof, evidence, labels):
     if not quoted:
         return None
     narration=cast_disposition_subject.narrated_property(
-        claim,proof,evidence,labels,revision=3,allow_empty=True,include_reporting=True)
+        claim,proof,evidence,labels,revision=3,allow_empty=True,include_reporting=True,allow_possessive=True)
     if narration is None or 'error' in narration:
         return {'error':(narration or {}).get('error','unresolved_property_source')}
     sources=[]
