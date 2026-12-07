@@ -929,7 +929,7 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
                  first_anonymous_reply=False, indirect_staff_reports=False, returning_staff_reports=False,
                  profiled_speakers=False, profiled_exchanges=False, ranked_exchanges=False,
                  adviser_exchanges=False, profiled_conversations=False, parent_comparisons=False, live_speech=False,
-                 office_replies=False, arena_announcers=False, service_speakers=False):
+                 office_replies=False, arena_announcers=False, service_speakers=False, audience_voices=False):
     """Expose newly described people and explicitly different members of their group."""
     outer = [quote for quote in quotes if not quote.depth]
     reports = {row['quote']:row for row in direct}
@@ -1019,4 +1019,8 @@ def observations(text, quotes, direct, witness, *, anonymous_replies=False, serv
         from .dialogue_live_speech import arena_announcer_reports
 
         arena_announcer_reports(text, outer, reports, witness)
+    if audience_voices:
+        from .dialogue_audience import observations as audience_reports
+
+        audience_reports(text,outer,reports,witness)
     return sorted(reports.values(),key=lambda row:row['quote'].start)

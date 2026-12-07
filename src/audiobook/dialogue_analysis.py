@@ -2784,7 +2784,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                         parent_comparisons=identity_revision>=278,
                                         live_speech=identity_revision>=279,office_replies=identity_revision>=281,
                                         arena_announcers=identity_revision>=414,
-                                        service_speakers=identity_revision>=433)
+                                        service_speakers=identity_revision>=433,
+                                        audience_voices=identity_revision>=434)
         if identity_revision>=276 and contacts[0]:
             direct = apply_planned_call(text,scan.quotations,direct,exchange_source,contacts,
                                         source_positions,works_by_scene[scene])
@@ -2945,6 +2946,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             role['aliases'] = list(dict.fromkeys([*role.get('aliases',()),label]))
             role['scope_scene'] = observed['scene']
             role['discovery'] = 'described_speaker'
+            if observed.get('audience_voice'):
+                from .dialogue_audience import BRIEF as audience_brief
+
+                role['discovery'] = 'audience_voice'
+                role.setdefault('brief',audience_brief)
             scoped_speakers[observed['turn']] = identifier
             for earlier in observed.get('distinct_from',()):
                 turns[earlier].setdefault('excluded_speakers',[]).append(identifier)
@@ -2974,7 +2980,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     identity_reports = {turn:row for turn,row in reports.items() if 'spoken_form' not in row}
     context_reports = {turn:row for turn,row in reports.items() if row['verb'] not in ('began','exclaimed')
                        and not row.get('account_resumption')
-                       and not row.get('bounded_service_speaker')} if identity_revision>=2 else reports
+                       and not row.get('bounded_service_speaker')
+                       and not row.get('bounded_source_speaker')} if identity_revision>=2 else reports
     for row in context_reports.values():
         name = row['actor'].casefold()
         deferred_exclaim_names.difference_update(((name,None),(name,row.get('portrayal_scope',row['scene']))))
@@ -3247,7 +3254,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                   and role not in initial_roles and roles[role]['label'].casefold() not in prior_names}
     new_report_roles = {bindings[name] for name in deferred_exclaim_names if name in bindings}-initial_roles.keys()
     bounded_service_roles = {bindings.get(reported_name(row)) for row in reports.values()
-                             if row.get('bounded_service_speaker')}
+                             if row.get('bounded_service_speaker') or row.get('bounded_source_speaker')}
+    if identity_revision>=434:
+        bounded_service_roles.update(scoped_speakers[row['turn']] for row in reports.values()
+                                     if row.get('audience_voice') and row['turn'] in scoped_speakers)
     context_roles = {role:value for role,value in roles.items()
                      if role not in introduced|new_names|new_report_roles|bounded_service_roles
                      and value.get('discovery')!='narrated_family_member'}
