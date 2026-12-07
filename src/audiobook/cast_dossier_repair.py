@@ -2,7 +2,7 @@
 from contextlib import contextmanager, ExitStack
 from copy import deepcopy
 
-from . import cast_analysis
+from . import cast_actor, cast_analysis
 from .core import Error, fault, key, loadjson, writejson
 from .dialogue_identity import for_rules
 from .full_cast import Analysis
@@ -163,7 +163,10 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
 
             receipt['last_actor_repair'] = {'roles':sorted(actor_roles),'profile':profile}
             actors = receipt['actors']
-            actors['casting_inference_revision'] = 1
+            # A contrast/phrasing repair inherits the edition's casting stages.
+            # Do not turn one old-role repair into a whole-cast migration.
+            if cast_actor.casting_inference_enabled(analysis):
+                actors['casting_inference_revision'] = 1
             # Each saved design has its own exact input hash. Keep it available
             # for targeted phrasing/contrast repair; changed source refreshes below.
             refresh_contrasts(actors,set(actor_roles))
