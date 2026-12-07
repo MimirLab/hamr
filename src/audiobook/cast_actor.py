@@ -500,6 +500,11 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
                       casting_names=list(dict.fromkeys(name.strip() for name in
                           (role['label'],*role.get('aliases',())) if isinstance(name,str) and name.strip())),
                       casting_setting=casting_setting)
+        if reviewed:=biography.get('reviewed_series_portrayal'):
+            # A paraphrase can retain a citation while losing the defining
+            # quality. Keep the selected source observation available to the
+            # actor, rather than making its words depend on that paraphrase.
+            result['reviewed_series_portrayal'] = list(reviewed)
     if revision>=8 and (linked:=[observation for section in context
                                  for observation in section.get('series_observations',())]):
         result['series_observations'] = linked
@@ -1039,6 +1044,9 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     if observations:=projection.get('portrayal_observations'):
         state['portrayal_observations'] = [{name:item[name] for name in ('facet','scope','statement')}
                                            for item in observations]
+    if reviewed:=projection.get('reviewed_series_portrayal'):
+        state['reviewed_series_portrayal'] = [{name:item[name] for name in ('facet','scope','statement')}
+                                            for item in reviewed]
     if typed:
         state['observed_vocal_range'] = projection['vocal_range'][:2 if compact else 4]
         if fixed:
@@ -1059,6 +1067,12 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
     observed = None
     for attempt in range(2):
         guidance = NEUTRAL_ACTOR if typed else ACTOR
+        if reviewed:
+            guidance += (
+                ' Read the reviewed series observations directly; a rewritten portrait can lose '
+                'their defining quality. Make that disposition audible in ordinary speech. '
+                'Preserve a directly evidenced local change, but do not replace the character’s '
+                'ordinary spirit with routine task coordination, technical exposition or temporary distress.')
         if projection.get('persona_revision',0)>=6:
             guidance += (
                 ' Build from the character’s ordinary way of meeting people. Choose one specific '
@@ -1446,6 +1460,7 @@ def phrasing_options(projection, *, series=(), expanded=True):
                     if row['facet']=='speech_behavior' and row['stance'] in ('asserted','claimed'))
     evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
     evidence.extend(card['statement'] for card in series)
+    evidence.extend(card['statement'] for card in projection.get('reviewed_series_portrayal',()))
     clauses = [clause for text in evidence for clause in PORTRAYAL_CLAUSE.split(text)]
     def supported(cue,withdrawn=WITHDRAWN_PORTRAYAL):
         return any(not withdrawn.search(clause,0,match.start())
