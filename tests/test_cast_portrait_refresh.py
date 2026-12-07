@@ -166,6 +166,46 @@ def test_bounded_native_stage_checkpoints_its_packet_window_and_reuses_requests(
     assert receipt==previous and calls==count
 
 
+def test_native_actor_repair_keeps_the_raw_design_when_only_contrast_changed(portrayal,monkeypatch,tmp_path):
+    from audiobook import cast_dossier_repair,cast_setup,local_text
+    from audiobook.core import Document
+
+    finish(portrayal)
+    graph,packets,receipt,_,calls,_=portrayal
+    graph.discovery['dialogue_turns']=[{'speaker':role,'scene':1,'parts':[{'block':role}]}
+                                      for role in ('mira','jon')]
+    graph.block_order={'mira':0,'jon':1}
+    profile={'profile':'verified-model','context':4096}
+    receipt['profile']=profile
+    receipt['actors'].pop('contrast_revision',None)
+    raw=deepcopy(receipt['actors']['profiles'])
+    receipt['actors'].update(contrasts={'mira':{'design':{**raw['mira']['design'],
+        'resonance':'hollow and deep','pace':'quick and alert','articulation':'soft consonants',
+        'texture':'dense rough edge'},'nearby_role':'jon'}},contrast_done=['mira','jon'])
+    count=Counter(calls)
+
+    class Runtime:
+        def __init__(self,*args):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def decide(self,*args):return {'choice':'keep'},{}
+
+    monkeypatch.setattr(cast_dossier_repair,'Analysis',lambda *args,**kwargs:graph)
+    monkeypatch.setattr(cast_analysis,'dossier_packets',lambda *args:packets)
+    monkeypatch.setattr(cast_setup,'active',lambda *args:{'identity':profile})
+    monkeypatch.setattr(cast_setup,'verified_recipe',lambda *args:(SimpleNamespace(context=4096),profile))
+    monkeypatch.setattr(cast_setup,'verify_cache',lambda *args:None)
+    monkeypatch.setattr(local_text,'LocalTextRuntime',Runtime)
+    config={'analysis':{**receipt,'sha256':key(receipt)}}
+    repaired=cast_dossier_repair.refresh(SimpleNamespace(root=tmp_path),
+        Document('The quay','text','native-contrast-control',[]),config,'faithful-549',
+        tmp_path/'repair.json',actor_roles=['mira'])
+    actors=repaired['analysis']['actors']
+    assert actors['profiles']==raw and cast_actor.contrast_current(actors)
+    assert actors['contrasts']['mira']['design']==raw['mira']['design']
+    assert calls==count and repaired['analysis']['profile']==profile
+
+
 def test_losing_the_last_claim_releases_the_stale_model_design(portrayal):
     analysis,packets,receipt,_,calls,ids=portrayal
     window=receipt['dossier']['packets'][packets[0]['id']]['windows']['all']
