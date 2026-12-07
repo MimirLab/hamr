@@ -15,7 +15,14 @@ from .local_text import ContextLimit
 
 REVISION = 3
 READABLE_REVISIONS = (2, REVISION)
-PORTRAYAL_SCOPE_FACETS = {'wants_and_costs','public_mask','relationships'}
+PORTRAYAL_SCOPE_FACETS = {'wants_and_costs','public_mask','relationships','disposition'}
+DISPOSITION_GUIDANCE = (
+    ' Use disposition for an ordinary character quality, temperament, value or habitual approach '
+    'to people. It need not be a hidden public mask, a relationship, a vocal manner or a change. '
+    'A directly narrated general trait can use recurring_habit even when the narrator states it '
+    'only once. Do not turn a momentary emotion, injury, rank or routine task into disposition. '
+    'Use narrator_assertion and asserted when the narrator directly describes that trait. '
+    'Keep the actual descriptive qualities rather than replacing them with their role or friendship.')
 EXACT_WITNESS_REVIEW = (
     'Decide if the exact supplied source words establish this observation. Check that the same '
     'person did, wanted, knew or said the same thing. A reason or related circumstance does not '
@@ -431,6 +438,8 @@ def extract(runtime, packet, evidence):
     schema = {'type':'object','properties':{'claims':{'type':'array','maxItems':limit,'items':fields_schema}},
               'required':['claims'],'additionalProperties':False}
     instruction = EXTRACT_OUTLOOK if outlook else EXTRACT
+    if 'disposition' in packet['facets']:
+        instruction += DISPOSITION_GUIDANCE
     if source_forms:
         instruction += OUTLOOK_SOURCE_GUIDANCE
     if packet.get('outlook_commitment'):
@@ -1957,6 +1966,8 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
         instruction = REVIEW + VIEWPOINT_GUIDANCE if packet.get('check_viewpoint_subject') else REVIEW
+        if any(row['facet']=='disposition' for row in eligible.values()):
+            instruction += DISPOSITION_GUIDANCE
         if packet.get('group')=='outlook':
             instruction += (' Verify the explicitly stated source of satisfaction or guiding principle. '
                             'Cite the words of the value and the words identifying whose outlook it is. '

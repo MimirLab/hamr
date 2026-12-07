@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 53
+ROLE_EVIDENCE_REVISION = 54
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -948,6 +948,9 @@ def dossier_questions(revision):
         if revision>=21:
             question += CONTINUITY_QUESTION
         questions = {**questions,'characterization':(facets,None,question)}
+    if revision>=54:
+        questions = {group:((('disposition',*facets) if group in ('disposition','characterization') else facets),
+                            cue,question) for group,(facets,cue,question) in questions.items()}
     return questions
 
 
@@ -966,6 +969,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         characterization_cue = re.compile('|'.join(characterization_signals),re.I)
     outlook_cue = re.compile('|'.join(OUTLOOK_SIGNALS),re.I) if role_evidence_revision>=30 else None
     general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))
+    if role_evidence_revision>=54:
+        general_facets = ('disposition',*general_facets)
     labels_by_role = {identifier:record['label'] for identifier,record in analysis.roles.items()}
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
     named_subjects = role_evidence_revision>=3
@@ -1045,7 +1050,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
         if role_evidence_revision>=53:
             portrayal_descriptions=list(narrated_description_rows(rows,role))
             size=max(1,min(4,context//1400))
-            groups.extend(('characterization',(CHARACTERIZATION[0],None,NARRATED_DESCRIPTION_QUESTION),
+            facets = (('disposition',*CHARACTERIZATION[0]) if role_evidence_revision>=54 else CHARACTERIZATION[0])
+            groups.extend(('characterization',(facets,None,NARRATED_DESCRIPTION_QUESTION),
                            portrayal_descriptions[start:start+size])
                           for start in range(0,len(portrayal_descriptions),size))
         for group,(wanted,cue,prompt),episode in groups:

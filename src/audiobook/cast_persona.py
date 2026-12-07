@@ -13,12 +13,13 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 29
+REVISION = 30
 # Later revisions retain revision 23's completed writing and review requests.
 WRITING_REVISION = 23
-CHARACTER_FACETS = {'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
+CHARACTER_FACETS = {'disposition', 'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
+    'disposition': {'disposition'},
     'identity_and_formation': {'social_formation', 'embodiment'},
     'wants_and_costs': {'wants_and_costs'},
     'public_mask': {'public_mask'},
@@ -38,7 +39,7 @@ OPPOSITION_FUNCTION_WORDS = PREDICATE_FUNCTION_WORDS | frozenset((
     'although','despite','however','remained','remains','seems','stayed','stays',
     'though','wants','would','even','only','could','still','these','those'))
 
-PORTRAYAL_TOPICS = {'archetype', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
+PORTRAYAL_TOPICS = {'archetype', 'disposition', 'wants_and_costs', 'public_mask', 'relationships', 'contradictions_and_change'}
 HABITUAL_TOPICS = (PORTRAYAL_TOPICS - {'contradictions_and_change'}) | {'speech_behavior'}
 VOICE_MANNER = re.compile(
     r'\b(?:voice|speech|tone|cadence|diction|intonation|pitch|register|articulation|'
@@ -497,6 +498,8 @@ def relevant_topic(topic, cards, evidence, *, repeated_sites=None):
     if topic in HABITUAL_TOPICS and any(body_outcome(card,evidence) for card in cards):
         return False
     relevant = [card for card in cards if card['facet'] in TOPIC_FACETS[topic]]
+    if topic=='disposition':
+        return any(card['scope'] in DURABLE_SCOPE for card in relevant)
     if topic=='public_mask':
         return any(card['scope'] in DURABLE_SCOPE or card['scope']=='narrative_phase' for card in relevant)
     if topic in ('identity_and_formation', 'speech_behavior'):
@@ -509,6 +512,9 @@ def relevant_topic(topic, cards, evidence, *, repeated_sites=None):
     elif topic=='archetype':
         if not any(card['facet'] in CHARACTER_FACETS for card in relevant):
             return False
+        if any(card['facet']=='disposition' and card['scope'] in DURABLE_SCOPE
+               and card['basis']=='narrator_assertion' and card['stance']=='asserted' for card in relevant):
+            return True
         if any(card['scope']=='recurring_habit' and card['basis']=='narrator_assertion'
                and card['stance']=='asserted' and card['facet'] in CHARACTER_FACETS for card in relevant):
             return True
@@ -610,7 +616,7 @@ def archetype_claims(claims, evidence, *, repeated_sites=None):
                   and claim['scope']!='temporary_state'
                   and not body_outcome(claim,evidence)
                   and claim['stance'] not in ('denied','hypothetical')]
-    candidates.sort(key=lambda claim: (claim['facet'] not in CHARACTER_FACETS,
+    candidates.sort(key=lambda claim: (claim['facet']!='disposition',claim['facet'] not in CHARACTER_FACETS,
                                        claim['scope'] not in DURABLE_SCOPE,
                                        claim['basis']!='narrator_assertion'))
     selected, seen = {}, set()

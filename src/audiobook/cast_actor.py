@@ -20,9 +20,9 @@ from .spoken_forms import number
 REVISION = 9
 READABLE_REVISIONS = (1, 2, 3, 4, 5, 6, 7, 8, REVISION)
 STABLE = {'identity','recurring_habit'}
-VOICE_FACETS = {'speech_behavior','embodiment','social_formation'}
+VOICE_FACETS = {'speech_behavior','embodiment','social_formation','disposition'}
 CHANGE_FACETS = {'speech_behavior','embodiment','narrative_change'}
-PORTRAYAL = {'wants_and_costs','public_mask','relationships'}
+PORTRAYAL = {'wants_and_costs','public_mask','relationships','disposition'}
 MAX_SERIES_PORTRAYAL = 2
 SERIES_ID = re.compile(r'[a-f0-9]{64}')
 SYNTHESIZED_PORTRAYAL = {'archetype','contradictions_and_change'}
@@ -1472,7 +1472,7 @@ def phrasing_options(projection, *, series=(), expanded=True):
     evidence.extend(row['text'] for row in projection['portrayal']
                     if row['topic'] in PHRASING_TOPICS)
     evidence.extend(row['statement'] for row in projection['durable_facts'].values()
-                    if row['facet']=='speech_behavior' and row['stance'] in ('asserted','claimed'))
+                    if row['facet'] in ('speech_behavior','disposition') and row['stance'] in ('asserted','claimed'))
     evidence.extend(row['statement'] for row in projection.get('portrayal_observations',()))
     evidence.extend(card['statement'] for card in series)
     evidence.extend(card['statement'] for card in projection.get('reviewed_series_portrayal',()))
