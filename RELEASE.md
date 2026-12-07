@@ -1,5 +1,7 @@
 # hamr development
 
+- Character evidence retrieval searches the same characterization questions used by dossier extraction, including narrated contrasts between a public persona and the person beneath it.
+
 - Character dossiers preserve who uses a quoted title when a passive description continues into a reply.
 
 - Character dossiers check the named main participant after temporal introductions, keeping another person's unrelated actions out of the biography.

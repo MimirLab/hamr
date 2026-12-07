@@ -16,7 +16,7 @@ from .local_text import ContextLimit, LocalTextRuntime
 
 REVISION = 3
 INDEX_REVISION = 1
-RANK_REVISION = 2
+RANK_REVISION = 3
 BATCH = 12
 PER_CHANNEL = 3
 FOCUSED_LINKED_QUESTIONS = {
@@ -192,14 +192,15 @@ def collect(store,analysis,record,checkpoint,*,discovery=False,previous=None):
     binding = key([INDEX_REVISION,record['identity'],edition.json()])
     seeds = list(query_roles(analysis))
     roles = {entry['role']:entry for entry,_ in seeds}
+    questions = cast_evidence.dossier_questions(cast_evidence.ROLE_EVIDENCE_REVISION)
     queries = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
                 entry['scene_scope'],entry['viewpoint'][0] if 'viewpoint' in entry else None)
-               for entry,character in seeds for group,(_,_,question) in cast_evidence.PORTRAYAL_QUESTIONS.items()]
+               for entry,character in seeds for group,(_,_,question) in questions.items()]
     focused = [(entry['role'],group,f'In the story, evidence about {character}. {question}',
                 entry['scene_scope'],None)
                for entry,character in seeds if discovery and budgets.get(entry['role'],{}).get('scenes',0)>1
                for group,question in FOCUSED_LINKED_QUESTIONS.items()
-               if group in cast_evidence.PORTRAYAL_QUESTIONS]
+               if group in questions]
     frames = analysis.discovery['frames_by_scene']
     # Corrected speakers can change eligibility and ranking without changing the indexed words.
     query_binding = key([REVISION,RANK_REVISION,binding,[entry['id'] for entry in corpus],

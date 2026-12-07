@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 50
+ROLE_EVIDENCE_REVISION = 51
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -138,6 +138,11 @@ CHARACTERIZATION_SIGNALS = (
     r'whimper\w*|flinch\w*|backed down|shrunk|stiffen\w*|relent\w*)\b',
     r'\b(?:casual\w*|composure|confiden\w*|indignan\w*|eager\w*|genuinely|'
     r'(?:couldn[’\']t|could not) hide|overplayed|overestimated)\b',
+)
+PRESENTATION_SIGNALS = (
+    r'\b(?:fa[cç]ade|outwardly|public (?:face|mask|persona)|on the outside)\b',
+    r'\b(?:under(?:neath)? the surface|deep down|at heart|'
+    r'behind (?:the|that|his|her|their) (?:appearance|smile|jokes?|demeanor|demeanour))\b',
 )
 CONTINUITY_SIGNALS = (
     r'\b(?:is|was|were|are) still\b[^.!?\r\n]{1,125}\b(?:but (?:now|this time)|as ever)\b',
@@ -900,20 +905,29 @@ def named_windows(analysis, role, group, descriptions):
         yield {**row,'id':key(row)[:24]}
 
 
+def dossier_questions(revision):
+    """Share the extraction topics with semantic retrieval at the same evidence revision."""
+    questions = PORTRAYAL_QUESTIONS if revision>=13 else QUESTIONS
+    if revision>=16:
+        facets,question = CHARACTERIZATION
+        if revision>=21:
+            question += CONTINUITY_QUESTION
+        questions = {**questions,'characterization':(facets,None,question)}
+    return questions
+
+
 def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     from .cast_claims import (PORTRAYAL_SCOPE_FACETS, claim_scope_needed, continued_qualities, has_role_narration,
                               motive_ownership_needed, narrated_followthrough_needed, narrated_subject_needed,
                               pronoun_bridge_needed)
     from .dialogue_identity import in_scene, scene_scope
 
-    questions = PORTRAYAL_QUESTIONS if role_evidence_revision>=13 else QUESTIONS
+    questions = dossier_questions(role_evidence_revision)
     if role_evidence_revision>=16:
-        facets,question = CHARACTERIZATION
         characterization_signals = (CHARACTERIZATION_SIGNALS+CONTINUITY_SIGNALS
                                     if role_evidence_revision>=21 else CHARACTERIZATION_SIGNALS)
-        if role_evidence_revision>=21:
-            question += CONTINUITY_QUESTION
-        questions = {**questions,'characterization':(facets,None,question)}
+        if role_evidence_revision>=51:
+            characterization_signals += PRESENTATION_SIGNALS
         characterization_cue = re.compile('|'.join(characterization_signals),re.I)
     outlook_cue = re.compile('|'.join(OUTLOOK_SIGNALS),re.I) if role_evidence_revision>=30 else None
     general_facets = tuple(dict.fromkeys(facet for group,_,_ in QUESTIONS.values() for facet in group))

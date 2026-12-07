@@ -416,6 +416,8 @@ When the speaker is unverified, Hamr sets the reporting tag aside as evidence ab
 
 Dossier claims keep the source lines that link a pronoun to its character. A spoken promise supplies evidence for the promise, and a separate account of what happened can support the event itself. The dossier links each claim to the relevant passages.
 
+Semantic retrieval uses the same topic questions as dossier extraction, including characterization. A narrator's contrast between a public persona and the person beneath it can enter that pass, where the source and scope are checked before it informs the portrait.
+
 For a narrated observation introduced by a time clause, the dossier also checks the named subject of the main clause. Another person's action needs evidence of the character's participation before it can enter that character's biography.
 
 A quoted title stays with the person who uses it. The dossier checks that direction when a passive description of the address continues into a reply.
