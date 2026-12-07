@@ -43,7 +43,13 @@ LABORED_BREATH = (
     'Speak as if still catching your breath. Use a tight start and short, urgent breaths at natural phrase breaks. '
     'Keep the same voice and every word clear.'
 )
-SOURCE_DIRECTIONS = {**CHANGES, 'labored_breath':('breath',LABORED_BREATH)}
+HYPERVENTILATING_BREATH = (
+    'The speaker is hyperventilating and trying to talk while catching their breath. '
+    'Start on a tight, shaky breath. Break for short, urgent breaths between phrases. '
+    'Keep the same voice and every word clear.'
+)
+SOURCE_DIRECTIONS = {**CHANGES, 'labored_breath':('breath',LABORED_BREATH),
+                     'hyperventilating_breath':('breath',HYPERVENTILATING_BREATH)}
 REPORT_CHANGES = {'hoarsely':'hoarse_voice','huskily':'husky_voice','tremulously':'trembling_voice',
                   'breathlessly':'short_breath','faintly':'quiet_projection'}
 AXES = tuple(dict.fromkeys(axis for axis,_ in CHANGES.values()))
@@ -76,6 +82,7 @@ TERROR_PLEA = 'Plead in terror. Let the first word break on a sharp, shaky breat
 TERROR_PLEA_REVISION = 257
 OUTCRY_REPORT_REVISION = 425
 BREATHLESS_REPORT_REVISION = 426
+HYPERVENTILATING_REPORT_REVISION = 429
 REPORT_PRONOUNS = {'he','she','they','i','we'}
 EXACT_REPORT_BASES = {'explicit_reporting_clause','direct_attribution','verified_cast_report','manual'}
 PAIRED_REPORT_BASES = EXACT_REPORT_BASES|{'enhanced_cast'}
@@ -439,11 +446,17 @@ def breathless_quote_pairs(analysis, fragments, bases):
                                               prior_blocks.get(block), visible[block],
                                               first_part, second_part['start'])
         if witnesses:
+            change = 'labored_breath'
+            if analysis.discovery['identity_revision'] >= HYPERVENTILATING_REPORT_REVISION:
+                breath = witnesses[0]
+                described = analysis.blocks[breath['block']].source[breath['start']:breath['end']]
+                if re.search(r'\bhyperventilating\b', described):
+                    change = 'hyperventilating_breath'
             for row, part in zip(pair, (first_part,second_part), strict=True):
                 if (row['speaker'] == owner and row['kind'] == 'dialogue' and row.get('turn')
                         and row.get('basis') in eligible_bases):
                     locator = owner,row['turn'],block,part['start'],part['end']
-                    yield locator, (row['scene'], witnesses, 'labored_breath', None)
+                    yield locator, (row['scene'], witnesses, change, None)
 
 
 def exact_report_directions(analysis, utterances, counts):

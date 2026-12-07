@@ -134,6 +134,8 @@ Full Cast can give stronger projection to an attached shriek or a recalled outbu
 
 When a named speaker is still out of breath and the next quoted turn is interrupted by an attached gasp, Full Cast can direct the speaker to take short, urgent breaths. It keeps the reporting clause with the narrator.
 
+When the same source explicitly describes hyperventilation, the direction asks for a tight, shaky opening and short breaths between phrases in the speaker's existing voice. The direction applies to the quoted words beside the attached gasp.
+
 When a character recoils and shouts a short order, Full Cast can attribute it to that character if their own followers immediately carry it out. The surrounding actions and the reporting clause stay with the narrator.
 
 A separately styled reaction to a game health alert can use the character’s voice when the display names its recipient and the surrounding prose follows that person from seeing the alert to checking their injury. The alert keeps its configured reading voice.

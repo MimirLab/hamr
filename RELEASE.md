@@ -1,5 +1,7 @@
 # hamr development
 
+- Full Cast distinguishes explicitly narrated hyperventilation from ordinary breathlessness, asking for a tight, shaky opening and short breaths in the character's existing voice.
+
 - Full Cast writes smaller analysis checkpoints during intake and dossier repairs. Existing checkpoints remain resumable, and each saved decision keeps its original verification digest.
 
 - A resumed natural export keeps measurements and shared-reply speech checks saved by earlier stages, including when the export stops during a later check.
