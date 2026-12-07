@@ -1,4 +1,5 @@
 from pathlib import Path
+from types import SimpleNamespace
 from threading import Event
 from time import sleep
 
@@ -6,10 +7,62 @@ import pytest
 
 from audiobook.core import Error
 from audiobook.deadlines import wall_budget
+from audiobook.backend import runtime_tree
 from audiobook.local_text import (
     CompletionLimit, DecisionTimeout, LocalTextRecipe, LocalTextRuntime, NativeStartupProgress, NativeTokenProgress,
     buffer_report, placement, verify_model_buffers,
 )
+
+
+@pytest.mark.parametrize('ready',[True,False])
+def test_native_relative_writes_do_not_modify_verified_runtime_assets(monkeypatch,tmp_path,ready):
+    from audiobook import local_text
+
+    assets = tmp_path/'assets'
+    assets.mkdir()
+    executable = assets/'server'
+    executable.write_bytes(b'pinned executable')
+    model = assets/'model'
+    model.write_bytes(b'pinned model')
+    before = runtime_tree(assets)
+    state = tmp_path/'state'
+    state.mkdir()
+    process = SimpleNamespace(pid=123,poll=lambda:None if ready else 1)
+    stopped = []
+    working = []
+
+    def spawn(argv,**options):
+        directory = Path(options['cwd'])
+        working.append(directory)
+        # A runtime diagnostic or crash artifact must not dirty pinned assets.
+        (directory/'native-diagnostic').write_bytes(b'worker artifact')
+        assert argv[0]==str(executable.resolve())
+        assert argv[argv.index('-m')+1]==str(model.resolve())
+        return process,None
+
+    def get(path,headers=None,**options):
+        ok = headers is None or headers.get('Authorization')!=''
+        return SimpleNamespace(is_success=ok,status_code=200 if ok else 401,
+                               json=lambda:{'status':'ok'})
+
+    client = SimpleNamespace(get=get,close=lambda:None)
+    monkeypatch.setattr(local_text,'spawn_owned',spawn)
+    monkeypatch.setattr(local_text,'stop_owned',lambda worker,job:stopped.append(worker))
+    monkeypatch.setattr(local_text.httpx,'Client',lambda **options:client)
+    monkeypatch.setattr(local_text,'placement',lambda recipe,log:{'device':'CPU'})
+    runtime = LocalTextRuntime(LocalTextRecipe(executable,model,256),state)
+    if ready:
+        with runtime:
+            assert (working[0]/'native-diagnostic').is_file()
+            assert working[0].is_relative_to(state)
+            assert runtime_tree(assets)==before
+    else:
+        with pytest.raises(Error,match='exited or failed to become ready'):
+            with runtime:
+                pytest.fail('An exited worker cannot become ready.')
+    assert stopped==[process]
+    assert not working[0].exists()
+    assert runtime_tree(assets)==before
 
 
 def test_decision_launch_disables_auxiliary_host_prompt_cache():

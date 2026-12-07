@@ -1,5 +1,7 @@
 # hamr development
 
+- Managed text models keep diagnostic and temporary files in their owned runtime workspace, preserving the verified program directory across launches.
+
 - Full Cast compiles source-reported warnings and reassurances into local phrasing directions, checking pace and projection against separate printed cues.
 
 - An interrupted, gasped command keeps both quoted halves with its source-witnessed speaker, while the reporting clause stays with the narrator.

@@ -304,7 +304,7 @@ class LocalTextRuntime:
             with log.open('wb') as stream:
                 self.process,self._windows_job = spawn_owned(
                     argv,parent_death=True,stdin=subprocess.DEVNULL,stdout=stream,stderr=stream,env=env,
-                    cwd=self.recipe.executable.resolve().parent)
+                    cwd=self._directory.name)
             self.client = httpx.Client(base_url=f'http://127.0.0.1:{address}',trust_env=False,
                                        follow_redirects=False,timeout=httpx.Timeout(self.REQUEST_SECONDS,connect=2),
                                        headers={'Accept-Encoding':'identity','Authorization':'Bearer '+token})
