@@ -215,13 +215,17 @@ def test_reaction_cache_resume_export_and_retake_keep_the_spoken_pcm(tmp_path,mo
     from audiobook.backend import validate_pcm
     from audiobook.core import RATE
 
-    source,_=book(tmp_path,'txt',OPENING,REACTION)
+    source,doc=book(tmp_path,'txt',OPENING,REACTION)
+    # This exercises waveform recovery with explicitly selected actors;
+    # automatic casting requires a separately prepared character design.
+    voices={role['id']:'narrator' for role in plan(doc,{'full_cast':{}})['full_cast']['roles']
+            if role['id']!='narrator'}
     store=Store(tmp_path/'state')
     output=tmp_path/'books'
     output.mkdir()
     writejson(store.root/'settings.json',backend())
     job=store.get(jobs.create(store,source,voice='cast:james-burke',
-                             output=output,policy={'full_cast':{}})['job'])
+                             output=output,policy={'full_cast':{'roles':voices}})['job'])
     job['audio_gate']=False
     store.save(job)
     calls=[]
