@@ -1,6 +1,7 @@
 # hamr development
 
 - Development actor preparation has an opt-in creative persona stage: a unifying character concept, imaginative actor portrait and conceptual-fidelity review feed voice design and phrasing. Source dossiers remain separate, saved stages resume, and selected actors stay pinned.
+- Creative persona inputs retain semantic categories and capability context while combining repeated statements. The portrait writer leaves voice instructions to the acoustic compiler.
 
 - Saved character evidence preserves an exact identity anchor for a separately named observer without treating that observer as the dossier subject. Fresh review and replay agree on the supporting source, while independent unresolved pronouns remain uncertain.
 
