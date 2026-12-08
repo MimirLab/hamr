@@ -108,6 +108,14 @@ def apply(proposal, role, *, durable_facts=None):
                           durable_facts=durable_facts)
     if frame is None:
         return proposal
+    from .backend import validate_request
+    from .cast_reference import SCRIPT
+
+    direction = frame['instruction'] + ' ' + proposal['reference_direction']
+    # The speech guard applies to the complete UTF-8 instruction, not just
+    # this compiler's frame. Hold oversized directions before loading speech
+    # weights; never silently cut the body, personality or acoustic cues.
+    validate_request(SCRIPT, instruction=direction)
     return {**proposal, 'reference_character_frame': frame,
             'input_sha256': key([proposal['input_sha256'], 'character_frame', frame]),
-            'reference_direction': frame['instruction'] + ' ' + proposal['reference_direction']}
+            'reference_direction': direction}

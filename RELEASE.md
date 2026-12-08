@@ -1,5 +1,7 @@
 # hamr development
 
+- Optional character-frame auditions check the complete reference instruction against the existing speech byte limit before GPU work. Body, personality and acoustic cues remain intact when an oversized direction needs correction.
+
 - Optional reference-voice auditions retain unfamiliar bodies for proper-named characters from stable embodiment descriptions, alongside their personality and acoustic direction. Complete selected descriptions and their origins stay visible, without requiring a species catalogue. Existing selected voices, body/role routes and default requests keep their behavior; audible fantasy casting remains under qualification.
 
 - Reference-voice auditions can explicitly carry the generated character archetype and defining qualities into Breeze, alongside the locked acoustic direction. Established bodies and open descriptive role labels can retain fantastic forms without a closed species list. This comparison mode preserves existing actors, guidance, seeds and ordinary clone requests; automatic adoption still requires listening qualification.

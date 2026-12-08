@@ -198,3 +198,25 @@ def test_physical_context_cannot_enable_recasting_a_pinned_or_unready_actor(kind
         before['creative_casting']['status'] = 'needs_review'
     assert cast_character_frame.apply(before, role, durable_facts={
         'form': body_fact('Milo is a crystalline mantis.')}) == before
+
+
+@pytest.mark.parametrize('body', ['x' * 250, '界' * 250])
+def test_complete_reference_instruction_uses_the_backend_byte_guard(body):
+    before = proposal('a' * 100, ['b' * 100, 'c' * 100])
+    before['reference_direction'] = 'A dry contemporary studio voice. ' * 19
+    facts = {'body': body_fact(body)}
+    original = deepcopy((before, facts))
+    with pytest.raises(Error, match='1024-byte'):
+        cast_character_frame.apply(before, {'label': 'Milo'}, durable_facts=facts)
+    assert (before, facts) == original
+
+
+def test_complete_reference_instruction_accepts_exact_byte_limit():
+    before = proposal()
+    prefix = cast_character_frame.compile_frame(before['creative_casting'])['instruction'] + ' '
+    before['reference_direction'] = 'x' * (1024 - len(prefix.encode('utf-8')))
+    result = cast_character_frame.apply(before, {'label': 'Milo'})
+    assert len(result['reference_direction'].encode('utf-8')) == 1024
+    before['reference_direction'] += 'x'
+    with pytest.raises(Error, match='1024-byte'):
+        cast_character_frame.apply(before, {'label': 'Milo'})
