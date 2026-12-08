@@ -97,6 +97,8 @@ For a sequel, choose **Link series actor** in cast review to carry a character's
 
 Choose **Recast character** in an enhanced cast review to replace one rejected actor through the creative character pipeline. Preview its affected passages, keep the earlier actor in history, and resume voice preparation while the rest of the cast stays fixed. [Casting quality](docs/CASTING_QUALITY.md)
 
+Development actor preparation also offers an explicit additive vocal-body stage: personality steers the base voice, and unusual anatomy receives a separate vocal direction. This stage is experimental; its text decisions do not establish that the generated voice realizes the intended body. [Character and body qualification](docs/CASTING_QUALITY.md)
+
 Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives

@@ -1,5 +1,7 @@
 # hamr development
 
+- Explicit development actor preparation can add a checked vocal-body instruction after defining the character's voice. In this mode, stock creature phrasing and the special soft-siren direction are deferred; explicit vocal facts remain fixed. The stage preserves the base direction, records writer/readback/comparison decisions separately, retains failed attempts and resumes without repeating completed work. Existing preparations stay on their saved stages. Body realization and transfer to the target text and speech models remain under qualification.
+
 - Experimental `setup --profile cuda-bf16-fast-decode` acquires the pinned RTX 5090 runtime, weights and isolated package environment through normal setup. Native speech verification precedes activation; the existing engine remains active on failure. Cached environments recheck their complete package inventory. CPU reconstruction matches the qualified staged recipe; fresh managed GPU activation and automatic CUDA recommendation remain open.
 
 - Character-direction review distinguishes essential embodiment and vocal identity from decorative human appearance. Compatible omitted or invented clothing no longer has to satisfy a literal appearance inventory. The versioned comparison refreshes older holds and retains their history.

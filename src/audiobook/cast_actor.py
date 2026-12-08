@@ -804,6 +804,8 @@ def fixed_properties(projection):
 
 def body_properties(projection, fixed):
     """A supported body supplies defaults for axes the book leaves open."""
+    if projection.get('additive_vocal_body'):
+        return {}
     name = projection.get('body',{}).get('name')
     return {field:value for field,value in BODY_PROFILES.get(name,{}).items() if field not in fixed}
 
@@ -1601,6 +1603,10 @@ def creative_casting_guidance(state,guidance,projection):
                    'Its imaginative details are intentional. Make its defining spirit recognizable '
                    'in ordinary speech while respecting the fixed voice and pronunciation properties. '
                    'Technical abilities and routine tasks do not require an opposite temperament.')
+    if projection.get('additive_vocal_body'):
+        from .cast_vocal_body import BASE_GUIDANCE
+
+        guidance += BASE_GUIDANCE
     return state,guidance
 
 
@@ -1688,8 +1694,9 @@ def creative_enabled(ledger,role=None):
 
 def creative_current(ledger):
     from .cast_frame_distillation import current as frame_current
+    from .cast_vocal_body import current as vocal_body_current
 
-    if not frame_current(ledger):
+    if not frame_current(ledger) or not vocal_body_current(ledger):
         return False
     if not creative_enabled(ledger):
         return True
@@ -1734,9 +1741,19 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
-             source_voice_fit=None, creative_casting=False, character_frame=False):
+             source_voice_fit=None, creative_casting=False, character_frame=False, vocal_body=False):
     if creative_casting:
         ledger['creative_casting_revision'] = 1
+    if ledger.get('reference_vocal_body_revision') not in (None, 1):
+        raise Error('cast_analysis_receipt', 'A saved vocal-body stage has an unsupported revision.')
+    if vocal_body:
+        if not creative_enabled(ledger):
+            raise Error('cast_vocal_body', 'Vocal-body preparation requires a creative character design.')
+        ledger['reference_vocal_body_revision'] = 1
+        character_frame = True
+    body_enabled = ledger.get('reference_vocal_body_revision') == 1
+    if body_enabled:
+        character_frame = True
     if ledger.get('reference_character_frame_revision') not in (None, 1):
         raise Error('cast_analysis_receipt', 'A saved character-frame stage has an unsupported revision.')
     if character_frame:
@@ -1791,6 +1808,10 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             revision = REVISION
         projection,_ = project(role,biography,revision=revision,**inputs)
         projection = creative_projection(role,biography,projection,ledger,acquire,checkpoint)
+        if body_enabled and creative_enabled(ledger,identifier):
+            from .cast_vocal_body import base_projection
+
+            projection = base_projection(projection)
         binding = key(projection)
         if projection.get('creative_casting',{}).get('status')=='needs_review':
             ledger['profiles'][identifier] = {'input_sha256':binding,'error':'creative_casting_review'}
@@ -1908,13 +1929,13 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
 
         ledger['creative_casting_recipe'] = recipe()
     if frame_enabled:
-        from . import cast_frame_distillation, cast_character_frame
+        from . import cast_frame_distillation, cast_character_frame, cast_vocal_body
 
         for identifier, inputs in frame_inputs.items():
             role = analysis.roles[identifier]
             proposal = inspect(role, biographies[identifier], ledger, **inputs,
                 source_portrayal=analysis.source_voice_fit>=3, series=series.get(identifier,()),
-                name_actor_forms=getattr(analysis,'name_actor_forms',False), character_frame=False,
+                name_actor_forms=getattr(analysis,'name_actor_forms',False), character_frame=False, vocal_body=False,
                 register_descriptions=(*getattr(analysis,'named_descriptions',{}).get(identifier,()),
                                        *getattr(analysis,'named_bodies',{}).get(identifier,())))
             if not proposal or proposal['status'] != 'proposed' or role.get('voice'):
@@ -1926,7 +1947,17 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             if prepared and prepared['required']:
                 entry = ledger.setdefault('reference_character_frames',{}).setdefault(identifier,{})
                 cast_frame_distillation.complete(acquire, prepared, entry, checkpoint)
+            if body_enabled:
+                framed = cast_character_frame.apply(proposal, role,
+                    durable_facts=projections[identifier]['durable_facts'],
+                    distillation=ledger.get('reference_character_frames',{}).get(identifier))
+                body_material = cast_vocal_body.material(framed, role)
+                if body_material:
+                    entry = ledger.setdefault('reference_vocal_bodies',{}).setdefault(identifier,{})
+                    cast_vocal_body.complete(acquire, body_material, entry, checkpoint)
         ledger['reference_character_frame_recipe'] = cast_frame_distillation.recipe()
+        if body_enabled:
+            ledger['reference_vocal_body_recipe'] = cast_vocal_body.recipe()
 
 
 def contrast_current(ledger, role=None):
@@ -2026,7 +2057,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
             name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=(),
-            casting_inference=False,casting_setting='',character_frame=None):
+            casting_inference=False,casting_setting='',character_frame=None,vocal_body=None):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     casting_inference = casting_inference or creative_enabled(ledger,role['id'])
@@ -2038,6 +2069,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                                creature_frames=creature_frames,specific_edition_ages=specific_edition_ages,
                                casting_inference=casting_inference,casting_setting=casting_setting)
     projection = creative_projection(role,biography,projection,ledger)
+    if (vocal_body is True or ledger.get('reference_vocal_body_revision') == 1) and creative_enabled(ledger,role['id']):
+        from .cast_vocal_body import base_projection
+
+        projection = base_projection(projection)
     if row['input_sha256']!=key(projection) and not matches_earlier_persona(row,projection):
         return {'status':'needs_refresh','scene_evidence':scene,
                 **({'reason':'voice_phrasing_changed'} if phrasing_upgrade(row,projection) else {})}
@@ -2082,9 +2117,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
         profile = {**profile,'pitch':register['pitch']}
         input_sha = key([input_sha,register])
     body = body_properties(projection,fixed)
-    guided = ('body' in projection and profile['pitch']=='high'
+    guided = (not projection.get('additive_vocal_body') and 'body' in projection and profile['pitch']=='high'
               and profile.get('texture')=='dense rough edge')
-    shape = projection.get('body',{}).get('name') if source_portrayal else None
+    shape = (projection.get('body',{}).get('name')
+             if source_portrayal and not projection.get('additive_vocal_body') else None)
     history = row.get('pronunciation_observation')
     witness = history[-1].get('source_witness') if isinstance(history,list) and history else None
     brief = projection['edition_direction']
@@ -2131,11 +2167,21 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             **({'portrayal_gesture':row['portrayal_gesture']} if 'portrayal_gesture' in row else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
+    if vocal_body is None:
+        vocal_body = character_frame is not False and ledger.get('reference_vocal_body_revision') == 1
+    if vocal_body:
+        if character_frame is False:
+            raise Error('cast_vocal_body', 'A vocal body requires its character frame.')
+        character_frame = True
     if character_frame is None:
         character_frame = ledger.get('reference_character_frame_revision') == 1
     if character_frame:
         from .cast_character_frame import apply
 
-        return apply(proposal,role,durable_facts=projection['durable_facts'],
-                     distillation=ledger.get('reference_character_frames',{}).get(role['id']))
+        proposal = apply(proposal,role,durable_facts=projection['durable_facts'],
+                         distillation=ledger.get('reference_character_frames',{}).get(role['id']))
+    if vocal_body:
+        from .cast_vocal_body import apply
+
+        proposal = apply(proposal,role,ledger.get('reference_vocal_bodies',{}).get(role['id']))
     return proposal
