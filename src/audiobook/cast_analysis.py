@@ -2653,6 +2653,17 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         and inherited.get('actors',{}).get('creative_casting_revision')==1)
     character_frame = (isinstance(inherited,dict)
                        and inherited.get('actors',{}).get('reference_character_frame_revision')==1)
+    # A listener's scoped request is independent of the model that executes it.
+    # Keep it when a profile change discards incompatible generated stages, and
+    # when a supplied recipe starts preparation without an existing checkpoint.
+    # Explicit intent in the current recipe outranks an older cached request.
+    provided = specified.get('analysis') if isinstance(specified,dict) else None
+    provided_actors = provided.get('actors',{}) if isinstance(provided,dict) else {}
+    requested_actors = (provided_actors if 'creative_casting_roles' in provided_actors else
+                        inherited.get('actors',{}) if isinstance(inherited,dict) else {})
+    recast_declared = 'creative_casting_roles' in requested_actors
+    recast_requests = cast_actor.creative_roles(requested_actors)
+    recast_changed = prior_actors.get('creative_casting_roles',{})!=recast_requests
     if prior_scenes.get('revision') in (4,5):
         # These revisions change projection. Existing verified witnesses
         # and interpretations can support a pending plan.
@@ -2660,7 +2671,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         upgraded = {**saved['receipt'],'scenes':prior_scenes}
         saved = {**saved,'receipt':upgraded,'sha256':key(upgraded)}
         writejson(checkpoint,saved,compact=True)
-    finished = (saved.get('complete') and prior_dossier.get('revision')==cast_claims.REVISION
+    finished = (saved.get('complete') and not recast_changed
+                and prior_dossier.get('revision')==cast_claims.REVISION
                 and prior_dossier.get('persona_revision')==cast_persona.REVISION
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and cast_actor.contrast_current(prior_actors)
@@ -2711,6 +2723,11 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 actors['reference_character_frame_revision'] = 1
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
+        if recast_declared:
+            actors['creative_casting_roles'] = {role:dict(request)
+                                               for role,request in recast_requests.items()}
+        if recast_changed:
+            actors['complete'] = False
         if not cast_actor.contrast_current(actors):
             actors = {**actors,'complete':False}
         if not cast_actor.phrasing_current(actors):

@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from audiobook import cast_actor,cast_analysis,cast_dossier_repair,cast_imagination,cast_setup
+from audiobook import cast_actor,cast_analysis,cast_dossier_repair,cast_feedback,cast_imagination,cast_recast,cast_setup
 from audiobook.core import Store,key,loadjson,writejson
 from audiobook.full_cast import Analysis
 from audiobook.intake import inspect_source
@@ -170,3 +170,92 @@ def test_targeted_repair_keeps_an_opted_in_fitting_frame_without_model_work(prep
     repaired=cast_dossier_repair.refresh(store,doc,current['full_cast'],RULES,
         checkpoint.with_name('frame-repair.json'),actor_roles=['mira'])
     assert repaired['analysis']['actors']==before and not events
+
+
+@pytest.mark.parametrize('legacy',[False,True])
+@pytest.mark.parametrize('recovery',['profile_change','new_checkpoint'])
+def test_recovery_preserves_scoped_listener_intent_and_selected_voices(preparation,monkeypatch,legacy,recovery):
+    doc,store,_,checkpoint,prepare,events=preparation
+    if legacy:
+        legacy_preparation(preparation)
+    current=prepare()
+    operation={'action':'recast','role':'mira','reason':'Rejected: UK pronunciation and room echo.'}
+    job={'plan':{'utterances':[{'cast':{'speaker':'mira'}}],'full_cast':{'dossiers':{}}}}
+    recast=cast_recast.edit(job,current['full_cast'],operation)
+    original=deepcopy(recast)
+    expected=deepcopy(recast['analysis']['actors']['creative_casting_roles'])
+    if recovery=='profile_change':
+        saved=loadjson(checkpoint)
+        saved['receipt']['actors']=recast['analysis']['actors']
+        saved.update(complete=False,sha256=key(saved['receipt']))
+        writejson(checkpoint,saved)
+        recipe,_=cast_setup.verified_recipe(store)
+        profile={'profile':'scoped-recast-replacement-control','context':2048}
+        monkeypatch.setattr(cast_setup,'active',lambda _:{'identity':profile})
+        monkeypatch.setattr(cast_setup,'verified_recipe',lambda _:(recipe,profile))
+        resume=prepare
+    else:
+        resume=lambda:cast_analysis.prepare(store,doc,{'full_cast':recast},'enhanced',
+                                            checkpoint.with_name('imported-recast.json'))
+    events.clear()
+    result=resume();actors=result['full_cast']['analysis']['actors']
+    assert actors['creative_casting_roles']==expected and recast==original
+    assert (actors.get('creative_casting_revision')==1)==(not legacy)
+    assert set(actors['creative_personas'])=={'mira'}
+    assert result['full_cast']['roles']['jon']==current['full_cast']['roles']['jon']
+    assert 'jon' not in actors['profiles']
+    prepared=plan(doc,result)
+    proposal=prepared['full_cast']['dossiers']['mira']['actor_proposal']
+    assert proposal['reference_seed_offset']==expected['mira']['reference_seed_offset']
+    assert proposal['creative_casting']['status']=='ready'
+    assert [(u['text'],u['cast']['speaker']) for u in prepared['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in plan(doc,current)['utterances']]
+    feedback=cast_feedback.rejected_actor(operation['reason'])
+    requests=[e for e in events if isinstance(e,dict)]
+    assert len([e for e in requests if e.get('casting_feedback')==feedback])>=7
+    assert any(e.get('casting_feedback')==feedback and 'character_material' in e for e in requests)
+    before=deepcopy(events)
+    assert resume()==result and events==before
+
+
+@pytest.mark.parametrize('legacy',[False,True])
+@pytest.mark.parametrize('replace_profile',[False,True])
+def test_current_recast_recipe_takes_precedence_over_an_older_completed_checkpoint(preparation,monkeypatch,legacy,replace_profile):
+    doc,store,_,checkpoint,prepare,events=preparation
+    if legacy:
+        legacy_preparation(preparation)
+    current=prepare()
+    job={'plan':{'utterances':[{'cast':{'speaker':'mira'}}],'full_cast':{'dossiers':{}}}}
+    first=cast_recast.edit(job,current['full_cast'],
+        {'action':'recast','role':'mira','reason':'Rejected: UK pronunciation and room echo.'})
+    recovered=checkpoint.with_name('current-intent.json')
+    previous=cast_analysis.prepare(store,doc,{'full_cast':first},'enhanced',recovered)
+    second=cast_recast.edit(job,previous['full_cast'],
+        {'action':'recast','role':'mira','reason':'The replacement sounds distant and still has an echo.'})
+    expected=deepcopy(second['analysis']['actors']['creative_casting_roles'])
+    assert expected['mira']['generation']==2
+    if replace_profile:
+        recipe,_=cast_setup.verified_recipe(store)
+        profile={'profile':'latest-scoped-intent-control','context':2048}
+        monkeypatch.setattr(cast_setup,'active',lambda _:{'identity':profile})
+        monkeypatch.setattr(cast_setup,'verified_recipe',lambda _:(recipe,profile))
+    events.clear()
+    result=cast_analysis.prepare(store,doc,{'full_cast':second},'enhanced',recovered)
+    actors=result['full_cast']['analysis']['actors']
+    assert actors['creative_casting_roles']==expected
+    assert (actors.get('creative_casting_revision')==1)==(not legacy)
+    assert 'jon' not in actors['profiles']
+    assert result['full_cast']['roles']['jon']==current['full_cast']['roles']['jon']
+    if not replace_profile:
+        assert result['full_cast']['analysis']['dossier']==previous['full_cast']['analysis']['dossier']
+        assert actors['creative_personas']['mira']['previous_generations']==[
+            previous['full_cast']['analysis']['actors']['creative_personas']['mira']]
+    feedback=cast_feedback.rejected_actor(expected['mira']['feedback'])
+    assert len([e for e in events if isinstance(e,dict) and e.get('casting_feedback')==feedback])>=7
+    prepared=plan(doc,result)
+    assert prepared['full_cast']['dossiers']['mira']['actor_proposal']['reference_seed_offset']==expected['mira']['reference_seed_offset']
+    assert [(u['text'],u['cast']['speaker']) for u in prepared['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in plan(doc,current)['utterances']]
+    before=deepcopy(events)
+    assert cast_analysis.prepare(store,doc,{'full_cast':second},'enhanced',recovered)==result
+    assert events==before

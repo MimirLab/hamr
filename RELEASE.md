@@ -1,5 +1,7 @@
 # hamr development
 
+- Preparation retains per-character recasting feedback, generation and seed allocation when switching text-model profiles or importing a recipe into a new checkpoint. A current recipe's newer request also takes precedence over an older completed checkpoint. Model-dependent outputs can be rebuilt while listener intent, saved stage choices and selected voices remain in place.
+
 - Character-direction distillation reads the proposed direction independently before comparing it with the intended persona. Generic voice descriptions cannot inherit missing personality from that reference, while compatible invented imagery remains valid. Each readback resumes independently and is bound to the accepted result.
 
 - The engine guide documents the existing staged RTX 5090 CUDA setup and the pinned tokenizer's nonfatal SoX import warning. Automatic CUDA acquisition and selection remain separate work.
