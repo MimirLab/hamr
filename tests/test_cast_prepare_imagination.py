@@ -228,9 +228,9 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
         if fields=={'audible','phrases'}:
             events.append(payload)
             return {'audible':True,'phrases':['light, layered ring']},{}
-        if fields=={'character','physical','acoustics'}:
+        if fields=={'verdict'}:
             events.append(payload)
-            return dict.fromkeys(fields,'preserved'),{}
+            return {'verdict':'preserved'},{}
         if payload.get('pronunciation_fixed'):schemas.append(deepcopy(schema))
         return previous(self,messages,schema,limit)
     monkeypatch.setattr(cast_vocal_body,'material',material)

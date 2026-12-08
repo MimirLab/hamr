@@ -33,12 +33,23 @@ class Model:
     def __init__(self, replies=None):
         self.calls = []
         self.replies = iter(replies) if replies is not None else None
+        self.comparison = None
 
     def decide(self, messages, schema, limit):
-        self.calls.append(json.loads(messages[1]['content']))
+        state = json.loads(messages[1]['content'])
+        self.calls.append(state)
         fields = schema['properties']
-        reply = next(self.replies) if self.replies is not None else (
-            DESIGN if 'form' in fields else READER if 'audible' in fields else GOOD)
+        if 'verdict' in fields:
+            if self.replies is None:
+                reply = {'verdict': GOOD[state['axis']]}
+            else:
+                if self.comparison is None:
+                    self.comparison = next(self.replies)
+                reply = {'verdict': self.comparison[state['axis']]}
+                if state['axis'] == 'acoustics':
+                    self.comparison = None
+        else:
+            reply = next(self.replies) if self.replies is not None else (DESIGN if 'form' in fields else READER)
         return deepcopy(reply), {'method': 'controlled stage fixture'}
 
 
@@ -54,14 +65,15 @@ def test_addition_preserves_the_person_profile_seed_guidance_and_source():
     for field in ('profile', 'creative_casting', 'reference_guidance', 'reference_seed_offset',
                   'scene_evidence', 'reference_character_frame'):
         assert result[field] == before[field]
-    assert proposal == before and len(model.calls) == 3
+    assert proposal == before and len(model.calls) == 5
     assert model.calls[1] == {'direction': CUE}
     body.complete(lambda: pytest.fail('Completed body regenerated.'), prepared, entry, lambda _: None)
-    assert len(model.calls) == 3
+    assert len(model.calls) == 5
 
 
 @pytest.mark.parametrize('phase', ['after_cast_vocal_body_direction', 'after_cast_vocal_body_readback',
-                                  'after_cast_vocal_body_comparison'])
+                                  'after_cast_vocal_body_character', 'after_cast_vocal_body_physical',
+                                  'after_cast_vocal_body_acoustics', 'after_cast_vocal_body_comparison'])
 def test_body_stage_resumes_each_decision_without_repeating_it(phase):
     _, _, prepared = fixture(); entry = {}; model = Model()
     def interrupt(current):
@@ -70,8 +82,28 @@ def test_body_stage_resumes_each_decision_without_repeating_it(phase):
         body.complete(lambda: model, prepared, entry, interrupt)
     prior_calls = deepcopy(model.calls)
     body.complete(lambda: model, prepared, entry, lambda _: None)
-    assert entry['status'] == 'ready' and len(model.calls) == 3
+    assert entry['status'] == 'ready' and len(model.calls) == 5
     assert model.calls[:len(prior_calls)] == prior_calls
+
+
+def test_all_saved_comparisons_can_finish_without_reacquiring_the_model():
+    _, _, prepared = fixture(); entry = {}; model = Model()
+    def interrupt(phase):
+        if phase == 'after_cast_vocal_body_acoustics': raise InterruptedError
+    with pytest.raises(InterruptedError):
+        body.complete(lambda: model, prepared, entry, interrupt)
+    assert set(entry['attempts'][0]['comparisons']) == {'character', 'physical', 'acoustics'}
+    assert 'review' not in entry['attempts'][0] and len(model.calls) == 5
+    body.complete(lambda: pytest.fail('Saved judgments acquired a model.'), prepared, entry, lambda _: None)
+    assert entry['status'] == 'ready' and body.read(prepared, entry)['review'] == GOOD
+
+
+def test_a_changed_individual_judgment_cannot_reuse_a_ready_body():
+    _, _, prepared = fixture(); entry = {}; model = Model()
+    body.complete(lambda: model, prepared, entry, lambda _: None)
+    entry['attempts'][0]['comparisons']['character']['reply']['verdict'] = 'changed'
+    with pytest.raises(Error, match='saved vocal-body direction'):
+        body.read(prepared, entry)
 
 
 def test_ordinary_human_visual_details_do_not_request_an_extra_voice():
@@ -82,7 +114,7 @@ def test_ordinary_human_visual_details_do_not_request_an_extra_voice():
     assert result['reference_direction'] == proposal['reference_direction']
     assert result['input_sha256'] == proposal['input_sha256']
     assert result['reference_vocal_body']['form'] == 'ordinary_human'
-    assert len(model.calls) == 2
+    assert len(model.calls) == 4
 
 
 def test_body_label_alone_stays_pending_even_if_the_comparison_approves_it():
@@ -128,7 +160,7 @@ def test_incomplete_or_multibyte_oversized_direction_is_retained_and_retried(bad
     assert entry['status'] == 'ready' and entry['accepted_attempt'] == 1
     assert entry['attempts'][0]['writer_reply']['direction'] == bad
     assert entry['attempts'][0]['error'] == 'local_text_reply'
-    assert len(model.calls) == 4
+    assert len(model.calls) == 6
 
 
 def test_a_changed_base_or_prompt_keeps_prior_body_decisions_in_history(monkeypatch):
@@ -139,7 +171,7 @@ def test_a_changed_base_or_prompt_keeps_prior_body_decisions_in_history(monkeypa
     changed = body.material(proposal, role)
     assert body.read(changed, entry) is None
     body.complete(lambda: model, changed, entry, lambda _: None)
-    assert entry['previous'] == [previous] and len(model.calls) == 6
+    assert entry['previous'] == [previous] and len(model.calls) == 10
     proposal['reference_direction'] += ' Keep a clear vocal core.'
     assert body.apply(proposal, role, entry)['status'] == 'needs_review'
 
