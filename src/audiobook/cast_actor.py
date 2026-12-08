@@ -1951,7 +1951,8 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                 framed = cast_character_frame.apply(proposal, role,
                     durable_facts=projections[identifier]['durable_facts'],
                     distillation=ledger.get('reference_character_frames',{}).get(identifier))
-                body_material = cast_vocal_body.material(framed, role)
+                body_material = cast_vocal_body.material(framed, role,
+                    durable_facts=projections[identifier]['durable_facts'])
                 if body_material:
                     entry = ledger.setdefault('reference_vocal_bodies',{}).setdefault(identifier,{})
                     cast_vocal_body.complete(acquire, body_material, entry, checkpoint)
@@ -2183,5 +2184,6 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     if vocal_body:
         from .cast_vocal_body import apply
 
-        proposal = apply(proposal,role,ledger.get('reference_vocal_bodies',{}).get(role['id']))
+        proposal = apply(proposal,role,ledger.get('reference_vocal_bodies',{}).get(role['id']),
+                         durable_facts=projection['durable_facts'])
     return proposal

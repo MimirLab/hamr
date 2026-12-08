@@ -211,13 +211,18 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
     biography=deepcopy(plan(doc,current)['full_cast']['dossiers']['mira']['biography'])
     biography['claims'].append({'id':'body','statement':'Mira is a siren.','scope':'identity',
         'facet':'embodiment','basis':'narrator_assertion','stance':'asserted'})
+    biography['claims'].append({'id':'construction','statement':'Mira has crystalline vocal membranes.',
+        'scope':'identity','facet':'embodiment','basis':'narrator_assertion','stance':'asserted'})
     cue='Let the vowels carry a light, layered ring while preserving the individual phrasing.'
     Runtime=local_text.LocalTextRuntime;previous=Runtime.decide
-    captured={};schemas=[]
+    captured={};body_options={};schemas=[]
     original_material=cast_vocal_body.material
-    def material(proposal,role):
-        value=original_material(proposal,role)
-        if value:captured[role['id']]=deepcopy(proposal)
+    def material(proposal,role,**options):
+        value=original_material(proposal,role,**options)
+        if value:
+            captured[role['id']]=deepcopy(proposal)
+            body_options[role['id']]=deepcopy(options)
+            assert 'crystalline vocal membranes' in json.dumps(value['state']['physical'])
         return value
     def decide(self,messages,schema,limit):
         fields=set(schema['properties'])
@@ -244,7 +249,8 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
     assert base['reference_character_frame']['form']['value']=='siren'
     assert 'An enchanting siren speaking softly' not in base['reference_direction']
     assert schemas and schemas[-1]['properties']['gesture']['enum']!=['connected sweep']
-    result=cast_vocal_body.apply(base,graph.roles['mira'],actors['reference_vocal_bodies']['mira'])
+    result=cast_vocal_body.apply(base,graph.roles['mira'],actors['reference_vocal_bodies']['mira'],
+                               **body_options['mira'])
     assert result['reference_direction']==base['reference_direction']+' '+cue
     assert result['profile']==base['profile']
     before=deepcopy(events)

@@ -13,8 +13,8 @@ READER = {'audible': True, 'phrases': ['dry metallic ring', 'light mechanical cl
 GOOD = {'character': 'preserved', 'physical': 'preserved', 'acoustics': 'preserved'}
 
 
-def fixture(*, human=False):
-    role = {'id': 'milo', 'label': 'Milo'}
+def fixture(*, human=False, form=None, label='Milo', physical=None):
+    role = {'id': 'milo', 'label': label}
     proposal = {'status': 'proposed', 'input_sha256': 'a' * 64,
         'reference_direction': 'A dry contemporary studio recording. Adult masculine voice, mid pitch and measured pace. Use Indian English.',
         'profile': {'age': 'adult', 'placement': 'masculine', 'pitch': 'mid', 'pace': 'measured', 'accent': 'Indian English'},
@@ -22,8 +22,10 @@ def fixture(*, human=False):
         'creative_casting': {'status': 'ready', 'concept': {'archetype': 'The Gentle Inventor',
             'essence': 'He makes a difficult situation feel like a shared puzzle.',
             'defining_qualities': ['Gentle', 'Inventive']}}}
-    facts = {'form': {'statement': 'Milo is an ordinary human with brass spectacles.' if human else
-                    'Milo is a clockwork salamander with brass lungs and a narrow metal jaw.',
+    if form:
+        proposal['embodiment'] = {'name': form}
+    facts = {'form': {'statement': physical or ('Milo is an ordinary human with brass spectacles.' if human else
+                    'Milo is a clockwork salamander with brass lungs and a narrow metal jaw.'),
                     'facet': 'embodiment', 'scope': 'identity', 'basis': 'inference', 'stance': 'inferred'}}
     framed = frames.apply(proposal, role, durable_facts=facts)
     return role, framed, body.material(framed, role)
@@ -69,6 +71,51 @@ def test_addition_preserves_the_person_profile_seed_guidance_and_source():
     assert model.calls[1] == {'direction': CUE}
     body.complete(lambda: pytest.fail('Completed body regenerated.'), prepared, entry, lambda _: None)
     assert len(model.calls) == 5
+
+
+@pytest.mark.parametrize('form,label', [('minotaur', 'Milo'), (None, 'the glass serpent')])
+def test_selected_form_keeps_source_construction_for_the_body_writer(form, label):
+    text = label + ' has an articulated brass jaw.'
+    role, proposal, before = fixture(form=form, label=label, physical=text)
+    facts = {'jaw': {'statement': text, 'facet': 'embodiment', 'scope': 'identity',
+                     'basis': 'narrator_assertion', 'stance': 'asserted'}}
+    original = deepcopy(proposal)
+    prepared = body.material(proposal, role, durable_facts=facts)
+    assert 'brass' not in json.dumps(before['state']['physical'])
+    physical = prepared['state']['physical']
+    assert physical['form'] == proposal['reference_character_frame']['form']
+    assert physical['statements'] == [{'statement': text, 'claims': ['jaw'],
+        'observations': [{'scope': 'identity', 'basis': 'narrator_assertion', 'stance': 'asserted'}]}]
+    entry = {}; model = Model()
+    body.complete(lambda: model, prepared, entry, lambda _: None)
+    assert model.calls[0]['physical'] == physical
+    result = body.apply(proposal, role, entry, durable_facts=facts)
+    assert result['reference_direction'] == proposal['reference_direction'] + ' ' + CUE
+    assert result['profile'] == proposal['profile'] and proposal == original
+    assert body.apply(proposal, role, entry)['status'] == 'needs_review'
+
+
+def test_changed_construction_cannot_reuse_a_selected_forms_old_body_direction():
+    role, proposal, _ = fixture(form='minotaur')
+    fact = {'facet': 'embodiment', 'scope': 'identity', 'basis': 'inference', 'stance': 'inferred'}
+    first = {'jaw': {**fact, 'statement': 'Milo has an articulated brass jaw.'}}
+    second = {'jaw': {**fact, 'statement': 'Milo has a flexible ceramic jaw.'}}
+    prepared = body.material(proposal, role, durable_facts=first)
+    entry = {}; model = Model()
+    body.complete(lambda: model, prepared, entry, lambda _: None)
+    saved = deepcopy(entry)
+    assert body.apply(proposal, role, entry, durable_facts=second)['status'] == 'needs_review'
+    changed = body.material(proposal, role, durable_facts=second)
+    body.complete(lambda: model, changed, entry, lambda _: None)
+    assert entry['previous'] == [saved] and len(model.calls) == 10
+
+
+@pytest.mark.parametrize('changes', [{'scope': 'scene'}, {'stance': 'uncertain'}, {'facet': 'relationship'}])
+def test_non_body_or_non_durable_details_leave_the_selected_form_input_unchanged(changes):
+    role, proposal, before = fixture(form='minotaur')
+    fact = {'statement': 'Milo admires a brass jaw.', 'facet': 'embodiment', 'scope': 'identity',
+            'basis': 'narrator_assertion', 'stance': 'asserted', **changes}
+    assert body.material(proposal, role, durable_facts={'other': fact}) == before
 
 
 @pytest.mark.parametrize('phase', ['after_cast_vocal_body_direction', 'after_cast_vocal_body_readback',

@@ -89,13 +89,21 @@ def base_projection(projection):
     return {**projection, 'additive_vocal_body': {'revision': REVISION, 'prompt_sha256': key(BASE_GUIDANCE)}}
 
 
-def material(proposal, role):
+def material(proposal, role, *, durable_facts=None):
     if (role.get('voice') or role.get('id') == 'narrator' or proposal.get('status') != 'proposed'
             or proposal.get('creative_casting', {}).get('status') != 'ready'):
         return None
     frame = proposal.get('reference_character_frame') or {}
     physical = (frame.get('form') or
                 [row['statement'] for row in frame.get('physical_context', {}).get('statements', ())])
+    if frame.get('form') and durable_facts:
+        from .cast_character_frame import physical_context
+
+        # A recognized or descriptive form is the selected frame, not the whole
+        # anatomy. Keep its source-owned construction available to this writer
+        # without lengthening or changing the already determined base voice.
+        if details := physical_context(durable_facts, role.get('label', '')):
+            physical = {'form': frame['form'], **details}
     if not physical:
         return None
     from .cast_reference import SCRIPT
@@ -288,8 +296,8 @@ def complete(acquire, prepared, entry, checkpoint):
     checkpoint('after_cast_vocal_body')
 
 
-def apply(proposal, role, entry):
-    prepared = material(proposal, role)
+def apply(proposal, role, entry, *, durable_facts=None):
+    prepared = material(proposal, role, durable_facts=durable_facts)
     if prepared is None:
         return proposal
     result = read(prepared, entry)
