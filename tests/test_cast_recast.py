@@ -122,7 +122,10 @@ def test_scoped_creative_recast_does_not_enable_inference_for_unrelated_sparse_r
         'mira':{'generation':1,'reference_seed_offset':2,'request_sha256':key('test request'),
                 'feedback':'Preserve the playful character.'}}}
     assert not cast_actor.casting_inference_enabled(analysis)
-    assert cast_actor.voice_biographies(analysis,{},actors=actors)=={'mira':{'claims':[],'sections':[]}}
+    biographies=cast_actor.voice_biographies(analysis,{},actors=actors)
+    assert set(biographies)=={'mira'}
+    assert biographies['mira']['claims']==[] and biographies['mira']['sections']==[]
+    assert any('boat is ready' in row['words'] for row in biographies['mira']['casting_dialogue']['samples'])
     from test_cast_imagination import Model
     class Reader(Model):
         def decide(self,messages,schema,budget):

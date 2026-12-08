@@ -1,5 +1,7 @@
 # hamr development
 
+- Creative casting samples a character's attributed dialogue across scenes, with more coverage for frequent roles. The writer can use conversational manner alongside biography facts, while exact ownership and source ranges remain intact. Earlier creative generations and their context stay in history.
+
 - Cast feedback includes exact-audition replacement requests saved with acceptance decisions. New recasts carry explicit rejection meaning through character and voice design, so terse complaints such as “UK” identify unwanted qualities. Undoing a request removes it from the merged readout while ordinary comments remain intact.
 
 - Agent capabilities now list the supported whole-request instruction guidance values and serial requirement, using the same values as the speech validator. Operators can check a proposed comparison before loading speech weights.

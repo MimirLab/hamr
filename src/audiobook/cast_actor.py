@@ -683,6 +683,13 @@ def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None
     for role in creative_roles(actors):
         if role in analysis.roles and role!='narrator' and not analysis.roles[role].get('voice'):
             biographies.setdefault(role, {'claims':[],'sections':[]})
+    creative={role for role in biographies if creative_enabled(actors,role)
+              and role in analysis.roles and role!='narrator' and not analysis.roles[role].get('voice')}
+    if creative and hasattr(analysis,'source_spans'):
+        from .cast_dialogue_context import samples
+
+        for role,dialogue in samples(analysis,creative).items():
+            biographies[role]={**biographies[role],'casting_dialogue':dialogue}
     return biographies
 
 
@@ -1692,7 +1699,12 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
         feedback = ({'about':'previous_actor','comment':recast['feedback']}
                     if 'feedback_decision' not in recast else rejected_actor(recast['feedback']))
         projection = {**projection,'casting_feedback':feedback}
-    prepared = cast_imagination.material(role,biography,projection)
+    prior=ledger.get('creative_personas',{}).get(role['id'],{})
+    # Inspection without a document can read the bound saved context. A normal
+    # source-backed read supplies fresh context, including an explicitly empty
+    # sample if ownership changed, and therefore invalidates a stale design.
+    dialogue=biography.get('casting_dialogue',prior.get('casting_dialogue'))
+    prepared = cast_imagination.material(role,biography,projection,dialogue=dialogue)
     if recast:
         prepared['input_sha256'] = key([prepared['input_sha256'],'recast',recast['generation'],recast['request_sha256']])
     if acquire is None:

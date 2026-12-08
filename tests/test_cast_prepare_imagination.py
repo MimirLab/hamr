@@ -35,6 +35,9 @@ def test_fresh_normal_preparation_builds_an_original_creative_actor(preparation)
         (u['text'],u['cast']['speaker']) for u in original['utterances']]
     proposal=prepared['full_cast']['dossiers']['mira']['actor_proposal']
     assert proposal['status']=='proposed' and proposal['creative_casting']['status']=='ready'
+    dialogue=actors['creative_personas']['mira']['casting_dialogue']
+    assert dialogue['occurrences'] and any('boat is ready' in row['words'] for row in dialogue['samples'])
+    assert prepared['full_cast']['dossiers']['mira']['biography']['casting_dialogue']==dialogue
     assert 'observant traveler' in proposal['creative_casting']['persona']['portrait']
     assert 'jon' not in actors['profiles']
     assert events.count('started')==events.count('closed')==1
