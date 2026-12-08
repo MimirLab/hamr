@@ -2,6 +2,7 @@
 from bisect import bisect_right
 from collections import defaultdict
 from contextlib import contextmanager, ExitStack
+from copy import deepcopy
 from itertools import groupby, pairwise
 import json
 import os
@@ -191,6 +192,7 @@ PROGRESS_PHASES = {
     'biographies': 'Writing character biographies',
     'voices': 'Designing character voices',
     'scenes': 'Planning scene delivery',
+    'listener_effects': 'Interpreting dialogue performance',
 }
 
 
@@ -214,6 +216,8 @@ def saved_progress(path, source_sha256, *, binding=None):
         dossiers = sum(bool(row.get('completed')) for row in receipt.get('dossier',{}).get('packets',{}).values())
         progress = {'speaker_proposals':proposals,'speaker_reviews':reviews,'dossier_packets':dossiers,
                     'deferred_passages':len(receipt.get('oversized',())),'saved_at':recorded_at}
+        if 'listener_effects' in receipt:
+            progress['listener_effect_turns'] = len(receipt['listener_effects'].get('turns',{}))
         profile = receipt.get('profile')
         if isinstance(profile,dict) and isinstance(profile.get('profile'),str):
             progress['analysis_profile'] = {name:profile[name] for name in ('profile','backend','context','decoding')
@@ -232,7 +236,8 @@ def saved_progress(path, source_sha256, *, binding=None):
         total = recorded.get('total')
         if type(total) is int and total>=0:
             completed = {'identity':len(receipt.get('identity',{})), 'proposals':proposals+progress['deferred_passages'],
-                         'verification':reviews,'dossiers':dossiers}.get(phase)
+                         'verification':reviews,'dossiers':dossiers,
+                         'listener_effects':progress.get('listener_effect_turns',0)}.get(phase)
             if completed is not None and completed<=total:
                 progress.update(completed=completed,total=total)
         return progress
@@ -329,7 +334,7 @@ def mode(store, policy, requested=None):
     return None
 
 
-def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
+def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None, *, listener_effects=None):
     from .dialogue_identity import for_rules
     from .local_text import DecisionTimeout
     from .planner import CAST_SOURCE_VOICE_FIT, RULES, SHARED_SPEECH_RULES
@@ -338,7 +343,8 @@ def prepare(store, doc, policy, mode, checkpoint=None, rule_revision=None):
     try:
         return enhanced_policy(store,doc,policy,checkpoint,
                                shared_speech=rules in SHARED_SPEECH_RULES,identity_revision=for_rules(rules),
-                               source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0))
+                               source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rules,0),
+                               listener_effects=listener_effects)
     except Error as error:
         if (mode!='auto' or checkpoint is not None and isinstance(error,DecisionTimeout)
                 or not error.code.startswith(('cast_analysis_','cast_cache_','local_text_'))):
@@ -2566,9 +2572,11 @@ def refresh_dossier_work(packets, receipt, changed):
 
 
 def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None, progress=None,
-                      packet_context=None):
-    from . import cast_actor, cast_claims, cast_persona, cast_scene
+                      packet_context=None, listener_effects=None):
+    from . import cast_actor, cast_claims, cast_listener, cast_persona, cast_scene
 
+    if listener_effects is not None and type(listener_effects) is not bool:
+        raise Error('cast_listener_choice', 'Choose true or false for listener-effect preparation.')
     ledger,actors,scenes = (receipt[name] for name in ('dossier','actors','scenes'))
     if packet_context is not None:
         dossier_packet_context({'profile':profile,'dossier':{'packet_context':packet_context}})
@@ -2609,12 +2617,17 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
             progress('scenes')
         cast_scene.complete(acquire,biographies,analysis,scenes,save)
         scenes['complete'] = True
+    if listener_effects is not None:
+        receipt.setdefault('listener_effects', {})['enabled'] = listener_effects
+    effects = receipt.get('listener_effects', {})
+    if cast_listener.enabled(effects):
+        cast_listener.complete(acquire,analysis,effects,save,progress)
 
 
 def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,identity_revision=None,
-                    source_voice_fit=0):
+                    source_voice_fit=0,listener_effects=None):
     """Acquire a stage-scoped runtime, checkpoint replies, then release it before synthesis."""
-    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_persona, cast_scene, embedding_setup
+    from . import cast_actor, cast_claims, cast_embeddings, cast_evidence, cast_listener, cast_persona, cast_scene, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .character_review import read_question
     from .dialogue_identity import REVISION as IDENTITY_REVISION
@@ -2665,6 +2678,21 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     # when a supplied recipe starts preparation without an existing checkpoint.
     # Explicit intent in the current recipe outranks an older cached request.
     provided = specified.get('analysis') if isinstance(specified,dict) else None
+    provided_effects = provided.get('listener_effects',{}) if isinstance(provided,dict) else {}
+    inherited_effects = inherited.get('listener_effects',{}) if isinstance(inherited,dict) else {}
+    effect_intent = provided_effects if 'enabled' in provided_effects else inherited_effects
+    if listener_effects is not None and type(listener_effects) is not bool:
+        raise Error('cast_listener_choice', 'Choose true or false for listener-effect preparation.')
+    effect_declared = listener_effects is not None or 'enabled' in effect_intent
+    effect_enabled = (cast_listener.enabled(effect_intent) if listener_effects is None else listener_effects)
+    previous_effects = deepcopy(saved.get('receipt',{}).get('listener_effects',effect_intent))
+    if effect_declared:
+        previous_effects['enabled'] = effect_enabled
+    if saved and previous_effects and previous_effects != saved['receipt'].get('listener_effects'):
+        updated = {**saved['receipt'], 'listener_effects':previous_effects}
+        saved = {**saved,'receipt':updated,'sha256':key(updated)}
+        if checkpoint:
+            writejson(checkpoint,saved,compact=True)
     provided_actors = provided.get('actors',{}) if isinstance(provided,dict) else {}
     requested_actors = (provided_actors if 'creative_casting_roles' in provided_actors else
                         inherited.get('actors',{}) if isinstance(inherited,dict) else {})
@@ -2698,6 +2726,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         if any(saved.get('source_voice_fit',0)<level<=source_voice_fit for level in (9,10,12,13)):
             # New portrayal evidence can alter a voice without changing its dossier.
             prior_actors['complete'] = False
+            finished = False
+    if finished and effect_enabled:
+        previous = saved['receipt']
+        projection = Analysis(doc,{**config,'analysis':{**previous,'sha256':key(previous)}},
+                              shared_speech=shared_speech,identity_revision=identity_revision,
+                              source_voice_fit=source_voice_fit)
+        if not cast_listener.is_complete(previous_effects,projection):
             finished = False
     receipt = saved.get('receipt') if finished else None
     if receipt is None:
@@ -2754,6 +2789,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                    'identity':identity,'decisions':partial.get('decisions',{}),
                    'runs':partial.get('runs',[]),'oversized':partial.get('oversized',[]),
                    'execution':partial.get('execution'),'dossier':ledger,'actors':actors,'scenes':scenes}
+        if previous_effects:
+            receipt['listener_effects'] = previous_effects
         timeout_splits = partial.get('timeout_splits',{})
         if timeout_splits:
             receipt['timeout_splits'] = timeout_splits
@@ -2907,7 +2944,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         verify_attributions(acquire(),passages,batch,recipe.context,receipt)
                         save('after_cast_source_identification')
 
-            if not actors.get('complete') or not scenes.get('complete'):
+            if (not actors.get('complete') or not scenes.get('complete')
+                    or effect_enabled and not cast_listener.is_complete(receipt.get('listener_effects',{}),analysis)):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
                 analysis.apply_role_merges()
                 if staged_retrieval and embedding and current and 'retrieval' not in receipt:

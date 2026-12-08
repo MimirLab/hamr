@@ -115,7 +115,7 @@ def review_pending(runtime,analysis,pending,receipt,context,save,progress):
 
 def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     """Reuse unchanged speaker decisions and character evidence packets."""
-    from . import cast_embeddings, embedding_setup
+    from . import cast_embeddings, cast_listener, embedding_setup
     from .cast_setup import active, verified_recipe, verify_cache
     from .local_text import LocalTextRuntime
 
@@ -130,7 +130,9 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
     pending = [] if actor_roles else (analysis.enhanced or {}).get('pending_attributions',[])
     packets = list(cast_analysis.dossier_packets(analysis,original))
     changed = cast_analysis.missing_dossier_roles(packets,original)
-    if not (changed or pending or actor_roles):
+    effects = original.get('listener_effects',{})
+    effect_pending = cast_listener.enabled(effects) and not cast_listener.is_complete(effects,analysis)
+    if not (changed or pending or actor_roles or effect_pending):
         return config
     profile = (active(store) or {}).get('identity')
     binding = checkpoint_binding(doc.json(),config,rules,profile)
@@ -234,7 +236,8 @@ def refresh(store, doc, config, rules, checkpoint, *, actor_roles=()):
             cast_analysis.refresh_dossier_work(packets,receipt,changed)
             prior = receipt.get('last_dossier_repair',{}).get('roles',())
             receipt['last_dossier_repair'] = {'roles':sorted(changed|set(prior)),'profile':profile}
-        if changed or not (receipt['actors'].get('complete') and receipt['scenes'].get('complete')):
+        if (changed or not (receipt['actors'].get('complete') and receipt['scenes'].get('complete'))
+                or effect_pending):
             cast_analysis.complete_dossiers(acquire,analysis,packets,receipt,save,profile=profile,progress=progress)
     save(complete=True)
     fault('after_cast_dossier_repair')

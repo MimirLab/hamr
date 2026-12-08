@@ -946,6 +946,12 @@ class Analysis:
                              and proposal['status'] in ('context_limit','local_text_reply')
                              else 'actor_proposal')
                     dossiers.setdefault(role,{})[field] = proposal
+        listener_direction = None
+        if effects := receipt.get('listener_effects'):
+            from . import cast_listener
+
+            if cast_listener.enabled(effects):
+                listener_direction = cast_listener.project(self,utterances,effects)
         source_reports = self.discovery['identity_revision']>=12
         scenes = receipt.get('scenes') if biographies else None
         if scenes or source_reports:
@@ -1033,6 +1039,7 @@ class Analysis:
                 'source_sha256':self.document.source_sha256,
                 'roles':[roles[role] for role in sorted(roles)], 'fallbacks':self.fallbacks,
                 'dossiers':{**dossiers,**displayed_dossiers},
+                **({'listener_direction':listener_direction} if listener_direction else {}),
                 'voice_allocation':allocation,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
                 'quotation_fragments':self.discovery['quotation_fragments'],
@@ -1128,7 +1135,17 @@ def annotate_performance(plan, document, *, owned_focus=False, context_version=1
         summary['candidates'] += 1
         summary['bound'] = False
 
+    has_listener_effects = any(unit['cast'].get('listener_effect')
+                               or unit.get('performance_candidate',{}).get('listener_effect')
+                               for unit in plan['utterances'])
+    if summary is None and has_listener_effects:
+        summary = plan['performance'] = candidate_summary(mode,0,registry_sha,context_version=context_version,
+                                                           automatic_prose=automatic_prose)
     if summary:
         from .cast_scene import compose
 
         compose(plan,document,registry,disabled)
+        if has_listener_effects:
+            from . import cast_listener
+
+            cast_listener.compose(plan,document,registry,disabled)
