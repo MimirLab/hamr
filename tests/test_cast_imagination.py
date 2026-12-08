@@ -225,6 +225,25 @@ def test_native_actor_pipeline_and_inspector_use_the_same_creative_persona():
     cast_actor.complete(lambda:pytest.fail('A completed actor generated again.'),
                         [('mira',bio)],source,ledger,lambda *_:None)
 
+
+def test_reference_frame_is_explicit_and_reuses_the_existing_actor_without_model_calls():
+    from audiobook import cast_reference
+
+    source=graph();_,bio,_=inputs();model=Model()
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
+    before=deepcopy((ledger,bio));calls=len(model.calls)
+    options={'source_age':True,'source_voice_fit':27,'casting_inference':True}
+    plain=cast_actor.inspect(source.roles['mira'],bio,ledger,**options)
+    framed=cast_actor.inspect(source.roles['mira'],bio,ledger,character_frame=True,**options)
+    assert (ledger,bio)==before and len(model.calls)==calls
+    assert framed['profile']==plain['profile']
+    assert framed['reference_direction'].endswith(plain['reference_direction'])
+    assert CONCEPT['archetype'] in framed['reference_direction']
+    assert framed['input_sha256']!=plain['input_sha256']
+    assert cast_reference.reference_fields(framed,42)['instruction']==framed['reference_direction']
+    assert cast_actor.inspect(source.roles['mira'],bio,ledger,**options)==plain
+
 def test_concept_drift_holds_the_actor_for_review():
     source=graph();_,bio,_=inputs();model=Model(fidelity='drift')
     ledger={'revision':cast_actor.REVISION,'profiles':{}}

@@ -1994,7 +1994,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
             name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=(),
-            casting_inference=False,casting_setting=''):
+            casting_inference=False,casting_setting='',character_frame=False):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     casting_inference = casting_inference or creative_enabled(ledger,role['id'])
@@ -2081,7 +2081,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
         offset = reference.get('reference_seed_offset',0)+recast['reference_seed_offset']
         reference['reference_seed_offset'] = offset
         input_sha = key([input_sha,'recast',recast['generation'],offset])
-    return {'status':'proposed','input_sha256':input_sha,'profile':profile,
+    proposal = {'status':'proposed','input_sha256':input_sha,'profile':profile,
             **({'creative_casting':projection['creative_casting']} if 'creative_casting' in projection else {}),
             **({'casting_inference_revision':projection['casting_inference_revision']} if casting_inference else {}),
             **reference,
@@ -2099,3 +2099,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             **({'portrayal_gesture':row['portrayal_gesture']} if 'portrayal_gesture' in row else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
+    if character_frame:
+        from .cast_character_frame import apply
+
+        return apply(proposal,role)
+    return proposal
