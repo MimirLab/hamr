@@ -1,0 +1,2 @@
+# Exact qualified CUDA package versions; install from the verified local wheelhouse.
+sox==1.5.0 --hash=sha256:12c7be5bb1f548d891fe11e82c08cf5f1a1d74e225298f60082e5aeb2469ada0
