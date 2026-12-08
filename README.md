@@ -237,7 +237,7 @@ The sizes below are the engine and its weights. Checker setup adds approximately
 
 ³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the four profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
 
-F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). `hamr profiles` lists native CUDA and MLX under research. Those paths still need setup adapters.
+F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). `hamr profiles` lists native CUDA and MLX under research. An experimental [staged CUDA adapter](docs/ENGINES.md#rtx-5090-cuda-trial) can verify and activate an existing isolated Linux RTX 5090 installation with `hamr setup --cuda-stage`. Automatic CUDA acquisition and selection, and an MLX setup adapter, remain open.
 
 As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available. Q4 on a 4 GiB card will be tight. Start small on integrated graphics. For CPU rendering, follow `hamr doctor` to choose a profile that fits current system memory. An open game or another model can change its recommendation.
 

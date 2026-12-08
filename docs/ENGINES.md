@@ -97,6 +97,8 @@ hamr --home cuda-control setup --cuda-stage /path/to/staged-breeze --engine-only
 
 The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` to set up the offline speech checker through the same setup command. Staging and automatic selection remain separate work.
 
+The pinned Qwen tokenizer package can print `SoX could not be found!` during import. Its eagerly imported 25 Hz tokenizer uses Python SoX for an external normalization command; the bundled Breeze tokenizer selects the 12 Hz implementation. The staged 12 Hz recipe has completed design and clone requests with that warning present. Check the worker's actual readiness and request/PCM receipts when diagnosing startup. The separate 25 Hz normalization path still needs an external SoX installation and its own qualification.
+
 In a short two-chapter test, Hamr generated and verified an actor reference on CUDA. After a forced process exit, it preserved the reference and the first committed clip byte for byte and rendered all nine passages. A recheck of the same recordings resolved an article disagreement. The remaining compound-word check still holds M4B publication.
 
 ## Compare two builds
