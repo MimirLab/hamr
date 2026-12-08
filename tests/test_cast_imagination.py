@@ -177,3 +177,14 @@ def test_incomplete_persona_or_truncated_delivery_does_not_reach_an_actor(change
     assert ledger['profiles']['mira']['error']=='creative_casting_review'
     assert 'design' not in ledger['profiles']['mira']
 
+
+def test_a_complete_portrait_can_end_with_a_quoted_image():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class Quoted(Model):
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait','speaking_direction'}:
+                return {**PERSONA,'portrait':PERSONA['portrait']+' She calls that her “invisible crown.”'},{}
+            return super().decide(messages,schema,tokens)
+    persona,_=cast_imagination.expand(Quoted(),prepared,CONCEPT)
+    assert persona['portrait'].endswith('crown.”')
+

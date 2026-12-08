@@ -55,7 +55,7 @@ def bounded_text(value,limit):
 
 def complete_prose(value,limit,minimum):
     return (bounded_text(value,limit) and len(value.split())>=minimum
-            and value.rstrip()[-1] in '.!?…')
+            and value.rstrip().rstrip('\"\'”’»').rstrip()[-1:] in ('.','!','?','…'))
 
 
 def material(role,biography,projection):

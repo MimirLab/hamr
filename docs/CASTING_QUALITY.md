@@ -12,5 +12,7 @@ This is a development requirement. Current prompts and evaluators that reject cr
 
 The development actor-preparation API supports `cast_actor.complete(..., creative_casting=True)`. It saves a concept, an expanded synthetic persona and a separate conceptual-fidelity review, then carries the approved creative interpretation into acoustic design and phrasing. The native inspector exposes that artifact as `creative_casting`. Literal dossier claims remain separate. Each stage resumes independently; changed source or prompts start a new generation while retaining the earlier one. Explicitly selected actors stay pinned. A proposal judged to drift remains pending review.
 
+Creative-stage development also checks output completeness: a character name by itself or a paragraph cut off mid-sentence is not a usable actor portrait. Keep these failures pending without discarding completed earlier stages. This is a formatting requirement, independent of whether the portrait invents details. A model's own fidelity approval does not establish that a cast is ready for the listener; qualify recognizable character, transfer across roles and actual Breeze performances before bulk publication.
+
 This stage is opt-in during qualification. Its flag is saved in the actor ledger as `creative_casting_revision: 1`; old jobs keep their existing recipe. Conceptual fit, transfer to the intended local models and actual speech still require evaluation before broader activation.
 
