@@ -32,12 +32,13 @@ class Model:
         if fields=={'portrait'}:
             assert state['casting_concept']==CONCEPT
             return deepcopy(PERSONA),{}
-        if fields=={'fidelity','coherence','dominant_impression'}:
+        if fields in ({'conflicts','coherence','dominant_impression'}, {'coherence','dominant_impression'}):
             assert state['proposed_casting']=={'concept':CONCEPT,'persona':PERSONA}
             assert 'casting_concept' not in state
             assert 'Invented details' in messages[0]['content']
-            return {'fidelity':self.fidelity,'coherence':'coherent',
-                    'dominant_impression':'Playful and generous mischief.'},{}
+            return {**({'conflicts':list(state['character_anchors'])[:1] if self.fidelity=='drift' else []}
+                       if 'conflicts' in fields else {}),
+                    'coherence':'coherent','dominant_impression':'Playful and generous mischief.'},{}
         if fields=={'culture','basis','cue'}:
             return {'culture':'General American','basis':'setting','cue':'Test actor setting.'},{}
         if fields=={'placement','cue'}:
@@ -105,6 +106,84 @@ def test_name_only_material_gets_a_creative_persona():
     assert prepared['state']['character_material']=={}
     entry={};cast_imagination.complete(Model,prepared,entry,lambda *_:None)
     assert cast_imagination.ready(entry,prepared)
+
+
+def test_name_only_review_has_no_expected_temperament_to_reject_an_invention_against():
+    role,bio,projection=inputs();bio['claims']=[]
+    projection.update(casting_names=['Mira'],casting_setting={'title':'A fantastic adventure'})
+    prepared=cast_imagination.material(role,bio,projection)
+    class SparseReviewer:
+        def decide(self,messages,schema,tokens):
+            state=json.loads(messages[1]['content'])
+            assert state['character_anchors']=={}
+            assert set(schema['properties'])=={'coherence','dominant_impression'}
+            return {'coherence':'coherent','dominant_impression':'An inventive wandering tinkerer.'},{}
+    verdict,_=cast_imagination.review(SparseReviewer(),prepared,CONCEPT,PERSONA)
+    assert verdict['fidelity']=='fit' and verdict['conflicts']==[]
+
+
+def test_sparse_creative_freedom_still_requires_a_coherent_persona():
+    role,bio,projection=inputs();bio['claims']=[]
+    prepared=cast_imagination.material(role,bio,projection)
+    class Incoherent(Model):
+        def decide(self,messages,schema,tokens):
+            reply,observed=super().decide(messages,schema,tokens)
+            if 'coherence' in reply:reply['coherence']='incoherent'
+            return reply,observed
+    entry={};cast_imagination.complete(Incoherent,prepared,entry,lambda *_:None)
+    assert not cast_imagination.ready(entry,prepared)
+
+
+@pytest.mark.parametrize('constraint,value',[
+    ('edition_direction','A patient adult woman.'),
+    ('body',{'name':'minotaur','sources':['printed']}),
+    ('narrated_ages',{'older':['printed']}),
+    ('printed_pronunciation',[{'accent':'Japanese English'}]),
+])
+def test_sparse_material_retains_explicit_actor_constraints(constraint,value):
+    role,bio,projection=inputs();bio['claims']=[];projection[constraint]=value
+    prepared=cast_imagination.material(role,bio,projection)
+    class ContradictionReviewer:
+        def decide(self,messages,schema,tokens):
+            state=json.loads(messages[1]['content'])
+            anchor='constraint:'+constraint
+            assert state['character_anchors']=={anchor:value}
+            assert schema['properties']['conflicts']['items']['enum']==[anchor]
+            return {'conflicts':[anchor],'coherence':'coherent',
+                    'dominant_impression':'A coherent but incompatible character.'},{}
+    verdict,_=cast_imagination.review(ContradictionReviewer(),prepared,CONCEPT,PERSONA)
+    assert verdict['fidelity']=='drift'
+
+
+def test_transient_hypothetical_and_unknown_traits_do_not_limit_persona_invention():
+    role,bio,projection=inputs();quality=bio['claims'][0]
+    bio['claims']=[{**quality,'id':'scene','statement':'Mira winced in pain.','scope':'episode'},
+                   {**quality,'id':'possible','statement':'Mira could become angry.','stance':'hypothetical'},
+                   {**quality,'id':'uncertain','statement':'Mira may be shy.','stance':'uncertain'},
+                   {**quality,'id':'ability','statement':'Mira knows the magical Axioms.','facet':'knowledge'}]
+    prepared=cast_imagination.material(role,bio,projection)
+    assert not prepared['review_anchors']
+    assert len(prepared['state']['character_material'])==4
+
+
+def test_merged_categories_cannot_promote_a_temporary_trait_to_a_personality_rule():
+    role,bio,projection=inputs();quality=bio['claims'][0]
+    bio['claims']=[{**quality,'id':'temporary','scope':'episode'},
+                   {**quality,'id':'reclassified','facet':'knowledge'}]
+    prepared=cast_imagination.material(role,bio,projection)
+    assert len(prepared['state']['character_material'])==1
+    assert not prepared['review_anchors']
+
+
+@pytest.mark.parametrize('conflicts',[['imaginary'],['c1','c1'],['c1','c1','c1','c1'],[{}],None])
+def test_a_review_cannot_invent_or_duplicate_a_character_conflict(conflicts):
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class InvalidReviewer:
+        def decide(self,*_):
+            return {'conflicts':conflicts,'coherence':'coherent',
+                    'dominant_impression':'A playful traveler.'},{}
+    with pytest.raises(Error,match='creative casting review'):
+        cast_imagination.review(InvalidReviewer(),prepared,CONCEPT,PERSONA)
 
 def graph(selected=False):
     role={'id':'mira','label':'Mira'}
