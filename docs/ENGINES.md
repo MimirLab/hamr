@@ -91,11 +91,21 @@ With the same narration text, reference and seed, this configuration produced 43
 
 A locally staged CUDA adapter uses this configuration through Hamr's engine session. It starts Breeze in a dedicated Python environment, verifies the pinned code and model files, and requires 27 GiB of free memory on the RTX 5090 before loading the model. Hamr verifies the request, reference and returned PCM before committing a take.
 
+Managed acquisition uses the same adapter and runtime settings:
+
+```sh
+hamr setup --profile cuda-bf16-fast-decode --engine-only
+```
+
+This experimental profile needs Linux x86_64, an RTX 5090, `uv` and Git. It acquires the pinned checkout, complete model and 109 hash-locked package artifacts in an isolated CPython 3.12.16 environment. The source-only SoX Python wrapper is built from its pinned archive using the locked tools. Cache reuse verifies artifact hashes and the installed package inventory; an older ready marker alone cannot approve changed packages. Failed dependency validation clears that candidate's ready marker so the next setup can rebuild from verified assets. Existing active settings remain in place until the native device and complete speech check pass. The installer does not stop other applications to free VRAM.
+
+The CPU-only managed reconstruction reproduced the earlier qualified source, model and complete package inventory exactly. Fresh managed-install GPU activation and automatic CUDA recommendation remain qualification work. Current CPU/Vulkan recommendations stay in place. To reuse a local cache, pass `--cache DIRECTORY` with `official-source`, `official-weights` and optionally `wheelhouse` inside it. Keep managed assets available for jobs pinned to them. Repeat setup reuses verified downloads and a completed environment. The printed artifact download total excludes the additional managed Python and Git checkout.
+
 ```sh
 hamr --home cuda-control setup --cuda-stage /path/to/staged-breeze --engine-only
 ```
 
-The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` to set up the offline speech checker through the same setup command. Staging and automatic selection remain separate work.
+The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` from either setup command to install the offline speech checker too.
 
 The pinned Qwen tokenizer package can print `SoX could not be found!` during import. Its eagerly imported 25 Hz tokenizer uses Python SoX for an external normalization command; the bundled Breeze tokenizer selects the 12 Hz implementation. The staged 12 Hz recipe has completed design and clone requests with that warning present. Check the worker's actual readiness and request/PCM receipts when diagnosing startup. The separate 25 Hz normalization path still needs an external SoX installation and its own qualification.
 

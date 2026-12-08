@@ -55,7 +55,7 @@ def test_missing_linked_loader_does_not_suggest_cpu_will_fix_it():
     data=host(vulkan='unavailable'); data['vulkan']['loader_found']=False
     result=hardware.advise(data,catalog())
     assert result['recommended_profile'] is None
-    assert all(p['compatibility']=='unavailable' and 'loader library' in p['reasons'][0] for p in result['profiles'] if p['implemented'])
+    assert all(p['compatibility']=='unavailable' and 'loader library' in p['reasons'][0] for p in result['profiles'] if p['implemented'] and p['runtime']=='hoppou')
 
 
 def test_no_identified_gpu_with_unknown_probe_prefers_cpu():
@@ -137,7 +137,8 @@ def test_every_model_has_cpu_and_vulkan_choices_with_bound_download_sizes():
     assert timed['quote_guidance']==timed['narration_conditioning']==1
     assert set(previous['profiles'])==timed_profiles and previous['sha256']!=timed['sha256']
     terms = next(f['bytes'] for f in records['packages']['official']['files'] if f['path']=='LICENSE')
-    assert sum(r['implemented'] for r in rows) == 9
+    assert sum(r['implemented'] for r in rows if r['runtime']=='hoppou') == 9
+    assert mapping['cuda-bf16-fast-decode']['implemented']
     for variant in ('f16','q8','q6','q4'):
         gpu, cpu = mapping['vulkan-'+variant],mapping['cpu-'+variant]
         assert gpu['implemented'] and cpu['implemented']

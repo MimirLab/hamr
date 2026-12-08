@@ -620,7 +620,9 @@ def dispatch(argv=None):
             from .backend import CATALOG
             from .hardware import profile_catalog
             c=loadjson(CATALOG);rows=profile_catalog(c)
-            if jm:emit({'schema_version':1,'profiles':rows,'implemented_runtime':'hoppou','automatic_selection':False},True)
+            if jm:emit({'schema_version':1,'profiles':rows,'implemented_runtime':'hoppou',
+                        'implemented_runtimes':sorted({r['runtime'] for r in rows if r['implemented']}),
+                        'automatic_selection':False},True)
             else:
                 print_profiles(rows)
                 print('\nResearch catalog only (no setup adapter in this build):')

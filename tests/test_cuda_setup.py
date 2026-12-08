@@ -2,10 +2,12 @@ from contextlib import closing
 import json
 from pathlib import Path
 import subprocess
+import sys
+from types import SimpleNamespace
 
 import pytest
 
-from audiobook import backend, cuda_setup, cuda_speech
+from audiobook import backend, cli, cuda_setup, cuda_speech, hardware
 from audiobook.core import Error, Store, digest, loadjson, writejson
 
 
@@ -64,9 +66,9 @@ def test_asset_staging_preserves_active_engine_and_reuses_pins(installation):
     for _,command,environment in commands:
         assert Path(environment['UV_CACHE_DIR']).is_relative_to(root)
         assert Path(environment['TMPDIR']).is_relative_to(root)
-        if command[-1]==cuda_setup.PROBE:
+        if cuda_setup.PROBE in command:
             assert environment['CUDA_VISIBLE_DEVICES']==''
-    first=list(calls);calls.clear()
+    calls.clear()
     assert cuda_setup.provision(store)==root
     assert not any(c[0]=='download' for c in calls)
     assert not any(c[0]=='command' and 'venv' in c[1] for c in calls)
@@ -78,7 +80,7 @@ def test_failed_dependency_probe_never_marks_assets_ready_or_changes_engine(inst
     store,original,calls=installation
     execute=cuda_setup.execute
     def fail_probe(command,*args,**kwargs):
-        if command[-1]==cuda_setup.PROBE:
+        if cuda_setup.PROBE in command:
             raise Error('cuda_setup_failed','Controlled import failure')
         return execute(command,*args,**kwargs)
     monkeypatch.setattr(cuda_setup,'execute',fail_probe)
@@ -91,6 +93,106 @@ def test_failed_dependency_probe_never_marks_assets_ready_or_changes_engine(inst
     root=cuda_setup.provision(store)
     assert (root/'cuda-assets-ready.json').is_file()
     assert len([c for c in calls if c[0]=='download'])==downloads
+
+
+def test_ready_environment_reuse_does_not_require_another_installations_disk_budget(installation,monkeypatch):
+    store,_,calls=installation
+    root=cuda_setup.provision(store)
+    monkeypatch.setattr(cuda_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=2*1024**3))
+    calls.clear()
+    assert cuda_setup.provision(store)==root
+    assert not any(c[0]=='command' and 'venv' in c[1] for c in calls)
+
+
+def test_failed_reuse_validation_clears_the_ready_marker_and_next_setup_rebuilds(installation,monkeypatch):
+    store,original,calls=installation
+    root=cuda_setup.provision(store);execute=cuda_setup.execute
+    def changed(command,*args,**kwargs):
+        if cuda_setup.PROBE in command:
+            raise Error('cuda_setup_failed','Pinned inventory changed')
+        return execute(command,*args,**kwargs)
+    monkeypatch.setattr(cuda_setup,'execute',changed)
+    with pytest.raises(Error,match='Pinned inventory'):
+        cuda_setup.provision(store)
+    assert not (root/'cuda-assets-ready.json').exists()
+    assert (store.root/'settings.json').read_bytes()==original
+    calls.clear();monkeypatch.setattr(cuda_setup,'execute',execute)
+    assert cuda_setup.provision(store)==root
+    assert any(c[0]=='command' and 'venv' in c[1] for c in calls)
+    assert not any(c[0]=='download' for c in calls)
+    assert (root/'cuda-assets-ready.json').exists()
+
+
+def test_dependency_probe_rejects_an_unpinned_inventory_before_cuda_imports():
+    result=subprocess.run([sys.executable,'-I','-c',cuda_setup.PROBE,'{}'],capture_output=True,text=True,timeout=30)
+    assert result.returncode and 'Pinned CUDA package inventory changed.' in result.stderr
+
+
+@pytest.mark.parametrize('verified',[True,False])
+def test_managed_profile_uses_the_existing_speech_verification_and_activation_gate(tmp_path,monkeypatch,capsys,verified):
+    root=tmp_path/'ordinary setup';cache=tmp_path/'cached assets';stage=tmp_path/'managed CUDA'
+    with closing(Store(root).db):
+        writejson(root/'settings.json',{'profile':'previous engine'})
+    original=(root/'settings.json').read_bytes();events=[]
+    monkeypatch.setattr(cuda_speech,'require_host',lambda:events.append('host'))
+    def provision(store,progress,selected_cache):
+        assert store.root==root and selected_cache==cache
+        assert (root/'settings.json').read_bytes()==original
+        events.append('assets');return stage
+    monkeypatch.setattr(cuda_setup,'provision',provision)
+    monkeypatch.setattr(cuda_speech,'local_identity',lambda directory:{
+        'profile':cuda_speech.PROFILE,'adapter':cuda_speech.ADAPTER,'model':str(stage/'official-weights')})
+    class Trial:
+        def __init__(self,store,identity):self.health={'actual_device':cuda_speech.DEVICE}
+        def __enter__(self):events.append('opened');return self
+        def __exit__(self,*args):events.append('closed')
+        def speech(self,text):
+            assert (root/'settings.json').read_bytes()==original
+            return b'pcm',{'actual_device':cuda_speech.DEVICE,'request':{'transport':cuda_speech.ADAPTER},
+                           'completion':{'request_and_pcm_verified':verified}}
+    monkeypatch.setattr(backend,'Engine',Trial)
+    status=cli.main(['--home',str(root),'setup','--profile',cuda_speech.PROFILE,
+                     '--cache',str(cache),'--engine-only','--json'])
+    result=json.loads(capsys.readouterr().out)
+    assert events==['host','assets','opened','closed']
+    if verified:
+        assert status==0 and loadjson(root/'settings.json')==result['identity']
+    else:
+        assert status==2 and result['error']['code']=='device_unverified'
+        assert (root/'settings.json').read_bytes()==original
+
+
+def test_managed_profile_rejects_current_gpu_memory_pressure_before_acquisition(tmp_path,monkeypatch):
+    def busy():raise Error('insufficient_memory','Not enough free VRAM')
+    monkeypatch.setattr(cuda_speech,'require_host',busy)
+    monkeypatch.setattr(cuda_setup,'provision',lambda *args:pytest.fail('Acquired assets before GPU admission'))
+    with closing((store:=Store(tmp_path/'state')).db),pytest.raises(Error) as error:
+        backend.setup(store,cuda_speech.PROFILE)
+    assert error.value.code=='insufficient_memory'
+    assert not (store.root/'settings.json').exists()
+
+
+@pytest.mark.parametrize('changed',[{'runtime':'other'}, {'packages':['different weights']},
+                                    {'settings':{'device':'cuda','parallel':2}}])
+def test_managed_profile_requires_the_catalogs_exact_native_recipe(changed):
+    row={'id':cuda_speech.PROFILE,'runtime':'official-cuda','packages':['official'],
+         'settings':{'device':'cuda','parallel':1},**changed}
+    with pytest.raises(Error) as error:
+        backend.setup_profile(cuda_speech.PROFILE,{'profiles':[row]})
+    assert error.value.code=='unsupported_profile'
+
+
+@pytest.mark.parametrize('free,expected',[(32,'likely'),(26,'insufficient_memory'),(None,'tentative')])
+def test_cuda_advice_uses_its_device_and_memory_without_a_vulkan_requirement(free,expected):
+    catalog=loadjson(backend.CATALOG)
+    host={'system':'Linux','arch':'x86_64','cpu_avx2':False,'ram_available_bytes':24*hardware.GIB,
+          'gpus':[{'name':'NVIDIA GeForce RTX 5090','available_vram_bytes':None if free is None else free*hardware.GIB}],
+          'vulkan':{'status':'unavailable','loader_found':False,'reason':'fixture'}}
+    advice=hardware.advise(host,catalog)
+    row=next(r for r in advice['profiles'] if r['id']==cuda_speech.PROFILE)
+    assert row['implemented'] and row['compatibility']==expected
+    assert row['precision']=='BF16' and row['settings']=={'device':'cuda','parallel':1}
+    assert advice['recommended_profile'] is None
 
 
 def git(path,*args):

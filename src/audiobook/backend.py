@@ -200,9 +200,12 @@ def verified_runtime(root,archive,archive_sha,variant,progress,*,program='breeze
 def setup_profile(profile, catalog=None):
     catalog = loadjson(CATALOG) if catalog is None else catalog
     entry = next((row for row in catalog['profiles'] if row['id']==profile),None)
-    if not entry or entry['runtime']!='hoppou':
+    native_cuda = bool(entry and profile==cuda_speech.PROFILE and entry['runtime']=='official-cuda'
+                       and entry['packages']==['official']
+                       and entry['settings']=={'device':'cuda','parallel':1})
+    if not entry or (entry['runtime']!='hoppou' and not native_cuda):
         raise Error('unsupported_profile',f'Backend profile {profile!r} is unknown or catalog-only in this build.',
-                    'Run hamr profiles for the built-in CPU/Vulkan model choices; selecting one downloads '
+                    'Run hamr profiles for the implemented CPU, Vulkan and CUDA choices; selecting one downloads '
                     'its pinned runtime and weights.')
     return entry
 
@@ -221,10 +224,13 @@ def _activate_backend(store, result, before_activate, before_ocr_activate):
     return result
 
 
-def setup_cuda(store,directory,*,progress=None,before_activate=None,before_ocr_activate=None):
-    """Activate a user-staged CUDA runtime through the normal engine and setup gate."""
+def setup_cuda(store,directory=None,*,cache=None,progress=None,before_activate=None,before_ocr_activate=None):
+    """Acquire or import CUDA assets, then verify speech before activating them."""
     with store.lock('pipeline'), store.lock():
         cuda_speech.require_host()
+        if directory is None:
+            from .cuda_setup import provision
+            directory = provision(store,progress,cache)
         if progress: progress.stage('Checking the staged CUDA environment and model files')
         identity = {**cuda_speech.local_identity(directory),'sample_rate':RATE,
                     'qualification':'experimental','runtime_platform':'linux_x86_64',
@@ -237,7 +243,7 @@ def setup_cuda(store,directory,*,progress=None,before_activate=None,before_ocr_a
             if (proof.get('actual_device')!=cuda_speech.DEVICE
                     or proof.get('request',{}).get('transport')!=cuda_speech.ADAPTER
                     or proof.get('completion',{}).get('request_and_pcm_verified') is not True):
-                raise Error('device_unverified','The staged CUDA adapter did not verify its speech check.')
+                raise Error('device_unverified','The CUDA adapter did not verify its speech check.')
         result = {'schema_version':1,'profile':identity['profile'],'health':health,'identity':identity,
                   'model_terms':str(Path(identity['model'])/'LICENSE'),
                   'runtime_platform':identity['runtime_platform']}
@@ -250,6 +256,9 @@ def setup(store,profile,cache=None,*,progress=None,before_activate=None,before_o
 
     c = loadjson(CATALOG)
     p = setup_profile(profile,c)
+    if profile==cuda_speech.PROFILE:
+        return setup_cuda(store,cache=cache,progress=progress,before_activate=before_activate,
+                          before_ocr_activate=before_ocr_activate)
     variant=runtime_key(platform.system(),platform.machine())
     if variant is None or variant not in c['runtimes']['hoppou']:
         raise Error('unsupported_platform','This speech runtime is available for x86_64 Linux and Windows.','Run hamr profiles to see the supported builds and research candidates.')

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import json
 from .runtime_catalog import runtime_key
+from .core import loadjson
 
 GIB = 1024 ** 3
 UPSTREAM = 'https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/4110a9fff4e47d4d1ba850d92d81f3ba86bf39c6/README.md#weights'
@@ -226,7 +227,20 @@ def profile_catalog(catalog, host=None):
     result = []
     for entry in catalog['profiles']:
         row = {**entry, 'implemented': entry['runtime'] == 'hoppou' and entry['id'] in BUDGETS}
-        if row['implemented']:
+        if entry['id']=='cuda-bf16-fast-decode' and entry['runtime']=='official-cuda':
+            from .cuda_setup import ASSETS
+            from .cuda_speech import DEVICE_BYTES
+            row.update(implemented=True, platforms=['Linux x86_64 with NVIDIA GeForce RTX 5090'],
+                       precision='BF16',estimated_peak_vram_gib=[DEVICE_BYTES/GIB,DEVICE_BYTES/GIB],
+                       estimated_peak_system_ram_gib=[12,20],
+                       memory_basis='27 GiB device admission follows the measured staged CUDA recipe; host RAM is an unmeasured planning estimate.',
+                       download_bytes=loadjson(ASSETS)['payload_bytes']+catalog['packages']['official']['payload_bytes'],
+                       additional_downloads='Managed Python and the pinned Git checkout are additional.',
+                       tradeoff='Native BF16 CUDA with eager prefill and accelerated decoding; RTX 5090 only. Setup verifies speech before activation.',
+                       testing_status='implemented_experimental',
+                       testing_evidence='Pinned staged CUDA speech controls and an exact managed-environment reconstruction; fresh GPU activation remains a setup gate.',
+                       memory_source='Local pinned RTX 5090 controls; see docs/ENGINES.md#rtx-5090-cuda-trial.',tensor_recipe=None)
+        elif row['implemented']:
             runtime = hoppou_archives(runtime_variants,asset_variant,entry['id'])[0]
             vram, ram, precision, tradeoff, tested = BUDGETS[row['id']]
             package = entry['packages'][0]
@@ -256,6 +270,35 @@ def profile_catalog(catalog, host=None):
     return result
 
 
+def cuda_advice(host, row):
+    reasons = []
+    status = 'likely'
+    gpu = next((g for g in host['gpus'] if g['name']=='NVIDIA GeForce RTX 5090'),None)
+    if host['system']!='Linux' or host['arch']!='x86_64':
+        return 'unsupported',['The native CUDA recipe requires Linux x86_64.']
+    if gpu is None:
+        return 'unsupported',['The native CUDA recipe requires an NVIDIA GeForce RTX 5090.']
+    free = gpu.get('available_vram_bytes')
+    if free is None:
+        status = 'tentative'
+        reasons.append('Free CUDA device memory is unknown; setup checks the actual device before loading.')
+    else:
+        reasons.append(f'{free/GIB:.1f} GiB observed free VRAM; the CUDA recipe requires 27 GiB.')
+        if free<row['estimated_peak_vram_gib'][0]*GIB:
+            status = 'insufficient_memory'
+    ram = host.get('ram_available_bytes')
+    low, high = row['estimated_peak_system_ram_gib']
+    if ram is None:
+        if status=='likely':status = 'tentative'
+        reasons.append('Available system RAM is unknown.')
+    else:
+        reasons.append(f'{ram/GIB:.1f} GiB system RAM available; {low:g}–{high:g} GiB is an unmeasured planning range.')
+        if ram<low*GIB:status = 'insufficient_memory'
+        elif ram<high*GIB and status=='likely':status = 'tentative'
+    reasons.append('Setup verifies the pinned CUDA device, runtime and speech. Existing CPU/Vulkan automatic choices remain in place.')
+    return status,reasons
+
+
 def advise(host, catalog):
     profiles = profile_catalog(catalog,host)
     warnings = []
@@ -278,6 +321,10 @@ def advise(host, catalog):
         warnings.append('Free dedicated VRAM is unknown or shared with system RAM; memory fit cannot be established.')
     for row in profiles:
         if not row['implemented']:
+            continue
+        if row['id']=='cuda-bf16-fast-decode':
+            status,reasons = cuda_advice(host,row)
+            row.update(compatibility=status,reasons=reasons)
             continue
         reasons = []
         status = 'likely'

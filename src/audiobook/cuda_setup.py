@@ -1,7 +1,9 @@
 """Acquire the isolated, pinned official CUDA runtime without activating speech."""
+import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import subprocess
 
@@ -13,7 +15,10 @@ LOCK = ASSETS.with_name('cuda-runtime.lock')
 SOURCE_LOCK = ASSETS.with_name('cuda-runtime-source.lock')
 ENVIRONMENT_BYTES = 18 * 1024**3
 PROBE = """
-import sys
+import sys,json,re,importlib.metadata as metadata
+normalize = lambda name: re.sub(r'[-_.]+','-',name).lower()
+actual = {normalize(d.metadata['Name']):d.version for d in metadata.distributions()}
+assert actual == json.loads(sys.argv[1]), 'Pinned CUDA package inventory changed.'
 import torch, torchaudio, transformers, qwen_tts, fastapi, uvicorn, multipart
 assert sys.version_info[:3] == (3,12,16)
 assert torch.__version__ == '2.9.1+cu128' and torch.version.cuda == '12.8'
@@ -124,9 +129,13 @@ def provision(store, progress=None, cache=None):
         current = root
         for part in relative.parts:
             current = owned_directory(current/part)
+    python = root/'python/bin/python'
+    ready = root/'cuda-assets-ready.json'
+    install_environment = not ready.is_file() or loadjson(ready)!=pinned or not python.is_file()
     needed = sum(remaining_bytes(item['url'], target, item['sha256'], item['bytes'])
                  for item, target, cached in items if not cached or not cached.is_file())
-    if shutil.disk_usage(root).free < needed+ENVIRONMENT_BYTES:
+    headroom = ENVIRONMENT_BYTES if install_environment else 1024**3
+    if shutil.disk_usage(root).free < needed+headroom:
         raise Error('disk_space', 'Insufficient headroom for the isolated CUDA installation.',
                     'Free space on the Hamr state filesystem; verified assets remain reusable.')
     environment = {**os.environ, 'UV_CACHE_DIR':str(root/'uv-cache'),
@@ -143,9 +152,7 @@ def provision(store, progress=None, cache=None):
         acquire(item['url'], target, item['sha256'], item['bytes'],
                 **({'progress':progress} if progress else {}))
     writejson(root/'official-weights-verified.json', package)
-    python = root/'python/bin/python'
-    ready = root/'cuda-assets-ready.json'
-    if not ready.is_file() or loadjson(ready)!=pinned or not python.is_file():
+    if install_environment:
         if progress:
             progress.stage('Installing the isolated CUDA Python environment')
         execute([uv, 'venv', '--allow-existing', '--python', manifest['python'], root/'python'],
@@ -160,11 +167,17 @@ def provision(store, progress=None, cache=None):
                  '--no-build-isolation', '-r', SOURCE_LOCK], log, environment, timeout=180)
     if progress:
         progress.stage('Checking CUDA package compatibility without loading speech weights')
-    execute([uv, '--no-config', 'pip', 'check', '--python', python],
-            log, environment, timeout=120)
-    # A dependency check has no need to allocate on the operator's GPU.
-    execute([python, '-I', '-c', PROBE], log,
-            {**environment, 'CUDA_VISIBLE_DEVICES':''}, timeout=180)
+    expected = {re.sub(r'[-_.]+','-',row['name']).lower():row['version']
+                for row in manifest['files']}
+    try:
+        execute([uv, '--no-config', 'pip', 'check', '--python', python],
+                log, environment, timeout=120)
+        # A dependency check has no need to allocate on the operator's GPU.
+        execute([python, '-I', '-c', PROBE, json.dumps(expected,sort_keys=True)], log,
+                {**environment, 'CUDA_VISIBLE_DEVICES':''}, timeout=180)
+    except Error:
+        ready.unlink(missing_ok=True)
+        raise
     writejson(ready, pinned)
     return root
 

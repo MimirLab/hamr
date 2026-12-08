@@ -1051,6 +1051,18 @@
       }
     },
     {
+      "id": "cuda-bf16-fast-decode",
+      "runtime": "official-cuda",
+      "packages": [
+        "official"
+      ],
+      "status": "implemented-experimental",
+      "settings": {
+        "device": "cuda",
+        "parallel": 1
+      }
+    },
+    {
       "id": "vulkan-f16",
       "runtime": "hoppou",
       "packages": [

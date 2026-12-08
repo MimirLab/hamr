@@ -1,5 +1,7 @@
 # hamr development
 
+- Experimental `setup --profile cuda-bf16-fast-decode` acquires the pinned RTX 5090 runtime, weights and isolated package environment through normal setup. Native speech verification precedes activation; the existing engine remains active on failure. Cached environments recheck their complete package inventory. CPU reconstruction matches the qualified staged recipe; fresh managed GPU activation and automatic CUDA recommendation remain open.
+
 - Character-direction review distinguishes essential embodiment and vocal identity from decorative human appearance. Compatible omitted or invented clothing no longer has to satisfy a literal appearance inventory. The versioned comparison refreshes older holds and retains their history.
 
 - Preparation retains per-character recasting feedback, generation and seed allocation when switching text-model profiles or importing a recipe into a new checkpoint. A current recipe's newer request also takes precedence over an older completed checkpoint. Model-dependent outputs can be rebuilt while listener intent, saved stage choices and selected voices remain in place.
