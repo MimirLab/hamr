@@ -1,5 +1,7 @@
 # hamr development
 
+- Listening comparisons support two to eight separately labeled recordings, with saved choices and comments tied to the exact option. Existing single recordings and A/B/C comparisons keep their bindings.
+
 - Refreshing character evidence preserves an unchanged actor's planned reference seeds when another character is awaiting a new design. Deliberate recasting and changed designs retain their own fresh allocations.
 
 - Creative casting samples a character's attributed dialogue across scenes, with more coverage for frequent roles. The writer can use conversational manner alongside biography facts, while exact ownership and source ranges remain intact. Earlier creative generations and their context stay in history.

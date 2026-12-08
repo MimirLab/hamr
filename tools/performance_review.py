@@ -16,6 +16,7 @@ from threading import Lock
 
 COMMENT_LIMIT = 4000
 DESTINATIONS = ('listening', 'cast')
+OPTION_LABELS = tuple('ABCDEFGH')
 
 PAGE = Template("""<!doctype html>
 <html lang="en">
@@ -188,7 +189,11 @@ def load_pack(root):
 def take_options(pair):
     if 'sample' in pair:
         return ('sample',)
-    return ('A', 'B', 'C') if 'C' in pair else ('A', 'B')
+    sides = tuple(side for side in OPTION_LABELS if side in pair)
+    unknown = {side for side in pair if len(side)==1 and side.isupper()}-set(OPTION_LABELS)
+    if unknown or len(sides)<2 or sides!=OPTION_LABELS[:len(sides)]:
+        raise ValueError('Use two to eight consecutive audio options, starting with A and B.')
+    return sides
 
 
 def choices(pair):

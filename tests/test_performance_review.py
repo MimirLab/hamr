@@ -7,10 +7,11 @@ import pytest
 from tools.performance_review import Inbox, render
 
 
-def pack(tmp_path, name, *, single=False):
+def pack(tmp_path, name, *, single=False, option_count=2):
     directory = tmp_path / name
     directory.mkdir()
-    takes = {'sample': 'sample.wav'} if single else {'A': 'a.wav', 'B': 'b.wav'}
+    takes = ({'sample': 'sample.wav'} if single else
+             {chr(65+i):chr(97+i)+'.wav' for i in range(option_count)})
     for index, filename in enumerate(takes.values()):
         with wave.open(str(directory / filename), 'wb') as out:
             out.setparams((1, 2, 24000, 0, 'NONE', 'not compressed'))
@@ -18,6 +19,45 @@ def pack(tmp_path, name, *, single=False):
     entry = {'id': 'opening', 'title': name, 'prompt': 'Listen to the transition.', 'words': 'The door closed.', **takes}
     (directory / 'listening-pack.json').write_text(json.dumps({'id': name, 'pairs': [entry]}))
     return directory
+
+
+@pytest.mark.parametrize('count',[3,4,5,8])
+def test_multiple_voices_keep_each_exact_audio_and_saved_choice(tmp_path,count):
+    from hashlib import sha256
+
+    directory=pack(tmp_path,'voices',option_count=count)
+    inbox=Inbox(tmp_path/'inbox')
+    inbox.add(directory,destination='cast')
+    entry,=inbox.entries(destination='cast')
+    options=tuple(chr(65+i) for i in range(count))
+    audio={side:entry['sample'][side] for side in options}
+    assert len(set(audio.values()))==count
+    for side,url in audio.items():
+        assert (inbox.audio/Path(url).name).read_bytes()==(directory/(side.lower()+'.wav')).read_bytes()
+        assert Path(url).stem==sha256((directory/(side.lower()+'.wav')).read_bytes()).hexdigest()
+    assert inbox.record({'voices:opening':options[-1]},comments={'voices:opening':'Keep this exact actor.'}) is None
+    reopened=Inbox(tmp_path/'inbox')
+    reopened.add(directory,destination='cast')
+    saved,=reopened.entries(destination='cast')
+    assert saved['pick']==options[-1] and saved['comment']=='Keep this exact actor.'
+    assert all(saved['sample'][side]==url for side,url in audio.items())
+    html=render({'id':'voices','pairs':[saved['sample']]},{saved['id']:saved['pick']},inbox=True)
+    assert all(f'value="{side}"' in html and audio[side] in html for side in options)
+    assert reopened.snapshot()[0]['pairs']==[]
+
+
+@pytest.mark.parametrize('labels',[('A',),('A','B','D'),tuple('ABCDEFGHI')])
+def test_comparison_cannot_silently_drop_an_unregistered_option(tmp_path,labels):
+    from tools.performance_review import load_pack
+
+    directory=pack(tmp_path,'invalid')
+    path=directory/'listening-pack.json'
+    data=json.loads(path.read_text());pair=data['pairs'][0]
+    pair.pop('A');pair.pop('B')
+    pair.update({side:side.lower()+'.wav' for side in labels})
+    path.write_text(json.dumps(data))
+    with pytest.raises(ValueError,match='two to eight consecutive'):
+        load_pack(directory)
 
 
 def test_cast_reviews_keep_feedback_and_audio_outside_the_listening_mailbox(tmp_path):
