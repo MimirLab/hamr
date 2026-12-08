@@ -1,5 +1,7 @@
 # hamr development
 
+- Character-direction distillation reads the proposed direction independently before comparing it with the intended persona. Generic voice descriptions cannot inherit missing personality from that reference, while compatible invented imagery remains valid. Each readback resumes independently and is bound to the accepted result.
+
 - The engine guide documents the existing staged RTX 5090 CUDA setup and the pinned tokenizer's nonfatal SoX import warning. Automatic CUDA acquisition and selection remain separate work.
 
 - Experimental actor preparation can distil an oversized character frame with a local writer and separate meaning check. It preserves the complete acoustic direction, saves each attempt for resumption, and holds uncertain or changed character meaning. Existing preparations retain their selected stages; fitting frames require no additional inference.

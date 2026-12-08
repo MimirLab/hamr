@@ -289,6 +289,10 @@ def test_opted_in_actor_frame_preparation_reuses_design_and_persists_its_stage(m
     class FrameModel(Model):
         def decide(self, messages, schema, tokens):
             fields=set(schema['properties'])
+            if fields=={'character','physical','distinctive'}:
+                self.calls.append((messages[0]['content'],json.loads(messages[1]['content'])))
+                return {'character':'A warm and playful trickster.',
+                        'physical':'A moth swarm behind a porcelain mask.','distinctive':True},{}
             if fields in ({'direction'}, {'character','physical','acoustics'}):
                 self.calls.append((messages[0]['content'],json.loads(messages[1]['content'])))
                 return ({'direction':'A warm, whimsical trickster: a moth swarm behind a porcelain mask.'}
@@ -304,7 +308,7 @@ def test_opted_in_actor_frame_preparation_reuses_design_and_persists_its_stage(m
     before=len(model.calls)
     cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,
                         source_registers=True,source_voice_fit=27,character_frame=True)
-    assert len(model.calls)==before+(2 if reviewed=='preserved' else 4)
+    assert len(model.calls)==before+(3 if reviewed=='preserved' else 6)
     result=cast_actor.inspect(source.roles['mira'],bio,ledger,**options)
     assert result['status']==('proposed' if reviewed=='preserved' else 'needs_review')
     assert result['profile']==plain['profile'] and bio==original
