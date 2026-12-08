@@ -1,6 +1,7 @@
 """Synthesize and verify the conditioning recording for a book's automatic actors."""
 from collections import defaultdict
 from contextlib import ExitStack
+from copy import deepcopy
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -87,8 +88,8 @@ def discard_edited_references(job, prior_cast):
     return refreshed
 
 
-def refresh_actor_references(job, prior_cast, rendered_roles):
-    """Keep recorded actors when only the allocation of equal voice requests changes."""
+def refresh_actor_references(job, prior_cast, rendered_roles, *, unrecorded_only=False):
+    """Preserve voice allocations across a neighbor's dossier refresh."""
     if not (cast := job['plan'].get('full_cast')):
         return
     direction_fields = ('reference_direction','reference_guidance','reference_pitch_open')
@@ -98,6 +99,10 @@ def refresh_actor_references(job, prior_cast, rendered_roles):
             continue
         previous = prior_cast.get('dossiers',{}).get(role,{}).get('actor_proposal',{})
         current = proposed(job,role)
+        if unrecorded_only:
+            if previous.get('status')=='proposed':
+                retained[role]=(previous,(record.get('take') or {}).get('seed'))
+            continue
         direction_changed = current and any(previous.get(field)!=current.get(field) for field in direction_fields)
         if direction_changed and role not in rendered_roles:
             job['actor_references'].pop(role)
@@ -110,13 +115,45 @@ def refresh_actor_references(job, prior_cast, rendered_roles):
         if current and not direction_changed and (
                 previous.get('reference_seed_offset',0)!=current.get('reference_seed_offset',0)):
             proposal = cast['dossiers'][role]['actor_proposal']
-            if 'reference_seed_offset' in previous:
-                proposal['reference_seed_offset'] = previous['reference_seed_offset']
-            else:
-                proposal.pop('reference_seed_offset',None)
-            proposal['input_sha256'] = previous['input_sha256']
+            restore_seed_allocation(proposal,previous)
+    # A pending neighbor must not reshuffle an unchanged actor that has not yet
+    # recorded a reference. Reserve its already planned allocation as well.
+    for role,dossier in prior_cast.get('dossiers',{}).items():
+        previous=dossier.get('actor_proposal',{})
+        current=proposed(job,role)
+        if (role in retained or not automatic(job,role) or previous.get('status')!='proposed' or not current
+                or any(previous.get(field)!=current.get(field) for field in direction_fields)):
+            continue
+        old,new=previous['input_sha256'],current['input_sha256']
+        base=seed_allocation_base(previous)
+        same=(old==new or isinstance(base,str) and base==seed_allocation_base(current)
+              or key([new,previous.get('reference_seed_offset',0)])==old
+              or key([old,current.get('reference_seed_offset',0)])==new)
+        if same:
+            restore_seed_allocation(cast['dossiers'][role]['actor_proposal'],previous)
+            retained[role]=(previous,None)
     if retained:
         separate_identical_directions(cast['dossiers'],{row['id']:row for row in cast['roles']},retained=retained)
+
+
+def seed_allocation_base(proposal):
+    allocation=proposal.get('reference_seed_allocation')
+    if allocation is None:
+        return proposal['input_sha256']
+    if (isinstance(allocation,dict) and set(allocation)=={'base_sha256','offset'}
+            and allocation['offset']==proposal.get('reference_seed_offset',0)
+            and key([allocation['base_sha256'],allocation['offset']])==proposal['input_sha256']):
+        return allocation['base_sha256']
+    return None
+
+
+def restore_seed_allocation(current,previous):
+    for field in ('reference_seed_offset','reference_seed_allocation'):
+        if field in previous:
+            current[field]=deepcopy(previous[field])
+        else:
+            current.pop(field,None)
+    current['input_sha256']=previous['input_sha256']
 
 
 def pending(job, only=None):
@@ -181,8 +218,12 @@ def separate_identical_directions(dossiers, roles, *, retained=None):
             choices = seeds(proposal)
             if choices & selected:
                 offset = max(reserved)-min(SEEDS)+1
+                base=seed_allocation_base(proposal)
+                if not isinstance(base,str):
+                    raise Error('cast_analysis_receipt','A character reference seed allocation is invalid.')
                 proposal['reference_seed_offset'] = offset
-                proposal['input_sha256'] = key([proposal['input_sha256'],offset])
+                proposal['reference_seed_allocation']={'base_sha256':base,'offset':offset}
+                proposal['input_sha256'] = key([base,offset])
                 choices = seeds(proposal)
                 reserved.update(choices)
             selected.update(choices)

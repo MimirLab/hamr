@@ -1,5 +1,7 @@
 # hamr development
 
+- Refreshing character evidence preserves an unchanged actor's planned reference seeds when another character is awaiting a new design. Deliberate recasting and changed designs retain their own fresh allocations.
+
 - Creative casting samples a character's attributed dialogue across scenes, with more coverage for frequent roles. The writer can use conversational manner alongside biography facts, while exact ownership and source ranges remain intact. Earlier creative generations and their context stay in history.
 - Creative review separately checks flagged anchors for an actual contradiction. Compatible inventions and omitted history can clear false conflicts; genuine contradictions and uncertainty continue to hold the actor for review.
 

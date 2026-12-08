@@ -573,6 +573,34 @@ def test_voice_only_refresh_keeps_a_verified_take_when_an_equal_request_leaves(t
     assert len([row for row in events if isinstance(row,tuple) and row[0]=='take'])==3
 
 
+@pytest.mark.parametrize('changed_design',[False,True])
+def test_pending_neighbor_keeps_unrecorded_seed_allocations_bound_to_their_design(changed_design):
+    from copy import deepcopy
+
+    def proposal(role):
+        return {'status':'proposed','input_sha256':key(['actor',role]),'reference_direction':'Speak steadily.'}
+    roles={role:{} for role in ('a','b','c')}
+    prior={'identity_revision':17,'roles':[{'id':role} for role in roles],
+           'dossiers':{role:{'spoken_words':10,'actor_proposal':proposal(role)} for role in roles}}
+    cast_reference.separate_identical_directions(prior['dossiers'],roles)
+    assert [prior['dossiers'][role]['actor_proposal'].get('reference_seed_offset',0) for role in roles]==[0,2,4]
+    current=deepcopy(prior)
+    current['dossiers']['a']['actor_proposal']={'status':'needs_refresh'}
+    for role in ('b','c'):
+        current['dossiers'][role]['actor_proposal']=proposal(role)
+    if changed_design:
+        current['dossiers']['c']['actor_proposal']['input_sha256']=key('new character interpretation')
+    cast_reference.separate_identical_directions(current['dossiers'],roles)
+    assert current['dossiers']['c']['actor_proposal']['reference_seed_offset']==2
+    job={'plan':{'full_cast':current,'policy':{'full_cast':{}}},'actor_references':{}}
+    cast_reference.refresh_actor_references(job,prior,set())
+    assert current['dossiers']['b']['actor_proposal']==prior['dossiers']['b']['actor_proposal']
+    if changed_design:
+        assert current['dossiers']['c']['actor_proposal']['input_sha256']!=prior['dossiers']['c']['actor_proposal']['input_sha256']
+    else:
+        assert current['dossiers']['c']['actor_proposal']==prior['dossiers']['c']['actor_proposal']
+
+
 def test_new_equal_voice_request_avoids_the_seeds_of_a_retained_actor():
     same_direction={'status':'proposed','input_sha256':key('common request'),
                     'reference_direction':'Use a steady voice.'}
