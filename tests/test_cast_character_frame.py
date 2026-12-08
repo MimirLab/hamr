@@ -16,14 +16,18 @@ def proposal(archetype='The Showman', qualities=None):
 
 
 def test_different_characters_with_identical_acoustics_keep_their_concepts():
-    showman = proposal()
-    trickster = proposal('The Bidding Trickster', ['Quick-witted', 'Competitive'])
-    assert showman['profile'] == trickster['profile']
-    a = cast_character_frame.apply(showman, {'label': 'Milo'})
-    b = cast_character_frame.apply(trickster, {'label': 'the cat-boy'})
+    tender = proposal('The Inventor', ['Curious', 'Precise', 'Tender', 'Patient'])
+    reckless = proposal('The Inventor', ['Curious', 'Precise', 'Reckless', 'Boastful'])
+    tender['creative_casting']['concept']['essence'] = 'He helps frightened friends feel safe.'
+    reckless['creative_casting']['concept']['essence'] = 'He turns every danger into a personal spectacle.'
+    assert tender['profile'] == reckless['profile']
+    a = cast_character_frame.apply(tender, {'label': 'Milo'})
+    b = cast_character_frame.apply(reckless, {'label': 'Milo'})
     assert a['reference_direction'] != b['reference_direction']
-    assert 'The Showman' in a['reference_direction']
-    assert 'the cat-boy' in b['reference_direction'] and 'Quick-witted' in b['reference_direction']
+    assert 'frightened friends feel safe' in a['reference_direction']
+    assert 'Tender' in a['reference_direction'] and 'Patient' in a['reference_direction']
+    assert 'personal spectacle' in b['reference_direction']
+    assert 'Reckless' in b['reference_direction'] and 'Boastful' in b['reference_direction']
     assert a['input_sha256'] != b['input_sha256']
 
 
@@ -83,6 +87,23 @@ def test_bad_concepts_hold_without_truncating_or_dropping_the_frame(bad):
 def test_one_quality_is_complete_and_does_not_require_a_fabricated_second_one():
     after = cast_character_frame.apply(proposal(qualities=['Reserved']), {'label': 'Milo'})
     assert 'Convey Reserved.' in after['reference_direction']
+
+
+def test_complete_concept_uses_the_final_request_budget():
+    before = proposal('A warm inventor who welcomes everyone into a difficult shared problem', [
+        'Patient with frightened companions and generous with the time needed to understand each other',
+        'Curious about unexpected answers and delighted when an unlikely experiment finally works',
+        'Tender toward people who feel excluded and alert to a quiet request for reassurance',
+        'Playfully inventive without making every conversation feel like a technical lecture'])
+    before['creative_casting']['concept']['essence'] = (
+        'He meets the world with patient warmth, turning a difficult shared problem into an invitation '
+        'for frightened or excluded people to discover that they can contribute, while his own curiosity '
+        'keeps the atmosphere lively and open to surprise.')
+    result = cast_character_frame.apply(before, {'label': 'Milo'})
+    concept = before['creative_casting']['concept']
+    assert concept['essence'] in result['reference_direction']
+    assert all(quality in result['reference_direction'] for quality in concept['defining_qualities'])
+    assert result['reference_direction'].endswith(before['reference_direction'])
 
 
 def body_fact(statement, **changes):

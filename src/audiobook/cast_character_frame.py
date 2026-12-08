@@ -6,7 +6,7 @@ from .core import Error, key
 
 
 REVISION = 1
-TEMPLATE = 'Speak with the presence of {archetype}. Convey {qualities}.'
+TEMPLATE = 'Speak with the presence of {archetype}. {essence}Convey {qualities}.'
 FORM_TEMPLATE = 'Speak as {form}. '
 PHYSICAL_REVISION = 2
 PHYSICAL_TEMPLATE = 'Physical casting frame: {statements} '
@@ -69,10 +69,13 @@ def compile_frame(creative, *, form=None, label='', durable_facts=None):
         raise Error('cast_character_frame', 'The creative character frame needs defining qualities.')
     # Preserve the complete labels. The small model has already distilled them;
     # silently cutting a phrase can remove precisely the quality being cast.
-    chosen = [phrase(value, 100) for value in qualities[:2]]
+    chosen = [phrase(value, 100) for value in qualities]
+    essence = phrase(concept['essence'], 300) if concept.get('essence') else ''
     frame = {'revision': REVISION, 'archetype': archetype, 'qualities': chosen,
+             **({'essence': essence} if essence else {}),
              'recipe_sha256': key([REVISION, TEMPLATE, FORM_TEMPLATE])}
-    instruction = TEMPLATE.format(archetype=archetype, qualities=' and '.join(chosen))
+    instruction = TEMPLATE.format(archetype=archetype, essence=essence + '. ' if essence else '',
+                                  qualities=' and '.join(chosen))
     if form:
         form = phrase(form, 80).replace('-', ' ')
         description = ('an ' if form[:1].casefold() in 'aeiou' else 'a ') + form
@@ -93,9 +96,6 @@ def compile_frame(creative, *, form=None, label='', durable_facts=None):
                                         PHYSICAL_TEMPLATE, PHYSICAL_LIMIT]))
         instruction = PHYSICAL_TEMPLATE.format(
             statements=' '.join(row['statement'] for row in physical['statements'])) + instruction
-    if len(instruction) > (1100 if 'physical_context' in frame else 500):
-        # This is HAMR's candidate instruction budget, not a Breeze model limit.
-        raise Error('cast_character_frame', 'The creative character frame exceeds its instruction budget.')
     return {**frame, 'instruction': instruction}
 
 
