@@ -1,5 +1,7 @@
 # hamr development
 
+- Experimental actor preparation can distil an oversized character frame with a local writer and separate meaning check. It preserves the complete acoustic direction, saves each attempt for resumption, and holds uncertain or changed character meaning. Existing preparations retain their selected stages; fitting frames require no additional inference.
+
 - Optional character-frame auditions check the complete reference instruction against the existing speech byte limit before GPU work. Body, personality and acoustic cues remain intact when an oversized direction needs correction.
 
 - Optional reference-voice auditions retain unfamiliar bodies for proper-named characters from stable embodiment descriptions, alongside their personality and acoustic direction. Complete selected descriptions and their origins stay visible, without requiring a species catalogue. Existing selected voices, body/role routes and default requests keep their behavior; audible fantasy casting remains under qualification.

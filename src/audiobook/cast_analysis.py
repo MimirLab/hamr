@@ -2651,6 +2651,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         inherited = specified.get('analysis')
     creative_casting = (inherited is None or isinstance(inherited,dict)
                         and inherited.get('actors',{}).get('creative_casting_revision')==1)
+    character_frame = (isinstance(inherited,dict)
+                       and inherited.get('actors',{}).get('reference_character_frame_revision')==1)
     if prior_scenes.get('revision') in (4,5):
         # These revisions change projection. Existing verified witnesses
         # and interpretations can support a pending plan.
@@ -2705,6 +2707,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
             actors = {'revision':cast_actor.REVISION,'profiles':{},'casting_inference_revision':1}
             if creative_casting:
                 actors['creative_casting_revision'] = 1
+            if character_frame:
+                actors['reference_character_frame_revision'] = 1
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
         if not cast_actor.contrast_current(actors):

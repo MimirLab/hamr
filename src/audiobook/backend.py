@@ -14,6 +14,7 @@ DOWNLOAD_STALL_SECONDS=90
 DOWNLOAD_TOTAL_SECONDS=7200
 DOWNLOAD_POLL_SECONDS=.1
 SPEECH_MAX_FRAMES=1500
+CONDITIONING_BYTES=1024
 
 
 def transfer_asset(url,part,offset,size,*,progress=None,label=None):
@@ -340,7 +341,7 @@ def validate_request(text,voice=None,instruction=None):
             raise Error('speech_input_limit','Speech exceeds the bounded one-pass input guard.','Use a source-supported boundary and retain each complete sentence.')
     fields={'reference transcript':voice.get('transcript','') if voice else '', 'instruction':instruction or ''}
     for field,value in fields.items():
-        if len(value.encode('utf-8'))>1024:raise Error('speech_input_limit',f'{field.capitalize()} exceeds the conservative1024-byte one-pass input guard.','Use a scoped shorter spoken reading or source-supported boundaries; no input is truncated.')
+        if len(value.encode('utf-8'))>CONDITIONING_BYTES:raise Error('speech_input_limit',f'{field.capitalize()} exceeds the conservative{CONDITIONING_BYTES}-byte one-pass input guard.','Use a scoped shorter spoken reading or source-supported boundaries; no input is truncated.')
 
 
 def guided_pcm(data, scopes):

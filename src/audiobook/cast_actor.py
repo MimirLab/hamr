@@ -1687,6 +1687,10 @@ def creative_enabled(ledger,role=None):
 
 
 def creative_current(ledger):
+    from .cast_frame_distillation import current as frame_current
+
+    if not frame_current(ledger):
+        return False
     if not creative_enabled(ledger):
         return True
     from .cast_imagination import recipe
@@ -1730,9 +1734,15 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
-             source_voice_fit=None, creative_casting=False):
+             source_voice_fit=None, creative_casting=False, character_frame=False):
     if creative_casting:
         ledger['creative_casting_revision'] = 1
+    if ledger.get('reference_character_frame_revision') not in (None, 1):
+        raise Error('cast_analysis_receipt', 'A saved character-frame stage has an unsupported revision.')
+    if character_frame:
+        ledger['reference_character_frame_revision'] = 1
+    frame_enabled = ledger.get('reference_character_frame_revision') == 1
+    frame_inputs = {}
     projections = {}
     fit = getattr(analysis,'source_voice_fit',0) if source_voice_fit is None else source_voice_fit
     series = getattr(analysis,'series_portrayal',{})
@@ -1773,6 +1783,8 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                       casting_setting=casting_setting(analysis) if role_inference else '',
                       pronunciation_witnesses=witnesses.get(identifier,()),
                       identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
+        if frame_enabled:
+            frame_inputs[identifier] = inputs
         row = ledger['profiles'].get(identifier,{})
         revision = projection_revision(ledger,row) if row else REVISION
         if creative_enabled(ledger,identifier):
@@ -1895,6 +1907,26 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         from .cast_imagination import recipe
 
         ledger['creative_casting_recipe'] = recipe()
+    if frame_enabled:
+        from . import cast_frame_distillation, cast_character_frame
+
+        for identifier, inputs in frame_inputs.items():
+            role = analysis.roles[identifier]
+            proposal = inspect(role, biographies[identifier], ledger, **inputs,
+                source_portrayal=analysis.source_voice_fit>=3, series=series.get(identifier,()),
+                name_actor_forms=getattr(analysis,'name_actor_forms',False), character_frame=False,
+                register_descriptions=(*getattr(analysis,'named_descriptions',{}).get(identifier,()),
+                                       *getattr(analysis,'named_bodies',{}).get(identifier,())))
+            if not proposal or proposal['status'] != 'proposed' or role.get('voice'):
+                continue
+            frame = cast_character_frame.compile_frame(proposal.get('creative_casting'),
+                form=proposal.get('embodiment',{}).get('name'), label=role['label'],
+                durable_facts=projections[identifier]['durable_facts'])
+            prepared = cast_frame_distillation.material(proposal, role, frame)
+            if prepared and prepared['required']:
+                entry = ledger.setdefault('reference_character_frames',{}).setdefault(identifier,{})
+                cast_frame_distillation.complete(acquire, prepared, entry, checkpoint)
+        ledger['reference_character_frame_recipe'] = cast_frame_distillation.recipe()
 
 
 def contrast_current(ledger, role=None):
@@ -1994,7 +2026,7 @@ def separate(acquire, projections, analysis, ledger, checkpoint):
 def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), registers=None, source_age=False,
             source_voice_fit=0, series=(), series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
             name_actor_forms=False, creature_frames=False, specific_edition_ages=False, register_descriptions=(),
-            casting_inference=False,casting_setting='',character_frame=False):
+            casting_inference=False,casting_setting='',character_frame=None):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
     casting_inference = casting_inference or creative_enabled(ledger,role['id'])
@@ -2099,8 +2131,11 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             **({'portrayal_gesture':row['portrayal_gesture']} if 'portrayal_gesture' in row else {}),
             **({'scene_contrast':{name:value for name,value in contrast.items()
                                  if name not in ('design','observation')}} if contrast else {})}
+    if character_frame is None:
+        character_frame = ledger.get('reference_character_frame_revision') == 1
     if character_frame:
         from .cast_character_frame import apply
 
-        return apply(proposal,role,durable_facts=projection['durable_facts'])
+        return apply(proposal,role,durable_facts=projection['durable_facts'],
+                     distillation=ledger.get('reference_character_frames',{}).get(role['id']))
     return proposal

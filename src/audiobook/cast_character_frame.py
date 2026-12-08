@@ -99,7 +99,7 @@ def compile_frame(creative, *, form=None, label='', durable_facts=None):
     return {**frame, 'instruction': instruction}
 
 
-def apply(proposal, role, *, durable_facts=None):
+def apply(proposal, role, *, durable_facts=None, distillation=None):
     """Opt in for an audition; retain locked acoustics and the ordinary clone path."""
     if role.get('voice') or proposal.get('status') != 'proposed':
         return proposal
@@ -115,7 +115,23 @@ def apply(proposal, role, *, durable_facts=None):
     # The speech guard applies to the complete UTF-8 instruction, not just
     # this compiler's frame. Hold oversized directions before loading speech
     # weights; never silently cut the body, personality or acoustic cues.
-    validate_request(SCRIPT, instruction=direction)
+    try:
+        validate_request(SCRIPT, instruction=direction)
+    except Error as error:
+        if error.code != 'speech_input_limit':
+            raise
+        from .cast_frame_distillation import material, read
+
+        saved = read(material(proposal, role, frame), distillation)
+        if saved is None:
+            raise
+        if saved['status'] == 'needs_review':
+            return {**proposal, 'status': 'needs_review', 'reason': 'character_frame_distillation',
+                    'reference_character_frame': frame}
+        frame = {**frame, 'uncompressed_instruction': frame['instruction'],
+                 'instruction': saved['direction'], 'distillation': saved}
+        direction = frame['instruction'] + ' ' + proposal['reference_direction']
+        validate_request(SCRIPT, instruction=direction)
     return {**proposal, 'reference_character_frame': frame,
             'input_sha256': key([proposal['input_sha256'], 'character_frame', frame]),
             'reference_direction': direction}

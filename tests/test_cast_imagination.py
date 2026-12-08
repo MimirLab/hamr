@@ -271,6 +271,55 @@ def test_named_unlisted_physical_form_reaches_reference_without_erasing_personal
     assert framed['reference_direction'].endswith(plain['reference_direction'])
     assert (bio,ledger)==before and len(model.calls)==calls
 
+
+@pytest.mark.parametrize('reviewed', ['preserved', 'changed'])
+def test_opted_in_actor_frame_preparation_reuses_design_and_persists_its_stage(monkeypatch, reviewed):
+    from audiobook import cast_frame_distillation
+
+    monkeypatch.setitem(CONCEPT, 'archetype', 'The warmly playful and generously mischievous trickster who invites everyone into a joyful game')
+    monkeypatch.setitem(CONCEPT, 'defining_qualities', [
+        'Whimsical, inventive and always ready to make an unexpected joke that invites others to relax',
+        'Generous, irreverent and warmly playful toward people who have become far too serious'])
+    source=graph();_,bio,_=inputs()
+    for index, text in enumerate((
+        'Mira is a living cloud of moths inside a porcelain mask, with delicate wings folded over each other and silver markings around the painted eyes of her hollow face.',
+        'Her moths surround the porcelain mask in a shifting mantle, forming a moving silhouette inside the sleeves and long folds of a dark robe.')):
+        bio['claims'].append({'id':f'body{index}','role':'mira','statement':text,'facet':'embodiment',
+            'scope':'identity','basis':'inference','stance':'inferred'})
+    class FrameModel(Model):
+        def decide(self, messages, schema, tokens):
+            fields=set(schema['properties'])
+            if fields in ({'direction'}, {'character','physical','acoustics'}):
+                self.calls.append((messages[0]['content'],json.loads(messages[1]['content'])))
+                return ({'direction':'A warm, whimsical trickster: a moth swarm behind a porcelain mask.'}
+                        if fields=={'direction'} else
+                        {'character':reviewed,'physical':'preserved','acoustics':'preserved'}),{}
+            return super().decide(messages,schema,tokens)
+    ledger={'revision':cast_actor.REVISION,'profiles':{}};model=FrameModel();original=deepcopy(bio)
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,
+                        source_registers=True,source_voice_fit=27,creative_casting=True)
+    options=dict(source_portrayal=True,source_age=True,source_voice_fit=27,creature_frames=True,
+                 specific_edition_ages=True,casting_inference=True)
+    plain=cast_actor.inspect(source.roles['mira'],bio,ledger,character_frame=False,**options)
+    before=len(model.calls)
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,
+                        source_registers=True,source_voice_fit=27,character_frame=True)
+    assert len(model.calls)==before+(2 if reviewed=='preserved' else 4)
+    result=cast_actor.inspect(source.roles['mira'],bio,ledger,**options)
+    assert result['status']==('proposed' if reviewed=='preserved' else 'needs_review')
+    assert result['profile']==plain['profile'] and bio==original
+    if reviewed=='preserved':
+        assert result['reference_direction'].endswith(plain['reference_direction'])
+        assert len(result['reference_direction'].encode())<=1024
+        assert result['reference_character_frame']['distillation']['review']['character']=='preserved'
+    assert cast_actor.inspect(source.roles['mira'],bio,ledger,character_frame=False,**options)==plain
+    saved=deepcopy(ledger)
+    cast_actor.complete(lambda:pytest.fail('Saved actor/frame stage generated again.'),[('mira',bio)],source,
+                        ledger,lambda *_:None,source_registers=True,source_voice_fit=27)
+    assert ledger==saved and cast_actor.creative_current(ledger)
+    monkeypatch.setattr(cast_frame_distillation,'WRITE',cast_frame_distillation.WRITE+' A new recipe.')
+    assert not cast_actor.creative_current(ledger)
+
 def test_concept_drift_holds_the_actor_for_review():
     source=graph();_,bio,_=inputs();model=Model(fidelity='drift')
     ledger={'revision':cast_actor.REVISION,'profiles':{}}

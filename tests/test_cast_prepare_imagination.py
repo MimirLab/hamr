@@ -136,3 +136,37 @@ def test_creative_prompt_change_refreshes_a_completed_preparation_without_source
         before['actors']['creative_personas']['mira']]
     assert not any('requested' in e or 'permitted_facets' in e for e in events if isinstance(e,dict))
     assert plan(doc,first)['utterances']==plan(doc,second)['utterances']
+
+
+@pytest.mark.parametrize('frame_enabled', [False, True])
+def test_profile_replacement_preserves_the_explicit_character_frame_stage(preparation,monkeypatch,frame_enabled):
+    from audiobook import cast_frame_distillation
+
+    _,store,_,checkpoint,prepare,_=preparation
+    prepare();saved=loadjson(checkpoint)
+    if frame_enabled:
+        saved['receipt']['actors'].update(reference_character_frame_revision=1,
+            reference_character_frame_recipe=cast_frame_distillation.recipe())
+    saved.update(complete=False,sha256=key(saved['receipt']));writejson(checkpoint,saved)
+    recipe,_=cast_setup.verified_recipe(store)
+    profile={'profile':'replacement-frame-control','context':2048}
+    monkeypatch.setattr(cast_setup,'active',lambda _:{'identity':profile})
+    monkeypatch.setattr(cast_setup,'verified_recipe',lambda _:(recipe,profile))
+    actors=prepare()['full_cast']['analysis']['actors']
+    assert (actors.get('reference_character_frame_revision')==1)==frame_enabled
+    if frame_enabled:
+        assert actors['reference_character_frame_recipe']==cast_frame_distillation.recipe()
+
+
+def test_targeted_repair_keeps_an_opted_in_fitting_frame_without_model_work(preparation):
+    from audiobook import cast_frame_distillation
+
+    doc,store,_,checkpoint,prepare,events=preparation
+    prepare();saved=loadjson(checkpoint)
+    saved['receipt']['actors'].update(reference_character_frame_revision=1,
+        reference_character_frame_recipe=cast_frame_distillation.recipe())
+    saved['sha256']=key(saved['receipt']);writejson(checkpoint,saved)
+    current=prepare();before=deepcopy(current['full_cast']['analysis']['actors']);events.clear()
+    repaired=cast_dossier_repair.refresh(store,doc,current['full_cast'],RULES,
+        checkpoint.with_name('frame-repair.json'),actor_roles=['mira'])
+    assert repaired['analysis']['actors']==before and not events
