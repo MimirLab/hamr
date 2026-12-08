@@ -43,7 +43,9 @@ def installation(tmp_path, monkeypatch):
             target.write_bytes(data)
             calls.append(('download',target))
     def execute(command,log,environment,*,timeout):
-        calls.append(('command',list(map(str,command)),dict(environment)))
+        controls={k:environment[k] for k in ('UV_CACHE_DIR','TMPDIR','CUDA_VISIBLE_DEVICES')
+                  if k in environment}
+        calls.append(('command',list(map(str,command)),controls))
         if command[1]=='venv':
             python=Path(command[-1])/'bin/python'
             python.parent.mkdir(parents=True,exist_ok=True)
