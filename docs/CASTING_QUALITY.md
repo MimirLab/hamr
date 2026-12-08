@@ -1,5 +1,9 @@
 # Casting quality target
 
+When a rejected audition lacks a requested accent, preserve that missing quality as positive replacement direction, including a requested slight accent. Keep its exact review wording and voice binding. This differs from a bare unwanted accent label or an explicit prohibition. Do not let a default inferred from the name overwrite the listener's correction.
+
+Check a proposed accent against the active rejection before accepting it, including equivalent labels and older source defaults. Retry a rejected response within the bounded model request; hold the actor if it keeps returning an excluded accent. Version this validation in the feedback binding so an older cached wrong choice cannot silently bypass the new rule. A matching text label does not establish that Breeze actually voiced the intended accent.
+
 Automatic casting should synthesize a recognizable character and an iconic voice. The target is fidelity to the character's concept, not a source-cited biography. Invented traits, motivations, background details and metaphors are acceptable when they make that concept more coherent and playable. Fabrication by itself is not a casting defect.
 
 Standing user decision, reaffirmed 2026-12-08: “fabrication is okay as long as the synthetic data captures the concept of the character in question.” Apply this rule to every prompt, judge, quality metric and experimental conclusion in the biography-to-voice pipeline. An invented detail's absence from the source cannot alone justify a failure. Regression controls must include compatible creative additions that pass and changes to the defining character concept that fail. Recording this policy does not establish implementation or audible quality; verify that the pipeline actually follows it.

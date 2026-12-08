@@ -952,12 +952,20 @@ def printed_pronunciation(projection):
 
 
 def pronunciation(runtime, projection, *, compact=False):
+    from .cast_pronunciation_inference import reviewed_missing_pronunciation
+    from .cast_rejected_accent import rejects
+
+    if correction := reviewed_missing_pronunciation(projection):
+        return correction
+    feedback = projection.get('casting_feedback',{})
     if printed:=printed_pronunciation(projection):
-        return printed
+        if not rejects(feedback,printed[0]['accent']):
+            return printed
     if routed:=routed_pronunciation(projection):
-        if not projection.get('casting_inference_revision') or routed[0]['accent_authority']!='editorial':
+        if (not rejects(feedback,routed[0]['accent'])
+                and (not projection.get('casting_inference_revision') or routed[0]['accent_authority']!='editorial')):
             return routed
-    if projection.get('casting_inference_revision'):
+    if projection.get('casting_inference_revision') or feedback.get('decision')=='rejected':
         from .cast_pronunciation_inference import infer
 
         return infer(runtime,projection,compact=compact)

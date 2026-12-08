@@ -50,12 +50,24 @@ def context_for(projection, *, compact=False):
         'body':projection.get('body'),'setting':projection.get('casting_setting','')}
 
 
+def reviewed_missing_pronunciation(projection):
+    from .cast_missing_accent import requested_missing_accent
+
+    if direction := requested_missing_accent(projection.get('casting_feedback', {})):
+        return {'accent': direction['direction'], 'accent_authority': 'casting_inference',
+                'accent_claims': []}, [{'listener_correction': direction,
+                                      'method': 'requested_missing_accent', 'model_calls': 0}]
+
+
 def infer(runtime, projection, *, compact=False):
     """A name-only role still gets a choice; malformed replies never become a neutral accent."""
+    if correction := reviewed_missing_pronunciation(projection):
+        return correction
     if runtime is None:
         raise Error('cast_pronunciation_pending', 'This character needs a local casting inference.')
     context = {**context_for(projection,compact=compact),
                'task':'Infer an audible cultural/regional accent, even if only the name is available.'}
+    from .cast_rejected_accent import rejects
     schema = {'type': 'object', 'properties': {
         'culture': {'type': 'string','minLength':2,'maxLength':96},
         'basis': enumeration(['name', 'history', 'setting', 'portrait', 'fantasy_form']),
@@ -69,10 +81,13 @@ def infer(runtime, projection, *, compact=False):
         ], schema, 144)
         history.append({'casting_inference': answer, 'observation': observed, 'revision': REVISION})
         culture = answer.get('culture') if isinstance(answer, dict) else None
+        excluded = isinstance(culture,str) and rejects(projection.get('casting_feedback',{}),culture)
+        if excluded:
+            history[-1]['rejected_by_listener'] = True
         if (isinstance(answer, dict) and answer.keys() == schema['properties'].keys()
                 and isinstance(culture, str) and 2 <= len(culture) <= 96
                 and CULTURE.fullmatch(culture) and culture.casefold() not in UNSPECIFIED
-                and answer['basis'] in schema['properties']['basis']['enum']
+                and not excluded and answer['basis'] in schema['properties']['basis']['enum']
                 and isinstance(answer['cue'], str) and 1 <= len(answer['cue'].strip()) <= 240):
             return {'accent': f'Speak English with a clearly audible {culture.strip()} accent.',
                     'accent_authority': 'casting_inference', 'accent_claims': []}, history
@@ -81,6 +96,9 @@ def infer(runtime, projection, *, compact=False):
                             'Do not answer unknown, neutral or general English. Use General American only '
                             'when no name, history, setting or other cue distinguishes a regional choice. '
                             'Keep cue to at most twelve words and 240 characters.')
+        if excluded:
+            context['retry'] += (' That accent matches the rejected voice. Choose a different accent '
+                                 'from the remaining character cues; do not return it or an equivalent label.')
     raise Error('local_text_reply', 'The local model did not return a usable cultural casting inference.')
 
 

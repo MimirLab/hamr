@@ -1,5 +1,9 @@
 # hamr development
 
+- Recasting rejects an excluded accent returned by a text model, including common equivalent labels, and retries before holding the actor for review. The same check covers older source defaults. Updated rejection bindings refresh cached decisions while selected voices stay pinned.
+
+- Recasting preserves a requested accent reported missing in a rejected take, including its degree and exact review wording. This correction reaches every actor stage and takes priority over a default or older source accent; explicit prohibitions and bare rejection labels keep their separate routes.
+
 - Listening comparisons support two to eight separately labeled recordings, with saved choices and comments tied to the exact option. Existing single recordings and A/B/C comparisons keep their bindings.
 
 - Refreshing character evidence preserves an unchanged actor's planned reference seeds when another character is awaiting a new design. Deliberate recasting and changed designs retain their own fresh allocations.
