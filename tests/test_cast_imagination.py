@@ -188,3 +188,52 @@ def test_a_complete_portrait_can_end_with_a_quoted_image():
     persona,_=cast_imagination.expand(Quoted(),prepared,CONCEPT)
     assert persona['portrait'].endswith('crown.”')
 
+
+def test_repeated_extraction_keeps_one_creative_card_and_all_facet_context():
+    role,bio,projection=inputs();original=deepcopy(bio['claims'][0])
+    bio['claims']=[original,{**original,'id':'duplicate','facet':'speech_behavior',
+                            'scope':'recurring_habit','basis':'inference'}]
+    before=deepcopy(bio)
+    state=cast_imagination.material(role,bio,projection)['state']
+    row,=state['character_material'].values()
+    assert row['statement']=='Mira is a playful prankster.'
+    assert row['facets']==['disposition','speech_behavior']
+    assert row['scopes']==['identity','recurring_habit']
+    assert row['bases']==['narrator_assertion','inference']
+    assert len(state['direct_character_qualities'])==1
+    assert bio==before
+
+
+def test_repeated_quality_does_not_crowd_out_another_defining_quality():
+    role,bio,projection=inputs();original=bio['claims'][0]
+    bio['claims']=[{**original,'id':str(i)} for i in range(40)]
+    bio['claims'].append({**original,'id':'generous','statement':'Mira is quietly generous.'})
+    state=cast_imagination.material(role,bio,projection)['state']
+    assert {row['statement'] for row in state['direct_character_qualities']}=={
+        'Mira is a playful prankster.','Mira is quietly generous.'}
+    assert len(state['character_material'])==2
+
+
+def test_a_capability_keeps_literal_storyworld_context_without_repeated_votes():
+    role,bio,projection=inputs()
+    power={'id':'power','statement':'Mira has a strong sense of the Axioms.',
+           'facet':'knowledge','scope':'identity','basis':'narrator_assertion','stance':'asserted',
+           'witnesses':[{'text':'She sensed an Axiom governing the river currents.'},
+                        {'text':'She bent the water around her without touching it.'}]}
+    bio['claims']+=[power,{**power,'id':'power-again','scope':'narrative_phase'}]
+    state=cast_imagination.material(role,bio,projection)['state']
+    ability,=[row for row in state['character_material'].values() if 'knowledge' in row['facets']]
+    assert ability['source_context']==[
+        'She sensed an Axiom governing the river currents.',
+        'She bent the water around her without touching it.']
+    assert 'capabilities_context' not in state
+    assert state['direct_character_qualities'][0]['statement']=='Mira is a playful prankster.'
+
+
+def test_opposite_stances_remain_distinct_creative_material():
+    role,bio,projection=inputs();original=bio['claims'][0]
+    bio['claims'].append({**original,'id':'denied','stance':'denied'})
+    state=cast_imagination.material(role,bio,projection)['state']
+    assert {row['stance'] for row in state['character_material'].values()}=={'asserted','denied'}
+    assert [row['stance'] for row in state['direct_character_qualities']]==['asserted']
+

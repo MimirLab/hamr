@@ -2,11 +2,12 @@
 from copy import deepcopy
 import json
 from math import isqrt
+import unicodedata
 
 from .core import Error,key
 
 
-REVISION = 2
+REVISION = 3
 CORE = (
     'You are casting a distinctive audiobook character. Choose a unifying character concept from '
     'the supplied material: their ordinary spirit, archetypal energy and way of meeting the world. '
@@ -58,6 +59,28 @@ def complete_prose(value,limit,minimum):
             and value.rstrip().rstrip('\"\'”’»').rstrip()[-1:] in ('.','!','?','…'))
 
 
+def statement_key(row):
+    text=unicodedata.normalize('NFKC',row['statement'])
+    return (' '.join(text.casefold().split()).rstrip('.'),row.get('stance'))
+
+
+def context_for(rows):
+    """Keep a bounded literal domain sample next to an abstract capability."""
+    snippets={}
+    for row in rows:
+        for witness in row.get('witnesses',()):
+            text=witness.get('text','').strip()
+            if text and len(text)<=600:
+                snippets.setdefault(' '.join(text.split()),text)
+    chosen=[]
+    for text in snippets.values():
+        if sum(map(len,chosen))+len(text)<=1000:
+            chosen.append(text)
+        if len(chosen)==3:
+            break
+    return chosen
+
+
 def material(role,biography,projection):
     from .cast_persona import owned_dialogue
 
@@ -67,22 +90,34 @@ def material(role,biography,projection):
     foreground=[row for row in claims if row.get('facet')=='disposition'
                 and row.get('scope') in ('identity','recurring_habit','narrative_phase')
                 and row.get('stance') not in ('denied','hypothetical')]
-    selected={row['id']:row for row in foreground[:10]}
-    groups={}
+    # Repeated extraction rows are not additional votes for a personality.
+    # Keep their facets/scopes and original source rows available, while
+    # presenting the statement once to the creative model.
+    statements={}
     for row in claims:
-        groups.setdefault(row.get('facet'),[]).append(row)
-    limit=min(32,12+2*isqrt(len(claims)))
+        statements.setdefault(statement_key(row),[]).append(row)
+    foreground_markers=list(dict.fromkeys(statement_key(row) for row in foreground))[:10]
+    selected=dict.fromkeys(foreground_markers)
+    groups={}
+    for marker,rows in statements.items():
+        for facet in dict.fromkeys(row.get('facet') for row in rows):
+            groups.setdefault(facet,[]).append(marker)
+    limit=min(32,12+2*isqrt(len(statements)))
     for rank in range(max(map(len,groups.values()),default=0)):
-        for rows in groups.values():
-            if rank<len(rows):
-                selected.setdefault(rows[rank]['id'],rows[rank])
+        for markers in groups.values():
+            if rank<len(markers):
+                selected.setdefault(markers[rank],None)
         if len(selected)>=limit:
             break
     selected=dict(list(selected.items())[:limit])
-    fields=('statement','scope','basis','stance')
-    cards={f'c{index+1}':{name:row[name] for name in fields}
-           for index,row in enumerate(selected.values())}
-    direct=[{name:row[name] for name in fields} for row in foreground[:10]]
+    def card(rows):
+        return {'statement':rows[0]['statement'],
+                'facets':list(dict.fromkeys(row['facet'] for row in rows)),
+                'scopes':list(dict.fromkeys(row['scope'] for row in rows)),
+                'bases':list(dict.fromkeys(row['basis'] for row in rows)),
+                'stance':rows[0]['stance']}
+    cards={f'c{index+1}':card(statements[marker]) for index,marker in enumerate(selected)}
+    direct=[card(statements[marker]) for marker in foreground_markers]
     constraints={name:projection[name] for name in (
         'edition_direction','identity','body','narrator_presentation','narrated_ages',
         'specific_edition_ages','printed_pronunciation','casting_names','casting_setting')
@@ -90,11 +125,17 @@ def material(role,biography,projection):
     reviewed=biography.get('reviewed_series_portrayal',projection.get('reviewed_series_portrayal',()))
     state={'character':role['label'],'direct_character_qualities':direct,'character_material':cards,
            'actor_constraints':constraints,'reviewed_character_observations':list(reviewed)}
-    capabilities=[{name:row[name] for name in fields} for row in claims if row.get('facet')=='knowledge']
-    if capabilities:
-        state['capabilities_context']=capabilities[:8]
+    # Facet labels and source context keep a setting's specialized vocabulary
+    # intelligible: an abstract power title need not become a moral attitude.
+    contextual=0
+    for marker,item in zip(selected,cards.values(),strict=True):
+        if 'knowledge' in item['facets'] and contextual<4:
+            if context:=context_for(statements[marker]):
+                item['source_context']=context
+                contextual+=1
     evidence={row['id']:row for row in biography.get('evidence',())}
-    if dialogue:=owned_dialogue(selected,evidence):
+    source_rows={row['id']:row for marker in selected for row in statements[marker]}
+    if dialogue:=owned_dialogue(source_rows,evidence):
         state['character_dialogue']=dialogue
     # Bind all source claims, including those beyond the bounded writing window.
     prompts=key([CORE,EXPAND,FIT])
