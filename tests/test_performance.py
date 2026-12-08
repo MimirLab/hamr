@@ -887,7 +887,12 @@ def test_full_cast_preserves_emphasis_on_the_exact_owned_quote(tmp_path,monkeypa
     doc=inspect(path)
     current=planner.plan(doc,{'full_cast':{}})
     saved=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-163')
-    assert {**current['full_cast'],'identity_revision':saved['full_cast']['identity_revision']}==saved['full_cast']
+    introduced=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-164')
+    assert {**introduced['full_cast'],'identity_revision':saved['full_cast']['identity_revision']}==saved['full_cast']
+    assert [(u['text'],u['cast']['speaker']) for u in current['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in introduced['utterances']]
+    assert any(e['kind']=='typographic_emphasis'
+               for e in introduced['utterances'][0]['performance_candidate']['evidence'])
     actor,narrator = current['utterances']
     assert actor['text']=='“Is that the way you manage?”' and actor['cast']['label']=='Alice'
     assert narrator['text']==f'Alice {report}.' and narrator['cast']['speaker']=='narrator'
