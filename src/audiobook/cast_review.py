@@ -212,6 +212,7 @@ def targets(job):
 
 
 def cast_roles(store, job):
+    from .cast_actor import READABLE_REVISIONS
     from .cast_dossier import inspect as dossiers
     from .installation import command
 
@@ -229,6 +230,10 @@ def cast_roles(store, job):
     for role in envelope['roles']:
         identifier = role['id']
         role['configured_voice'] = selected_role_voice(policy,identifier)
+        settings = (policy or {}).get('roles',{}).get(identifier,{})
+        role['recast_available'] = (identifier!=NARRATOR
+            and (policy or {}).get('analysis',{}).get('actors',{}).get('revision') in READABLE_REVISIONS
+            and not (isinstance(settings,dict) and 'displayed_spans' in settings))
         if voice := reference_voice(job,identifier):
             role['saved_voice'] = {'name': voice['name'], 'audio': f'voice/{job["revision"]}/{identifier}.wav'}
             role['saved_voice']['reference_sha256'] = voice['reference_sha256']
@@ -326,6 +331,10 @@ def edited_recipe(job, operation, *, store=None):
         if edits.get('voice')=='':
             updated.pop('voice')
         recipe['roles'][role] = updated
+    elif action=='recast':
+        from .cast_recast import edit
+
+        recipe = edit(job,recipe,operation)
     elif action=='series':
         from .cast_series import pin
 
@@ -381,7 +390,7 @@ def edited_recipe(job, operation, *, store=None):
         recipe['spans'] = replace_spans(recipe.get('spans',[]),parts,
                                         None if speaker in displayed else speaker,reason,blocks)
     else:
-        raise Error('cast_operation','Choose a role edit, source reassignment, role merge, role split, or series link.')
+        raise Error('cast_operation','Choose a role edit, recast, source reassignment, role merge, role split, or series link.')
     return recipe
 
 
@@ -426,7 +435,7 @@ def preview(store, jid, revision, operation):
     job = store.get(jid)
     check_revision(job,revision)
     recipe = edited_recipe(job,operation,store=store)
-    return repair(store,jid,cast_policy=recipe,expect_revision=revision,cast_preview=True)
+    return repair(store,jid,cast_policy=recipe,expect_revision=revision,cast_preview=True,cast_operation=operation)
 
 
 def apply(store, jid, revision, operation, approval):

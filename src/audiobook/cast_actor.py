@@ -662,7 +662,7 @@ def source_pronunciation(analysis, ledger):
     return getattr(analysis,field,{})
 
 
-def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None):
+def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None, actors=None):
     series = getattr(analysis,'series_portrayal',{})
     for role in series.keys() | getattr(analysis,'series_embodiment',{}).keys():
         if role not in analysis.roles or analysis.roles[role].get('voice'):
@@ -678,6 +678,11 @@ def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None
         for role in sorted(speaking-{None,'narrator'}):
             if role in analysis.roles and not analysis.roles[role].get('voice'):
                 biographies.setdefault(role, {'claims':[],'sections':[]})
+    if actors is None:
+        actors = getattr(analysis,'config',{}).get('analysis',{}).get('actors',{})
+    for role in creative_roles(actors):
+        if role in analysis.roles and role!='narrator' and not analysis.roles[role].get('voice'):
+            biographies.setdefault(role, {'claims':[],'sections':[]})
     return biographies
 
 
@@ -1062,6 +1067,8 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
              'durable_facts':{slot:durable[identifier] for slot,identifier in slots.items()},
              'portrayal':[{name:item[name] for name in ('topic','text')}
                           for item in projection['portrayal'][:3 if compact else 7]]}
+    if feedback:=projection.get('casting_feedback'):
+        state['casting_feedback'] = feedback
     if observations:=projection.get('portrayal_observations'):
         state['portrayal_observations'] = [{name:item[name] for name in ('facet','scope','statement')}
                                            for item in observations]
@@ -1538,6 +1545,8 @@ def select_gesture(runtime, projection, state, guidance, *, series=()):
     schema = {'type':'object','properties':{'gesture':enumeration(gestures)},'required':['gesture'],
               'additionalProperties':False}
     state = {**state,'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
+    if feedback:=projection.get('casting_feedback'):
+        state['casting_feedback'] = feedback
     messages = [{'role':'system','content':guidance},
                 {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
     reply,observed = runtime.decide(messages,schema,96)
@@ -1638,8 +1647,27 @@ def projection_revision(ledger, row):
     return revision
 
 
+def creative_roles(ledger):
+    roles = ledger.get('creative_casting_roles',{})
+    if (not isinstance(roles,dict) or any(
+            not isinstance(role,str) or not role or role=='narrator' or not isinstance(row,dict)
+            or row.keys()!={'generation','reference_seed_offset','request_sha256','feedback'}
+            or any(type(row[field]) is not int or row[field]<1 for field in ('generation','reference_seed_offset'))
+            or not isinstance(row['request_sha256'],str) or len(row['request_sha256'])!=64
+            or any(c not in '0123456789abcdef' for c in row['request_sha256'])
+            or not isinstance(row['feedback'],str) or not 1<=len(row['feedback'].strip())<=1800
+            for role,row in roles.items())):
+        raise Error('cast_analysis_receipt','A saved character recasting request is invalid.')
+    return roles
+
+
+def creative_enabled(ledger,role=None):
+    return (ledger.get('creative_casting_revision')==1
+            or (role in creative_roles(ledger) if role is not None else bool(creative_roles(ledger))))
+
+
 def creative_current(ledger):
-    if ledger.get('creative_casting_revision')!=1:
+    if not creative_enabled(ledger):
         return True
     from .cast_imagination import recipe
 
@@ -1647,12 +1675,17 @@ def creative_current(ledger):
 
 
 def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint=None):
-    if (ledger.get('creative_casting_revision')!=1 or role.get('voice')
+    if (not creative_enabled(ledger,role['id']) or role.get('voice')
             or role['id']=='narrator'):
         return projection
     from . import cast_imagination
 
+    recast = creative_roles(ledger).get(role['id'])
+    if recast:
+        projection = {**projection,'casting_feedback':{'about':'previous_actor','comment':recast['feedback']}}
     prepared = cast_imagination.material(role,biography,projection)
+    if recast:
+        prepared['input_sha256'] = key([prepared['input_sha256'],'recast',recast['generation'],recast['request_sha256']])
     if acquire is None:
         entry = ledger.get('creative_personas',{}).get(role['id'],{})
     else:
@@ -1687,13 +1720,14 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
     witnesses = source_pronunciation(analysis,ledger)
     biographies = voice_biographies(analysis,dict(biographies),
                                     pronunciation=witnesses if ledger.get('reviewed_pronunciation') else (),
-                                    inference=inference)
+                                    inference=inference,actors=ledger)
     for identifier,biography in biographies.items():
         if identifier not in analysis.roles:
             continue
-        if inference and (identifier=='narrator' or analysis.roles[identifier].get('voice')):
+        role_inference = inference or creative_enabled(ledger,identifier)
+        if role_inference and (identifier=='narrator' or analysis.roles[identifier].get('voice')):
             continue
-        if not (inference or biography['claims'] or identifier in series or identifier in series_bodies
+        if not (role_inference or biography['claims'] or identifier in series or identifier in series_bodies
                 or witnesses.get(identifier)):
             if identifier in ledger['profiles']:
                 ledger['profiles'].pop(identifier)
@@ -1706,12 +1740,13 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                       registers=registers,source_age=fit>=9,source_voice_fit=fit,
                       series_body=series_bodies.get(identifier),creature_frames=creature_frames,
                       specific_edition_ages=specific_edition_ages,
-                      casting_inference=inference,casting_setting=casting_setting(analysis) if inference else '',
+                      casting_inference=role_inference,
+                      casting_setting=casting_setting(analysis) if role_inference else '',
                       pronunciation_witnesses=witnesses.get(identifier,()),
                       identity_witnesses=getattr(analysis,'source_voice_introductions',{}).get(identifier,()))
         row = ledger['profiles'].get(identifier,{})
         revision = projection_revision(ledger,row) if row else REVISION
-        if ledger.get('creative_casting_revision')==1:
+        if creative_enabled(ledger,identifier):
             revision = REVISION
         projection,_ = project(role,biography,revision=revision,**inputs)
         projection = creative_projection(role,biography,projection,ledger,acquire,checkpoint)
@@ -1750,7 +1785,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             continue
         try:
             if 'pronunciation' not in row:
-                runtime = (acquire() if inference or pronunciation_facts(projection['durable_facts'])
+                runtime = (acquire() if role_inference or pronunciation_facts(projection['durable_facts'])
                            or edition_cues(projection) else None)
                 try:
                     try:
@@ -1759,7 +1794,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                         row['pronunciation'],row['pronunciation_observation'] = pronunciation(
                             runtime,projection,compact=True)
                 except Error as error:
-                    if inference:
+                    if role_inference:
                         raise
                     if not isinstance(error,ContextLimit) and error.code!='local_text_reply':
                         raise
@@ -1767,7 +1802,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                     row['pronunciation_observation'] = {'error':error.code}
                 ledger['profiles'][identifier] = row
                 checkpoint('after_cast_actor_pronunciation')
-            if inference and 'presentation' not in row:
+            if role_inference and 'presentation' not in row:
                 fixed = fixed_properties(projection)
                 body = body_properties(projection,fixed)
                 if 'placement' in fixed or 'placement' in body:
@@ -1827,7 +1862,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         row['series_gesture'] = result
         checkpoint('after_cast_actor_series_gesture')
     ledger['phrasing_revision'] = PHRASING_REVISION
-    if ledger.get('creative_casting_revision')==1:
+    if creative_enabled(ledger):
         from .cast_imagination import recipe
 
         ledger['creative_casting_recipe'] = recipe()
@@ -1933,6 +1968,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
             casting_inference=False,casting_setting=''):
     if ledger.get('revision') not in READABLE_REVISIONS or role['id'] not in ledger['profiles']:
         return None
+    casting_inference = casting_inference or creative_enabled(ledger,role['id'])
     row = ledger['profiles'][role['id']]
     projection,scene = project(role,biography,projection_revision(ledger,row),narration=narration,
                                registers=registers,source_age=source_age,
@@ -2012,6 +2048,10 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
                 break
     elif witness and profile['accent_authority']=='edition_direction' and 'edition_pronunciation' in projection:
         pronunciation_evidence = {'edition_clause':witness}
+    if recast:=creative_roles(ledger).get(role['id']):
+        offset = reference.get('reference_seed_offset',0)+recast['reference_seed_offset']
+        reference['reference_seed_offset'] = offset
+        input_sha = key([input_sha,'recast',recast['generation'],offset])
     return {'status':'proposed','input_sha256':input_sha,'profile':profile,
             **({'creative_casting':projection['creative_casting']} if 'creative_casting' in projection else {}),
             **({'casting_inference_revision':projection['casting_inference_revision']} if casting_inference else {}),

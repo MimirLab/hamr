@@ -106,6 +106,11 @@ function noteForm(container, fields, text, buttonText, path, payload, saved) {
 function reviewActor(card, role, example) {
   const review = characterOnly ? card : add(card, 'details');
   if (!characterOnly) add(review, 'summary', 'Review character and voice');
+  if (role.recast_available) {
+    const recast = add(review, 'button', 'Recast character');
+    recast.type = 'button';
+    recast.addEventListener('click', () => startEdit({role, recast: true}));
+  }
 
   const recording = add(review, 'div', undefined, 'recording');
   add(recording, 'h4', 'Cast voice');
@@ -333,14 +338,16 @@ function changesToFields() {
   const role = Boolean(selected.role);
   const series = selected.series === true;
   const merge = selected.merge === true;
+  const recast = selected.recast === true;
   const split = element('operation').value === 'split';
   element('operation-row').hidden = role;
   element('target-row').hidden = !merge && (role || split);
   element('target-label').textContent = merge ? 'Keep this role and voice' : 'Speaker';
-  element('name-row').hidden = series || merge || (!role && !split);
-  element('voice-row').hidden = series || merge || (!role && !split);
+  element('name-row').hidden = series || merge || recast || (!role && !split);
+  element('voice-row').hidden = series || merge || recast || (!role && !split);
   element('brief-row').hidden = series || merge || (!role && !split);
-  element('reason-row').hidden = role;
+  element('reason-row').hidden = role && !recast;
+  element('reason').required = !role || recast;
   element('series-book-row').hidden = !series;
   element('series-role-row').hidden = !series;
   element('preview').disabled = (series && !element('series-role').value) || (merge && !element('target').value);
@@ -357,6 +364,7 @@ function startEdit(selection) {
   element('operation').value = 'reassign';
   const actor = data.roles.find(role => role.id === selection.line?.speaker);
   element('editor-title').textContent = selection.merge ? 'Merge ' + roleLabel(selection.role)
+    : selection.recast ? 'Recast ' + selection.role.label
     : selection.series ? 'Link a series actor for ' + selection.role.label
     : selection.role ? 'Edit ' + selection.role.label : 'Change speaker';
   element('selection').textContent = selection.line?.parts.map(part => part.text).join(' ') || '';
@@ -401,6 +409,8 @@ async function loadSeries(selection) {
 }
 
 function operation() {
+  if (selected.recast) return {action: 'recast', role: selected.role.id,
+    reason: element('reason').value.trim(), brief: element('brief').value.trim()};
   if (selected.merge) return {action: 'merge', role: selected.role.id, into: element('target').value};
   if (selected.series) return {action: 'series', role: selected.role.id,
     from_job: element('series-book').value, from_role: element('series-role').value};

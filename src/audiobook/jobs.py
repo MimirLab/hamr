@@ -1535,7 +1535,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         check_revision(j,expect_revision)
         if _dossier_refresh_from is not None and j['updated']!=_dossier_refresh_from:
             raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.')
-        voice_only = _dossier_refresh_from is not None and j.get('cast_dossier_refresh',{}).get('voice_only')
+        recast = cast_operation is not None and cast_operation.get('action')=='recast'
+        voice_only = recast or (_dossier_refresh_from is not None
+                                and j.get('cast_dossier_refresh',{}).get('voice_only'))
         if cast_preview or expected_cast_preview is not None:
             from copy import deepcopy
             cast_before=deepcopy(j)
@@ -1787,6 +1789,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
 
             bind_verified_readings(selected_policy,j['repairs'],doc.source_sha256,block_id)
             prior_cast = j['plan'].get('full_cast',{})
+            prior_recipe = j['plan']['policy'].get('full_cast',{})
             prior_layout = reading_layout(j['plan']) if voice_only else None
             rendered_roles = {unit['cast']['speaker'] for unit in j['plan']['utterances']
                               if 'cast' in unit and unit['id'] in j['clips']} if voice_only else ()
@@ -1805,17 +1808,24 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if cast_policy is not None and _dossier_refresh_from is None:
                 from .cast_reference import discard_edited_references
 
-                reference_refresh = discard_edited_references(j,prior_cast)
+                if recast:
+                    from .cast_recast import release
+
+                    reference_refresh = release(j,prior_cast,prior_recipe,cast_operation)
+                else:
+                    reference_refresh = discard_edited_references(j,prior_cast)
             full_cast.bind(store,j,preserve_choices=cast_policy is None or _dossier_refresh_from is not None)
             extra_roles = None
             if voice_only:
                 from .cast_reference import stale_roles
 
-                extra_roles = stale_roles(j)
+                extra_roles = reference_refresh if recast else stale_roles(j)
             if refresh:=pending_refresh(j['plan'],voice_only_roles=extra_roles):
                 if _dossier_refresh_from is not None:
                     raise Error('cast_dossier_changed','The updated cast still has source evidence awaiting review.')
                 j['cast_dossier_refresh'] = refresh
+                if recast:
+                    j['cast_dossier_refresh']['voice_only'] = True
             else:
                 j.pop('cast_dossier_refresh',None)
             if cast_policy is not None and voice is None and not upgrade_rules:
@@ -1969,6 +1979,8 @@ def cleanup(store,purge_job=None,apply=False):
                 # its owning job explicitly releases these historical pins.
                 for field in ('listening_findings','audio_acceptances','revoked_audio_acceptances'):
                     pins.update(finding['clip_key'] for finding in j.get(field,[]))
+                for actor in j.get('cast_recast_history',[]):
+                    pins.update(actor.get('clips',{}).values())
                 pins.update(entry['clip_key'] for entry in j.get('performance_fallbacks',[]))
                 pins.update(entry['clip_key'] for entry in j.get('reaction_omissions',[]))
                 pins.update(entry['previous_clip'] for entry in j.get('automatic_retakes',[]) if 'previous_clip' in entry)

@@ -132,6 +132,8 @@ def material(role,biography,projection):
     reviewed=biography.get('reviewed_series_portrayal',projection.get('reviewed_series_portrayal',()))
     state={'character':role['label'],'direct_character_qualities':direct,'character_material':cards,
            'actor_constraints':constraints,'reviewed_character_observations':list(reviewed)}
+    if feedback:=projection.get('casting_feedback'):
+        state['casting_feedback'] = feedback
     # Facet labels and source context keep a setting's specialized vocabulary
     # intelligible: an abstract power title need not become a moral attitude.
     contextual=0

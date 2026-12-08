@@ -95,6 +95,8 @@ Use `--full-cast` to give speaking roles individual voices while keeping a narra
 
 For a sequel, choose **Link series actor** in cast review to carry a character's exact voice into the next book. [Voice continuity across books](docs/CAST.md#carry-a-voice-into-another-book)
 
+Choose **Recast character** in an enhanced cast review to replace one rejected actor through the creative character pipeline. Preview its affected passages, keep the earlier actor in history, and resume voice preparation while the rest of the cast stays fixed. [Casting quality](docs/CASTING_QUALITY.md)
+
 Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives

@@ -918,8 +918,10 @@ class Analysis:
             actors = receipt.get('actors',{})
             pronunciation = cast_actor.source_pronunciation(self,actors)
             design_biographies = cast_actor.voice_biographies(
-                self,dict(biographies),pronunciation=pronunciation if actors.get('reviewed_pronunciation') else ())
+                self,dict(biographies),pronunciation=pronunciation if actors.get('reviewed_pronunciation') else (),
+                actors=actors)
             for role,biography in design_biographies.items():
+                role_inference = inference or cast_actor.creative_enabled(actors,role)
                 if role in biographies:
                     dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,actors,
@@ -934,8 +936,8 @@ class Analysis:
                                                name_actor_forms=self.name_actor_forms,
                                                creature_frames=creature_frames,
                                                specific_edition_ages=specific_edition_ages,
-                                               casting_inference=inference,
-                                               casting_setting=casting_setting(self) if inference else '',
+                                               casting_inference=role_inference,
+                                               casting_setting=casting_setting(self) if role_inference else '',
                                                register_descriptions=(*self.named_descriptions.get(role,()),
                                                                       *self.named_bodies.get(role,())),
                                                pronunciation_witnesses=pronunciation.get(role,()),
@@ -994,14 +996,19 @@ class Analysis:
 
             carry_reported_age(dossiers,self.source_presentations)
         if self.source_voice_fit>=8:
+            from .cast_actor import creative_enabled
             from .cast_reference import separate_identical_directions
 
-            if inference:
+            actors = receipt.get('actors',{})
+            if inference or creative_enabled(actors):
                 for role,dossier in dossiers.items():
-                    if role==NARRATOR or self.roles[role].get('voice') or not dossier.get('spoken_words'):
+                    creative = creative_enabled(actors,role)
+                    if (role==NARRATOR or self.roles[role].get('voice') or not dossier.get('spoken_words')
+                            or not (inference or creative)):
                         continue
                     proposal = dossier.get('actor_proposal',{})
-                    if not proposal.get('casting_inference_revision'):
+                    if (not proposal.get('casting_inference_revision')
+                            or creative and proposal.get('creative_casting',{}).get('status')!='ready'):
                         if proposal:
                             dossier['source_actor_proposal'] = proposal
                         dossier['actor_proposal'] = {**proposal,'status':'needs_refresh',

@@ -41,7 +41,8 @@ def context_for(projection, *, compact=False):
     if compact:
         ordered = sorted(history,key=lambda identifier:history[identifier].get('facet')!='social_formation')
         history = {identifier:history[identifier] for identifier in ordered[:8]}
-    return {'names':list(dict.fromkeys(projection.get('casting_names') or [projection['character']])),
+    return {**({'casting_feedback':projection['casting_feedback']} if 'casting_feedback' in projection else {}),
+        'names':list(dict.fromkeys(projection.get('casting_names') or [projection['character']])),
         'edition_direction':projection.get('edition_direction',''),
         'identity':projection.get('identity',[])[:1 if compact else None],
         'history':history,'portrait':projection.get('portrayal',[])[:3 if compact else None],
