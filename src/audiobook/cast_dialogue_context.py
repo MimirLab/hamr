@@ -67,14 +67,22 @@ def samples(analysis,roles):
 
 
 def select(rows):
-    """Give frequent roles more coverage, with scene and vocabulary diversity."""
+    """Balance brief and extended speech within presence, scene and text budgets."""
     unique={}
     for row in rows:
         unique.setdefault(' '.join(row['words'].casefold().split()),row)
     available=list(unique.values())
     limit=min(10,2+isqrt(len(rows)))
     budget=min(1800,400+160*isqrt(len(rows)))
-    pool=[row for row in available if len(row['words'].split())>=4] or available
+    pool=list(available)
+    def brief(row):
+        return len(row['words'].split())<4
+    # An event with many terse exchanges is not a whole-book personality.
+    # Allocate by the spread of each speech length across source scenes.
+    sizes={kind:len({(row['chapter'],row['scene']) for row in available if brief(row)==kind})
+           for kind in (False,True)}
+    total=sum(sizes.values())
+    counts={kind:0 for kind,size in sizes.items() if size}
     words=set();scenes=set();chosen=[]
     while pool and len(chosen)<limit:
         def cost(row):
@@ -82,11 +90,29 @@ def select(rows):
         eligible=[row for row in pool if cost(row)<=budget]
         if not eligible:
             break
+        missing={kind for kind,count in counts.items() if not count}
+        reserve={kind:min(cost(row) for row in eligible if brief(row)==kind)
+                 for kind in missing if any(brief(row)==kind for row in eligible)}
+        # Keep space for an unrepresented speech length when an exact pair
+        # fits. A short reply's surrounding context counts too; never trim it
+        # or an expanded line merely to satisfy the balance.
+        affordable=[row for row in eligible if all(
+            cost(row)+amount<=budget for kind,amount in reserve.items() if kind!=brief(row))]
+        if affordable:
+            eligible=affordable
+        if limit-len(chosen)<=len(missing):
+            pending=[row for row in eligible if brief(row) in missing]
+            if pending:
+                eligible=pending
         def score(row):
             tokens=set(re.findall(r'[^\W\d_]+',row['words'].casefold()))
-            return ((row['chapter'],row['scene']) not in scenes,len(tokens-words),len(tokens))
+            # A length's deficit follows its scene coverage, so one answer
+            # or one unusually talkative event cannot dominate the role.
+            deficit=(len(chosen)+1)*sizes[brief(row)]-counts[brief(row)]*total
+            return (deficit,(row['chapter'],row['scene']) not in scenes,len(tokens-words),len(tokens))
         row=max(eligible,key=score)
         chosen.append(row);pool.remove(row);budget-=cost(row)
+        counts[brief(row)]+=1
         words.update(re.findall(r'[^\W\d_]+',row['words'].casefold()))
         scenes.add((row['chapter'],row['scene']))
     return {'occurrences':len(rows),'samples':chosen}
