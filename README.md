@@ -99,6 +99,8 @@ Choose **Recast character** in an enhanced cast review to replace one rejected a
 
 Development actor preparation also offers an explicit additive vocal-body stage: personality steers the base voice, and unusual anatomy receives a separate vocal direction. This stage is experimental; its text decisions do not establish that the generated voice realizes the intended body. [Character and body qualification](docs/CASTING_QUALITY.md)
 
+Its development technique strategy can separately classify physical form and select code-compiled vocal techniques, preserving the base actor and saving unavailable combinations for research. It remains subject to the same listening and target-model qualification.
+
 Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives

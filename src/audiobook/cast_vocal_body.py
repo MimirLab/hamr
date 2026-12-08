@@ -10,6 +10,7 @@ REVISION = 1
 ATTEMPTS = 2
 FORMS = ('ordinary_human', 'nonstandard', 'unclear')
 VERDICTS = ('preserved', 'changed', 'unclear')
+STRATEGIES = ('prose', 'techniques')
 BASE_GUIDANCE = (
     ' Personality, social intent and the emergent archetype primarily steer this base actor. '
     'Select open phrasing, rhythm and expressive habits for this individual. A separate additive '
@@ -80,16 +81,32 @@ CHECKS = {
 }
 
 
-def recipe():
+def recipe(strategy='prose'):
+    if strategy not in STRATEGIES:
+        raise Error('cast_vocal_body', 'The vocal-body strategy is unsupported.')
+    if strategy == 'techniques':
+        from . import cast_vocal_techniques
+
+        methods = cast_vocal_techniques.recipe()
+        return {'revision': REVISION, 'strategy': strategy, 'technique_recipe': methods,
+                'prompt_sha256': key([BASE_GUIDANCE, READBACK, CHECK, CHECKS, methods]),
+                'conditioning_bytes': CONDITIONING_BYTES, 'attempts': ATTEMPTS}
     return {'revision': REVISION, 'prompt_sha256': key([BASE_GUIDANCE, WRITE, READBACK, CHECK, CHECKS]),
             'conditioning_bytes': CONDITIONING_BYTES, 'attempts': ATTEMPTS}
+
+
+def selected_strategy(ledger):
+    value = ledger.get('reference_vocal_body_strategy', 'prose')
+    if value not in STRATEGIES:
+        raise Error('cast_analysis_receipt', 'A saved vocal-body strategy is unsupported.')
+    return value
 
 
 def base_projection(projection):
     return {**projection, 'additive_vocal_body': {'revision': REVISION, 'prompt_sha256': key(BASE_GUIDANCE)}}
 
 
-def material(proposal, role, *, durable_facts=None):
+def material(proposal, role, *, durable_facts=None, strategy='prose'):
     if (role.get('voice') or role.get('id') == 'narrator' or proposal.get('status') != 'proposed'
             or proposal.get('creative_casting', {}).get('status') != 'ready'):
         return None
@@ -115,8 +132,9 @@ def material(proposal, role, *, durable_facts=None):
              'concept': deepcopy(proposal['creative_casting']['concept']),
              'base_direction': base, 'locked_voice': deepcopy(proposal['profile']),
              'available_bytes': min(160, available), 'target_bytes': min(90, available * 2 // 3)}
-    return {'input_sha256': key([recipe(), proposal['input_sha256'], state]),
-            'recipe': recipe(), 'state': state}
+    method = recipe(strategy)
+    return {'input_sha256': key([method, proposal['input_sha256'], state]),
+            'recipe': method, 'state': state}
 
 
 def design(reply, prepared):
@@ -210,6 +228,15 @@ def read(prepared, entry):
             or any(not isinstance(row, dict) for row in attempts)):
         raise Error('cast_analysis_receipt', 'The saved vocal-body attempts are invalid.')
     if entry.get('status') == 'needs_review':
+        if entry.get('research_request'):
+            from . import cast_vocal_techniques
+
+            if prepared['recipe'].get('strategy') != 'techniques' or not attempts:
+                raise Error('cast_analysis_receipt', 'The saved vocal-technique research request is invalid.')
+            plan = cast_vocal_techniques.read(prepared, attempts[-1])
+            if not plan['needs_research'] or entry['research_request'] != plan:
+                raise Error('cast_analysis_receipt', 'The saved vocal-technique research request is invalid.')
+            return {'status': 'needs_review', 'technique_plan': plan}
         return {'status': 'needs_review'}
     if entry.get('status') != 'ready':
         return None
@@ -219,6 +246,13 @@ def read(prepared, entry):
             raise ValueError('Invalid accepted attempt')
         attempt = attempts[index]
         candidate = design(attempt['design'], prepared)
+        plan = None
+        if prepared['recipe'].get('strategy') == 'techniques':
+            from . import cast_vocal_techniques
+
+            plan = cast_vocal_techniques.read(prepared, attempt)
+            if plan['needs_research'] or candidate != {'form': plan['form'], 'direction': plan['direction']}:
+                raise ValueError('Changed technique direction')
         reader = impression(attempt['readback'], candidate['direction'])
         checked = attempt['review']
         comparisons = attempt['comparisons']
@@ -231,12 +265,18 @@ def read(prepared, entry):
                 or candidate['form'] == 'nonstandard' and not reader['audible']
                 or not isinstance(checked, dict) or checked.keys() != {'character', 'physical', 'acoustics'}
                 or set(checked.values()) != {'preserved'}
-                or entry['result_sha256'] != key([prepared['input_sha256'], candidate, reader, checked])):
+                or entry['result_sha256'] != result_identity(prepared, candidate, reader, checked, plan)):
             raise ValueError('Unaccepted body direction')
     except (Error, KeyError, TypeError, ValueError, IndexError) as error:
         raise Error('cast_analysis_receipt', 'The saved vocal-body direction is invalid.') from error
     return {'status': 'ready', **candidate, 'readback': reader, 'review': checked,
-            'input_sha256': prepared['input_sha256'], 'recipe': prepared['recipe']}
+            'input_sha256': prepared['input_sha256'], 'recipe': prepared['recipe'],
+            **({'technique_plan': plan} if plan is not None else {})}
+
+
+def result_identity(prepared, candidate, reader, checked, plan=None):
+    values = [prepared['input_sha256'], candidate, reader, checked]
+    return key([*values, plan] if plan is not None else values)
 
 
 def complete(acquire, prepared, entry, checkpoint):
@@ -259,13 +299,24 @@ def complete(acquire, prepared, entry, checkpoint):
         attempt = entry['attempts'][-1]
         try:
             if 'design' not in attempt:
-                state = {**prepared['state'], 'earlier_attempts': entry['attempts'][:-1]}
-                fields = {'form': {'type': 'string', 'enum': list(FORMS)},
-                          'direction': {'type': 'string', 'maxLength': state['available_bytes']}}
-                schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
-                reply, observed = acquire().decide([{'role': 'system', 'content': WRITE},
-                    {'role': 'user', 'content': json.dumps(state, ensure_ascii=False)}], schema, 192)
-                attempt['writer_reply'], attempt['writer_observation'] = reply, observed
+                if prepared['recipe'].get('strategy') == 'techniques':
+                    from . import cast_vocal_techniques
+
+                    plan = cast_vocal_techniques.complete(acquire, prepared, attempt, checkpoint)
+                    if plan['needs_research']:
+                        attempt['finished'] = True
+                        entry.update(status='needs_review', research_request=plan)
+                        checkpoint('after_cast_vocal_body_research_request')
+                        return
+                    reply = {'form': plan['form'], 'direction': plan['direction']}
+                else:
+                    state = {**prepared['state'], 'earlier_attempts': entry['attempts'][:-1]}
+                    fields = {'form': {'type': 'string', 'enum': list(FORMS)},
+                              'direction': {'type': 'string', 'maxLength': state['available_bytes']}}
+                    schema = {'type': 'object', 'properties': fields, 'required': list(fields), 'additionalProperties': False}
+                    reply, observed = acquire().decide([{'role': 'system', 'content': WRITE},
+                        {'role': 'user', 'content': json.dumps(state, ensure_ascii=False)}], schema, 192)
+                    attempt['writer_reply'], attempt['writer_observation'] = reply, observed
                 attempt['design'] = design(reply, prepared)
                 checkpoint('after_cast_vocal_body_direction')
             if 'readback' not in attempt:
@@ -284,7 +335,8 @@ def complete(acquire, prepared, entry, checkpoint):
             attempt['finished'] = True
             if set(attempt['review'].values()) == {'preserved'}:
                 entry.update(status='ready', accepted_attempt=len(entry['attempts']) - 1,
-                    result_sha256=key([prepared['input_sha256'], attempt['design'], attempt['readback'], attempt['review']]))
+                    result_sha256=result_identity(prepared, attempt['design'], attempt['readback'],
+                                                  attempt['review'], attempt.get('technique_plan')))
                 checkpoint('after_cast_vocal_body')
                 return
         except Error as error:
@@ -296,13 +348,14 @@ def complete(acquire, prepared, entry, checkpoint):
     checkpoint('after_cast_vocal_body')
 
 
-def apply(proposal, role, entry, *, durable_facts=None):
-    prepared = material(proposal, role, durable_facts=durable_facts)
+def apply(proposal, role, entry, *, durable_facts=None, strategy='prose'):
+    prepared = material(proposal, role, durable_facts=durable_facts, strategy=strategy)
     if prepared is None:
         return proposal
     result = read(prepared, entry)
     if result is None or result['status'] != 'ready':
-        return {**proposal, 'status': 'needs_review', 'reason': 'vocal_body_preparation'}
+        return {**proposal, 'status': 'needs_review', 'reason': 'vocal_body_preparation',
+                **({'vocal_body_review': result} if result and 'technique_plan' in result else {})}
     if not result['direction']:
         return {**proposal, 'reference_vocal_body': result}
     return {**proposal, 'reference_vocal_body': result,
@@ -312,4 +365,6 @@ def apply(proposal, role, entry, *, durable_facts=None):
 
 def current(ledger):
     revision = ledger.get('reference_vocal_body_revision')
-    return revision is None or revision == REVISION and ledger.get('reference_vocal_body_recipe') == recipe()
+    strategy = selected_strategy(ledger)
+    return ((revision is None and 'reference_vocal_body_strategy' not in ledger)
+            or revision == REVISION and ledger.get('reference_vocal_body_recipe') == recipe(strategy))

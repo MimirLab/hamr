@@ -1741,17 +1741,28 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
 
 
 def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_registers=False,
-             source_voice_fit=None, creative_casting=False, character_frame=False, vocal_body=False):
+             source_voice_fit=None, creative_casting=False, character_frame=False, vocal_body=False,
+             vocal_body_strategy=None):
+    from . import cast_vocal_body
+
+    if vocal_body_strategy is not None and vocal_body_strategy not in cast_vocal_body.STRATEGIES:
+        raise Error('cast_vocal_body', 'The vocal-body strategy is unsupported.')
+    cast_vocal_body.selected_strategy(ledger)
     if creative_casting:
         ledger['creative_casting_revision'] = 1
     if ledger.get('reference_vocal_body_revision') not in (None, 1):
         raise Error('cast_analysis_receipt', 'A saved vocal-body stage has an unsupported revision.')
-    if vocal_body:
+    if vocal_body or vocal_body_strategy is not None:
         if not creative_enabled(ledger):
             raise Error('cast_vocal_body', 'Vocal-body preparation requires a creative character design.')
         ledger['reference_vocal_body_revision'] = 1
         character_frame = True
+        if vocal_body_strategy is not None:
+            ledger['reference_vocal_body_strategy'] = vocal_body_strategy
     body_enabled = ledger.get('reference_vocal_body_revision') == 1
+    body_strategy = cast_vocal_body.selected_strategy(ledger)
+    if not body_enabled and 'reference_vocal_body_strategy' in ledger:
+        raise Error('cast_analysis_receipt', 'A saved vocal-body strategy has no body stage.')
     if body_enabled:
         character_frame = True
     if ledger.get('reference_character_frame_revision') not in (None, 1):
@@ -1952,13 +1963,13 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
                     durable_facts=projections[identifier]['durable_facts'],
                     distillation=ledger.get('reference_character_frames',{}).get(identifier))
                 body_material = cast_vocal_body.material(framed, role,
-                    durable_facts=projections[identifier]['durable_facts'])
+                    durable_facts=projections[identifier]['durable_facts'], strategy=body_strategy)
                 if body_material:
                     entry = ledger.setdefault('reference_vocal_bodies',{}).setdefault(identifier,{})
                     cast_vocal_body.complete(acquire, body_material, entry, checkpoint)
         ledger['reference_character_frame_recipe'] = cast_frame_distillation.recipe()
         if body_enabled:
-            ledger['reference_vocal_body_recipe'] = cast_vocal_body.recipe()
+            ledger['reference_vocal_body_recipe'] = cast_vocal_body.recipe(body_strategy)
 
 
 def contrast_current(ledger, role=None):
@@ -2182,8 +2193,8 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
         proposal = apply(proposal,role,durable_facts=projection['durable_facts'],
                          distillation=ledger.get('reference_character_frames',{}).get(role['id']))
     if vocal_body:
-        from .cast_vocal_body import apply
+        from .cast_vocal_body import apply, selected_strategy
 
         proposal = apply(proposal,role,ledger.get('reference_vocal_bodies',{}).get(role['id']),
-                         durable_facts=projection['durable_facts'])
+                         durable_facts=projection['durable_facts'], strategy=selected_strategy(ledger))
     return proposal

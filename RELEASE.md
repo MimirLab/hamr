@@ -1,5 +1,7 @@
 # hamr development
 
+- An explicit development `vocal_body_strategy='techniques'` classifies physical form separately and lets the model select versioned vocal techniques whose instructions are compiled by code. Classification, selection and compilation resume independently; unknown forms or unavailable techniques remain held for research. Existing preparations retain their method, and selected actors stay pinned. The technique inventory and rendered combinations remain experimental and do not enable a new default casting path.
+
 - Explicit development actor preparation can add a checked vocal-body instruction after defining the character's voice. In this mode, stock creature phrasing and the special soft-siren direction are deferred; explicit vocal facts remain fixed. The stage preserves the base direction, records writer/readback/comparison decisions separately, retains failed attempts and resumes without repeating completed work. Existing preparations stay on their saved stages. Body realization and transfer to the target text and speech models remain under qualification.
 - The development vocal-body writer retains stable construction details alongside a recognized or descriptive creature type. A general form no longer hides a separate feature such as an articulated metal jaw. Changed details refresh the additive decision while preserving its earlier attempts and the base actor.
 

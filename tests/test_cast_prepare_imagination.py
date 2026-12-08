@@ -173,14 +173,17 @@ def test_targeted_repair_keeps_an_opted_in_fitting_frame_without_model_work(prep
 
 
 @pytest.mark.parametrize('recovery', ['profile_change', 'new_checkpoint'])
-def test_recovery_keeps_the_explicit_vocal_body_stage_and_selected_neighbor(preparation,monkeypatch,recovery):
+@pytest.mark.parametrize('strategy', ['prose', 'techniques'])
+def test_recovery_keeps_the_explicit_vocal_body_stage_and_selected_neighbor(preparation,monkeypatch,recovery,strategy):
     from audiobook import cast_frame_distillation, cast_vocal_body
 
     doc,store,_,checkpoint,prepare,events=preparation
     current=prepare();saved=loadjson(checkpoint)
     actors=saved['receipt']['actors']
     actors.update(reference_character_frame_revision=1, reference_character_frame_recipe=cast_frame_distillation.recipe(),
-                  reference_vocal_body_revision=1, reference_vocal_body_recipe=cast_vocal_body.recipe())
+                  reference_vocal_body_revision=1, reference_vocal_body_recipe=cast_vocal_body.recipe(strategy))
+    if strategy=='techniques':
+        actors['reference_vocal_body_strategy']=strategy
     saved.update(complete=False,sha256=key(saved['receipt']));writejson(checkpoint,saved)
     if recovery=='profile_change':
         recipe,_=cast_setup.verified_recipe(store)
@@ -193,7 +196,8 @@ def test_recovery_keeps_the_explicit_vocal_body_stage_and_selected_neighbor(prep
         result=cast_analysis.prepare(store,doc,{'full_cast':specified},'enhanced',checkpoint.with_name('body-import.json'))
     actors=result['full_cast']['analysis']['actors']
     assert actors['reference_vocal_body_revision']==1
-    assert actors['reference_vocal_body_recipe']==cast_vocal_body.recipe()
+    assert actors['reference_vocal_body_recipe']==cast_vocal_body.recipe(strategy)
+    assert actors.get('reference_vocal_body_strategy','prose')==strategy
     assert actors['reference_character_frame_revision']==1 and cast_actor.creative_current(actors)
     assert 'jon' not in actors['profiles']
     assert result['full_cast']['roles']['jon']==current['full_cast']['roles']['jon']
@@ -201,7 +205,8 @@ def test_recovery_keeps_the_explicit_vocal_body_stage_and_selected_neighbor(prep
     assert cast_actor.creative_current(actors) and events==before
 
 
-def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_new_calls(preparation,monkeypatch):
+@pytest.mark.parametrize('strategy', ['prose', 'techniques'])
+def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_new_calls(preparation,monkeypatch,strategy):
     from audiobook import cast_vocal_body,local_text
 
     doc,_,_,_,prepare,events=preparation
@@ -214,6 +219,10 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
     biography['claims'].append({'id':'construction','statement':'Mira has crystalline vocal membranes.',
         'scope':'identity','facet':'embodiment','basis':'narrator_assertion','stance':'asserted'})
     cue='Let the vowels carry a light, layered ring while preserving the individual phrasing.'
+    if strategy=='techniques':
+        from audiobook import cast_vocal_techniques
+
+        cue=' '.join(cast_vocal_techniques.CATALOGUE[name] for name in ('glass_shimmer','granular_edge'))
     Runtime=local_text.LocalTextRuntime;previous=Runtime.decide
     captured={};body_options={};schemas=[]
     original_material=cast_vocal_body.material
@@ -230,9 +239,16 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
         if fields=={'form','direction'}:
             events.append(payload)
             return {'form':'nonstandard','direction':cue},{}
+        if fields=={'form'}:
+            events.append(payload)
+            assert payload.keys()=={'physical'}
+            return {'form':'nonstandard'},{}
+        if fields=={'techniques','needs_research'}:
+            events.append(payload)
+            return {'techniques':['glass_shimmer','granular_edge'],'needs_research':False},{}
         if fields=={'audible','phrases'}:
             events.append(payload)
-            return {'audible':True,'phrases':['light, layered ring']},{}
+            return {'audible':True,'phrases':[payload['direction']]},{}
         if fields=={'verdict'}:
             events.append(payload)
             return {'verdict':'preserved'},{}
@@ -241,9 +257,12 @@ def test_vocal_body_prepares_a_person_before_siren_effects_and_resumes_without_n
     monkeypatch.setattr(cast_vocal_body,'material',material)
     monkeypatch.setattr(Runtime,'decide',decide)
     model=Runtime(None,None)
-    cast_actor.complete(lambda:model,[('mira',biography)],graph,actors,lambda _:None,vocal_body=True)
+    options=({'vocal_body_strategy':'techniques'} if strategy=='techniques' else {'vocal_body':True})
+    cast_actor.complete(lambda:model,[('mira',biography)],graph,actors,lambda _:None,**options)
     assert actors['reference_vocal_body_revision']==actors['reference_character_frame_revision']==1
     assert actors['reference_vocal_bodies']['mira']['status']=='ready'
+    assert actors.get('reference_vocal_body_strategy','prose')==strategy
+    assert body_options['mira']['strategy']==strategy
     assert cast_actor.creative_current(actors) and 'jon' not in actors['profiles']
     base=captured['mira']
     assert base['reference_character_frame']['form']['value']=='siren'

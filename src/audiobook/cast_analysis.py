@@ -2655,6 +2655,11 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                        and inherited.get('actors',{}).get('reference_character_frame_revision')==1)
     vocal_body = (isinstance(inherited,dict)
                   and inherited.get('actors',{}).get('reference_vocal_body_revision')==1)
+    body_strategy = None
+    if vocal_body and 'reference_vocal_body_strategy' in inherited['actors']:
+        from .cast_vocal_body import selected_strategy
+
+        body_strategy = selected_strategy(inherited['actors'])
     # A listener's scoped request is independent of the model that executes it.
     # Keep it when a profile change discards incompatible generated stages, and
     # when a supplied recipe starts preparation without an existing checkpoint.
@@ -2725,6 +2730,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 actors['reference_character_frame_revision'] = 1
             if vocal_body:
                 actors['reference_vocal_body_revision'] = 1
+                if body_strategy is not None:
+                    actors['reference_vocal_body_strategy'] = body_strategy
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
         if recast_declared:
