@@ -43,7 +43,12 @@ def samples(analysis,roles):
             if len(text)>240:
                 text=text[:241].rsplit(maxsplit=1)[0]
                 last=first+len(text)
-            row={'words':text,'chapter':block.locator.get('chapter_id') or block.chapter,
+            context={}
+            for name,left,right in (('before',max(0,first-96),first),('after',last,min(len(block.source),last+64))):
+                if left<right and not any(row['source_start']<right and left<row['source_end'] for row in hidden):
+                    context[name]=block.source[left:right]
+            row={'words':text,'speaker':analysis.roles[speaker]['label'],
+                 'surrounding_context':context,'chapter':block.locator.get('chapter_id') or block.chapter,
                  'scene':analysis.discovery.get('block_scenes',{}).get(block.id),
                  'source':{'block':block.id,'start':first,'end':last,'sha256':digest(text.encode())}}
             rows[speaker].append(row)
@@ -61,14 +66,16 @@ def select(rows):
     pool=[row for row in available if len(row['words'].split())>=4] or available
     words=set();scenes=set();chosen=[]
     while pool and len(chosen)<limit:
-        eligible=[row for row in pool if len(row['words'])<=budget]
+        def cost(row):
+            return len(row['words'])+sum(map(len,row.get('surrounding_context',{}).values()))
+        eligible=[row for row in pool if cost(row)<=budget]
         if not eligible:
             break
         def score(row):
             tokens=set(re.findall(r'[^\W\d_]+',row['words'].casefold()))
             return ((row['chapter'],row['scene']) not in scenes,len(tokens-words),len(tokens))
         row=max(eligible,key=score)
-        chosen.append(row);pool.remove(row);budget-=len(row['words'])
+        chosen.append(row);pool.remove(row);budget-=cost(row)
         words.update(re.findall(r'[^\W\d_]+',row['words'].casefold()))
         scenes.add((row['chapter'],row['scene']))
     return {'occurrences':len(rows),'samples':chosen}

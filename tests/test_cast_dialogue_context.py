@@ -50,7 +50,7 @@ def test_hidden_and_shared_words_are_not_single_character_context():
     spans=[{'start':0,'end':shared,'speaker':'ada','basis':'manual'},
            {'start':shared,'end':public,'speaker':'ada','shared_dialogue':{'members':['ada','ben']}},
            {'start':public,'end':len(text),'speaker':'ada','basis':'manual'}]
-    graph=SimpleNamespace(blocks={'b':block},source_spans=lambda _:spans,discovery={})
+    graph=SimpleNamespace(roles={'ada':{'label':'Ada'}},blocks={'b':block},source_spans=lambda _:spans,discovery={})
     result=cast_dialogue_context.samples(graph,{'ada'})['ada']
     assert result['occurrences']==1
     assert result['samples'][0]['words']==text[public:]
@@ -75,6 +75,7 @@ def test_frequent_character_speech_reaches_portrait_without_becoming_a_fact(tmp_
     assert prepared['state']['character_material']=={}
     assert all('Ben' not in row['words'] for row in prepared['state']['character_dialogue'])
     assert any('crown' in row['words'] for row in prepared['state']['character_dialogue'])
+    assert all(row['speaker']=='Ada' for row in prepared['state']['character_dialogue'])
     changed=cast_imagination.material(graph.roles[rid],assembled,projection,
                                      dialogue={'occurrences':0,'samples':[]})
     assert prepared['input_sha256']!=changed['input_sha256']
