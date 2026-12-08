@@ -1,6 +1,7 @@
 # hamr development
 
 - Creative casting samples a character's attributed dialogue across scenes, with more coverage for frequent roles. The writer can use conversational manner alongside biography facts, while exact ownership and source ranges remain intact. Earlier creative generations and their context stay in history.
+- Creative review separately checks flagged anchors for an actual contradiction. Compatible inventions and omitted history can clear false conflicts; genuine contradictions and uncertainty continue to hold the actor for review.
 
 - Cast feedback includes exact-audition replacement requests saved with acceptance decisions. New recasts carry explicit rejection meaning through character and voice design, so terse complaints such as “UK” identify unwanted qualities. Undoing a request removes it from the merged readout while ordinary comments remain intact.
 

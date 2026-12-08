@@ -56,6 +56,14 @@ def test_hidden_and_shared_words_are_not_single_character_context():
     assert result['samples'][0]['words']==text[public:]
 
 
+def test_unverified_model_assignment_does_not_feed_a_character_portrait():
+    text='These guessed words must not become a personality cue.'
+    block=SimpleNamespace(id='b',source=text,role='body',issue=None,chapter='scene',locator={})
+    graph=SimpleNamespace(roles={'ada':{'label':'Ada'}},blocks={'b':block},discovery={},
+        source_spans=lambda _:[{'start':0,'end':len(text),'speaker':'ada','basis':'enhanced_cast'}])
+    assert cast_dialogue_context.samples(graph,{'ada'})['ada']=={'occurrences':0,'samples':[]}
+
+
 def test_frequent_character_speech_reaches_portrait_without_becoming_a_fact(tmp_path):
     source=tmp_path/'scene.txt'
     source.write_text('“I am only teasing you, old friend,” Ada said.\n\n'

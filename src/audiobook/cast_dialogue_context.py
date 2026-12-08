@@ -9,6 +9,14 @@ from .core import digest
 def samples(analysis,roles):
     if not roles or not hasattr(analysis,'source_spans'):
         return {}
+    from .cast_analysis import weak_context
+
+    uncertain={row['id'] for row in analysis.discovery.get('quotation_fragments',()) if weak_context(row)}
+    uncertain_parts=defaultdict(list)
+    for row in analysis.discovery.get('quotation_fragments',()):
+        if row.get('id') in uncertain:
+            for part in row['parts']:
+                uncertain_parts[part['block']].append(part)
     rows=defaultdict(list)
     for block in analysis.blocks.values():
         if block.role!='body' or block.issue:
@@ -22,7 +30,10 @@ def samples(analysis,roles):
         for start,end in zip(bounds,bounds[1:]):
             owner=next((row for row in reversed(spans) if row['start']<=start<end<=row['end']),None)
             if (not owner or owner.get('speaker') not in roles or owner.get('shared_dialogue')
-                    or owner.get('basis') in ('reporting_clause','narrated_action','unverified_dialogue')
+                    or owner.get('basis') in ('reporting_clause','narrated_action','unverified_dialogue','enhanced_cast')
+                    or owner.get('fragment') in uncertain
+                    or owner.get('basis')=='contextual_speaker' and any(
+                        row['start']<end and start<row['end'] for row in uncertain_parts[block.id])
                     or any(row['source_start']<end and start<row['source_end'] for row in hidden)):
                 continue
             speaker=owner['speaker']

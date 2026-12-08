@@ -163,6 +163,9 @@ def test_sparse_material_retains_explicit_actor_constraints(constraint,value):
         def decide(self,messages,schema,tokens):
             state=json.loads(messages[1]['content'])
             anchor='constraint:'+constraint
+            if 'anchors' in state:
+                assert state['anchors']=={anchor:value}
+                return {anchor:'contradiction'},{}
             assert state['character_anchors']=={anchor:value}
             assert schema['properties']['conflicts']['items']['enum']==[anchor]
             return {'conflicts':[anchor],'coherence':'coherent',
@@ -228,7 +231,38 @@ def test_concept_drift_holds_the_actor_for_review():
     cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
     assert ledger['profiles']['mira']['error']=='creative_casting_review'
     assert 'design' not in ledger['profiles']['mira']
-    assert len(model.calls)==3
+    assert len(model.calls)==4
+
+
+@pytest.mark.parametrize('relation,expected',[
+    ('compatible','fit'),('contradiction','drift'),('unclear','drift')])
+def test_flagged_anchor_requires_a_separate_relation_check(relation,expected):
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class Reader(Model):
+        def decide(self,messages,schema,budget):
+            state=json.loads(messages[1]['content'])
+            if 'anchors' in state:
+                assert state['anchors']=={'c1':prepared['review_anchors']['c1']}
+                assert state['proposed_casting']=={'concept':CONCEPT,'persona':PERSONA}
+                return {'c1':relation},{'comparison':'checked'}
+            return super().decide(messages,schema,budget)
+    verdict,observed=cast_imagination.review(Reader(fidelity='drift'),prepared,CONCEPT,PERSONA)
+    assert verdict['flagged_conflicts']==['c1']
+    assert verdict['anchor_checks']=={'c1':relation}
+    assert verdict['conflicts']==([] if relation=='compatible' else ['c1'])
+    assert verdict['fidelity']==expected
+    assert observed['anchor_comparison']=={'comparison':'checked'}
+
+
+def test_malformed_anchor_check_cannot_clear_a_conflict():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class Reader(Model):
+        def decide(self,messages,schema,budget):
+            if 'anchors' in json.loads(messages[1]['content']):
+                return {'another character':'compatible'},{}
+            return super().decide(messages,schema,budget)
+    with pytest.raises(Error,match='anchor comparison is invalid'):
+        cast_imagination.review(Reader(fidelity='drift'),prepared,CONCEPT,PERSONA)
 
 def test_explicitly_selected_actor_stays_selected_without_new_model_calls():
     source=graph(selected=True);_,bio,_=inputs()
