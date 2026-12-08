@@ -182,7 +182,12 @@ def test_new_effect_stage_resumes_completed_dossiers_without_rewriting_them(tmp_
     assert requests and after['listener_effects']['complete']
     assert local_model == ['started', 'closed']
     heard = planner.plan(doc, new)
-    assert heard['full_cast']['listener_direction']['scored_passages']
+    direction = heard['full_cast']['listener_direction']
+    assert direction['scored_passages']
+    assert direction['compiled_passages'] == sum(
+        bool(u.get('performance_candidate', {}).get('listener_effect')) for u in heard['utterances'])
+    assert direction['compiled_passages'] == direction['scored_passages']
+    assert direction['held'] == []
     assert any(cast_listener.DIRECTION in u.get('performance_candidate', {}).get('instruction', '')
                for u in heard['utterances'])
     previous = deepcopy(requests)

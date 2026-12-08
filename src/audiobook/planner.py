@@ -968,6 +968,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting:
         from .full_cast import annotate_performance
         from .cadence import annotate as annotate_cadence
+        result['full_cast'] = cast_report
         annotate_performance(result,doc,owned_focus=rule_revision in CAST_FOCUS_RULES,
                              context_version=performance_context if rule_revision in PERFORMANCE_RULES else 1,
                              automatic_prose=automatic_prose and rule_revision in PERFORMANCE_RULES)
@@ -984,7 +985,6 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if ordered_words := sum(len(unit['text'].split()) for unit in copies if GROUP not in unit):
                 result['estimated_minutes'] = round((words+ordered_words)/150,1)
         result['schema_version'] = 2
-        result['full_cast'] = cast_report
         if any(unit.get('reactions_after') for unit in utterances):
             result['performance']['bound'] = False
     if intake:=doc.metadata.get('intake'):
