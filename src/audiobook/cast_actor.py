@@ -1126,7 +1126,8 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
             guidance += (' Fit the open acoustic properties to the specified speaking age. '
                          'Keep any independently established vocal traits.')
         state,guidance = creative_casting_guidance(state,guidance,projection)
-        messages = [{'role':'system','content':guidance},
+        from .cast_feedback import guidance as feedback_guidance
+        messages = [{'role':'system','content':feedback_guidance(guidance,state)},
                     {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
         if attempt and not typed:
             messages[0]['content'] += (' Write the two sound directions as short complete sentences '
@@ -1541,13 +1542,15 @@ def complete_portrayal_gesture(acquire, projection, biography, row, series):
 
 
 def select_gesture(runtime, projection, state, guidance, *, series=()):
+    from .cast_feedback import guidance as feedback_guidance
+
     gestures = phrasing_options(projection,series=series)
     schema = {'type':'object','properties':{'gesture':enumeration(gestures)},'required':['gesture'],
               'additionalProperties':False}
     state = {**state,'available_gestures':{gesture:PHRASING[gesture] for gesture in gestures}}
     if feedback:=projection.get('casting_feedback'):
         state['casting_feedback'] = feedback
-    messages = [{'role':'system','content':guidance},
+    messages = [{'role':'system','content':feedback_guidance(guidance,state)},
                 {'role':'user','content':json.dumps(state,ensure_ascii=False)}]
     reply,observed = runtime.decide(messages,schema,96)
     if reply.keys()!={'gesture'} or reply['gesture'] not in gestures:
@@ -1651,7 +1654,9 @@ def creative_roles(ledger):
     roles = ledger.get('creative_casting_roles',{})
     if (not isinstance(roles,dict) or any(
             not isinstance(role,str) or not role or role=='narrator' or not isinstance(row,dict)
-            or row.keys()!={'generation','reference_seed_offset','request_sha256','feedback'}
+            or row.keys()-{'generation','reference_seed_offset','request_sha256','feedback','feedback_decision'}
+            or not {'generation','reference_seed_offset','request_sha256','feedback'}<=row.keys()
+            or 'feedback_decision' in row and row['feedback_decision']!='rejected'
             or any(type(row[field]) is not int or row[field]<1 for field in ('generation','reference_seed_offset'))
             or not isinstance(row['request_sha256'],str) or len(row['request_sha256'])!=64
             or any(c not in '0123456789abcdef' for c in row['request_sha256'])
@@ -1682,7 +1687,11 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
 
     recast = creative_roles(ledger).get(role['id'])
     if recast:
-        projection = {**projection,'casting_feedback':{'about':'previous_actor','comment':recast['feedback']}}
+        from .cast_feedback import rejected_actor
+
+        feedback = ({'about':'previous_actor','comment':recast['feedback']}
+                    if 'feedback_decision' not in recast else rejected_actor(recast['feedback']))
+        projection = {**projection,'casting_feedback':feedback}
     prepared = cast_imagination.material(role,biography,projection)
     if recast:
         prepared['input_sha256'] = key([prepared['input_sha256'],'recast',recast['generation'],recast['request_sha256']])

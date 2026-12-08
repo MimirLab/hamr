@@ -102,6 +102,58 @@ def test_proposal_acceptance_is_bound_to_exact_audition(saved_cast):
     assert not cast_review.casting_accepted(approvals,role,reference,proposal=proposal)
 
 
+def test_acceptance_only_rejection_reaches_cast_feedback_without_becoming_a_comment(saved_cast):
+    store,job = saved_cast
+    role = next(row['id'] for row in job['plan']['full_cast']['roles'] if row['label']=='Ada')
+    reference = job['cast_voices'][role]['reference_sha256']
+    proposal = key(['replacement audition',reference])
+    rejection = {'job':job['id'],'revision':job['revision'],'plan_sha256':proposal,
+                 'role':role,'label':'Ada','area':'voice','comment':'UK','reference_sha256':reference}
+    rejection = {'id':key(rejection),**rejection}
+    decision = {'role':role,'reference_sha256':reference,'proposal':proposal,
+                'accepted':False,'rejection':rejection}
+    identifier = cast_review.acceptance_key(role,reference,proposal)
+    path = store.path(job)/'cast-acceptances.json'
+    writejson(path,{identifier:decision})
+    before = path.read_bytes()
+    expected = {**rejection,'decision':'rejected'}
+    assert cast_review.role_feedback(store,job)==[expected]
+    ada = next(row for row in cast_review.character_snapshot(store,job)['roles'] if row['id']==role)
+    assert ada['feedback']==[expected] and not ada['casting_accepted']
+    comment = cast_review.comment(store,job['id'],job['revision'],role,'voice','Keep the lively character.')
+    assert json.loads((store.path(job)/'cast-feedback.json').read_text())==[comment]
+    assert cast_review.role_feedback(store,job)==[comment,expected]
+    assert path.read_bytes()==before and store.get(job['id'])==job
+    # A legacy producer may have saved the same event in both stores.
+    writejson(store.path(job)/'cast-feedback.json',[comment,rejection])
+    assert cast_review.role_feedback(store,job)==[comment,expected]
+    writejson(store.path(job)/'cast-feedback.json',[comment])
+    # The review's undo operation archives the original decision and clears it.
+    history = store.path(job)/'withdrawn-cast-rejections'
+    history.mkdir()
+    writejson(history/(rejection['id']+'.json'),decision)
+    writejson(path,{identifier:{name:value for name,value in decision.items() if name!='rejection'}})
+    assert cast_review.role_feedback(store,job)==[comment]
+    assert json.loads((history/(rejection['id']+'.json')).read_text())==decision
+
+
+@pytest.mark.parametrize('changed',[
+    {'accepted':True}, {'role':'different role'}, {'reference_sha256':key('different voice')},
+    {'proposal':key('different proposal')},
+])
+def test_rejection_feedback_requires_an_active_matching_audition(saved_cast,changed):
+    store,job = saved_cast
+    role = next(row['id'] for row in job['plan']['full_cast']['roles'] if row['label']=='Ada')
+    reference = job['cast_voices'][role]['reference_sha256']
+    proposal = key('audition')
+    rejection = {'id':key('rejection'),'job':job['id'],'role':role,
+                 'reference_sha256':reference,'plan_sha256':proposal,'comment':'UK'}
+    writejson(store.path(job)/'cast-acceptances.json',{'decision':{
+        'role':role,'reference_sha256':reference,'proposal':proposal,
+        'accepted':False,'rejection':rejection,**changed}})
+    assert cast_review.role_feedback(store,job)==[]
+
+
 @pytest.mark.parametrize('edit_kind',['review','saved_recipe'])
 def test_voice_repair_keeps_passages_from_an_older_context_reader(saved_cast,edit_kind):
     from copy import deepcopy

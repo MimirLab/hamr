@@ -2,6 +2,8 @@
 
 For automatic casting development, follow the [casting quality target](../../docs/CASTING_QUALITY.md): synthesize the character's essence and voice, allowing imaginative details that support the concept. Evaluate recognizable character and performance rather than treating invention itself as an error. Preserve the source records used for dialogue attribution separately.
 
+Read cast feedback together with the exact voice reference and proposal binding. The shared readout includes replacement requests saved with acceptance decisions; `decision: "rejected"` identifies those events. A short rejection such as “UK” identifies an unwanted feature of that audition. It does not request that feature in the replacement. Preserve explicit replacement directions and later decisions on other references.
+
 Read the installed contract with `hamr agent capabilities` or `hamr --help-json`. Pass arguments as an array. Use the installed command from any working directory. `--home DIRECTORY` belongs before the command.
 
 1. Run `hamr doctor --json` and `hamr voice cast --json`. Use the user's voice choice and output directory. For authorized setup, run `hamr setup --profile PROFILE --json` with an implemented profile. Setup downloads the selected engine and the CPU checker. These downloads are the only time normal processing needs the network.

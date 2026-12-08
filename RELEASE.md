@@ -1,5 +1,7 @@
 # hamr development
 
+- Cast feedback includes exact-audition replacement requests saved with acceptance decisions. New recasts carry explicit rejection meaning through character and voice design, so terse complaints such as “UK” identify unwanted qualities. Undoing a request removes it from the merged readout while ordinary comments remain intact.
+
 - Agent capabilities now list the supported whole-request instruction guidance values and serial requirement, using the same values as the speech validator. Operators can check a proposed comparison before loading speech weights.
 
 - Fresh enhanced actor preparation uses a creative persona stage: a unifying character concept, imaginative actor portrait and conceptual-fidelity review feed voice design and phrasing. Source dossiers remain separate, saved stages resume, and selected actors stay pinned.

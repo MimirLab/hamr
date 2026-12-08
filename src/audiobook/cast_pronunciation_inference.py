@@ -3,6 +3,7 @@ import json
 import re
 
 from .cast_claims import enumeration
+from .cast_feedback import guidance as feedback_guidance
 from .core import Error
 
 
@@ -63,7 +64,7 @@ def infer(runtime, projection, *, compact=False):
     history = []
     for _ in range(2):
         answer, observed = runtime.decide([
-            {'role': 'system', 'content': PROMPT},
+            {'role': 'system', 'content': feedback_guidance(PROMPT,context)},
             {'role': 'user', 'content': json.dumps(context, ensure_ascii=False)},
         ], schema, 144)
         history.append({'casting_inference': answer, 'observation': observed, 'revision': REVISION})
@@ -115,7 +116,7 @@ def presentation(runtime, projection, *, compact=False):
         'required':['placement','cue'],'additionalProperties':False}
     history = []
     for _ in range(2):
-        reply,observed = runtime.decide([{'role':'system','content':prompt},
+        reply,observed = runtime.decide([{'role':'system','content':feedback_guidance(prompt,context)},
             {'role':'user','content':json.dumps(context,ensure_ascii=False)}],schema,160)
         history.append({'casting_presentation':reply,'observation':observed,'revision':PRESENTATION_REVISION})
         if (isinstance(reply,dict) and reply.keys()==schema['properties'].keys()

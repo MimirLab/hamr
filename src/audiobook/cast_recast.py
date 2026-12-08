@@ -40,7 +40,7 @@ def edit(job,recipe,operation):
     used.update(seed for record in records if type(seed:=(record.get('take') or {}).get('seed')) is int)
     actors['creative_casting_roles'] = {**scopes,role:{
         'generation':previous.get('generation',0)+1,'reference_seed_offset':max(used)-min(SEEDS)+1,
-        'request_sha256':key(operation),'feedback':reason}}
+        'request_sha256':key(operation),'feedback':reason,'feedback_decision':'rejected'}}
     actors['complete'] = False
     cast_actor.refresh_contrasts(actors,{role})
     receipt['sha256'] = key({name:value for name,value in receipt.items() if name!='sha256'})

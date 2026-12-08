@@ -3,7 +3,7 @@ import json
 from types import SimpleNamespace
 
 import pytest
-from audiobook import cast_actor,cast_imagination
+from audiobook import cast_actor,cast_feedback,cast_imagination
 from audiobook.core import Error
 
 
@@ -61,6 +61,22 @@ def test_imagined_history_can_become_an_accepted_creative_persona():
     assert (role,bio,projection)==before
     attached['creative_casting']['persona']['portrait']='Changed outside the ledger.'
     assert entry['persona']==PERSONA
+
+
+def test_rejected_actor_feedback_has_polarity_in_every_creative_stage_and_its_binding():
+    role,bio,projection=inputs()
+    legacy={**projection,'casting_feedback':{'about':'previous_actor','comment':'UK'}}
+    current={**projection,'casting_feedback':cast_feedback.rejected_actor('UK')}
+    prepared=cast_imagination.material(role,bio,current)
+    assert prepared['input_sha256']!=cast_imagination.material(role,bio,legacy)['input_sha256']
+    assert prepared['review_anchors']['constraint:casting_feedback']==current['casting_feedback']
+    model=Model();entry={}
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    assert len(model.calls)==3
+    assert all(cast_feedback.REJECTION in prompt and
+               state['casting_feedback']==current['casting_feedback'] for prompt,state in model.calls)
+    # The listener's voice complaint is never a new literal biography claim.
+    assert all(card['statement']!='UK' for card in prepared['state']['character_material'].values())
 
 @pytest.mark.parametrize('stage',['after_cast_concept','after_cast_persona_imagination'])
 def test_interrupted_creative_stages_resume_without_generating_them_again(stage):

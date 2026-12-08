@@ -3,7 +3,7 @@ from copy import deepcopy
 
 import pytest
 
-from audiobook import cast_actor,cast_dossier_repair,cast_imagination,cast_reference,cast_review,cast_tickets,full_cast,jobs
+from audiobook import cast_actor,cast_dossier_repair,cast_feedback,cast_imagination,cast_reference,cast_review,cast_tickets,full_cast,jobs
 from audiobook.core import Error,RATE,digest,key,writejson
 from audiobook.planner import RULES
 from test_cast_prepare_imagination import preparation,legacy_preparation
@@ -33,9 +33,10 @@ def recast(role='mira',**fields):
     return {'action':'recast','role':role,'reason':'The old voice misses the character.',**fields}
 
 
-def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(recorded_legacy,tmp_path):
+@pytest.mark.parametrize('reason',['UK','Too old; make her a lively young adult.'])
+def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(recorded_legacy,tmp_path,reason):
     store,before,legacy,events,audio,transport=recorded_legacy
-    operation=recast(brief='A playful young woman with a clear contemporary American voice.')
+    operation=recast(reason=reason,brief='A playful young woman with a clear contemporary American voice.')
     preview=cast_review.preview(store,before['id'],before['revision'],operation)
     assert store.get(before['id'])==before and not events
     assert {row['after']['speaker'] for row in preview['affected']}=={'mira'}
@@ -51,6 +52,7 @@ def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(re
     assert 'creative_casting_revision' not in actors
     assert set(actors['creative_casting_roles'])=={'mira'}
     assert actors['creative_casting_roles']['mira']['generation']==1
+    assert actors['creative_casting_roles']['mira']['feedback_decision']=='rejected'
     history,=changed['cast_recast_history']
     assert history['actor_reference']==before['actor_references']['mira']
     assert history['voice']==before['cast_voices']['mira']
@@ -69,10 +71,10 @@ def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(re
     assert refreshed['analysis']['dossier']==recipe['analysis']['dossier']
     assert refreshed['analysis']['decisions']==recipe['analysis']['decisions']
     requests=[e for e in events if isinstance(e,dict)]
-    assert any(e.get('casting_feedback')=={'about':'previous_actor','comment':operation['reason']}
-               and 'character_material' in e for e in requests)
-    assert any(e.get('casting_feedback')=={'about':'previous_actor','comment':operation['reason']}
-               and e.get('pronunciation_fixed') for e in requests)
+    feedback = cast_feedback.rejected_actor(operation['reason'])
+    assert len([e for e in requests if e.get('casting_feedback')==feedback])>=7
+    assert any(e.get('casting_feedback')==feedback and 'character_material' in e for e in requests)
+    assert any(e.get('casting_feedback')==feedback and e.get('pronunciation_fixed') for e in requests)
     if 'jon' in legacy['actors']['profiles']:
         assert refreshed['analysis']['actors']['profiles']['jon']==legacy['actors']['profiles']['jon']
     jobs.repair(store,changed['id'],cast_policy=refreshed,_dossier_refresh_from=changed['updated'])
@@ -93,6 +95,22 @@ def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(re
     assert ready['actor_references']['mira']['voice']['reference_sha256']!=before['actor_references']['mira']['voice']['reference_sha256']
     assert ready['cast_voices']['jon']==before['cast_voices']['jon']
     assert ready['cast_recast_history']==changed['cast_recast_history']
+
+
+def test_legacy_feedback_binding_is_preserved_and_new_decisions_are_validated():
+    scope={'generation':1,'reference_seed_offset':2,'request_sha256':key('saved request'),
+           'feedback':'UK'}
+    ledger={'creative_casting_roles':{'mira':scope}}
+    before=deepcopy(ledger)
+    assert cast_actor.creative_roles(ledger)==before['creative_casting_roles']
+    assert ledger==before
+    prompt='Original saved prompt.'
+    assert cast_feedback.guidance(prompt,{'casting_feedback':{
+        'about':'previous_actor','comment':'UK'}})==prompt
+    for decision in ('accepted',None,True):
+        with pytest.raises(Error,match='recasting request is invalid'):
+            cast_actor.creative_roles({'creative_casting_roles':{
+                'mira':{**scope,'feedback_decision':decision}}})
 
 
 def test_scoped_creative_recast_does_not_enable_inference_for_unrelated_sparse_roles(preparation):

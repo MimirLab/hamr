@@ -5,6 +5,7 @@ from math import isqrt
 import unicodedata
 
 from .core import Error,key
+from .cast_feedback import guidance as feedback_guidance
 
 
 REVISION = 5
@@ -163,7 +164,7 @@ def generate_core(runtime,prepared):
             'defining_qualities':{'type':'array','minItems':1,'maxItems':4,
                                  'items':{'type':'string','minLength':1,'maxLength':100}}}
     schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
-    reply,observed=runtime.decide([{'role':'system','content':CORE},
+    reply,observed=runtime.decide([{'role':'system','content':feedback_guidance(CORE,prepared['state'])},
         {'role':'user','content':json.dumps(prepared['state'],ensure_ascii=False)}],schema,256)
     if (not isinstance(reply,dict) or reply.keys()!=fields.keys()
             or not bounded_text(reply['archetype'],100) or not complete_prose(reply['essence'],300,9)
@@ -178,7 +179,7 @@ def expand(runtime,prepared,concept):
     fields={'portrait':{'type':'string','minLength':160,'maxLength':900}}
     schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state={**prepared['state'],'casting_concept':concept}
-    reply,observed=runtime.decide([{'role':'system','content':EXPAND},
+    reply,observed=runtime.decide([{'role':'system','content':feedback_guidance(EXPAND,state)},
         {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,384)
     if (not isinstance(reply,dict) or reply.keys()!=fields.keys()
             or not complete_prose(reply['portrait'],900,24)):
@@ -198,6 +199,8 @@ def review_anchors(state,source_cards):
                     for index,row in enumerate(state['reviewed_character_observations'],1)})
     anchors.update({f'constraint:{name}':value for name,value in state['actor_constraints'].items()
                     if name not in ('casting_names','casting_setting')})
+    if state.get('casting_feedback',{}).get('decision')=='rejected':
+        anchors['constraint:casting_feedback'] = state['casting_feedback']
     return anchors
 
 
@@ -213,7 +216,7 @@ def review(runtime,prepared,concept,persona):
     # than an assumed answer about the source character.
     state={**prepared['state'],'character_anchors':anchors,
            'proposed_casting':{'concept':concept,'persona':persona}}
-    reply,observed=runtime.decide([{'role':'system','content':FIT},
+    reply,observed=runtime.decide([{'role':'system','content':feedback_guidance(FIT,state)},
         {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,160)
     if (not isinstance(reply,dict) or reply.keys()!=fields.keys()
             or reply['coherence'] not in fields['coherence']['enum']

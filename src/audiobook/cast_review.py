@@ -43,9 +43,24 @@ def voice_audio(job, role):
     return audio
 
 
-def role_feedback(store, job):
+def role_comments(store, job):
     path = store.path(job) / 'cast-feedback.json'
     return loadjson(path) if path.exists() else []
+
+
+def role_feedback(store, job):
+    """Read comments and active, exact-audition replacement requests together."""
+    rejections = {}
+    for entry in accepted_castings(store,job).values():
+        rejected = entry.get('rejection')
+        if (entry.get('accepted') is not False or not isinstance(rejected,dict)
+                or not rejected.get('id') or rejected.get('job')!=job['id']
+                or any(rejected.get(field)!=entry.get(field) for field in ('role','reference_sha256'))
+                or entry.get('proposal') is not None and rejected.get('plan_sha256')!=entry['proposal']):
+            continue
+        rejections[rejected['id']] = {**rejected,'decision':'rejected'}
+    comments = [rejections.pop(row['id'],row) for row in role_comments(store,job)]
+    return [*comments,*rejections.values()]
 
 
 def accepted_castings(store, job):
@@ -99,7 +114,9 @@ def comment(store, jid, revision, role, area, message):
                  'role': role, 'label': actor['label'], 'area': area, 'comment': message.strip(),
                  'reference_sha256': voice['reference_sha256'] if voice else None}
         entry = {'id': key(entry), **entry}
-        entries = role_feedback(store, job)
+        # The merged read view contains retractable replacement requests.
+        # Persist only comments, so undoing a rejection removes it from that view.
+        entries = role_comments(store, job)
         if not any(row['id'] == entry['id'] for row in entries):
             writejson(store.path(job) / 'cast-feedback.json', [*entries, entry])
         return entry
