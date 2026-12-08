@@ -244,6 +244,33 @@ def test_reference_frame_is_explicit_and_reuses_the_existing_actor_without_model
     assert cast_reference.reference_fields(framed,42)['instruction']==framed['reference_direction']
     assert cast_actor.inspect(source.roles['mira'],bio,ledger,**options)==plain
 
+
+@pytest.mark.parametrize('form',[
+    'a crystalline mantis with glass wings and narrow mandibles',
+    'a living cloud of moths inside a porcelain mask',
+    'a clockwork salamander with brass lungs',
+    'an ink-and-memory wraith with a translucent body',
+])
+def test_named_unlisted_physical_form_reaches_reference_without_erasing_personality(form):
+    source=graph();_,bio,_=inputs();model=Model()
+    statement='Mira is '+form+'.'
+    bio['claims'].append({'id':'physical-form','role':'mira','statement':statement,
+        'facet':'embodiment','scope':'identity','basis':'narrator_assertion','stance':'asserted'})
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,
+                        source_registers=True,source_voice_fit=27,creative_casting=True)
+    before=deepcopy((bio,ledger));calls=len(model.calls)
+    options={'source_portrayal':True,'source_age':True,'source_voice_fit':27,
+             'creature_frames':True,'specific_edition_ages':True,'casting_inference':True}
+    plain=cast_actor.inspect(source.roles['mira'],bio,ledger,**options)
+    framed=cast_actor.inspect(source.roles['mira'],bio,ledger,character_frame=True,**options)
+    assert statement in framed['reference_direction']
+    assert CONCEPT['archetype'] in framed['reference_direction']
+    assert 'playful' in framed['reference_direction']
+    assert framed['profile']==plain['profile']
+    assert framed['reference_direction'].endswith(plain['reference_direction'])
+    assert (bio,ledger)==before and len(model.calls)==calls
+
 def test_concept_drift_holds_the_actor_for_review():
     source=graph();_,bio,_=inputs();model=Model(fidelity='drift')
     ledger={'revision':cast_actor.REVISION,'profiles':{}}

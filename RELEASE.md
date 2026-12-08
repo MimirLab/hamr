@@ -1,5 +1,7 @@
 # hamr development
 
+- Optional reference-voice auditions retain unfamiliar bodies for proper-named characters from stable embodiment descriptions, alongside their personality and acoustic direction. Complete selected descriptions and their origins stay visible, without requiring a species catalogue. Existing selected voices, body/role routes and default requests keep their behavior; audible fantasy casting remains under qualification.
+
 - Reference-voice auditions can explicitly carry the generated character archetype and defining qualities into Breeze, alongside the locked acoustic direction. Established bodies and open descriptive role labels can retain fantastic forms without a closed species list. This comparison mode preserves existing actors, guidance, seeds and ordinary clone requests; automatic adoption still requires listening qualification.
 
 - Recasting rejects an excluded accent returned by a text model, including common equivalent labels, and retries before holding the actor for review. The same check covers older source defaults. Updated rejection bindings refresh cached decisions while selected voices stay pinned.

@@ -8,6 +8,9 @@ from .core import Error, key
 REVISION = 1
 TEMPLATE = 'Speak with the presence of {archetype}. Convey {qualities}.'
 FORM_TEMPLATE = 'Speak as {form}. '
+PHYSICAL_REVISION = 2
+PHYSICAL_TEMPLATE = 'Physical casting frame: {statements} '
+PHYSICAL_LIMIT = 2
 DESCRIPTIVE_ROLE = re.compile(r'^(?:the|an?)\s+[^.!?;:\n]+$', re.I)
 GENERIC_ROLES = {'the man', 'a man', 'the woman', 'a woman', 'the person', 'a person',
                  'the boy', 'a boy', 'the girl', 'a girl', 'the voice', 'a voice'}
@@ -23,7 +26,39 @@ def phrase(value, limit):
     return result
 
 
-def compile_frame(creative, *, form=None, label=''):
+def physical_context(facts, label):
+    """Carry complete typed body descriptions without a closed species vocabulary."""
+    subject = rf'(?:{re.escape(label)}|he|she|they|it)'
+    primary = re.compile(rf'^{subject}\s+(?:is|was|are|were)\s+an?\b', re.I)
+    descriptions = {}
+    for identifier, row in (facts or {}).items():
+        if (row.get('facet') != 'embodiment' or row.get('scope') not in ('identity', 'recurring_habit')
+                or row.get('stance') not in ('asserted', 'claimed', 'inferred')):
+            continue
+        # The accepted claim contract permits 260 characters. Preserve a whole
+        # statement, including a form unfamiliar to either HAMR or its model.
+        phrase(row.get('statement'), 260)
+        statement = ' '.join(row['statement'].split())
+        if not statement.endswith(('.', '!', '?', '…')):
+            statement += '.'
+        marker = statement.casefold()
+        if marker not in descriptions:
+            descriptions[marker] = {'statement': statement, 'claims': [], 'observations': []}
+        item = descriptions[marker]
+        item['claims'].append(identifier)
+        item['observations'].append({name: row[name] for name in ('scope', 'basis', 'stance')})
+    # Prefer a complete description of what the character is over cosmetic
+    # details. This ranks grammatical shape, not a list of known creatures.
+    ordered = sorted(descriptions.values(), key=lambda row: (
+        not bool(primary.search(row['statement'])),
+        not any(item['scope'] == 'identity' for item in row['observations'])))
+    if not ordered:
+        return None
+    return {'statements': ordered[:PHYSICAL_LIMIT],
+            'omitted_claims': [identifier for row in ordered[PHYSICAL_LIMIT:] for identifier in row['claims']]}
+
+
+def compile_frame(creative, *, form=None, label='', durable_facts=None):
     """Use the generated concept directly; do not invent another actor biography."""
     if not creative or creative.get('status') != 'ready':
         return None
@@ -52,18 +87,25 @@ def compile_frame(creative, *, form=None, label=''):
         description = None
     if description:
         instruction = FORM_TEMPLATE.format(form=description) + instruction
-    if len(instruction) > 500:
+    elif physical := physical_context(durable_facts, label):
+        frame.update(revision=PHYSICAL_REVISION, physical_context=physical,
+                     recipe_sha256=key([REVISION, TEMPLATE, FORM_TEMPLATE, PHYSICAL_REVISION,
+                                        PHYSICAL_TEMPLATE, PHYSICAL_LIMIT]))
+        instruction = PHYSICAL_TEMPLATE.format(
+            statements=' '.join(row['statement'] for row in physical['statements'])) + instruction
+    if len(instruction) > (1100 if 'physical_context' in frame else 500):
         # This is HAMR's candidate instruction budget, not a Breeze model limit.
         raise Error('cast_character_frame', 'The creative character frame exceeds its instruction budget.')
     return {**frame, 'instruction': instruction}
 
 
-def apply(proposal, role):
+def apply(proposal, role, *, durable_facts=None):
     """Opt in for an audition; retain locked acoustics and the ordinary clone path."""
     if role.get('voice') or proposal.get('status') != 'proposed':
         return proposal
     frame = compile_frame(proposal.get('creative_casting'),
-                          form=proposal.get('embodiment', {}).get('name'), label=role.get('label', ''))
+                          form=proposal.get('embodiment', {}).get('name'), label=role.get('label', ''),
+                          durable_facts=durable_facts)
     if frame is None:
         return proposal
     return {**proposal, 'reference_character_frame': frame,

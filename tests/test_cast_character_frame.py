@@ -83,3 +83,118 @@ def test_bad_concepts_hold_without_truncating_or_dropping_the_frame(bad):
 def test_one_quality_is_complete_and_does_not_require_a_fabricated_second_one():
     after = cast_character_frame.apply(proposal(qualities=['Reserved']), {'label': 'Milo'})
     assert 'Convey Reserved.' in after['reference_direction']
+
+
+def body_fact(statement, **changes):
+    return {'statement': statement, 'scope': 'identity', 'basis': 'inference',
+            'stance': 'inferred', 'facet': 'embodiment', **changes}
+
+
+def test_open_body_is_an_independent_dimension_with_complete_claim_binding():
+    before = proposal('The Gentle Jester', ['Playful', 'Tender'])
+    facts = {'form': body_fact('Milo is a porcelain-and-mist colossus.')}
+    original = deepcopy((before, facts))
+    result = cast_character_frame.apply(before, {'label': 'Milo'}, durable_facts=facts)
+    assert 'Milo is a porcelain-and-mist colossus.' in result['reference_direction']
+    assert 'The Gentle Jester' in result['reference_direction'] and 'Playful and Tender' in result['reference_direction']
+    assert result['reference_character_frame']['physical_context']['statements'] == [{
+        'statement': facts['form']['statement'], 'claims': ['form'],
+        'observations': [{'scope': 'identity', 'basis': 'inference', 'stance': 'inferred'}]}]
+    assert result['reference_direction'].endswith(before['reference_direction'])
+    for field in ('profile', 'creative_casting', 'reference_guidance', 'reference_seed_offset', 'scene_evidence'):
+        assert result[field] == before[field]
+    assert (before, facts) == original
+
+
+def test_maximum_claim_length_is_carried_whole():
+    text = 'Milo is a luminous being with ' + 'x' * 229 + '.'
+    assert len(text) == 260
+    result = cast_character_frame.apply(proposal(), {'label': 'Milo'}, durable_facts={'form': body_fact(text)})
+    assert text in result['reference_direction']
+    assert result['reference_character_frame']['physical_context']['omitted_claims'] == []
+
+
+@pytest.mark.parametrize('ending', ['.', '!', '?', '…', '...'])
+def test_complete_statement_punctuation_is_preserved(ending):
+    text = 'Milo is a creature of ink and memory' + ending
+    result = cast_character_frame.apply(proposal(), {'label': 'Milo'}, durable_facts={'form': body_fact(text)})
+    assert result['reference_character_frame']['physical_context']['statements'][0]['statement'] == text
+
+
+@pytest.mark.parametrize('statement', ['x' * 261, 'A glass body\u200b.'])
+def test_malformed_body_text_holds_instead_of_being_silently_cut(statement):
+    with pytest.raises(Error, match='character frame'):
+        cast_character_frame.apply(proposal(), {'label': 'Milo'}, durable_facts={'form': body_fact(statement)})
+
+
+def test_whole_form_leads_cosmetic_details_with_bounded_selection_visible():
+    facts = {'eyes': body_fact('Milo has silver eyes.'), 'hair': body_fact('Milo has blue hair.'),
+             'skin': body_fact('Milo has emerald skin.'),
+             'form': body_fact('Milo is a living cloud of moths inside a porcelain mask.')}
+    result = cast_character_frame.apply(proposal(), {'label': 'Milo'}, durable_facts=facts)
+    physical = result['reference_character_frame']['physical_context']
+    assert physical['statements'][0]['claims'] == ['form']
+    assert physical['statements'][1]['claims'] == ['eyes']
+    assert physical['omitted_claims'] == ['hair', 'skin']
+    assert facts['form']['statement'] in result['reference_direction']
+
+
+def test_repeated_body_statements_do_not_displace_distinct_features():
+    facts = {'form': body_fact('Milo is a clockwork salamander.'),
+             'repeat': body_fact('Milo is a clockwork salamander.', basis='self_report', stance='claimed'),
+             'lungs': body_fact('His lungs are brass bellows.')}
+    result = cast_character_frame.apply(proposal(), {'label': 'Milo'}, durable_facts=facts)
+    physical = result['reference_character_frame']['physical_context']
+    assert physical['statements'][0]['claims'] == ['form', 'repeat']
+    assert len(physical['statements'][0]['observations']) == 2
+    assert result['reference_direction'].count('Milo is a clockwork salamander.') == 1
+    assert 'His lungs are brass bellows.' in result['reference_direction']
+
+
+@pytest.mark.parametrize('changes', [
+    {'stance': 'denied'}, {'stance': 'hypothetical'}, {'scope': 'temporary_state'},
+    {'scope': 'narrative_phase'}, {'facet': 'knowledge'}, {'facet': 'capability'},
+])
+def test_other_character_material_cannot_silently_become_a_permanent_body(changes):
+    before = proposal()
+    role = {'label': 'Milo'}
+    legacy = cast_character_frame.apply(before, role)
+    after = cast_character_frame.apply(before, role, durable_facts={
+        'other': body_fact('Milo studies the anatomy of a crystalline mantis.', **changes)})
+    assert after == legacy
+
+
+@pytest.mark.parametrize('selected_form', ['established', 'descriptive'])
+def test_existing_form_route_keeps_its_exact_instruction_and_binding(selected_form):
+    before = proposal()
+    role = {'label': 'Milo' if selected_form == 'established' else 'the cat-boy'}
+    if selected_form == 'established':
+        before['embodiment'] = {'name': 'minotaur', 'sources': ['selected-series-body']}
+    legacy = cast_character_frame.apply(before, role)
+    assert cast_character_frame.apply(before, role, durable_facts={
+        'old': body_fact('Milo is a crystalline mantis.')}) == legacy
+
+
+def test_changed_open_body_changes_the_reference_binding():
+    before = proposal()
+    role = {'label': 'Milo'}
+    first = cast_character_frame.apply(before, role, durable_facts={
+        'form': body_fact('Milo is a crystalline mantis.')})
+    second = cast_character_frame.apply(before, role, durable_facts={
+        'form': body_fact('Milo is a clockwork salamander.')})
+    assert first['input_sha256'] != second['input_sha256']
+    assert first['reference_character_frame']['recipe_sha256'] == second['reference_character_frame']['recipe_sha256']
+
+
+@pytest.mark.parametrize('kind', ['selected', 'no_creative', 'needs_review'])
+def test_physical_context_cannot_enable_recasting_a_pinned_or_unready_actor(kind):
+    before = proposal()
+    role = {'label': 'Milo'}
+    if kind == 'selected':
+        role['voice'] = {'name': 'Chosen actor'}
+    elif kind == 'no_creative':
+        before.pop('creative_casting')
+    else:
+        before['creative_casting']['status'] = 'needs_review'
+    assert cast_character_frame.apply(before, role, durable_facts={
+        'form': body_fact('Milo is a crystalline mantis.')}) == before

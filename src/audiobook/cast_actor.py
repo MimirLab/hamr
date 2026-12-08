@@ -2102,5 +2102,5 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     if character_frame:
         from .cast_character_frame import apply
 
-        return apply(proposal,role)
+        return apply(proposal,role,durable_facts=projection['durable_facts'])
     return proposal
