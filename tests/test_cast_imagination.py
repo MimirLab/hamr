@@ -456,6 +456,35 @@ def test_a_capability_keeps_literal_storyworld_context_without_repeated_votes():
     assert state['direct_character_qualities'][0]['statement']=='Mira is a playful prankster.'
 
 
+def test_source_qualifiers_survive_a_plain_statement_without_repeating_the_witness():
+    role,bio,projection=inputs()
+    text='Mira, a warmly mischievous prankster, greeted the solemn inventor.'
+    claim={**bio['claims'][0],'facet':'relationships','scope':'event','witnesses':[{'text':text}]}
+    bio['claims']=[{**claim,'id':'greeting','statement':'Mira greeted the inventor.'},
+                   {**claim,'id':'meeting','statement':'Mira met the inventor.'}]
+    original=deepcopy(bio)
+    prepared=cast_imagination.material(role,bio,projection,dialogue={'occurrences':0,'samples':[]})
+    contexts=[part for card in prepared['state']['character_material'].values()
+              for part in card.get('source_context',())]
+    assert contexts==[text]
+    assert bio==original and not prepared['review_anchors']
+
+
+def test_extra_character_context_does_not_displace_domain_context_or_grow_its_budget():
+    role,bio,projection=inputs();base=bio['claims'][0]
+    biography=[]
+    for index in range(4):
+        biography.append({**base,'id':str(index),'facet':'knowledge',
+            'statement':f'Mira understands power {index}.',
+            'witnesses':[{'text':str(index)+letter*499} for letter in ('a','b')]})
+    bio['claims']=[{**base,'id':'meeting','statement':'Mira greeted a friend.',
+                   'witnesses':[{'text':'Mira greeted the friend with her usual playful grin.'}]},*biography]
+    prepared=cast_imagination.material(role,bio,projection)
+    cards=prepared['state']['character_material'].values()
+    assert sum(len(part) for card in cards for part in card.get('source_context',()))==4000
+    assert all(len(card['source_context'])==2 for card in cards if 'knowledge' in card['facets'])
+
+
 def test_opposite_stances_remain_distinct_creative_material():
     role,bio,projection=inputs();original=bio['claims'][0]
     bio['claims'].append({**original,'id':'denied','stance':'denied'})

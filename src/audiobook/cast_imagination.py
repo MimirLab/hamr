@@ -9,6 +9,7 @@ from .cast_feedback import guidance as feedback_guidance
 
 
 REVISION = 8
+CONTEXT_REVISION = 1
 CORE = (
     'You are casting a distinctive audiobook character. Choose a unifying character concept from '
     'the supplied material: their ordinary spirit, archetypal energy and way of meeting the world. '
@@ -83,17 +84,17 @@ def statement_key(row):
     return (' '.join(text.casefold().split()).rstrip('.'),row.get('stance'))
 
 
-def context_for(rows):
-    """Keep a bounded literal domain sample next to an abstract capability."""
+def context_for(rows, *, budget=1000, seen=()):
+    """Keep complete source passages beside an abstract character statement."""
     snippets={}
     for row in rows:
         for witness in row.get('witnesses',()):
             text=witness.get('text','').strip()
-            if text and len(text)<=600:
+            if text and len(text)<=600 and ' '.join(text.split()) not in seen:
                 snippets.setdefault(' '.join(text.split()),text)
     chosen=[]
     for text in snippets.values():
-        if sum(map(len,chosen))+len(text)<=1000:
+        if sum(map(len,chosen))+len(text)<=budget:
             chosen.append(text)
         if len(chosen)==3:
             break
@@ -101,7 +102,8 @@ def context_for(rows):
 
 
 def recipe():
-    return {'revision':REVISION,'prompt_sha256':key([CORE,EXPAND,FIT,CHECK])}
+    return {'revision':REVISION,'prompt_sha256':key([CORE,EXPAND,FIT,CHECK]),
+            'context_revision':CONTEXT_REVISION}
 
 
 def material(role,biography,projection, *, dialogue=None):
@@ -158,6 +160,19 @@ def material(role,biography,projection, *, dialogue=None):
             if context:=context_for(statements[marker]):
                 item['source_context']=context
                 contextual+=1
+    # A factual paraphrase can omit the temperament stated beside it. Share
+    # the existing maximum context budget with other character facets while
+    # retaining every selected storyworld-domain passage.
+    used=[text for item in cards.values() for text in item.get('source_context',())]
+    budget=4000-sum(map(len,used));seen={' '.join(text.split()) for text in used}
+    contextual=0
+    for marker,item in zip(selected,cards.values(),strict=True):
+        if 'source_context' in item or contextual==4:
+            continue
+        if context:=context_for(statements[marker],budget=min(1000,budget),seen=seen):
+            item['source_context']=context
+            budget-=sum(map(len,context));seen.update(' '.join(text.split()) for text in context)
+            contextual+=1
     evidence={row['id']:row for row in biography.get('evidence',())}
     source_rows={row['id']:row for marker in selected for row in statements[marker]}
     if dialogue is not None:

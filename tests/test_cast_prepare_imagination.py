@@ -138,6 +138,18 @@ def test_creative_prompt_change_refreshes_a_completed_preparation_without_source
     assert plan(doc,first)['utterances']==plan(doc,second)['utterances']
 
 
+def test_context_recipe_refresh_reuses_unchanged_character_material(preparation,monkeypatch):
+    _,_,_,_,prepare,events=preparation
+    first=prepare();before=deepcopy(first['full_cast']['analysis']);events.clear()
+    monkeypatch.setattr(cast_imagination,'CONTEXT_REVISION',cast_imagination.CONTEXT_REVISION+1)
+    assert not cast_actor.creative_current(before['actors'])
+    second=prepare()['full_cast']['analysis']
+    assert cast_actor.creative_current(second['actors'])
+    assert second['actors']['creative_personas']==before['actors']['creative_personas']
+    assert second['dossier']==before['dossier'] and second['decisions']==before['decisions']
+    assert not events
+
+
 @pytest.mark.parametrize('frame_enabled', [False, True])
 def test_profile_replacement_preserves_the_explicit_character_frame_stage(preparation,monkeypatch,frame_enabled):
     from audiobook import cast_frame_distillation
