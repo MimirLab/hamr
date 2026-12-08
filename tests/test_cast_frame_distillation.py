@@ -138,6 +138,30 @@ def test_stale_result_is_not_reused_and_old_result_stays_in_history():
     assert len(model.calls) == 6 and entry['previous'] == [previous]
 
 
+def test_changed_meaning_rubric_refreshes_an_earlier_hold_and_retains_its_judgments(monkeypatch):
+    proposal, role, _, prepared = fixture()
+    current_check = distill.CHECK
+    with monkeypatch.context() as prior:
+        prior.setattr(distill, 'CHECK', 'Earlier character and physical comparison rubric.')
+        old = distill.material(proposal, role, prepared['original_frame'])
+        unclear = {**GOOD, 'physical': 'unclear'}
+        model = Model([{'direction': SHORT}, IMPRESSION, unclear,
+                       {'direction': SHORT}, IMPRESSION, unclear])
+        entry = {}
+        distill.complete(lambda: model, old, entry, lambda _: None)
+    assert distill.CHECK == current_check and entry['status'] == 'needs_review'
+    previous = deepcopy(entry)
+    assert distill.read(prepared, entry) is None
+    replacement = Model()
+    distill.complete(lambda: replacement, prepared, entry, lambda _: None)
+    assert entry['status'] == 'ready' and entry['previous'] == [previous]
+    assert len(replacement.calls) == 3
+    assert entry['previous'][0]['attempts'][0]['review'] == unclear
+    assert distill.read(prepared, entry)['direction'] == SHORT
+    distill.complete(lambda: pytest.fail('Revised rubric regenerated completed work.'),
+                     prepared, entry, lambda _: None)
+
+
 def test_corrupt_ready_result_is_a_receipt_error():
     *_, prepared = fixture(); entry = {}; model = Model()
     distill.complete(lambda: model, prepared, entry, lambda _: None)

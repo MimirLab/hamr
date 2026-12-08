@@ -1,5 +1,7 @@
 # hamr development
 
+- Character-direction review distinguishes essential embodiment and vocal identity from decorative human appearance. Compatible omitted or invented clothing no longer has to satisfy a literal appearance inventory. The versioned comparison refreshes older holds and retains their history.
+
 - Preparation retains per-character recasting feedback, generation and seed allocation when switching text-model profiles or importing a recipe into a new checkpoint. A current recipe's newer request also takes precedence over an older completed checkpoint. Model-dependent outputs can be rebuilt while listener intent, saved stage choices and selected voices remain in place.
 
 - Character-direction distillation reads the proposed direction independently before comparing it with the intended persona. Generic voice descriptions cannot inherit missing personality from that reference, while compatible invented imagery remains valid. Each readback resumes independently and is bound to the accepted result.
