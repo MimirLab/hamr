@@ -234,6 +234,10 @@ INTRODUCED_ACTOR = re.compile(
     r',[ \t]+(?:a|an|the)\b')
 INTRODUCTION_SUBJECT = re.compile(
     r'(?:(?:At|In|On|By) [^.!?;:,\r\n“”"]{1,65},[ \t]+)?(?P<subject>He|She|he|she)[ \t]+')
+WIELDED_ACTOR = re.compile(
+    rf'(?:A|The) (?:[a-z-]+[ \t]+){{1,5}}(?:wielded|held) by (?:one )?'
+    rf'(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}}),[ \t]+'
+    r'(?:(?P<possessive>his|her) )?eyes (?:narrowed|fixed|trained) (?:at|on) (?:him|her|them)\.[ \t]*')
 REPORTING_CONNECTIVE = re.compile(r'(?:And|But|Now|Presently|Then)[ \t]+')
 FRONTED_REPORT_SUBJECT = re.compile(r'(?:this|that)[ \t]+(?P<subject>he|she|they|i|we)',re.I)
 REPORTING_NAME_END = re.compile(r"[^\W\d_]+(?:[-'’][^\W\d_]+)*")
@@ -1422,7 +1426,7 @@ def attached_report_continuations(text, quotes, observed, recipes, bridge_blocks
     return sorted(reports.values(),key=lambda row:row['quote'].start)
 
 
-def introduced_subject(text, quote_start, previous_quote_end, pronoun):
+def introduced_subject(text, quote_start, previous_quote_end, pronoun, *, passive_subjects=False):
     """Find the named subject of an introduction followed by same-subject prose."""
     from .boundaries import sentence_spans
     from .dialogue_context import OTHER_SUBJECT
@@ -1430,6 +1434,20 @@ def introduced_subject(text, quote_start, previous_quote_end, pronoun):
 
     boundary = text.rfind('\n\n',0,quote_start)
     start = boundary+2 if boundary>=0 else 0
+    if passive_subjects and not text[start:quote_start].strip() and boundary>=0:
+        # An adjacent paragraph may introduce the agent of a passive action.
+        # The attached gaze keeps that agent as the following speech subject;
+        # ownership of an object by itself is not speaker evidence.
+        prior = text.rfind('\n\n',0,boundary)
+        earlier = prior+2 if prior>=0 else 0
+        prose = text[earlier:boundary]
+        if previous_quote_end<=earlier and len(prose)<=700 and (sentences:=list(sentence_spans(prose))):
+            last = sentences[-1]
+            if ((agent:=WIELDED_ACTOR.fullmatch(prose,last['start'],last['end'])) and person_name(agent['name'])
+                    and agent['possessive'] in (None,'his' if pronoun=='he' else 'her')
+                    and not re.search(r'\b(?:once|formerly|previously|not|never|might|could|would|should|may|if|that|which)\b',
+                                      prose[last['start']:agent.start('name')])):
+                return agent['name'],earlier+agent.start('name'),earlier+agent.end('name'),earlier+last['start']
     if previous_quote_end>start or quote_start-start>700:
         return None
     prose = text[start:quote_start].rstrip()
@@ -1499,7 +1517,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
                     named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
-                    direct_vocal_witnesses=False, final_adjunct_reports=False, prepared_self_introductions=False):
+                    direct_vocal_witnesses=False, final_adjunct_reports=False, prepared_self_introductions=False,
+                    passive_speaker_introductions=False):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -2074,7 +2093,8 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         if (introduced_speakers and suffix_match and not voice_source and not speaking_form
                 and actor.casefold() in ('he','she') and not quote.continued_at
                 and not quote.mixed_delimiters and text[quote.end:offset+report_first].strip(' ,\t')==''
-                and (subject:=introduced_subject(text,quote.start,previous,actor.casefold()))):
+                and (subject:=introduced_subject(text,quote.start,previous,actor.casefold(),
+                                                passive_subjects=passive_speaker_introductions))):
             introduced = {'introduced_subject':subject}
         found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
@@ -2714,7 +2734,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334,
                                  direct_vocal_witnesses=identity_revision>=339,
                                  final_adjunct_reports=identity_revision>=408,
-                                 prepared_self_introductions=identity_revision>=416)
+                                 prepared_self_introductions=identity_revision>=416,
+                                 passive_speaker_introductions=identity_revision>=437)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)

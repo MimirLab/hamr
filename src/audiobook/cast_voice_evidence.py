@@ -180,6 +180,12 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
         role = analysis.roles[fragment['speaker']]
         if caption_identity or name in {value.casefold() for value in (role['label'],*role.get('aliases',()))}:
             named[block.id].add(fragment['speaker'])
+            if (analysis.discovery.get('identity_revision',0)>=437
+                    and fragment.get('attribution_witness',{}).get('kind')=='exchange'):
+                # A checked introduction can name this turn in the prior
+                # paragraph rather than in its pronoun reporting tag.
+                for part in fragment['parts']:
+                    named[part['block']].add(fragment['speaker'])
             if 'id' in fragment:
                 named_fragments.add(fragment['id'])
 
@@ -191,6 +197,13 @@ def pronunciation(analysis, *, reviewed_pronunciation=False):
                     or len(first['parts'])!=1 or len(continuation['parts'])!=1):
                 continue
             initial,following = first['parts'][0],continuation['parts'][0]
+            if (analysis.discovery.get('identity_revision',0)>=437
+                    and first.get('turn') and first['turn']==continuation.get('turn')
+                    and first.get('attribution_witness')==continuation.get('attribution_witness')
+                    and first.get('attribution_witness',{}).get('kind')=='exchange'
+                    and initial['block']==following['block']):
+                attached.add(continuation['id'])
+                continue
             mention = first['mention']
             block = mention['block']
             if initial['block']!=block or following['block']!=block:
