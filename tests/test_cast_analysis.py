@@ -175,10 +175,22 @@ def local_model(monkeypatch):
         def decide(self,messages,schema,limit):
             payload = json.loads(messages[1]['content'])
             events.append(payload)
+            fields=set(schema['properties'])
+            if fields=={'archetype','essence','defining_qualities'}:
+                return {'archetype':'An observant traveler',
+                        'essence':'A curious traveler meets each new encounter with patient interest and a quiet readiness to help.',
+                        'defining_qualities':['curious','observant','patient']},{}
+            if fields=={'portrait'}:
+                return {'portrait':'An observant traveler notices the small details other people hurry past. Each encounter is an invitation to learn something new, and a companion feels welcome in that patient attention. Curiosity gives ordinary conversation a quiet energy, with room for both surprise and kindness.'},{}
+            if 'coherence' in fields and 'dominant_impression' in fields:
+                return {**({'conflicts':[]} if 'conflicts' in fields else {}),
+                        'coherence':'coherent','dominant_impression':'A patient and observant traveler.'},{}
             if set(schema['properties'])=={'culture','basis','cue'}:
                 return {'culture':'General American','basis':'setting','cue':'Synthetic test setting.'},{}
             if set(schema['properties'])=={'placement','cue'}:
                 return {'placement':'feminine','cue':'Synthetic actor fixture.'},{}
+            if fields=={'gesture'}:
+                return {'gesture':schema['properties']['gesture']['enum'][0]},{}
             if payload.get('pronunciation_fixed'):
                 return {name:spec['enum'][0] for name,spec in schema['properties'].items()},{}
             if set(schema['properties'])=={'choice'} and 'shared_categories' in payload:
@@ -1639,11 +1651,8 @@ def test_resume_keeps_context_windows_when_a_batch_was_split(source,tmp_path,loc
 
     def small_context(self,messages,schema,limit):
         template = json.loads(messages[1]['content'])
-        if (set(schema['properties']) in ({'culture','basis','cue'}, {'placement','cue'}, {'choice'})
-                or template.get('pronunciation_fixed')):
+        if 'requested' not in template:
             return original(self,messages,schema,limit)
-        if 'permitted_facets' in template:
-            return {'claims':[]},{}
         if template.get('task')=='identify_with_source':
             return {slot:{'speaker':'unclear','witness':'none'} for slot in template['requested']},{}
         if len(schema['properties'])>8:
@@ -2430,7 +2439,10 @@ def test_dossier_refutes_a_rivals_claim_reuses_the_saved_extraction_and_cites_th
             return {'sections':[{'topic':'contradictions_and_change','text':'By summer her speech has recovered.',
                                  'claims':[next(iter(payload['accepted_claims']))]}]},{}
         if payload.get('pronunciation_fixed'):
-            assert not payload['durable_facts'] and not payload['portrayal']
+            assert not payload['durable_facts']
+            assert payload['portrayal'] and all(p['topic']=='archetype' for p in payload['portrayal'])
+            assert all('speech has recovered' not in p['text'] for p in payload['portrayal'])
+            assert payload['creative_casting_persona']['persona']['portrait']
             assert payload['pronunciation_fixed']
             return {field:values['enum'][0] for field,values in schema['properties'].items()},{}
         return original(self,messages,schema,limit)

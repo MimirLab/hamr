@@ -1,0 +1,135 @@
+"""Exercise creative casting through ordinary preparation and saved-edition recovery."""
+from copy import deepcopy
+import json
+
+import pytest
+
+from audiobook import cast_actor,cast_analysis,cast_dossier_repair,cast_imagination,cast_setup
+from audiobook.core import Store,key,loadjson,writejson
+from audiobook.full_cast import Analysis
+from audiobook.intake import inspect_source
+from audiobook.planner import CAST_SOURCE_VOICE_FIT,RULES,plan
+from audiobook.dialogue_identity import for_rules
+from test_cast_analysis import local_model
+
+
+@pytest.fixture
+def preparation(tmp_path,local_model):
+    path=tmp_path/'quay.txt'
+    path.write_text('“The boat is ready,” said Mira.\n\n“Wait for me,” said Jon.',encoding='utf-8')
+    doc=inspect_source(path);store=Store(tmp_path/'state');checkpoint=tmp_path/'analysis.json'
+    policy={'full_cast':{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon','voice':'narrator'}}}}
+    def prepare():
+        return cast_analysis.prepare(store,doc,policy,'enhanced',checkpoint)
+    return doc,store,policy,checkpoint,prepare,local_model
+
+
+def test_fresh_normal_preparation_builds_an_original_creative_actor(preparation):
+    doc,_,policy,_,prepare,events=preparation
+    result=prepare();actors=result['full_cast']['analysis']['actors']
+    assert actors['creative_casting_revision']==1 and cast_actor.creative_current(actors)
+    assert actors['creative_casting_recipe']==cast_imagination.recipe()
+    assert set(actors['creative_personas'])=={'mira'}
+    prepared=plan(doc,result);original=plan(doc,policy)
+    assert [(u['text'],u['cast']['speaker']) for u in prepared['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in original['utterances']]
+    proposal=prepared['full_cast']['dossiers']['mira']['actor_proposal']
+    assert proposal['status']=='proposed' and proposal['creative_casting']['status']=='ready'
+    assert 'observant traveler' in proposal['creative_casting']['persona']['portrait']
+    assert 'jon' not in actors['profiles']
+    assert events.count('started')==events.count('closed')==1
+    before=deepcopy(events)
+    assert prepare()==result and events==before
+
+
+@pytest.mark.parametrize('stage',['after_cast_concept','after_cast_persona_imagination','after_cast_persona_fidelity'])
+def test_normal_preparation_resumes_each_creative_stage_without_repeating_it(preparation,monkeypatch,stage):
+    _,_,_,checkpoint,prepare,events=preparation
+    def interrupt(current):
+        if current==stage:raise InterruptedError
+    with monkeypatch.context() as temporary:
+        temporary.setattr(cast_analysis,'fault',interrupt)
+        with pytest.raises(InterruptedError):prepare()
+    saved=loadjson(checkpoint)
+    assert not saved['complete']
+    assert saved['receipt']['actors']['creative_casting_revision']==1
+    result=prepare();assert cast_actor.creative_current(result['full_cast']['analysis']['actors'])
+    requests=[event for event in events if isinstance(event,dict)]
+    assert len([r for r in requests if 'character_material' in r and 'proposed_casting' not in r
+                and 'casting_concept' not in r])==1
+    assert len([r for r in requests if 'casting_concept' in r])==1
+    assert len([r for r in requests if 'proposed_casting' in r])==1
+
+
+def legacy_preparation(preparation):
+    """Build a valid saved receipt with the pre-creative actor contract."""
+    doc,_,policy,checkpoint,prepare,_=preparation
+    prepare();saved=loadjson(checkpoint);receipt=saved['receipt']
+    graph=Analysis(doc,policy['full_cast'],identity_revision=for_rules(RULES),
+                   source_voice_fit=CAST_SOURCE_VOICE_FIT[RULES])
+    actors={'revision':cast_actor.REVISION,'profiles':{},'casting_inference_revision':1}
+    class Reader:
+        def decide(self,messages,schema,budget):
+            fields=schema['properties']
+            if set(fields)=={'culture','basis','cue'}:
+                return {'culture':'General American','basis':'setting','cue':'Legacy test setting.'},{}
+            if set(fields)=={'placement','cue'}:
+                return {'placement':'feminine','cue':'Legacy test actor.'},{}
+            return {name:spec['enum'][0] for name,spec in fields.items()},{}
+    cast_actor.complete(Reader,[('mira',{'claims':[],'sections':[]})],graph,actors,lambda *_:None,
+                        source_registers=True,source_voice_fit=graph.source_voice_fit)
+    actors['complete']=True;receipt['actors']=actors
+    writejson(checkpoint,{**saved,'receipt':receipt,'sha256':key(receipt)})
+    return deepcopy(receipt)
+
+
+def test_a_completed_legacy_preparation_keeps_its_recipe_and_voices(preparation):
+    _,_,_,_,prepare,events=preparation
+    legacy=legacy_preparation(preparation);before=deepcopy(events)
+    result=prepare()['full_cast']['analysis']
+    assert result=={**legacy,'sha256':key(legacy)}
+    assert events==before and 'creative_casting_revision' not in result['actors']
+
+
+@pytest.mark.parametrize('completed',[True,False])
+def test_model_profile_change_does_not_opt_a_legacy_edition_into_new_casting(preparation,monkeypatch,completed):
+    _,store,_,checkpoint,prepare,events=preparation
+    legacy=legacy_preparation(preparation);events.clear()
+    if not completed:
+        saved=loadjson(checkpoint);saved['complete']=False;writejson(checkpoint,saved)
+    recipe,_=cast_setup.verified_recipe(store)
+    profile={'profile':'replacement-control','context':2048}
+    monkeypatch.setattr(cast_setup,'active',lambda _:{'identity':profile})
+    monkeypatch.setattr(cast_setup,'verified_recipe',lambda _:(recipe,profile))
+    result=prepare()['full_cast']['analysis']
+    assert result['profile']==(legacy['profile'] if completed else profile)
+    assert 'creative_casting_revision' not in result['actors']
+    assert not any('character_material' in e for e in events if isinstance(e,dict))
+
+
+@pytest.mark.parametrize('creative',[False,True])
+def test_targeted_repair_inherits_the_saved_creative_recipe(preparation,creative):
+    doc,store,policy,checkpoint,prepare,events=preparation
+    if not creative:legacy_preparation(preparation)
+    current=prepare();before=deepcopy(current['full_cast']['analysis']);events.clear()
+    repaired=cast_dossier_repair.refresh(store,doc,current['full_cast'],RULES,
+                                         checkpoint.with_name('repair.json'),actor_roles=['mira'])
+    actors=repaired['analysis']['actors']
+    assert (actors.get('creative_casting_revision')==1)==creative
+    assert actors['profiles']==before['actors']['profiles']
+    assert actors.get('creative_personas')==before['actors'].get('creative_personas')
+    assert not events
+
+
+def test_creative_prompt_change_refreshes_a_completed_preparation_without_source_reanalysis(preparation,monkeypatch):
+    doc,_,_,_,prepare,events=preparation
+    first=prepare();before=deepcopy(first['full_cast']['analysis']);events.clear()
+    monkeypatch.setattr(cast_imagination,'FIT',cast_imagination.FIT+' Check ordinary presence carefully.')
+    assert not cast_actor.creative_current(before['actors'])
+    second=prepare();after=second['full_cast']['analysis']
+    assert cast_actor.creative_current(after['actors'])
+    assert after['dossier']==before['dossier'] and after['decisions']==before['decisions']
+    assert after['actors']['creative_personas']['mira']['previous_generations']==[
+        before['actors']['creative_personas']['mira']]
+    assert not any('requested' in e or 'permitted_facets' in e for e in events if isinstance(e,dict))
+    assert plan(doc,first)['utterances']==plan(doc,second)['utterances']

@@ -20,6 +20,8 @@ Full Cast uses configured local models automatically. Set them up with `hamr set
 
 With local cast analysis configured, the ordinary book workflow uses verified generated references for automatically cast roles with a supported actor profile. `full_cast.actor_bindings` in `cast inspect` reports the result, and `voices` reports the exact effective reference fingerprints. An automatic role’s exported recipe leaves its voice open until an explicit override is set. Resume keeps the job’s verified reference bytes.
 
+Fresh enhanced preparations build an imaginative character concept and persona before selecting acoustic properties and phrasing. Read `actor_proposal.creative_casting` in the dossier inspector for that interpretation and its review status. Synthetic character details are intentional. Saved editions retain their creative-stage choice during resumption and repairs; selected actors remain pinned. A held persona needs review before it can supply an automatic actor.
+
 `hamr cast dossier JOB --role NAME` shows the proposed direction and the Breeze instruction recorded for the selected conditioning audio, with the seed, guidance and device. Older references may have a proposed direction and audio with no saved request. Use the playable lines to judge whether the recorded voice fits the character.
 
 New actor analyses preserve a reviewed speaker's complete statement of origin and exact accent descriptions attached to a reviewed reporting tag. The saved actor proposal can cite that evidence when the role has no accepted biography claims.

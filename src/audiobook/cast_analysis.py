@@ -2644,6 +2644,13 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     prior_dossier = saved.get('receipt',{}).get('dossier',{})
     prior_actors = saved.get('receipt',{}).get('actors',{})
     prior_scenes = saved.get('receipt',{}).get('scenes',{})
+    # A fresh preparation uses the creative pipeline. A saved edition keeps
+    # its declared casting stages, including after a model-profile change.
+    inherited = saved.get('receipt')
+    if inherited is None and isinstance(specified,dict):
+        inherited = specified.get('analysis')
+    creative_casting = (inherited is None or isinstance(inherited,dict)
+                        and inherited.get('actors',{}).get('creative_casting_revision')==1)
     if prior_scenes.get('revision') in (4,5):
         # These revisions change projection. Existing verified witnesses
         # and interpretations can support a pending plan.
@@ -2656,6 +2663,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 and prior_actors.get('revision')==cast_actor.REVISION and prior_actors.get('complete')
                 and cast_actor.contrast_current(prior_actors)
                 and cast_actor.phrasing_current(prior_actors)
+                and cast_actor.creative_current(prior_actors)
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
     if finished and saved.get('source_voice_fit',0)!=source_voice_fit:
         previous = saved['receipt']
@@ -2695,11 +2703,15 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         actors = partial.get('actors',{})
         if actors.get('revision')!=cast_actor.REVISION:
             actors = {'revision':cast_actor.REVISION,'profiles':{},'casting_inference_revision':1}
+            if creative_casting:
+                actors['creative_casting_revision'] = 1
         elif not ledger.get('complete'):
             actors = {**actors,'complete':False}
         if not cast_actor.contrast_current(actors):
             actors = {**actors,'complete':False}
         if not cast_actor.phrasing_current(actors):
+            actors = {**actors,'complete':False}
+        if not cast_actor.creative_current(actors):
             actors = {**actors,'complete':False}
         scenes = partial.get('scenes',{})
         if scenes.get('revision')!=cast_scene.REVISION:

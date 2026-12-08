@@ -84,6 +84,10 @@ def context_for(rows):
     return chosen
 
 
+def recipe():
+    return {'revision':REVISION,'prompt_sha256':key([CORE,EXPAND,FIT])}
+
+
 def material(role,biography,projection):
     from .cast_persona import owned_dialogue
 
@@ -141,7 +145,7 @@ def material(role,biography,projection):
     if dialogue:=owned_dialogue(source_rows,evidence):
         state['character_dialogue']=dialogue
     # Bind all source claims, including those beyond the bounded writing window.
-    prompts=key([CORE,EXPAND,FIT])
+    prompts=recipe()['prompt_sha256']
     binding=key([REVISION,prompts,role,claims,biography.get('evidence',()),state])
     # Keep facet/scope pairs attached to their original observations. Unioned
     # display categories must not turn a temporary trait plus an enduring

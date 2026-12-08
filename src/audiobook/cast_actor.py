@@ -1638,6 +1638,14 @@ def projection_revision(ledger, row):
     return revision
 
 
+def creative_current(ledger):
+    if ledger.get('creative_casting_revision')!=1:
+        return True
+    from .cast_imagination import recipe
+
+    return ledger.get('creative_casting_recipe')==recipe()
+
+
 def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint=None):
     if (ledger.get('creative_casting_revision')!=1 or role.get('voice')
             or role['id']=='narrator'):
@@ -1819,6 +1827,10 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         row['series_gesture'] = result
         checkpoint('after_cast_actor_series_gesture')
     ledger['phrasing_revision'] = PHRASING_REVISION
+    if ledger.get('creative_casting_revision')==1:
+        from .cast_imagination import recipe
+
+        ledger['creative_casting_recipe'] = recipe()
 
 
 def contrast_current(ledger, role=None):
