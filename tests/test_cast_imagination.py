@@ -10,8 +10,7 @@ from audiobook.core import Error
 CONCEPT={'archetype':'Mischief with a generous heart',
          'essence':'A gleeful trickster treats the world as a playground and makes room for the overlooked.',
          'defining_qualities':['playful','inventive','generous']}
-PERSONA={'portrait':'She keeps an imaginary trophy cabinet of perfectly timed jokes. Every locked door is an invitation to a more entertaining entrance. She makes strangers feel briefly included in her private game, and lets a joke soften the moment before she says something unexpectedly kind.',
-         'speaking_direction':'Use buoyant, lightly sidestepping phrases and an amused lift into the next thought.'}
+PERSONA={'portrait':'She keeps an imaginary trophy cabinet of perfectly timed jokes. Every locked door is an invitation to a more entertaining entrance. She makes strangers feel briefly included in her private game, and lets a joke soften the moment before she says something unexpectedly kind.'}
 
 def inputs():
     role={'id':'mira','label':'Mira'}
@@ -30,7 +29,7 @@ class Model:
         fields=set(schema['properties'])
         if fields=={'archetype','essence','defining_qualities'}:
             return deepcopy(CONCEPT),{}
-        if fields=={'portrait','speaking_direction'}:
+        if fields=={'portrait'}:
             assert state['casting_concept']==CONCEPT
             return deepcopy(PERSONA),{}
         if fields=={'fidelity','coherence','dominant_impression'}:
@@ -161,13 +160,12 @@ def test_invalid_structured_reply_is_preserved_as_an_explicit_failure():
 @pytest.mark.parametrize('changes',[
     {'portrait':'Asterion'},
     {'portrait':PERSONA['portrait'].rstrip('.')},
-    {'speaking_direction':'Use buoyant, lightly sidestepping phrases and an amused lift into'},
 ])
 def test_incomplete_persona_or_truncated_delivery_does_not_reach_an_actor(changes):
     source=graph();_,bio,_=inputs()
     class Incomplete(Model):
         def decide(self,messages,schema,tokens):
-            if set(schema['properties'])=={'portrait','speaking_direction'}:
+            if set(schema['properties'])=={'portrait'}:
                 return {**PERSONA,**changes},{}
             return super().decide(messages,schema,tokens)
     ledger={'revision':cast_actor.REVISION,'profiles':{}}
@@ -182,7 +180,7 @@ def test_a_complete_portrait_can_end_with_a_quoted_image():
     role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
     class Quoted(Model):
         def decide(self,messages,schema,tokens):
-            if set(schema['properties'])=={'portrait','speaking_direction'}:
+            if set(schema['properties'])=={'portrait'}:
                 return {**PERSONA,'portrait':PERSONA['portrait']+' She calls that her “invisible crown.”'},{}
             return super().decide(messages,schema,tokens)
     persona,_=cast_imagination.expand(Quoted(),prepared,CONCEPT)
