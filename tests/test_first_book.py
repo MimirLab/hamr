@@ -341,10 +341,24 @@ def test_repair_and_review_reject_stale_revision(tmp_path, capsys):
 
 
 def test_automation_discovery_and_completion_do_not_create_state(tmp_path, capsys):
+    from audiobook.core import Error
+
     home = tmp_path / 'unused'
     result = invoke(home, capsys, 'agent', 'capabilities')
     assert 'open' in result['cli']['commands']
     assert result['cli']['commands']['setup']['arguments']
+    controls = result['expressive_narration']['instruction_guidance']
+    assert controls['field']=='cfg_scale' and controls['allowed_values']==[1,2,2.5,3]
+    assert controls['serial_above']==1 and controls['serial_parallel']==1
+    for value in controls['allowed_values']:
+        performance.validate_guidance(value,controls['serial_parallel'])
+        if value>controls['serial_above']:
+            with pytest.raises(Error,match='serial audition'):
+                performance.validate_guidance(value,2)
+        else:
+            performance.validate_guidance(value,2)
+    with pytest.raises(Error,match='Choose Breeze guidance'):
+        performance.validate_guidance(4)
     assert not home.exists()
     for shell in ('bash', 'zsh', 'fish'):
         assert cli.main(['--home', str(home), 'completion', shell]) == 0

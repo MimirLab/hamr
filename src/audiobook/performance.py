@@ -14,6 +14,7 @@ from .source_math import MATH_SPANS
 from .source_passages import Continuation, SourcePassages, legacy_prose_scope
 
 MODES = ('auto', 'off', 'experimental')
+INSTRUCTION_GUIDANCE = (1, 2, 2.5, 3)
 CONTEXT_VERSION = 36
 RULES_FILE = Path(__file__).with_name('performance_rules.json')
 CATALOG_FILE = Path(__file__).with_name('catalog.json')
@@ -119,7 +120,7 @@ def validated_frame_guidance(value):
 
 
 def validate_guidance(value, parallel=1):
-    if type(value) not in (int, float) or value not in (1, 2, 2.5, 3):
+    if type(value) not in (int, float) or value not in INSTRUCTION_GUIDANCE:
         raise Error('speech_guidance', 'Choose Breeze guidance of 1, 2, 2.5, or 3.')
     if value != 1 and parallel != 1:
         raise Error('speech_guidance', 'Stronger guidance needs a serial audition.')

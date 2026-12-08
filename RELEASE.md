@@ -1,5 +1,7 @@
 # hamr development
 
+- Agent capabilities now list the supported whole-request instruction guidance values and serial requirement, using the same values as the speech validator. Operators can check a proposed comparison before loading speech weights.
+
 - Fresh enhanced actor preparation uses a creative persona stage: a unifying character concept, imaginative actor portrait and conceptual-fidelity review feed voice design and phrasing. Source dossiers remain separate, saved stages resume, and selected actors stay pinned.
 - Cast review can explicitly recast one rejected character, including an older saved actor. The affected passages are previewed; its previous voice, design and performances stay in history while normal resume prepares a replacement. Other actors and source ownership stay fixed.
 - Creative persona inputs retain semantic categories and capability context while combining repeated statements. The portrait writer leaves voice instructions to the acoustic compiler.

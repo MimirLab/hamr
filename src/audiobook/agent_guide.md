@@ -24,6 +24,8 @@ Fresh enhanced preparations build an imaginative character concept and persona b
 
 `hamr cast dossier JOB --role NAME` shows the proposed direction and the Breeze instruction recorded for the selected conditioning audio, with the seed, guidance and device. Older references may have a proposed direction and audio with no saved request. Use the playable lines to judge whether the recorded voice fits the character.
 
+Before a controlled synthesis comparison, read `hamr agent capabilities`. Its `expressive_narration.instruction_guidance` section lists the admitted whole-request `cfg_scale` values and serial requirement. Current values are 1, 2, 2.5 and 3, with `parallel: 1` above 1. Check proposed settings before loading speech weights. Upstream Breeze examples can use a different admission contract; consult the selected Hamr interface. Frame schedules are described separately.
+
 New actor analyses preserve a reviewed speaker's complete statement of origin and exact accent descriptions attached to a reviewed reporting tag. The saved actor proposal can cite that evidence when the role has no accepted biography claims.
 
 Read a passage’s `cast.scene_score` for source-cited temporary delivery and its `performance` entry for the effective synthesis instruction. A scene score carries the role ID, action and audible changes while the pinned reference and planned words supply the voice and text. A return to baseline clears the affected axes.

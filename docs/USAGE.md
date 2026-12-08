@@ -274,7 +274,7 @@ For automatically detected whispers, a runtime that advertises `quote_guidance` 
 
 When a reporting clause describes its own quotation as spoken *sotto voce*, in an undertone, or scarcely above a whisper, Hamr uses a soft speaking delivery. If the reporting clause interrupts the quotation, Hamr keeps both quoted parts in the same delivery and includes every written word.
 
-To apply recipe-specific guidance or sampling to a book, put the settings in its source-bound policy and use `--document-policy POLICY.json`. Omitted controls use the pinned engine defaults. Custom guidance above 1 requires serial synthesis. Hamr keeps these fields in the exact request receipt and reuses recordings whose requests are unchanged.
+To apply recipe-specific guidance or sampling to a book, put the settings in its source-bound policy and use `--document-policy POLICY.json`. Omitted controls use the pinned engine defaults. Whole-request instruction guidance accepts 1, 2, 2.5, or 3; values above 1 require serial synthesis. These controls are listed under `expressive_narration.instruction_guidance` in `hamr agent capabilities`. Frame schedules have their own guidance rules. Hamr keeps these fields in the exact request receipt and reuses recordings whose requests are unchanged.
 
 ```json
 {

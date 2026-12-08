@@ -53,7 +53,7 @@ def schema(parser):
 def capabilities(parser):
     from .core import loadjson
     from .mastering import DEFAULT, MODES
-    from .performance import RULES_FILE
+    from .performance import INSTRUCTION_GUIDANCE, RULES_FILE
     from .wash_setup import PROFILES
 
     from .intake import capabilities as intake_capabilities
@@ -69,6 +69,10 @@ def capabilities(parser):
                                      'dialogue_recipes':sorted(set(rules['directions'])-{'quiet_scene'}),
                                      'attribution_cues':'performance.attribution_cues',
                                      'passage_instructions':'performance.passage_instructions',
+                                     'instruction_guidance':{'field':'cfg_scale',
+                                         'allowed_values':list(INSTRUCTION_GUIDANCE),
+                                         'serial_above':1,'serial_parallel':1,
+                                         'scope':'Whole-request instruction guidance; frame schedules use separate rules'},
                                      'frame_guidance':{'field':'frame_guidance','protocol':1,
                                                        'multiple_windows_capability':'frame_guidance_windows',
                                                        'narration_instruction_capability':'narration_conditioning',
