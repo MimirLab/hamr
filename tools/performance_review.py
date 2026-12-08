@@ -46,6 +46,8 @@ button { color: #25342d; background: #fffaf1; }
 input { accent-color: #426349; }
 footer { margin-top: 1.5rem; }
 .state { margin: 0 0 .25rem; font-size: .9rem; color: #546457; }
+aside { margin: .8rem 0; padding: .7rem 1rem; background: #fffaf1; border-left: .2rem solid #897c61; }
+aside p { margin: .4rem 0; }
 </style>
 <main>
 <h1>$title</h1>
@@ -251,7 +253,13 @@ def render(pack, picks, comments=None, *, inbox=False):
             labels = [label for value, label in ((picks.get(key), 'Pick saved'), (comments.get(key), 'Comment saved')) if value]
             status = ' · '.join([*labels, 'awaiting follow-up']) if labels else 'Ready to listen'
             state = f'<p class="state" id="state-{key}">{status}</p>'
-        sections.append(f'<section>{state}<h2>{title}</h2><p>{prompt}</p><blockquote>{words}</blockquote>'
+        clarification = ''.join('<p>' + escape(note).replace('\n', '<br>') + '</p>'
+                                for note in pair.get('review_clarifications', ()))
+        if clarification:
+            clarification = '<aside><strong>Test clarification</strong>' + clarification + '</aside>'
+        original_prompt = (f'<details><summary>Original experiment prompt</summary><p>{prompt}</p></details>'
+                           if clarification else f'<p>{prompt}</p>')
+        sections.append(f'<section>{state}<h2>{title}</h2>{clarification}{original_prompt}<blockquote>{words}</blockquote>'
                         f'{"".join(players)}<fieldset><legend>Your pick</legend>{options}</fieldset>'
                         f'<label class="comment-label" for="comment-{key}">Comment</label>'
                         f'<textarea id="comment-{key}" data-review="{key}" rows="3" maxlength="{COMMENT_LIMIT}" '
@@ -373,11 +381,39 @@ class Inbox:
                 db.execute("ALTER TABLE entries ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
             if 'destination' not in {row['name'] for row in db.execute('PRAGMA table_info(entries)')}:
                 db.execute("ALTER TABLE entries ADD COLUMN destination TEXT NOT NULL DEFAULT 'listening'")
+            db.execute('''CREATE TABLE IF NOT EXISTS review_clarifications (
+                entry TEXT NOT NULL, sample_sha256 TEXT NOT NULL, note_sha256 TEXT NOT NULL,
+                note TEXT NOT NULL, PRIMARY KEY (entry, sample_sha256, note_sha256)
+            )''')
 
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         return db
+
+    @staticmethod
+    def sample_identity(sample):
+        value = json.dumps(sample, sort_keys=True, separators=(',', ':')).encode()
+        return hashlib.sha256(value).hexdigest()
+
+    def clarify(self, review_id, note, *, expected_sample_sha256):
+        """Append context for exact material without rewriting its ballot or prose."""
+        if not isinstance(note, str) or not note.strip() or len(note) > COMMENT_LIMIT:
+            raise ValueError('A review clarification must contain 1 to 4000 characters.')
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT sample FROM entries WHERE id=?', (review_id,)).fetchone()
+            if not row or self.sample_identity(json.loads(row['sample'])) != expected_sample_sha256:
+                raise ValueError('Read the exact registered sample before clarifying its test.')
+            db.execute('INSERT OR IGNORE INTO review_clarifications VALUES (?, ?, ?, ?)',
+                       (review_id, expected_sample_sha256, hashlib.sha256(note.encode()).hexdigest(), note))
+
+    def clarifications(self):
+        result = {}
+        with closing(self.connect()) as db:
+            for row in db.execute('SELECT entry, sample_sha256, note FROM review_clarifications ORDER BY rowid'):
+                result.setdefault((row['entry'], row['sample_sha256']), []).append(row['note'])
+        return result
 
     def entries(self, *, completed=False, destination=None):
         if destination is not None and destination not in DESTINATIONS:
@@ -443,7 +479,13 @@ class Inbox:
 
     def snapshot(self, *, include_comments=False):
         entries = self.entries(destination='listening')
-        pack = {'id': 'hamr-listening-inbox', 'pairs': [row['sample'] for row in entries]}
+        notes = self.clarifications()
+        pairs = []
+        for row in entries:
+            sample = row['sample']
+            extra = notes.get((row['id'], self.sample_identity(sample)))
+            pairs.append({**sample, 'review_clarifications': extra} if extra else sample)
+        pack = {'id': 'hamr-listening-inbox', 'pairs': pairs}
         names = {pair[side] for pair in pack['pairs'] for side in take_options(pair)}
         files = {name: self.audio / Path(name).name for name in names}
         snapshot = (pack, files, {row['id']: row['pick'] for row in entries if row['pick']})
@@ -512,6 +554,10 @@ def inbox_main(argv):
     complete.add_argument('--pick', help='Require the saved pick to match')
     complete.add_argument('--result', required=True)
     complete.add_argument('--expect-comment', help='Reject completion if the saved comment changed')
+    clarify = commands.add_parser('clarify', help='Append test context without changing the original material or feedback')
+    clarify.add_argument('entry')
+    clarify.add_argument('--expect-sample-sha256', required=True)
+    clarify.add_argument('--note-file', type=Path, required=True)
     web = commands.add_parser('serve', help='Serve the inbox on loopback')
     web.add_argument('--port', type=int, default=8772)
     args = parser.parse_args(argv)
@@ -536,6 +582,9 @@ def inbox_main(argv):
                 raise ValueError('The download conflicts with existing feedback or a completed or unknown entry.')
         elif args.command == 'complete':
             inbox.complete(args.entry, args.pick, args.result, expected_comment=args.expect_comment)
+        elif args.command == 'clarify':
+            inbox.clarify(args.entry, args.note_file.read_text(encoding='utf-8'),
+                          expected_sample_sha256=args.expect_sample_sha256)
         else:
             serve(lambda: inbox.snapshot(include_comments=True),
                   lambda picks, **kwargs: inbox.record(picks, destination='listening', **kwargs), args.port, inbox=True)

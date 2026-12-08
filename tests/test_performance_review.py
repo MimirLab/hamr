@@ -7,6 +7,62 @@ import pytest
 from tools.performance_review import Inbox, render
 
 
+def test_test_clarification_preserves_original_ballot_and_audio(tmp_path):
+    directory = pack(tmp_path, 'body')
+    inbox = Inbox(tmp_path/'inbox')
+    inbox.add(directory)
+    identifier = 'body:opening'
+    inbox.record({identifier:'tie'}, comments={identifier:'Neither sounds mechanical.'})
+    original, = inbox.entries(completed=True)
+    identity = inbox.sample_identity(original['sample'])
+    note = 'Body test: listen for metal resonance.\nAccent is held fixed. <script>alert(1)</script>'
+    inbox.clarify(identifier, note, expected_sample_sha256=identity)
+    inbox.clarify(identifier, note, expected_sample_sha256=identity)
+    reopened = Inbox(tmp_path/'inbox')
+    reopened.add(directory)
+    assert reopened.entries(completed=True) == [original]
+    page, files, picks, comments = reopened.snapshot(include_comments=True)
+    assert page['pairs'][0]['review_clarifications'] == [note]
+    assert picks == {identifier:'tie'} and comments == {identifier:'Neither sounds mechanical.'}
+    assert set(files) == {original['sample']['A'], original['sample']['B']}
+    html = render(page, picks, comments, inbox=True)
+    assert 'Accent is held fixed.' in html and '<script>alert(1)</script>' not in html
+    assert html.index('Test clarification') < html.index('Listen to the transition.')
+    assert '&lt;script&gt;alert(1)&lt;/script&gt;' in html
+    assert all(url in html for url in files)
+
+
+def test_clarification_cannot_attach_to_different_material_or_reopen_review(tmp_path):
+    inbox = Inbox(tmp_path/'inbox')
+    inbox.add(pack(tmp_path, 'original'))
+    inbox.add(pack(tmp_path, 'other'))
+    original, other = inbox.entries()
+    with pytest.raises(ValueError, match='exact registered sample'):
+        inbox.clarify(other['id'], 'Wrong actor.',
+                      expected_sample_sha256=inbox.sample_identity(original['sample']))
+    assert inbox.clarifications() == {}
+    inbox.clarify(original['id'], 'Body test, not an accent change.',
+                  expected_sample_sha256=inbox.sample_identity(original['sample']))
+    inbox.record({original['id']:'tie'})
+    inbox.complete(original['id'], 'tie', 'Failed the body test; follow-up logged.')
+    assert [p['id'] for p in inbox.snapshot()[0]['pairs']] == [other['id']]
+    assert inbox.entries(completed=True)[0]['resolution'] == 'Failed the body test; follow-up logged.'
+
+
+def test_cli_clarification_uses_exact_material_and_keeps_saved_feedback(tmp_path):
+    from tools.performance_review import inbox_main
+
+    inbox = Inbox(tmp_path/'inbox')
+    inbox.add(pack(tmp_path, 'voice'))
+    row, = inbox.entries()
+    note = tmp_path/'note.txt'
+    note.write_text('Accent: authored fixture. Archetype: playful inventor.', encoding='utf-8')
+    inbox_main([str(tmp_path/'inbox'), 'clarify', row['id'], '--expect-sample-sha256',
+                inbox.sample_identity(row['sample']), '--note-file', str(note)])
+    assert inbox.entries() == [row]
+    assert inbox.snapshot()[0]['pairs'][0]['review_clarifications'] == [note.read_text()]
+
+
 def pack(tmp_path, name, *, single=False, option_count=2):
     directory = tmp_path / name
     directory.mkdir()

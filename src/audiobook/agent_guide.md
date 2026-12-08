@@ -4,6 +4,10 @@ For automatic casting development, follow the [casting quality target](../../doc
 
 Listening comparison packs support two to eight consecutive options, A through H. When a casting choice selects an actor, keep one actual voice reference per option; offer independent realizations as separately labeled choices. Retain the earlier options and feedback when adding candidates in the dedicated cast review.
 
+For a research listening comparison, state the primary question, what changes between options, what stays fixed, the origin of the accent, and the audible condition for success. An accent borrowed from an existing acoustic profile is an authored test constant, not evidence that a personality or profession implies that accent. A seed preference does not establish that either voice meets the target. Test body realization, personality, accent and recording quality separately before assessing their combined result. Body realization needs audible vocal characteristics, not merely a creature name in the written prompt.
+
+To clarify an already published experiment, use `tools/performance_review.py inbox DIRECTORY clarify ENTRY --expect-sample-sha256 HASH --note-file FILE`. Obtain HASH with `Inbox.sample_identity` on the exact registered sample. This appends context above the original prompt while retaining its audio, prose, picks, comments and completion state. The note applies only to those exact materials. Use a new entry for changed audio or a changed experiment.
+
 Read cast feedback together with the exact voice reference and proposal binding. The shared readout includes replacement requests saved with acceptance decisions; `decision: "rejected"` identifies those events. A short rejection such as “UK” identifies an unwanted feature of that audition. It does not request that feature in the replacement. Preserve explicit replacement directions and later decisions on other references.
 
 Read the installed contract with `hamr agent capabilities` or `hamr --help-json`. Pass arguments as an array. Use the installed command from any working directory. `--home DIRECTORY` belongs before the command.
