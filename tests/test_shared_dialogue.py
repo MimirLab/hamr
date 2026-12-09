@@ -156,9 +156,15 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
 
     source=tmp_path/'Harbor.txt'
     source.write_text(f'{spoken}\n\nThe bell rang.',encoding='utf-8')
+    # Exercise mixing and retakes with chosen actors. Automatic character
+    # design is a separate stage and must not fall back to the clone bank.
+    chosen={'Mira':'cast:peggy-hill','Jon':'cast:hal-9000'}
+    roles={role['id']:chosen[role['label']]
+           for role in plan(inspect_source(source),{'full_cast':{}})['full_cast']['roles']
+           if role['label'] in chosen}
     store=Store(tmp_path/'state')
     job=store.get(jobs.create(store,source,voice='cast:james-burke',output=tmp_path,
-                             policy={'full_cast':{}},mastering_mode=mode)['job'])
+                             policy={'full_cast':{'roles':roles}},mastering_mode=mode)['job'])
     job['backend']={'profile':'external','settings':{'device':'cpu'}}
     job['audio_gate']=False
     store.save(job)
