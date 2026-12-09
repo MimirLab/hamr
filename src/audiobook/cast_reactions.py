@@ -48,6 +48,8 @@ EVENT_VERBS = {
     'giggle':r'giggled', 'cackle':r'cackled', 'whimper':r'whimpered',
     'pant':r'panted', 'moan':r'moaned', 'snort':r'snorted', 'gag':r'gagged',
     'retch':r'retched', 'hum':r'hummed', 'whistle':r'whistled',
+    'bellow':r'bellowed', 'howl':r'howled', 'grunt':r'grunted',
+    'growl':r'growled', 'screech':r'screeched',
 }
 
 
@@ -65,9 +67,9 @@ def event_marker(kind):
         return event['marker']
     if kind in registry['literal_markers'] and kind != 'pause':
         return f'({kind})'
-    if kind in EVENT_VERBS:
+    if kind!='pause' and re.fullmatch(r'[a-z][a-z0-9]*(?:_[a-z0-9]+)*',kind):
         return None
-    raise Error('performance_policy', f'Unknown vocal reaction kind {kind!r}.')
+    raise Error('performance_policy', 'Use a registered vocal event or a lowercase semantic event name, such as creature_trill.')
 
 
 def event_instruction(kind):

@@ -229,6 +229,35 @@ def test_source_action_is_captured_without_borrowing_a_different_execution_marke
                for u in result['utterances'])
 
 
+def test_named_creature_style_sounds_preserve_the_actor_and_quoted_speech_controls(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,
+        'Mira bellowed. Jon howled. Mira grunted. Jon growled. Mira screeched.',
+        'Mira howled, “Help me!” Jon bellowed inwardly. Mira almost howled. '
+        'Jon grunted silently. Mira growled in a dream.')
+    result=plan(doc,{'full_cast':{}})
+    labels={r['id']:r['label'] for r in result['full_cast']['roles']}
+    actions=[a for u in result['utterances'] for a in u.get('reactions_after',())]
+    assert [(labels[a['speaker']],a['kind']) for a in actions]==[
+        ('Mira','bellow'),('Jon','howl'),('Mira','grunt'),('Jon','growl'),('Mira','screech')]
+    assert all(a['execution_state']=='awaiting_mapping' for a in actions)
+
+
+def test_reviewed_semantic_event_name_is_independent_of_renderer_markers(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,'Mira made a wavering sound.')
+    baseline=plan(doc,{'full_cast':{}})
+    role,=[r['id'] for r in baseline['full_cast']['roles'] if r['label']=='Mira']
+    entry=source_action(doc.blocks[-1],doc.blocks[-1].source,role,'spectral_wail',
+                        instruction='A resonant, wordless wail in the selected voice.')
+    result=plan(doc,{'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+                         'performance':{'vocal_reactions':[entry]}}})
+    parent,action=next((u,a) for u in result['utterances'] for a in u.get('reactions_after',()))
+    assert parent['cast']['speaker']=='narrator' and action['speaker']==role
+    assert action['kind']=='spectral_wail' and action['execution_state']=='awaiting_mapping'
+    assert 'marker' not in action and action['source']==entry['source']
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in baseline['utterances']]
+
+
 def test_reviewed_action_retains_independent_actor_witness_and_rejects_stale_evidence(tmp_path):
     from audiobook.core import Error
 
@@ -256,7 +285,7 @@ def test_reviewed_actions_reject_stale_unowned_or_unprojectable_ranges(tmp_path,
     entries=[action]
     if fault=='source': action['source']['sha256']='0'*64
     if fault=='speaker': action['speaker']='unknown'
-    if fault=='kind': action['kind']='laser'
+    if fault=='kind': action['kind']='new event?'
     if fault=='duplicate': entries.append(dict(action))
     if fault in ('quote','cast_scope'):
         entries[:]=[source_action(doc.blocks[-1],'“Stay here,”' if fault=='quote' else 'Mira said.',roles['Mira'],'sob')]
