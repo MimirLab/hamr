@@ -116,3 +116,60 @@ def test_name_or_origin_inference_does_not_become_a_printed_accent_fact():
             assert len(accents)==1 and 'slight Spanish accent' in accents[0]['statement']
         else:
             assert not accents
+
+
+def interrogation(name='Nadia Morozova', object='crystal', *, change=None):
+    document=source(f'The bright {object} was at the tip of a staff. '
+                    f'A staff wielded by one {name}, eyes narrowed at him.')
+    document.blocks.insert(0,Block('known','“Good morning,” said Felix.',{}))
+    document.blocks.extend([
+        Block('denial','Felix hesitated. “It is not what it looks like—”',{}),
+        Block('question','“Then what were you doing?”',{}),
+        Block('prod',f'The {object} prodded him in the cheek, making him turn his face.',{}),
+        Block('answer','“You were hurt,” he said, a little miffed. “I helped you.”',{}),
+    ])
+    if change:
+        block,value=change
+        next(b for b in document.blocks if b.id==block).source=value
+    return document
+
+
+@pytest.mark.parametrize('name,object',[
+    ('Nadia Morozova','crystal'),('Aiko Tanaka','blade'),('Amara Okafor','staff'),
+])
+def test_interrupted_question_follows_the_witnessed_challenger(name,object):
+    document=interrogation(name,object)
+    graph=analyze(document)
+    actor,=[rid for rid,r in graph.roles.items() if r['label']==name]
+    quote,=[q for q in graph.discovery['quotation_fragments'] if q['parts'][0]['block']=='question']
+    assert quote['speaker']==actor and quote['basis']=='verified_cast_report'
+    assert {p['block'] for p in quote['attribution_witness']['parts']}=={
+        'intro','speech','accent','denial','question','prod','answer'}
+    prior=analyze(document,'faithful-556')
+    old,=[q for q in prior.discovery['quotation_fragments'] if q['parts'][0]['block']=='question']
+    assert old['speaker']!=actor
+    current=planner.plan(document,{'full_cast':True})
+    assert all(u['cast']['speaker']=='narrator' for u in current['utterances']
+               if any('prod'==p['block'] for p in u['cast'].get('reading_parts',())))
+
+
+@pytest.mark.parametrize('change',[
+    ('intro','The crystal was on a staff once wielded by Nadia Morozova, eyes narrowed at him.'),
+    ('accent','Another woman stepped forward.'),
+    ('accent','Mara took the staff from Nadia Morozova.'),
+    ('denial','Felix hesitated. “I will tell you tomorrow—”'),
+    ('prod','The blade prodded him in the cheek.'),
+    ('prod','The crystal prodded her in the cheek.'),
+    ('prod','The crystal might have prodded him in the cheek.'),
+    ('answer','“You were hurt,” she said. “I helped you.”'),
+    ('answer','“You were hurt.” “I helped you.”'),
+    ('question','“Then what were you doing?” asked Mara.'),
+])
+def test_unwitnessed_or_conflicting_question_keeps_its_prior_owner(change):
+    document=interrogation(change=change)
+    def question(rule):
+        return next(q for q in analyze(document,rule).discovery['quotation_fragments']
+                    if q['parts'][0]['block']=='question')
+    before,after=question('faithful-556'),question(planner.RULES)
+    assert after['speaker']==before['speaker']
+    assert after.get('attribution_witness')==before.get('attribution_witness')

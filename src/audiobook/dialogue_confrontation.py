@@ -997,3 +997,53 @@ def witnessed_named_confrontation_continuations(sequence):
         if row := sequence.row(pos, scene, 1):
             yield from finishes_warning_the_faction_leader(sequence, pos, scene, row)
             yield from answers_the_host_after_an_accusation(sequence, pos, scene, row)
+
+
+INTERRUPTED_DENIAL = re.compile(
+    r"(?:it(?:['’]s| is) not what it looks like|I (?:didn['’]t|wasn['’]t|was only)[^.!?]{0,75})[—–]", re.I)
+ACCUSED_REACTION = re.compile(
+    rf"(?P<name>{REPORT_NAME}) (?:wasn['’]t sure whether to laugh or cry|blinked|flinched|blushed|hesitated)\.[ \t]*")
+RESUMED_QUESTION = re.compile(r'(?:then )?(?:what|why)\b[^.!?]{3,100}\?', re.I)
+OBJECT_PROD = re.compile(
+    r'The (?P<object>[a-z-]+) (?:prodded|poked|jabbed) (?P<target>him|her) '
+    r'(?:in|on) the [a-z-]+(?:, making (?:him|her) turn (?:his|her) face)?\.[ \t]*')
+QUESTIONER_TAG = re.compile(r'[ \t]*(?P<actor>he|she) (?:snarled|demanded|asked)\.[ \t]*', re.I)
+CONTINUING_VOICE_DETAIL = re.compile(
+    r'(?P<actor>He|She) spoke with an? (?:[\w-]+ ){0,5}accent'
+    r'(?:, which [^.!?;]{1,90})?\.[ \t]*')
+EXPLANATION_TAG = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|replied|answered)(?:, (?:a little )?[a-z-]+)?\.[ \t]*', re.I)
+
+
+def witnessed_interrupted_questions(sequence):
+    """A continuing physical challenge grounds a question after a cut-off denial."""
+    for pos, group in sequence.turns.items():
+        scene = group[0]['scene']
+        question = sequence.row(pos, scene, 1)
+        denial = sequence.row(pos - 1, scene, 1)
+        challenge = sequence.row(pos - 3, scene, 2)
+        answer = sequence.row(pos + 2, scene, 2)
+        speaker = explicit_owner(challenge)
+        if (not speaker or not bare(question) or not RESUMED_QUESTION.fullmatch(question.words())
+                or not denial or denial.after.strip() or not INTERRUPTED_DENIAL.fullmatch(denial.words())
+                or not answer or answer.before.strip() or answer.after.strip()
+                or not re.search(r'\bI\b', answer.words(1))):
+            continue
+        accused = person(sequence, scene, ACCUSED_REACTION.fullmatch(denial.before))
+        challenge_tag = QUESTIONER_TAG.fullmatch(gap(challenge))
+        voice = CONTINUING_VOICE_DETAIL.fullmatch(sequence.text(pos - 2) or '')
+        answer_tag = EXPLANATION_TAG.fullmatch(gap(answer))
+        prod = OBJECT_PROD.fullmatch(sequence.text(pos + 1) or '')
+        witness = challenge.quotes[0].get('attribution_witness', {}).get('parts', ())
+        # Reuse the checked source introduction, not model ownership or mere
+        # alternation. Its held object must be the one still pressing the reply.
+        intro = sequence.text(pos - 4)
+        if (not accused or accused == speaker or not challenge_tag or not voice or not answer_tag or not prod or not intro
+                or voice['actor'].casefold() != challenge_tag['actor'].casefold()
+                or challenge_tag['actor'].casefold() == answer_tag['actor'].casefold()
+                or prod['target'] != ('him' if answer_tag['actor'].casefold() == 'he' else 'her')
+                or not any(p['block'] == sequence.blocks[pos - 4].id for p in witness)
+                or not re.search(rf'\b{re.escape(prod["object"])}\b', intro)
+                or not (proof := sequence.proof(pos - 4, pos + 2, scene, {speaker, accused}))):
+            continue
+        yield question.quotes[0], speaker, proof

@@ -4867,6 +4867,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
                 if caption_owners.get(fragment['id'])==speaker:
                     fragment['attribution_witness']['identity'] = 'screen_caption'
+        if identity_revision>=439:
+            from .dialogue_confrontation import witnessed_interrupted_questions
+
+            for fragment,speaker,proof in witnessed_interrupted_questions(sequence):
+                if (fragment.get('basis') not in (None,'contextual_speaker','enhanced_cast')
+                        or speaker in fragment.get('excluded_speakers',())):
+                    continue
+                if fragment['speaker'] is not None:
+                    remove_owned_span(fragment,reports.get(fragment['id']))
+                attribute(fragment,speaker,'verified_cast_report')
+                fragment.pop('candidates',None)
+                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

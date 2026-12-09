@@ -1,5 +1,7 @@
 # hamr development
 
+- Fresh source rules can keep an interrogator's untagged follow-up question after a cut-off denial when a checked voice introduction, the named respondent and the continuing physical challenge agree. Reporting prose keeps the narrator, conflicting evidence preserves the prior owner, and earlier saved rules retain their behavior.
+
 - Creative casting retains bounded full cited paragraphs so a short claim can keep its surrounding character context. It prioritizes the source facts behind identity summaries within the existing topic budget and omits a summary when those facts are already present. The portrait writer expands the interpreted concept with explicit constraints and dialogue; independent review still receives the full material. Changed writer generations retain their history and selected actors. Character and audible quality remain under qualification.
 
 - Creative character concepts request complete, concise trait phrases within the existing field limits. The versioned writer refreshes generated concepts while retaining source dossiers, prior generations and selected actors. This repairs observed clipped phrases; broader character and audible quality remain under qualification.
