@@ -131,7 +131,8 @@ def test_dependency_probe_rejects_an_unpinned_inventory_before_cuda_imports():
 
 
 @pytest.mark.parametrize('verified',[True,False])
-def test_managed_profile_uses_the_existing_speech_verification_and_activation_gate(tmp_path,monkeypatch,capsys,verified):
+@pytest.mark.parametrize('automatic',[True,False])
+def test_managed_profile_uses_the_existing_speech_verification_and_activation_gate(tmp_path,monkeypatch,capsys,verified,automatic):
     root=tmp_path/'ordinary setup';cache=tmp_path/'cached assets';stage=tmp_path/'managed CUDA'
     with closing(Store(root).db):
         writejson(root/'settings.json',{'profile':'previous engine'})
@@ -153,7 +154,13 @@ def test_managed_profile_uses_the_existing_speech_verification_and_activation_ga
             return b'pcm',{'actual_device':cuda_speech.DEVICE,'request':{'transport':cuda_speech.ADAPTER},
                            'completion':{'request_and_pcm_verified':verified}}
     monkeypatch.setattr(backend,'Engine',Trial)
-    status=cli.main(['--home',str(root),'setup','--profile',cuda_speech.PROFILE,
+    if automatic:
+        host={'system':'Linux','arch':'x86_64','cpu_avx2':False,'ram_available_bytes':24*hardware.GIB,
+              'gpus':[{'name':'NVIDIA GeForce RTX 5090','available_vram_bytes':32*hardware.GIB}],
+              'vulkan':{'status':'unavailable','loader_found':False,'reason':'fixture'}}
+        monkeypatch.setattr(cli,'doctor',lambda _:hardware.advise(host,loadjson(backend.CATALOG)))
+    selection=['--auto'] if automatic else ['--profile',cuda_speech.PROFILE]
+    status=cli.main(['--home',str(root),'setup',*selection,
                      '--cache',str(cache),'--engine-only','--json'])
     result=json.loads(capsys.readouterr().out)
     assert events==['host','assets','opened','closed']
@@ -194,7 +201,11 @@ def test_cuda_advice_uses_its_device_and_memory_without_a_vulkan_requirement(fre
     row=next(r for r in advice['profiles'] if r['id']==cuda_speech.PROFILE)
     assert row['implemented'] and row['compatibility']==expected
     assert row['precision']=='BF16' and row['settings']=={'device':'cuda','parallel':1}
-    assert advice['recommended_profile'] is None
+    recommendation=advice['recommended_profile']
+    if expected=='likely':
+        assert recommendation['profile']==cuda_speech.PROFILE and recommendation['automatic_eligible']
+    else:
+        assert recommendation is None
 
 
 def git(path,*args):

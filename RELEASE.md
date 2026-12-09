@@ -1,5 +1,7 @@
 # hamr development
 
+- Suggested and automatic setup can choose the locally tested native BF16 CUDA engine on a single Linux RTX 5090 when its device and system-memory budgets fit. Previously the recommendation loop considered only CPU and Vulkan despite the working CUDA installer. Unknown fit, device masking, multiple GPUs and memory pressure retain the existing choices. Setup still verifies native speech before activation. Guided setup describes the full BF16 model correctly; other GPU models retain their existing routes.
+
 - A single quoted utterance no longer becomes a lasting speech characteristic solely from a model's phase label. Fresh character evidence reuses its existing utterance/property audit and duration check to keep that observation local. Narrated vocal qualities and supported longer speech patterns remain available, while the exact words, speaker, source evidence and earlier saved recipes are preserved. No model stage is added.
 
 - Characterization evidence retains the immediately preceding named narration when a selected passage uses third-person pronouns. That exact context travels with the passage through extraction, source review, smaller-window recovery and creative casting. The existing ownership check can distinguish a trait's subject from someone merely mentioned in the passage. Context resolves the person; it does not establish that the main passage states a quality. Source wording, dialogue ownership and selected voices stay unchanged.

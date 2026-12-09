@@ -79,6 +79,73 @@ def test_only_vulkan_capable_gpu_memory_counts_toward_recommendation():
     assert result['recommended_profile']['confidence'] == 'tentative'
 
 
+def cuda_host(**changes):
+    data=host(free=32)
+    data['gpus'][0]['name']='NVIDIA GeForce RTX 5090'
+    return {**data,**changes}
+
+
+@pytest.mark.parametrize('visible',[None,'0'])
+def test_supported_native_cuda_precedes_vulkan_without_changing_its_recipe(visible):
+    data=cuda_host(cuda_visible_devices=visible)
+    # Exact admission boundaries: not the old, smaller Vulkan working set.
+    data['gpus'][0]['available_vram_bytes']=27*hardware.GIB
+    data['ram_available_bytes']=20*hardware.GIB
+    result=hardware.advise(data,catalog())
+    recommendation=result['recommended_profile']
+    assert recommendation['profile']=='cuda-bf16-fast-decode'
+    assert recommendation['automatic_eligible'] and recommendation['confidence']=='moderate'
+    assert recommendation['testing_status']=='locally_tested'
+    row=next(row for row in result['profiles'] if row['id']==recommendation['profile'])
+    assert row['settings']=={'device':'cuda','parallel':1} and row['precision']=='BF16'
+    assert 'better sound' in recommendation['quality_basis']
+
+
+@pytest.mark.parametrize('change',[
+    {'free':26}, {'free':None}, {'ram':19}, {'ram':None},
+    {'system':'Windows'}, {'arch':'aarch64'}, {'name':'NVIDIA GeForce RTX 4090'},
+    {'mask':''}, {'mask':'-1'}, {'mask':'1'}, {'mask':'GPU-unverified'},
+    {'memory_kind':'shared'}, {'second_gpu':True},
+])
+def test_cuda_uncertain_fit_or_device_mapping_keeps_existing_choices(change):
+    data=cuda_host();gpu=data['gpus'][0]
+    if 'free' in change:gpu['available_vram_bytes']=None if change['free'] is None else change['free']*hardware.GIB
+    if 'ram' in change:data['ram_available_bytes']=None if change['ram'] is None else change['ram']*hardware.GIB
+    for name in ('system','arch'):
+        if name in change:data[name]=change[name]
+    for name in ('name','memory_kind'):
+        if name in change:gpu[name]=change[name]
+    if 'mask' in change:data['cuda_visible_devices']=change['mask']
+    if change.get('second_gpu'):data['gpus'].append({'name':'Another GPU','available_vram_bytes':hardware.GIB})
+    result=hardware.advise(data,catalog())
+    recommendation=result['recommended_profile']
+    assert recommendation is None or recommendation['profile'].startswith(('vulkan-','cpu-'))
+
+
+def test_cuda_mask_is_read_without_importing_or_loading_cuda(tmp_path,monkeypatch):
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES','-1')
+    monkeypatch.setattr(hardware.platform,'system',lambda:'Linux')
+    monkeypatch.setattr(hardware.platform,'machine',lambda:'x86_64')
+    monkeypatch.setattr(hardware.shutil,'which',lambda _:None)
+    calls=[]
+    def command(args):
+        calls.append(args)
+        return 1,'','unavailable'
+    observed=hardware.inspect_host(sysroot=tmp_path/'sys',procroot=tmp_path,command=command)
+    assert observed['cuda_visible_devices']=='-1'
+    assert calls==[[hardware.sys.executable,'-m','audiobook.vulkan_probe']]
+
+
+def test_guided_cuda_choice_describes_the_full_model(tmp_path,monkeypatch,capsys):
+    data=cuda_host();result={'hardware':data,**hardware.advise(data,catalog()),'issues':[]}
+    monkeypatch.setattr(cli,'doctor',lambda _:result)
+    monkeypatch.setattr(cli.sys.stdin,'isatty',lambda:True)
+    monkeypatch.setattr('builtins.input',lambda _: '')
+    assert cli.choose_backend(Store(tmp_path/'state'),False)=='cuda-bf16-fast-decode'
+    printed=capsys.readouterr().out
+    assert 'Full model, using your graphics device' in printed and 'Compact model' not in printed
+
+
 @pytest.mark.parametrize('change', [{'system':'Darwin','arch':'arm64'}, {'avx':False}, {'ram':1,'free':0}])
 def test_unsupported_host_or_insufficient_memory_has_no_false_suggestion(change):
     result = hardware.advise(host(**change), catalog())

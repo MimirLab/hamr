@@ -194,7 +194,7 @@ Hamr can safely try cleaning steady electrical hum during import once you run `h
 
 ## Install on Linux
 
-You'll need Git, Python 3.12 or newer, uv, FFmpeg with ffprobe, and mpv for playback. The Breeze TTS2 runtime uses a Linux x86-64 CPU with AVX2 and the Vulkan loader. A GPU profile also needs a working Vulkan driver. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+You'll need Git, Python 3.12 or newer, uv, FFmpeg with ffprobe, and mpv for playback. The CPU/Vulkan Breeze runtime uses a Linux x86-64 CPU with AVX2 and the Vulkan loader. A Vulkan GPU profile also needs its working graphics driver. A Linux RTX 5090 can instead use the managed [native CUDA profile](docs/ENGINES.md#rtx-5090-cuda-trial). [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 git clone https://github.com/MimirLab/hamr.git
@@ -241,7 +241,7 @@ The sizes below are the engine and its weights. Checker setup adds approximately
 
 ³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the four profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
 
-F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). The experimental [RTX 5090 CUDA adapter](docs/ENGINES.md#rtx-5090-cuda-trial) supports managed acquisition with `hamr setup --profile cuda-bf16-fast-decode`, or an existing isolated installation with `hamr setup --cuda-stage`. It requires Linux x86_64 and 27 GiB free VRAM. Setup verifies native speech before replacing the current engine. CPU reconstruction matched the earlier qualified dependency inventory; fresh managed GPU activation and automatic CUDA recommendation remain qualification work. Other CUDA recipes and MLX remain under research.
+F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). The experimental [RTX 5090 CUDA adapter](docs/ENGINES.md#rtx-5090-cuda-trial) supports managed acquisition with `hamr setup --profile cuda-bf16-fast-decode`, or an existing isolated installation with `hamr setup --cuda-stage`. Native setup, voice design and ordinary cloning have passed on Linux x86_64. Suggested and `--auto` setup prefer it on a single supported GPU with at least 27 GiB free VRAM and the full 20 GiB host planning budget available. Setup verifies native speech before replacing the current engine. Fresh native `--auto` activation and audible character quality remain separate qualification work. Other CUDA recipes and MLX remain under research.
 
 As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available. Q4 on a 4 GiB card will be tight. Start small on integrated graphics. For CPU rendering, follow `hamr doctor` to choose a profile that fits current system memory. An open game or another model can change its recommendation.
 

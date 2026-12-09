@@ -213,7 +213,8 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
     cpu_count = len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count()
     return {'system': system, 'arch': platform.machine(), 'gpus': gpus,
             'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'cpu_count': cpu_count, 'vulkan': vulkan,
-            'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available}
+            'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available,
+            'cuda_visible_devices':os.environ.get('CUDA_VISIBLE_DEVICES')}
 
 
 def profile_catalog(catalog, host=None):
@@ -237,8 +238,8 @@ def profile_catalog(catalog, host=None):
                        download_bytes=loadjson(ASSETS)['payload_bytes']+catalog['packages']['official']['payload_bytes'],
                        additional_downloads='Managed Python and the pinned Git checkout are additional.',
                        tradeoff='Native BF16 CUDA with eager prefill and accelerated decoding; RTX 5090 only. Setup verifies speech before activation.',
-                       testing_status='implemented_experimental',
-                       testing_evidence='Pinned staged CUDA speech controls and an exact managed-environment reconstruction; fresh GPU activation remains a setup gate.',
+                       testing_status='locally_tested',
+                       testing_evidence='Managed RTX 5090 CUDA setup and five voice designs with five ordinary reference clones passed native device, request and PCM checks. Audible quality is a separate assessment.',
                        memory_source='Local pinned RTX 5090 controls; see docs/ENGINES.md#rtx-5090-cuda-trial.',tensor_recipe=None)
         elif row['implemented']:
             runtime = hoppou_archives(runtime_variants,asset_variant,entry['id'])[0]
@@ -278,6 +279,16 @@ def cuda_advice(host, row):
         return 'unsupported',['The native CUDA recipe requires Linux x86_64.']
     if gpu is None:
         return 'unsupported',['The native CUDA recipe requires an NVIDIA GeForce RTX 5090.']
+    if gpu.get('memory_kind') == 'shared':
+        status = 'tentative'
+        reasons.append('Shared memory does not establish the CUDA recipe\'s dedicated device-memory fit.')
+    visible = host.get('cuda_visible_devices')
+    if visible is not None:
+        if visible.strip() in ('','-1'):
+            return 'unavailable',['CUDA_VISIBLE_DEVICES hides the CUDA device.']
+        if visible.strip() != '0':
+            status = 'tentative'
+            reasons.append('The CUDA device mask needs verification against the native worker before automatic selection.')
     free = gpu.get('available_vram_bytes')
     if free is None:
         status = 'tentative'
@@ -295,7 +306,7 @@ def cuda_advice(host, row):
         reasons.append(f'{ram/GIB:.1f} GiB system RAM available; {low:g}–{high:g} GiB is an unmeasured planning range.')
         if ram<low*GIB:status = 'insufficient_memory'
         elif ram<high*GIB and status=='likely':status = 'tentative'
-    reasons.append('Setup verifies the pinned CUDA device, runtime and speech. Existing CPU/Vulkan automatic choices remain in place.')
+    reasons.append('Setup verifies the pinned CUDA device, runtime and speech before activation.')
     return status,reasons
 
 
@@ -381,6 +392,12 @@ def advise(host, catalog):
             row['compatibility'] = 'tentative'
     roomy = [r for r in gpu_rows if free is not None and free >= r['estimated_peak_vram_gib'][1]*GIB]
     choice = next(iter(roomy), None) or min(gpu_rows, key=lambda r: r['estimated_peak_vram_gib'][1], default=None)
+    # The native worker uses CUDA device zero. Only recommend its qualified
+    # recipe when one observed GPU and an unmasked fit remove mapping doubt.
+    cuda = by_id.get('cuda-bf16-fast-decode')
+    if (len(host['gpus']) == 1 and cuda and cuda['compatibility'] == 'likely'
+            and cuda['testing_status'] == 'locally_tested'):
+        choice = cuda
     if choice is None:
         choice = next((row for profile in ('cpu-q8', 'cpu-q6') if (row := by_id.get(profile))
                        and row['compatibility'] == 'likely' and row['testing_status'] == 'short_control_tested'), None)
@@ -389,6 +406,7 @@ def advise(host, catalog):
             choice = q4
     if choice:
         quality_basis = {
+            'cuda-bf16-fast-decode': 'prefer the locally tested native NVIDIA route when its full device and host memory budgets fit; this does not establish better sound',
             'cpu-q8': 'prefer the tested Q8 CPU option when memory permits',
             'cpu-q6': 'prefer the tested Q6 CPU option when the estimated Q8 working range is tight',
             'cpu-q4': 'prefer the smallest implemented CPU option when memory is tight',

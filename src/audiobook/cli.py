@@ -221,8 +221,8 @@ def choose_backend(store, json_mode, *, automatic=False, advanced=False, include
         if row['settings'].get('device') == 'cpu':
             label = 'Compact model, using your processor'
             reason = 'This choice can make books without a supported graphics device. Rendering may take much longer than playback.'
-        elif row['precision'] == 'F16':
-            label = 'Full-precision model, using your graphics device'
+        elif row['precision'] in ('F16','BF16'):
+            label = 'Full model, using your graphics device'
             reason = 'This computer appears to have room for the full model.'
         else:
             label = 'Compact model, using your graphics device'
