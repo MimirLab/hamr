@@ -2368,7 +2368,8 @@ def complete(acquire, packet, ledger, checkpoint, *, extract_only=False, review_
             checkpoint()
 
     if retained:=packet.get('reported_formation'):
-        evidence = [row for row in packet['evidence'] if row['id'] not in retained]
+        evidence = [row for row in packet['evidence'] if row['id'] not in retained
+                    or any(span.get('partial') for span in retained[row['id']])]
         if evidence:
             record(evidence)
     else:
@@ -2566,8 +2567,9 @@ def accepted(packets, ledger):
                     verdict = 'ambiguous'
                 if verdict=='supported' and another_characters_motive(claim,packet,reason_clause=persona_revision>=27):
                     verdict = 'unsupported'
-                if verdict=='supported' and any(part['evidence'] in packet.get('reported_formation',{})
-                                                 for part in proof):
+                if verdict=='supported' and any(
+                        (reports:=packet.get('reported_formation',{}).get(part['evidence']))
+                        and not any(span.get('partial') for span in reports) for part in proof):
                     verdict = 'unsupported'
                 if (verdict=='supported' and packet.get('named_subject_witnesses')
                         and not witness_supports_actor({**claim,'scope':scope},proof,evidence,

@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 65
+ROLE_EVIDENCE_REVISION = 66
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -47,6 +47,11 @@ REPORTED_FORMATION = re.compile(
 REPORTED_ORIGIN = re.compile(r"\bI (?:come|came) from (?:(?:up|down|over|back) in )?"+PLACE_START)
 REPORTED_CONNECTION = re.compile(
     r"\bI (?:live|work|run|own|teach)\b[^.!?\n]{0,80}\b(?:there|back home)\b")
+FORMATION_CLAUSE_JOIN = re.compile(r'(?:[,;…]|\.{2,})\s*(?:(?:and|but|also)\s+)?$',re.I)
+FORMATION_ACCOUNT_LEAD = re.compile(
+    r"^(?:(?:well|look|so|actually|anyway|let['’]s see)[,;… ]+)?I(?:['’]m| am| was)\b",re.I)
+FORMATION_ACCOUNT_FRAME = re.compile(
+    r'\b(?:if|unless|suppos\w*|pretend\w*|wish\w*|imagin\w*)\b|[“”"‘]|(?<!\w)\x27',re.I)
 REPORTING_NOUN = re.compile(r'the (?P<head>[^\W\d_]+)',re.I)
 PLURALS = {'man':'men','woman':'women','person':'people','child':'children'}
 SUBJECT_LEAVES = re.compile(
@@ -794,7 +799,7 @@ def authored_formation(row, role):
     return False
 
 
-def reported_formation(row, role):
+def reported_formation(row, role, *, coordinated=False):
     """Return exact witnesses for explicitly owned background accounts."""
     source = row['source']['text']
     reports = []
@@ -813,11 +818,25 @@ def reported_formation(row, role):
             elif arrival and REPORTED_CONNECTION.match(line):
                 reports.extend((arrival,{**span,'scope':'narrative_phase'}))
                 arrival = None
+            elif coordinated and FORMATION_ACCOUNT_LEAD.match(line):
+                from .cast_origin import specific_place
+
+                for match in REPORTED_FORMATION.finditer(line):
+                    prefix = line[:match.start()]
+                    if (not FORMATION_CLAUSE_JOIN.search(prefix)
+                            or FORMATION_ACCOUNT_FRAME.search(prefix) or '?' in line):
+                        continue
+                    if place:=specific_place(line,match.end()):
+                        # Keep the exact volunteered clause. Other facts in the
+                        # same passage still belong to ordinary extraction.
+                        offset = span['start']+words[sentence['start']:sentence['end']].index(line)
+                        reports.append({'start':offset+match.start(),'end':offset+place[1],
+                                        'scope':'identity','partial':True})
     return reports
 
 
 def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False, prefer_owned=False,
-             formation_role=None, signals=(), retain_self_reports=False):
+             formation_role=None, signals=(), retain_self_reports=False, coordinated_formation=False):
     """Mix early, late, relevant and nearby evidence across the actual edition."""
     anchors = [index for index,(_,weight) in enumerate(rows) if weight]
     if prefer_owned:
@@ -845,7 +864,8 @@ def retrieve(rows, cue_pattern, count, *, context_index=None, link_anchor=False,
         chosen.extend([i for i in formation if i not in chosen][:available])
     if retain_self_reports and len(chosen)<count:
         report = next((i for i,(row,weight) in enumerate(rows)
-                       if i not in chosen and weight>=2 and reported_formation(row,formation_role)),None)
+                       if i not in chosen and weight>=2 and reported_formation(
+                           row,formation_role,coordinated=coordinated_formation)),None)
         if report is not None:
             chosen.append(report)
     for index in chosen:
@@ -1091,7 +1111,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 prefer_owned=named_subjects and group in ('formation','voice_and_phases'),
                 formation_role=role if role_evidence_revision>=11
                 and group in ('formation','character') else None,
-                signals=signals,retain_self_reports=retain_self_reports)
+                signals=signals,retain_self_reports=retain_self_reports,
+                coordinated_formation=role_evidence_revision>=66)
             reported = {row['id']:witnesses for row in evidence if retain_self_reports
                         and not authored_formation(row,role) and (witnesses:=reported_formation(row,role))}
             existing = {row['id'] for row in evidence}
@@ -1131,6 +1152,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             if role in descriptions:
                 evidence.extend(named_windows(analysis,role,group,descriptions[role]))
                 evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
+            if retain_self_reports and role_evidence_revision>=66:
+                # Semantic retrieval can supply a clear self-report too. Bind
+                # it after all source additions, not only the lexical sample.
+                reported = {row['id']:witnesses for row in evidence
+                            if not authored_formation(row,role)
+                            and (witnesses:=reported_formation(row,role,coordinated=True))}
             if evidence:
                 seen = {mark['role'] for row in evidence for mark in row['mentions']}
                 seen.update(mark['speaker'] for row in evidence for mark in row['speech'])

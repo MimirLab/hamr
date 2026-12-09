@@ -1,5 +1,7 @@
 # hamr development
 
+- Fresh enhanced character evidence retains a clearly attributed origin inside a longer self-introduction, including passages added by semantic retrieval. It keeps the speaker's account and exact source clause without consuming the model's claim budget or hiding the rest of the passage. Earlier evidence recipes retain their behavior; creative portraits and chosen voices remain separate.
+
 - Fresh Full Cast source rules keep a bare boy/girl description from imposing a child voice. The wording still informs presentation and characterization; explicit youth and numeric ages retain their existing constraints. Saved earlier source rules remain readable with their original behavior.
 
 - A series cast file can automatically carry cited background from other confirmed character appearances into original actor design. It retains each observation's source volume and scope, uses an earlier printed accent when the current book omits it, and preserves current explicit voice cues and chosen actors. Background can be combined with an existing reviewed cast without changing its speaker ranges. New identity links still require review; audible casting quality remains under qualification.
