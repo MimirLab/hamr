@@ -1656,7 +1656,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
             active = old.get('performance')
             unit['performance_state'] = old.get('performance_state','unqualified')
             if active:
-                unit['text'] = active['speech']
+                # Earlier pinned directions can omit speech. The saved unit
+                # retains the words; synthesis may also contain vocal markers.
+                unit['text'] = active['speech'] if 'speech' in active else old['text']
                 unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence','source','id') if field in candidate}}
                 if cid in instructions_only or legacy_id in instructions_only:
                     use_instruction_only(unit)

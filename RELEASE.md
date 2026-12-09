@@ -1,5 +1,7 @@
 # hamr development
 
+- Rebinding an earlier approved delivery can recover its words from the saved passage when the delivery record omits its redundant speech field. The original words, request and approval history remain intact, including directions whose synthesis text contains vocal markers.
+
 - Suggested and automatic setup can choose the locally tested native BF16 CUDA engine on a single Linux RTX 5090 when its device and system-memory budgets fit. Previously the recommendation loop considered only CPU and Vulkan despite the working CUDA installer. Unknown fit, device masking, multiple GPUs and memory pressure retain the existing choices. Setup still verifies native speech before activation. Guided setup describes the full BF16 model correctly; other GPU models retain their existing routes.
 
 - A single quoted utterance no longer becomes a lasting speech characteristic solely from a model's phase label. Fresh character evidence reuses its existing utterance/property audit and duration check to keep that observation local. Narrated vocal qualities and supported longer speech patterns remain available, while the exact words, speaker, source evidence and earlier saved recipes are preserved. No model stage is added.

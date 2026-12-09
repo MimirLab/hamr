@@ -28,6 +28,27 @@ def plan_source(tmp_path,text,performance_mode='experimental',**overrides):
     return planner.plan(inspect(source),{'performance':performance_mode,**overrides})
 
 
+@pytest.mark.parametrize('source',[WHISPER,SIGH])
+def test_pinned_direction_without_speech_keeps_saved_words_request_and_history(tmp_path,source):
+    from copy import deepcopy
+
+    original=plan_source(tmp_path,source)
+    assert performance.bind(original,IDENTITY,VOICE)
+    previous={u['performance_candidate']['id']:deepcopy(u) for u in original['utterances']
+              if u.get('performance')}
+    assert previous
+    for unit in previous.values():unit['performance'].pop('speech',None)
+    retained=deepcopy(previous)
+    replay=plan_source(tmp_path,source)
+    assert performance.bind(replay,IDENTITY,VOICE,previous=previous)
+    assert [u['text'] for u in replay['utterances']]==[u['text'] for u in original['utterances']]
+    assert [performance.request(u) for u in replay['utterances']]==[
+        performance.request(u) for u in original['utterances']]
+    assert [performance.request_identity(u) for u in replay['utterances']]==[
+        performance.request_identity(u) for u in original['utterances']]
+    assert previous==retained
+
+
 def test_planner_owns_literal_events_and_attributed_direction_without_shortening_sentence(tmp_path):
     result=plan_source(tmp_path,f'# Scene\n\n[sigh]\n\n“I thought we had more time,” she said.\n\n{WHISPER}\n\n'
                        '“Try again!” she shouted.\n\n“Perhaps tomorrow,” she said through tears.\n\n'
