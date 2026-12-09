@@ -4,9 +4,10 @@ from io import BytesIO
 import re
 import wave
 
-from . import performance
+from . import electronic_treatment, passage_audition, performance, speech_text
 from .backend import Engine, validate_request
 from .core import Error, RATE, atomic, digest, filehash, key, loadjson, writejson
+from .jobs import clip_key, planned_request, preview_binding, preview_take, take_timing, treated_from_dry, valid_take
 
 
 VARIANT_FIELDS = {'seed', 'instruction', 'markers', 'cfg_scale', 'frame_guidance',
@@ -21,10 +22,10 @@ def read_controls(path):
                     'Supply a readable JSON object mapping take names to their settings.') from exc
 
 
-def requests(unit, voice, backend, controls):
+def requests(unit, voice, backend, controls, *, job=None):
     if not isinstance(controls, dict) or not controls:
         raise Error('preview_compare', 'Supply a JSON object with at least one named take.')
-    saved_text, saved_options = performance.request(unit)
+    saved_text, saved_options = planned_request(job or {},unit,voice)
     parallel = backend['settings'].get('parallel', 1)
     for name, controls_for_take in controls.items():
         if not name or not name.isprintable() or not isinstance(controls_for_take, dict):
@@ -68,6 +69,7 @@ def requests(unit, voice, backend, controls):
         })
         if sampling:
             options['sampling'] = sampling
+        text = speech_text.clean(job or {}, text)
         validate_request(text, voice, instruction)
         yield name, text, options
 
@@ -92,8 +94,18 @@ def saved_take(root, record, request_key):
 
 def audition(store, job, unit, controls):
     """Save checked transport receipts and preview WAVs outside the book."""
-    voice, backend = job['voice'], job['backend']
-    cases = list(requests(unit, voice, backend, controls))
+    from .full_cast import effective_voice
+    voice, backend = effective_voice(job,unit), job['backend']
+    cases = list(requests(unit, voice, backend, controls, job=job))
+    book_clip = clip_key(unit,job)
+    selected = passage_audition.selected(job,unit)
+    book_receipt = (passage_audition.restore(store,job,unit,selected) if selected and any(not c for c in controls.values())
+                    else valid_take(store,job,unit,book_clip))
+    book_timing = take_timing(job,unit)
+    treatment = electronic_treatment.identity(unit)
+    derived = (treated_from_dry(store,job,unit) if treatment and not book_receipt
+               and any(not case for case in controls.values()) else None)
+    source_receipt = book_receipt or (derived[1] if derived else {})
     root = store.path(job) / 'auditions'
     if root.is_symlink() or root.is_junction():
         raise Error('unsafe_path', 'The comparison directory cannot be a symlink or junction.')
@@ -103,16 +115,29 @@ def audition(store, job, unit, controls):
     with ExitStack() as stack:
         engine = None
         for name, text, options in cases:
-            request_key = key([backend, voice, text, options])
+            use_book = not controls[name] and (book_receipt or book_timing or derived)
+            if use_book:
+                request_key = key([book_clip,source_receipt.get('sha256'),book_timing])
+            else:
+                request_key = key([backend,voice,text,options,*([treatment] if treatment else [])])
             if request_key not in rendered:
                 record = root / f'{request_key}.take.json'
                 take = saved_take(root, record, request_key)
                 if take:
                     reused_takes += 1
                 else:
-                    if engine is None:
-                        engine = stack.enter_context(Engine(store, backend))
-                    data, receipt = engine.speech(text, voice, **options)
+                    if use_book:
+                        if derived:
+                            data,receipt = derived
+                            from_book = False
+                        else:
+                            data,receipt,from_book = preview_take(store,job,unit,book_clip)
+                        reused_takes += int(from_book)
+                    else:
+                        if engine is None:
+                            engine = stack.enter_context(Engine(store, backend))
+                        data,receipt = engine.speech(text,voice,**options)
+                        data,receipt = electronic_treatment.apply(unit,data,receipt)
                     buffer = BytesIO()
                     with wave.open(buffer, 'wb') as output:
                         output.setparams((1, 2, RATE, 0, 'NONE', 'not compressed'))
@@ -122,6 +147,8 @@ def audition(store, job, unit, controls):
                     filename = f'{audio_hash}.wav'
                     atomic(root / filename, audio)
                     take = {'file': filename, 'audio_sha256': audio_hash, 'receipt': receipt}
+                    if use_book:
+                        take.update(book_clip_key=book_clip,cached_recording=from_book)
                     writejson(record, {'take': take, 'sha256': key([request_key, take])})
                 rendered[request_key] = take
             takes.append({'name': name, **rendered[request_key]})
@@ -130,6 +157,7 @@ def audition(store, job, unit, controls):
         'job': job['id'], 'revision': job['revision'], 'utterance': unit['id'],
         'plan_sha256': job['plan']['plan_sha256'], 'source_sha256': job['document']['source_sha256'],
         'expected_words': unit['text'], 'voice': voice['name'],
+        'source_binding': preview_binding(job,unit,book_clip),
         'sources': [b['locator'] for b in job['document']['blocks'] if b['id'] in unit['sources']],
         'backend': {field: backend.get(field) for field in
                     ('profile', 'runtime_revision', 'binary_sha256', 'model_sha256')},

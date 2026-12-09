@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import ctypes.util
 import io
+import os
 from pathlib import Path
 import platform
 import re
@@ -12,6 +13,7 @@ import subprocess
 import sys
 import json
 from .runtime_catalog import runtime_key
+from .core import loadjson
 
 GIB = 1024 ** 3
 UPSTREAM = 'https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/4110a9fff4e47d4d1ba850d92d81f3ba86bf39c6/README.md#weights'
@@ -52,6 +54,22 @@ def _integer(path):
         return None
 
 
+def _reclaimable_file_cache(folder, used):
+    """Credit inactive disk pages that can be reclaimed without swap or writeback."""
+    minimum = _read(folder/'memory.min')
+    if minimum=='max':
+        return 0
+    fields = dict(re.findall(
+        r'^(file|shmem|inactive_file|file_dirty|file_writeback)\s+(\d+)$',
+        _read(folder/'memory.stat'), re.M))
+    if len(fields)!=5:
+        return 0
+    cold = min(int(fields['inactive_file']),int(fields['file'])-int(fields['shmem']))
+    clean = cold-int(fields['file_dirty'])-int(fields['file_writeback'])
+    above_reserve = used-(int(minimum) if minimum.isdecimal() else 0)
+    return max(0,min(clean,above_reserve))
+
+
 def effective_ram(host_available,sysroot,procroot):
     """Limit available memory to the tightest Linux cgroup v2 ancestor."""
     root=sysroot/'fs/cgroup'
@@ -62,7 +80,9 @@ def effective_ram(host_available,sysroot,procroot):
         for folder in (group,*group.parents):
             if not folder.is_relative_to(root):break
             limit,used=_integer(folder/'memory.max'),_integer(folder/'memory.current')
-            if limit is not None and used is not None:candidates.append(max(0,limit-used))
+            if limit is not None and used is not None:
+                cache = _reclaimable_file_cache(folder,used)
+                candidates.append(max(0,limit-max(0,used-cache)))
     return min(candidates,default=None)
 
 
@@ -123,6 +143,8 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, used = gpu.get('vram_bytes'), gpu.get('used_bytes')
         gpu['available_vram_bytes'] = max(0, total-used) if total is not None and used is not None else None
         gpu['memory_kind'] = 'dedicated' if total else 'unknown_or_shared'
+        if linux and gpu['vendor']=='AMD' and gpu['driver']=='amdgpu':
+            gpu['rocm_kfd_access'] = os.access('/dev/kfd',os.R_OK|os.W_OK)
     vulkan = {'status': 'unknown', 'loader_found': bool(ctypes.util.find_library('vulkan')), 'devices': [],
               'reason': 'vulkaninfo is not installed; GPU/driver presence alone does not prove usable Vulkan. Install vulkan-tools and run vulkaninfo --summary.'}
     if shutil.which('vulkaninfo'):
@@ -157,13 +179,22 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
             for index, device in enumerate(probe.get('devices', [])):
                 if device.get('type') not in ('INTEGRATED_GPU', 'DISCRETE_GPU', 'VIRTUAL_GPU'):
                     continue
-                gpu = next((g for g in gpus if not g.get('vulkan_device') and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
+                bus = device.get('pci_bus')
+                gpu = next((g for g in gpus if g.get('pci_bus')==bus and bus),None)
+                if gpu is None:
+                    gpu = next((g for g in gpus if not g.get('vulkan_device') and (not bus or not g.get('pci_bus'))
+                                and g.get('pci_id', '').lower() == f'0x{device.get("device_id", -1):04x}'), None)
                 if gpu is None:
                     gpu = next((g for g in gpus if not g.get('vulkan_device') and not g.get('pci_id') and g['name'].casefold() == device['name'].casefold()), None)
                 if gpu is None:
                     gpu = {'device': f'vulkan:{index}', 'vendor': {0x1002:'AMD',0x10de:'NVIDIA',0x8086:'Intel'}.get(device.get('vendor_id'), 'Unknown'), 'driver': 'Vulkan', 'pci_id': f'0x{device.get("device_id", 0):04x}'}
                     gpus.append(gpu)
-                gpu.update(name=device['name'], vulkan_device=True)
+                gpu.update(name=device['name'], vulkan_device=True, vulkan_index=index,
+                           vulkan_api=device.get('api_version'), vulkan_driver=device.get('driver_version'),
+                           vulkan_driver_cache=device.get('driver_cache_uuid'), vulkan_device_uuid=device.get('device_uuid'),
+                           vulkan_driver_uuid=device.get('driver_uuid'))
+                if bus:
+                    gpu['pci_bus'] = bus
                 gpu['memory_kind'] = 'shared' if device['type'] == 'INTEGRATED_GPU' else 'dedicated'
                 if not gpu.get('vram_bytes'):
                     gpu['vram_bytes'] = device.get('vram_bytes')
@@ -179,9 +210,11 @@ def inspect_host(sysroot=Path('/sys'), procroot=Path('/proc'), command=_command)
         total, available, avx2 = windows_memory()
     host_available=available
     if linux:available=effective_ram(available,sysroot,procroot)
+    cpu_count = len(os.sched_getaffinity(0)) if hasattr(os,'sched_getaffinity') else os.cpu_count()
     return {'system': system, 'arch': platform.machine(), 'gpus': gpus,
-            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'vulkan': vulkan,
-            'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available}
+            'ram_total_bytes': total, 'ram_available_bytes': available, 'cpu_avx2': avx2, 'cpu_count': cpu_count, 'vulkan': vulkan,
+            'host_ram_available_bytes':host_available,'cgroup_ram_limited':linux and available!=host_available,
+            'cuda_visible_devices':os.environ.get('CUDA_VISIBLE_DEVICES')}
 
 
 def profile_catalog(catalog, host=None):
@@ -195,7 +228,20 @@ def profile_catalog(catalog, host=None):
     result = []
     for entry in catalog['profiles']:
         row = {**entry, 'implemented': entry['runtime'] == 'hoppou' and entry['id'] in BUDGETS}
-        if row['implemented']:
+        if entry['id']=='cuda-bf16-fast-decode' and entry['runtime']=='official-cuda':
+            from .cuda_setup import ASSETS
+            from .cuda_speech import DEVICE_BYTES
+            row.update(implemented=True, platforms=['Linux x86_64 with NVIDIA GeForce RTX 5090'],
+                       precision='BF16',estimated_peak_vram_gib=[DEVICE_BYTES/GIB,DEVICE_BYTES/GIB],
+                       estimated_peak_system_ram_gib=[12,20],
+                       memory_basis='27 GiB device admission follows the measured staged CUDA recipe; host RAM is an unmeasured planning estimate.',
+                       download_bytes=loadjson(ASSETS)['payload_bytes']+catalog['packages']['official']['payload_bytes'],
+                       additional_downloads='Managed Python and the pinned Git checkout are additional.',
+                       tradeoff='Native BF16 CUDA with eager prefill and accelerated decoding; RTX 5090 only. Setup verifies speech before activation.',
+                       testing_status='locally_tested',
+                       testing_evidence='Managed RTX 5090 CUDA setup and five voice designs with five ordinary reference clones passed native device, request and PCM checks. Audible quality is a separate assessment.',
+                       memory_source='Local pinned RTX 5090 controls; see docs/ENGINES.md#rtx-5090-cuda-trial.',tensor_recipe=None)
+        elif row['implemented']:
             runtime = hoppou_archives(runtime_variants,asset_variant,entry['id'])[0]
             vram, ram, precision, tradeoff, tested = BUDGETS[row['id']]
             package = entry['packages'][0]
@@ -210,6 +256,9 @@ def profile_catalog(catalog, host=None):
                 tested = ('A short Linux control survived interruption and passed speech and M4B checks.'
                           if variant == 'linux_x86_64' else
                           'A short control passed speech and M4B checks on a native Windows runner.')
+            if row['id'] == 'cpu-q6' and variant == 'linux_x86_64' and runtime.get('quote_guidance') == 1:
+                status = 'short_control_tested'
+                tested = 'Short Linux Full Cast and timed-whisper controls passed offline speech and M4B checks.'
             row.update(platforms=['Linux x86_64 with AVX2','Windows x86_64 with AVX2 (preview)'], precision=precision,
                        estimated_peak_vram_gib=list(vram), estimated_peak_system_ram_gib=list(ram),
                        memory_basis='Planning estimates; upstream approximate GPU footprint plus transient headroom. System RAM/offload peaks unmeasured.',
@@ -220,6 +269,45 @@ def profile_catalog(catalog, host=None):
             row.update(testing_status='catalog_only', availability='No setup adapter in this release.')
         result.append(row)
     return result
+
+
+def cuda_advice(host, row):
+    reasons = []
+    status = 'likely'
+    gpu = next((g for g in host['gpus'] if g['name']=='NVIDIA GeForce RTX 5090'),None)
+    if host['system']!='Linux' or host['arch']!='x86_64':
+        return 'unsupported',['The native CUDA recipe requires Linux x86_64.']
+    if gpu is None:
+        return 'unsupported',['The native CUDA recipe requires an NVIDIA GeForce RTX 5090.']
+    if gpu.get('memory_kind') == 'shared':
+        status = 'tentative'
+        reasons.append('Shared memory does not establish the CUDA recipe\'s dedicated device-memory fit.')
+    visible = host.get('cuda_visible_devices')
+    if visible is not None:
+        if visible.strip() in ('','-1'):
+            return 'unavailable',['CUDA_VISIBLE_DEVICES hides the CUDA device.']
+        if visible.strip() != '0':
+            status = 'tentative'
+            reasons.append('The CUDA device mask needs verification against the native worker before automatic selection.')
+    free = gpu.get('available_vram_bytes')
+    if free is None:
+        status = 'tentative'
+        reasons.append('Free CUDA device memory is unknown; setup checks the actual device before loading.')
+    else:
+        reasons.append(f'{free/GIB:.1f} GiB observed free VRAM; the CUDA recipe requires 27 GiB.')
+        if free<row['estimated_peak_vram_gib'][0]*GIB:
+            status = 'insufficient_memory'
+    ram = host.get('ram_available_bytes')
+    low, high = row['estimated_peak_system_ram_gib']
+    if ram is None:
+        if status=='likely':status = 'tentative'
+        reasons.append('Available system RAM is unknown.')
+    else:
+        reasons.append(f'{ram/GIB:.1f} GiB system RAM available; {low:g}–{high:g} GiB is an unmeasured planning range.')
+        if ram<low*GIB:status = 'insufficient_memory'
+        elif ram<high*GIB and status=='likely':status = 'tentative'
+    reasons.append('Setup verifies the pinned CUDA device, runtime and speech before activation.')
+    return status,reasons
 
 
 def advise(host, catalog):
@@ -244,6 +332,10 @@ def advise(host, catalog):
         warnings.append('Free dedicated VRAM is unknown or shared with system RAM; memory fit cannot be established.')
     for row in profiles:
         if not row['implemented']:
+            continue
+        if row['id']=='cuda-bf16-fast-decode':
+            status,reasons = cuda_advice(host,row)
+            row.update(compatibility=status,reasons=reasons)
             continue
         reasons = []
         status = 'likely'
@@ -300,20 +392,30 @@ def advise(host, catalog):
             row['compatibility'] = 'tentative'
     roomy = [r for r in gpu_rows if free is not None and free >= r['estimated_peak_vram_gib'][1]*GIB]
     choice = next(iter(roomy), None) or min(gpu_rows, key=lambda r: r['estimated_peak_vram_gib'][1], default=None)
+    # The native worker uses CUDA device zero. Only recommend its qualified
+    # recipe when one observed GPU and an unmasked fit remove mapping doubt.
+    cuda = by_id.get('cuda-bf16-fast-decode')
+    if (len(host['gpus']) == 1 and cuda and cuda['compatibility'] == 'likely'
+            and cuda['testing_status'] == 'locally_tested'):
+        choice = cuda
     if choice is None:
-        q8, q4 = by_id.get('cpu-q8'), by_id.get('cpu-q4')
-        if q8 and q8['compatibility'] == 'likely':
-            choice = q8
-        elif q4 and q4['compatibility'] in ('likely', 'tentative'):
+        choice = next((row for profile in ('cpu-q8', 'cpu-q6') if (row := by_id.get(profile))
+                       and row['compatibility'] == 'likely' and row['testing_status'] == 'short_control_tested'), None)
+        q4 = by_id.get('cpu-q4')
+        if choice is None and q4 and q4['compatibility'] in ('likely', 'tentative'):
             choice = q4
     if choice:
-        cpu = choice['settings'].get('device') == 'cpu'
+        quality_basis = {
+            'cuda-bf16-fast-decode': 'prefer the locally tested native NVIDIA route when its full device and host memory budgets fit; this does not establish better sound',
+            'cpu-q8': 'prefer the tested Q8 CPU option when memory permits',
+            'cpu-q6': 'prefer the tested Q6 CPU option when the estimated Q8 working range is tight',
+            'cpu-q4': 'prefer the smallest implemented CPU option when memory is tight',
+        }.get(choice['id'], 'prefer reference precision when headroom permits; quality equivalence has not been established')
         recommendation = {'profile': choice['id'], 'command': f'hamr setup --profile {choice["id"]}',
                           'confidence': 'tentative' if choice['compatibility'] != 'likely' or len(host['gpus']) > 1 else 'moderate',
                           'reasons': choice['reasons'], 'testing_status': choice['testing_status'],
                           'uncertainty': 'Fit estimate. Setup checks loading on this computer. Choosing the best sound requires a matched listening comparison.',
-                          'quality_basis': ('prefer the tested Q8 CPU option when memory permits' if cpu else
-                                            'prefer reference precision when headroom permits; quality equivalence has not been established'),
+                          'quality_basis': quality_basis,
                           'automatic_eligible': choice['compatibility'] == 'likely' and choice['testing_status'] == 'locally_tested' and len(host['gpus']) <= 1}
     else:
         recommendation = None

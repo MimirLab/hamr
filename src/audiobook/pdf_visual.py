@@ -128,12 +128,16 @@ def recheck_dialogue_initials(image, words, read_line):
 
 
 def recheck_pipe_pronouns(image, words):
-    """Resolve a standalone OCR pipe when its grammar and printed glyph agree."""
-    if not any(row[11]=='|' for row in words):
+    """Resolve an OCR pipe when its grammar and printed glyph agree."""
+    opening_pipe = re.compile(r"""["'“‘]\|""")
+    if not any(row[11]=='|' or opening_pipe.fullmatch(row[11]) for row in words):
         return []
+    from .dialogue_analysis import quotations
+
     subordinate = {'after','before','if','once','since','until','when','while'}
     first_person = {'am','can','could','will','would','shall','should','must','have','had','was',
-                    'know','think','come','go','get','return','leave','say','hear','see','reach','arrive'}
+                    'know','think','come','go','get','return','leave','say','hear','see','reach','arrive',
+                    'saw','heard','thought','knew','went','came','said','felt','receive','received'}
     gray = image.convert('L')
 
     def vertical_stroke(row):
@@ -155,33 +159,82 @@ def recheck_pipe_pronouns(image, words):
         return (top+first,top+last,thickness)
 
     lines = {}
+    paragraphs = {}
     for index,row in enumerate(words):
         lines.setdefault(tuple(row[1:5]),[]).append(index)
+        paragraphs.setdefault(tuple(row[1:4]),[]).append(index)
+    # Quotations can continue across printed lines in one OCR paragraph.
+    # Compare the candidate's glyph with exemplars on its own physical line.
+    quote_positions = {}
+    for indices in paragraphs.values():
+        if not any(words[index][11]=='|' or opening_pipe.fullmatch(words[index][11]) for index in indices):
+            continue
+        sequence = [words[index][11] for index in indices]
+        quotes = quotations(' '.join(sequence)).quotations
+        offset = 0
+        for index,token in zip(indices,sequence):
+            if opening_pipe.fullmatch(token) and any(quote.start==offset for quote in quotes):
+                quote_positions[index] = 'opening'
+            elif token=='|' and any(quote.start<offset<quote.end for quote in quotes):
+                quote_positions[index] = 'inside'
+            offset += len(token)+1
     corrections = []
     for indices in lines.values():
         text = [words[i][11] for i in indices]
+        if '|' not in text and not any(opening_pipe.fullmatch(token) for token in text):
+            continue
         anchors = [indices[i] for i,token in enumerate(text[:-1])
                    if token.lstrip('“"‘\'')=='I' and text[i+1].casefold().rstrip(',.;!?') in first_person]
-        if not anchors:
-            continue
-        for position in range(1,len(text)-1):
-            if (text[position]!='|' or text[position-1].casefold() not in subordinate
-                    or text[position+1].casefold().rstrip(',.;!?') not in first_person):
+        capitals = []
+        ascenders = []
+        for i,token in enumerate(text):
+            # Words with a capital or an ascender and no descenders
+            # provide a top edge and baseline on this printed line.
+            token = token.strip('“”‘’"\'.,;:!?')
+            if set(token[1:]).intersection('gjpqy'):
                 continue
+            _,y,_,h = map(int,words[indices[i]][6:10])
+            if re.fullmatch(r'[A-Z][a-z]+',token):
+                capitals.append((indices[i],(y,y+h)))
+            elif re.fullmatch(r'[a-z]+',token) and set(token).intersection('bdfhklt'):
+                ascenders.append((indices[i],(y,y+h)))
+        for position,token in enumerate(text[:-1]):
             index = indices[position]
+            quoted = quote_positions.get(index)
+            starts_quote = quoted=='opening'
+            if not (starts_quote or position>0 and token=='|'):
+                continue
+            if text[position+1].casefold().rstrip(',.;!?') not in first_person:
+                continue
             stroke = vertical_stroke(words[index])
             if not stroke:
                 continue
-            for anchor in anchors:
-                exemplar = vertical_stroke(words[anchor])
-                if exemplar and all(abs(a-b)<=1 for a,b in zip(stroke,exemplar,strict=True)):
-                    row = words[index]
-                    corrections.append({'original':'|','text':'I','reason':'matching_pronoun_on_line',
-                                        'rect_pixels':list(map(int,row[6:10])),'confidence':float(row[10]),
-                                        'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
-                                        'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
-                    words[index] = [*row[:11],'I']
-                    break
+            reason = 'matching_pronoun_on_line'
+            previous = text[position-1] if position else ''
+            if starts_quote:
+                reason = 'opening_quoted_pronoun_matches_cap_height'
+                comparisons = iter(capitals)
+            elif previous.casefold() in subordinate or (quoted=='inside' and previous.casefold()=='that'):
+                comparisons = ((anchor,vertical_stroke(words[anchor])) for anchor in anchors)
+            elif quoted=='inside' and re.search(r'[A-Za-z][.!?]$',previous):
+                # A pipe that extends below the baseline or above the cap
+                # line is visually different from the pronoun here.
+                reason = 'quoted_sentence_initial_matches_cap_height'
+                comparisons = iter(capitals or ascenders)
+            else:
+                continue
+            for anchor,exemplar in comparisons:
+                if not exemplar or not all(abs(a-b)<=1 for a,b in zip(stroke,exemplar)):
+                    continue
+                row = words[index]
+                reading = token[:-1]+'I'
+                corrections.append({'original':token,'text':reading,'reason':reason,
+                                    'rect_pixels':list(map(int,row[6:10])),'confidence':float(row[10]),
+                                    'exemplar_rect_pixels':list(map(int,words[anchor][6:10])),
+                                    'stroke':list(stroke),'exemplar_stroke':list(exemplar)})
+                words[index] = [*row[:11],reading]
+                anchors.append(index)
+                break
     return corrections
 
 

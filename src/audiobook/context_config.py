@@ -152,6 +152,58 @@ def implementation(*, unified=True, rule_revision=None):
         return 'e6ad083248b88811a5abfaa8219b0fc519d1632b4851e686829bd3842b50484b'
     if rule_revision=='faithful-36':
         return 'bc391137aadec97a4e161957df13cc83899c17738766410b8457d8516772c1e1'
+    if rule_revision=='faithful-37':
+        return 'a95b9598600f73b759868bcabc467f97aba16354dc138a32b505136cd9485c89'
+    if rule_revision=='faithful-38':
+        return '103bcdc1de12ff86a9f21868e2c4a4d95c47b530b523252218303fdc249548d4'
+    if rule_revision=='faithful-39':
+        return 'f47ec0f12fa5a13d9b5625e18fd1e7add4e15c065c363973c9f7c5dd48e0fa6a'
+    if rule_revision=='faithful-40':
+        return '0276d3217fbf118379676d100cef8550ae648ee5c927838cef185b738f1ee19f'
+    if rule_revision=='faithful-41':
+        return '30b97ab630b8f20d2f012e83d2b2397e393bfccd7fdf0216d3d3b7d303e5542d'
+    if rule_revision=='faithful-42':
+        return 'fb254d5f1e6c9ceb5e9347d71bcfb92d50420e2b0860b97ecb67d50965618f83'
+    if rule_revision=='faithful-43':
+        return '9f292625fd1323b85799c11cf73e4b132414b885c530ece1be0893cfa7e07e6c'
+    if rule_revision=='faithful-44':
+        return '2f61b268cef033fc532fa316c61d3a0684a5a900e18cca7a0c612c8788ad2d7d'
+    if rule_revision=='faithful-45':
+        return 'f33aa6a495334f0a6a6590a4ef54329e286c25b6c556ecee525c1f9242e27dac'
+    if rule_revision=='faithful-46':
+        return '932c62f7e72fe137905e5e6f3c2f93540a2dc20bd30e6c72aee007607b591655'
+    if rule_revision=='faithful-47':
+        return 'da4ebdb19f13244eb728d2315ce7f32adfdbba4e74d71a8c46276c0abba981e5'
+    if rule_revision=='faithful-48':
+        return '55083207f18db804c6511425305af649a2649d31ddac8e2ebe677c38f142d3b3'
+    if rule_revision=='faithful-49':
+        return '3324b40ceabd5432be362b5a6699c6af05777e2d94a319127a98fca07c0e95c0'
+    if rule_revision=='faithful-50':
+        return 'cfc8e49d758f1b050abdd8bdc3981be10920bb1423cd888919a339f847ee5011'
+    if rule_revision=='faithful-51':
+        return '136e8ecf42930900363e064b42c7603d559413625486e68af4a45a57f6bd1956'
+    if rule_revision=='faithful-52':
+        return '16eea8c77ab2144dbb975e28294fe8699b5598368c71324ad68433b976c02780'
+    if rule_revision=='faithful-53':
+        return '5393bb59cbac07f72d03877190b1e68421cf56c5035636b05a4b8eca27a07cee'
+    if rule_revision=='faithful-54':
+        return 'a041031ce7132b4b84cddfb71dc3b72f3cf4b2e86ea8afb644a9879246ad9bab'
+    if rule_revision=='faithful-55':
+        return '5a9954be82dc8e5f6a3c9f91c51d402b397a802c00b44442eadc2daf225952b3'
+    if rule_revision=='faithful-56':
+        return '39065a78630de7752cd2e61082bb6d7c2d5f08bae28d1f1e9fbfd102aa8e4877'
+    if rule_revision=='faithful-57':
+        return '70e40d83c86770e947d38be61db3c03b08b8b3e160ac43d70caa915f5d9ea584'
+    if rule_revision in (f'faithful-{n}' for n in range(58,142)):
+        # Keep the reader fingerprint from before the expanded clock grammar.
+        return '4ca1874755f46cc9672d9273d62c6e9945ea2bcbfabf8d5e7d26fbb414cbaf51'
+    if rule_revision in (f'faithful-{n}' for n in range(142,148)):
+        return 'a4b4571ce245031e0a5af5746a2909bb1a3a20f69e2f372a31f31633f05ce1ed'
+    if rule_revision=='faithful-148':
+        return 'd80b52e60080f2861dcaf7e5153fe1d744923044a9b9b5f746e2acd83de7fb24'
+    if rule_revision in (f'faithful-{n}' for n in range(149,374)):
+        # Preserve saved plans from before the percentage range grammar.
+        return '4b0cab5cf5eb4dc735fbf9bbc19c8a694ffd45d813909b1f4aff1d621e8b8be3'
     return key({name: filehash(Path(__file__).with_name(name))
                 for name in ('context_config.py','contextual.py','context_grammar.py','context_candidate.py','context_forms.py','context_lexical.py','context_numbers.py',
                              'context_structure.py','context_reviewer.py','context_rules.json','abbreviations.py','boundaries.py','epub_semantics.py','epub_styles.py','linguistic.py','pronunciation.py',

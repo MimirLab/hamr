@@ -22,7 +22,7 @@ PRIVATE_TEXT = (
 )
 ROOT_FILES = {'README.md', 'RELEASE.md', 'LICENSE', 'pyproject.toml', 'uv.lock', 'install.sh',
               'install.ps1', 'tools/inspect_gguf.py', 'tools/compare_breeze.py', 'tools/mix_hoppou.py',
-              'tools/build_timing_name_spellings.py',
+              'tools/build_timing_name_spellings.py', 'tools/build_cast_name_usage.py',
               'tools/build_intake_ocr.sh', 'tools/build_intake_ocr_windows.sh', 'tools/build_intake_mobi.sh',
               'tools/intake_djvu.cc', 'tools/intake_chm.c', 'tools/build_intake_chm.sh',
               'tools/intake_legacy_office.cc', 'tools/build_intake_legacy_office.sh', 'tools/intake_legacy_office_libmwaw.patch',
@@ -36,6 +36,9 @@ ROOT_FILES = {'README.md', 'RELEASE.md', 'LICENSE', 'pyproject.toml', 'uv.lock',
               'docs/man/hamr.1', 'docs/man/audiobook.1'}
 TIMING_NAME_ASSETS = {'audiobook/timing_name_spellings.json', 'audiobook/timing_name_spellings_LICENSE.txt'}
 SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in ('html', 'css', 'js')}
+CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
+CAST_NAME_ASSET = 'audiobook/cast_name_usage.json'
+CAST_CREATURE_ASSET = 'audiobook/cast_creature_frames.json'
 
 
 INTAKE_ASSETS = {
@@ -98,7 +101,7 @@ def audit(path, version):
     for name, data in files.items():
         runtime = name.removeprefix(package) if name.startswith(package) else ''
         allowed_runtime = re.fullmatch(
-            r'audiobook/(?:[a-z_]+\.py|cast\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
+            r'audiobook/(?:[a-z_]+\.py|cast\.json|cast_cadence\.json|cast_analysis_assets\.json|embedding_assets\.json|dialogue_context\.json|mastering_levels\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
             r'|hamr/__(?:init|main)__\.py', runtime)
         allowed_metadata = wheel and name.startswith(metadata) and name.removeprefix(metadata) in (
             'METADATA', 'WHEEL', 'RECORD', 'entry_points.txt', 'licenses/LICENSE')
@@ -107,7 +110,9 @@ def audit(path, version):
         allowed_source = not wheel and (name in ROOT_FILES or re.fullmatch(r'tests/[a-z0-9_]+\.py', name)
                                        or re.fullmatch(r'docs/listen/[a-z0-9-]+\.mp3', name)
                                        or name == 'fixtures/technical.md')
-        if not (allowed_runtime or runtime in TIMING_NAME_ASSETS or runtime in SPEECH_REVIEW_ASSETS or allowed_metadata or allowed_source
+        if not (allowed_runtime or runtime in TIMING_NAME_ASSETS or runtime in SPEECH_REVIEW_ASSETS
+                or runtime in CAST_REVIEW_ASSETS or runtime in (CAST_NAME_ASSET, CAST_CREATURE_ASSET)
+                or allowed_metadata or allowed_source
                 or allowed_preview or allowed_manual or runtime in INTAKE_ASSETS or runtime in INTAKE_NOTICES):
             raise ReleaseError(f'Unexpected release file: {name}')
         if not name.endswith('/reference.wav') and runtime not in INTAKE_ASSETS:
@@ -131,10 +136,28 @@ def audit(path, version):
     if package + 'audiobook/speech_review_server.py' in files:
         if not {package+name for name in SPEECH_REVIEW_ASSETS} <= files.keys():
             raise ReleaseError('Missing local speech review interface assets.')
+    if package + 'audiobook/cast_review_server.py' in files:
+        if not {package+name for name in CAST_REVIEW_ASSETS} <= files.keys():
+            raise ReleaseError('Missing local cast review interface assets.')
     if package + 'audiobook/wash_setup.py' in files:
         if package + 'audiobook/wash-runtime.lock' not in files:
             raise ReleaseError('Missing the pinned voice preparation runtime.')
-    if b'timing_name_spellings.json' in files.get(package + 'audiobook/quote_timing.py',b''):
+    if package + 'audiobook/cadence.py' in files:
+        if package + 'audiobook/cast_cadence.json' not in files:
+            raise ReleaseError('Missing the source-role cadence registry.')
+    if package + 'audiobook/cast_allocator.py' in files and package + CAST_NAME_ASSET not in files:
+        raise ReleaseError('Missing the sparse cast name hints.')
+    if package + 'audiobook/dialogue_context.py' in files and package + 'audiobook/dialogue_context.json' not in files:
+        raise ReleaseError('Missing the dialogue attribution policy.')
+    if package + 'audiobook/cast_setup.py' in files and package + 'audiobook/cast_analysis_assets.json' not in files:
+        raise ReleaseError('Missing the cast analysis asset registry.')
+    if (b'cast_creature_frames.json' in files.get(package + 'audiobook/cast_voice_routes.py', b'')
+            and package + CAST_CREATURE_ASSET not in files):
+        raise ReleaseError('Missing the creature voice frame catalog.')
+    if package + 'audiobook/mastering_levels.py' in files and package + 'audiobook/mastering_levels.json' not in files:
+        raise ReleaseError('Missing the voice and delivery level policy.')
+    if any(b'timing_name_spellings.json' in files.get(package + 'audiobook/' + module,b'')
+           for module in ('pronunciation.py', 'quote_timing.py')):
         if not {package+name for name in TIMING_NAME_ASSETS} <= files.keys():
             raise ReleaseError('Missing timing name spellings or their attribution and license.')
     try:
@@ -157,6 +180,14 @@ def audit(path, version):
                 or not isinstance(info.get('transcript'), str) or not info['transcript'].strip()
                 or hashlib.sha256(recording).hexdigest() != info.get('reference_sha256')):
             raise ReleaseError('Reference metadata is invalid or contains extra fields.')
+        if card := cast_document.get('palette_profiles',{}).get(entry['id']):
+            if (card.keys()-{'reference_sha256','register','presentation'}
+                    or card.get('reference_sha256')!=info['reference_sha256']
+                    or card.get('register') not in ('low','middle','high')
+                    or card.get('presentation') not in (None,'feminine','masculine')):
+                raise ReleaseError('Automatic cast profile has invalid evidence or references different audio.')
+    if set(cast_document.get('palette_profiles',{}))-{entry['id'] for entry in cast}:
+        raise ReleaseError('Automatic cast profile names an unknown character.')
     actual = {name for name in files if '/cast_assets/' in name}
     if actual != expected:
         raise ReleaseError('Character files differ from final references and metadata.')

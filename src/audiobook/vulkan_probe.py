@@ -51,10 +51,36 @@ class Properties(C.Structure):
                 ('tail', U64 * 512)]
 
 
+class Properties2(C.Structure):
+    _fields_ = [('sType', U32), ('pNext', PTR), ('properties', Properties)]
+
+
+class DeviceIdentity(C.Structure):
+    _fields_ = [('sType', U32), ('pNext', PTR), ('device_uuid', C.c_ubyte * 16),
+                ('driver_uuid', C.c_ubyte * 16), ('luid', C.c_ubyte * 8),
+                ('node_mask', U32), ('luid_valid', U32)]
+
+
+class PciBusInfo(C.Structure):
+    _fields_ = [('sType', U32), ('pNext', PTR), ('domain', U32), ('bus', U32),
+                ('slot', U32), ('device_function', U32)]
+
+
 def function(lib, name, restype, *args):
     fn = getattr(lib, name)
     fn.restype, fn.argtypes = restype, list(args)
     return fn
+
+
+def device_identity(lib,device,extensions):
+    pci = PciBusInfo(1000212000,None) if b'VK_EXT_pci_bus_info' in extensions else None
+    identity = DeviceIdentity(1000071004,C.cast(C.pointer(pci),PTR) if pci is not None else None)
+    request = Properties2(1000059001,C.cast(C.pointer(identity),PTR))
+    function(lib,'vkGetPhysicalDeviceProperties2',None,PTR,C.POINTER(Properties2))(device,C.byref(request))
+    result = {'device_uuid':bytes(identity.device_uuid).hex(),'driver_uuid':bytes(identity.driver_uuid).hex()}
+    if pci is not None:
+        result['pci_bus'] = f'{pci.domain:04x}:{pci.bus:02x}:{pci.slot:02x}.{pci.device_function:x}'
+    return result
 
 
 def probe():
@@ -90,18 +116,25 @@ def probe():
             properties(device, C.byref(p)); memory(device, C.byref(m))
             local = [i for i in range(min(m.heapCount, 16)) if m.heaps[i].flags & 1]
             budget = None
+            extensions_found = set()
             extension_count = U32()
-            if api >= (1 << 22) | (1 << 12) and hasattr(lib, 'vkGetPhysicalDeviceMemoryProperties2') and extensions(device, None, C.byref(extension_count), None) == 0 and 0 < extension_count.value <= 4096:
+            if extensions(device, None, C.byref(extension_count), None) == 0 and 0 < extension_count.value <= 4096:
                 available = (Extension * extension_count.value)()
                 code = extensions(device, None, C.byref(extension_count), available)
-                if code in (0, 5) and any(e.name == b'VK_EXT_memory_budget' for e in available):
-                    b = Budget(1000237000, None)
-                    m2 = Memory2(1000059006, C.cast(C.pointer(b), PTR), m)
-                    function(lib, 'vkGetPhysicalDeviceMemoryProperties2', None, PTR, C.POINTER(Memory2))(device, C.byref(m2))
-                    budget = sum(max(0, b.budget[i]-b.usage[i]) for i in local)
+                if code in (0, 5):
+                    extensions_found = {e.name for e in available}
+            properties_2 = min(api,p.api) >= ((1 << 22) | (1 << 12))
+            if properties_2 and b'VK_EXT_memory_budget' in extensions_found and hasattr(lib,'vkGetPhysicalDeviceMemoryProperties2'):
+                b = Budget(1000237000, None)
+                m2 = Memory2(1000059006, C.cast(C.pointer(b), PTR), m)
+                function(lib, 'vkGetPhysicalDeviceMemoryProperties2', None, PTR, C.POINTER(Memory2))(device, C.byref(m2))
+                budget = sum(max(0, b.budget[i]-b.usage[i]) for i in local)
+            identity = device_identity(lib,device,extensions_found) if properties_2 and hasattr(lib,'vkGetPhysicalDeviceProperties2') else {}
             rows.append({'name': p.name.decode('utf-8', 'replace'), 'type': {1: 'INTEGRATED_GPU', 2: 'DISCRETE_GPU', 3: 'VIRTUAL_GPU', 4: 'CPU'}.get(p.kind, 'OTHER'),
                          'vendor_id': p.vendor, 'device_id': p.device, 'vram_bytes': sum(m.heaps[i].size for i in local),
-                         'available_budget_bytes': budget, 'api_version': f'{p.api >> 22}.{(p.api >> 12) & 1023}.{p.api & 4095}'})
+                         'driver_version': p.driver, 'driver_cache_uuid': bytes(p.uuid).hex(),
+                         'available_budget_bytes': budget, 'api_version': f'{p.api >> 22}.{(p.api >> 12) & 1023}.{p.api & 4095}',
+                         **identity})
         real = [d for d in rows if d['type'] in ('INTEGRATED_GPU', 'DISCRETE_GPU', 'VIRTUAL_GPU')]
         return {'status': 'available' if real else 'unavailable', 'loader_found': True, 'devices': rows,
                 'reason': 'Driver inventory completed without a logical device, model load or GPU dispatch.' if real else 'Only software Vulkan devices were found.',

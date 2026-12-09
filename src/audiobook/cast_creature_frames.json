@@ -1,0 +1,38 @@
+{
+  "minotaur": {
+    "aliases": ["bull-headed humanoid", "bovine humanoid"],
+    "cues": {
+      "breath": "Start phrases with a brief coarse breath through a broad bull muzzle.",
+      "resonance": "Let stressed vowels swell into a rounded bovine bellow and taper softly."
+    }
+  },
+  "demon": {
+    "aliases": ["demonic creature"],
+    "cues": {
+      "resonance": "Let an uncanny hollow ring trail the voiced vowels.",
+      "texture": "Keep a coarse undertone under the clearly spoken words."
+    }
+  },
+  "giant-demon": {
+    "aliases": ["gigantic demon"],
+    "cues": {
+      "resonance": "Let the stressed vowels reverberate as if voiced in a huge cavity.",
+      "texture": "Give the sustained tone an uncanny ring around a solid voiced core."
+    }
+  },
+  "harpy": {
+    "spellings": ["harpie"],
+    "cues": {
+      "breath": "Give phrase onsets a brief birdlike catch of breath.",
+      "resonance": "Let stressed vowels ring with a narrow, bright avian edge.",
+      "articulation": "Give consonants a quick, beak-like precision."
+    }
+  },
+  "serpentine": {
+    "aliases": ["snake", "serpent", "naga", "lamia", "snakefolk", "snake person", "serpentine creature", "snake-like creature"],
+    "cues": {
+      "articulation": "Give existing s and sh sounds a narrow, breath-led hiss.",
+      "breath": "Let the ends of phrases release in a thin, steady stream of air."
+    }
+  }
+}

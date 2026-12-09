@@ -16,6 +16,20 @@ def test_annotated_literals(literal):
 def test_whitespace_emphasis_version():
     d=markdown(b'# Test\n\nUse **2**.4.10, not 0.80.\n'); assert d.blocks[1].source=='Use 2.4.10, not 0.80.'
 
+
+@pytest.mark.parametrize(('source','reading'), [
+    ('Unused points: 0->1','Unused points: 0 to 1'),
+    ('Essence: 23 -> 24','Essence: 23 to 24'),
+    ('Regeneration: 1.1→1.2','Regeneration: 1.1 to 1.2'),
+    ('Condition: 0 > 1','Condition: 0 greater than 1'),
+])
+def test_numeric_arrow_reads_as_a_transition_without_changing_source(source,reading):
+    document = markdown(('# Status\n\n'+source+'\n').encode())
+    assert document.blocks[1].source==source
+    assert plan(document)['utterances'][-1]['text']==reading
+    if '->' in source:
+        assert 'greater than' in normalize(source,rule_revision='faithful-353')
+
 def test_epub_italic_styles_retain_evidence_without_changing_block_identity():
     def book(stylesheet):
         out=io.BytesIO()
@@ -66,6 +80,60 @@ def test_repeated_epub_and_nonlinear_note():
     assert all('Only after cooling below 8 degrees.' in b.links[0]['text'] for b in refs)
     assert all('Only after cooling below 8 degrees.' not in b.source for b in refs)
     assert [b.locator['occurrence'] for b in refs]==[1,3]
+
+
+@pytest.mark.parametrize('extension',['epub','html'])
+def test_publisher_signoff_keeps_source_and_reader(tmp_path,extension):
+    from audiobook.intake import inspect_source
+
+    page = ('''<html xmlns:epub="http://www.idpf.org/2007/ops"><body><h1>The Letter</h1>
+      <p>“I heard it,” Nora said.</p><p>Mara read Nora’s letter aloud:</p>
+      <blockquote epub:type="z3998:letter"><p>“I will return when the ferry runs again.</p>
+        <footer><p>“(Signed) <span epub:type="z3998:sender">Nora Vale</span>”</p></footer></blockquote>
+      <p>Mara folded the letter.</p>
+      <blockquote><footer><p epub:type="z3998:signature">(Signed) John Flint</p></footer></blockquote>
+      <blockquote><footer><p>(Signed) <span epub:type="z3998:sender">Unmarked notice</span></p></footer></blockquote>
+      <blockquote epub:type="z3998:letter"><footer><p>(Signed) <span epub:type="z3998:sender" hidden="hidden">Hidden name</span></p></footer></blockquote>
+      <p>The word (Signed) also appears in his example.</p></body></html>''').encode()
+    path = tmp_path/('letter.'+extension)
+    if extension=='epub':
+        with zipfile.ZipFile(io.BytesIO(make_epub())) as original, zipfile.ZipFile(path,'w') as edited:
+            for name in original.namelist():
+                edited.writestr(name,page if name=='OEBPS/b.xhtml' else original.read(name))
+    else:
+        path.write_bytes(page)
+    document = inspect_source(path)
+    prior = plan(document,{'full_cast':{}},rule_revision='faithful-153')
+    assert all('source_signoff' not in row for row in prior['decisions'])
+    for policy in ({},{'full_cast':{}}):
+        observed = plan(document,policy)
+        signoffs = [row for row in observed['decisions'] if 'source_signoff' in row]
+        assert [(row['source'],row['spoken']) for row in signoffs]==[
+            ('“(Signed) Nora Vale”','“Signed, Nora Vale.”'),('(Signed) John Flint','Signed, John Flint.')]
+        unchanged = {row['source']:row['spoken'] for row in observed['decisions']}
+        assert unchanged['(Signed) Unmarked notice']=='(Signed) Unmarked notice'
+        assert unchanged['(Signed) Hidden name']=='(Signed)'
+        assert unchanged['The word (Signed) also appears in his example.']=='The word (Signed) also appears in his example.'
+        units = [next(u for u in observed['utterances'] if u['sources']==[row['block']]) for row in signoffs]
+        assert [unit['text'] for unit in units]==[row['spoken'] for row in signoffs]
+        if policy:
+            assert [unit['cast']['label'] for unit in units]==['Mara','Narrator']
+
+
+@pytest.mark.parametrize('declared,codec',[('windows-1252','cp1252'),('UTF-16','utf-16')])
+def test_epub_honors_declared_spine_encoding(declared,codec):
+    source=io.BytesIO()
+    with zipfile.ZipFile(io.BytesIO(make_epub())) as original, zipfile.ZipFile(source,'w') as edited:
+        for name in original.namelist():
+            if name=='OEBPS/b.xhtml':
+                xhtml=(f'<?xml version="1.0" encoding="{declared}"?>'
+                       '<html><body><h1>Beta</h1><p>“Café,” said Mira.</p></body></html>')
+                edited.writestr(name,xhtml.encode(codec))
+            else:
+                edited.writestr(name,original.read(name))
+    observed=[block.source for block in epub(source.getvalue()).blocks if block.chapter=='Beta']
+    assert observed==['Beta','“Café,” said Mira.']
+
 
 def test_archive_traversal_and_expansion():
     b=io.BytesIO()

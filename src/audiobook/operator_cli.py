@@ -53,7 +53,7 @@ def schema(parser):
 def capabilities(parser):
     from .core import loadjson
     from .mastering import DEFAULT, MODES
-    from .performance import RULES_FILE
+    from .performance import INSTRUCTION_GUIDANCE, RULES_FILE
     from .wash_setup import PROFILES
 
     from .intake import capabilities as intake_capabilities
@@ -69,6 +69,10 @@ def capabilities(parser):
                                      'dialogue_recipes':sorted(set(rules['directions'])-{'quiet_scene'}),
                                      'attribution_cues':'performance.attribution_cues',
                                      'passage_instructions':'performance.passage_instructions',
+                                     'instruction_guidance':{'field':'cfg_scale',
+                                         'allowed_values':list(INSTRUCTION_GUIDANCE),
+                                         'serial_above':1,'serial_parallel':1,
+                                         'scope':'Whole-request instruction guidance; frame schedules use separate rules'},
                                      'frame_guidance':{'field':'frame_guidance','protocol':1,
                                                        'multiple_windows_capability':'frame_guidance_windows',
                                                        'narration_instruction_capability':'narration_conditioning',
@@ -85,7 +89,28 @@ def capabilities(parser):
                                     'review_endpoint_flag':'--context-review-endpoint','review_endpoint_transport':'loopback_http',
                                     'details':'plan.decisions[].context_events', 'scores':'heuristic'},
             'mastering': {'default_for_new_jobs': DEFAULT, 'modes': list(MODES), 'flag': '--mastering',
-                          'report': 'report.json', 'requires_synthesis_for_remaster': False},
+                          'report': 'report.json', 'requires_synthesis_for_remaster': False,
+                          'voice_calibration': 'Per-voice ordinary speech loudness, then source-owned delivery gain',
+                          'delivery_levels': 'Bounded quiet/loud delivery bands; ordinary speech and mixed reporting remain separately controlled',
+                          'decoded_speech_verification':True,
+                          'level_policy':'mastering_levels.json',
+                          'adjustments': 'mastering.take_levels.continuity.edits'},
+            'full_cast': {'flag':'--full-cast','recipe_flag':'--cast-file','formats':formats,
+                          'whole_book_roster_before_chapter_selection':True,
+                          'attribution':'Authored owners, reporting subjects and ranked evidence from nearby turns',
+                          'inspection':'hamr cast inspect JOB','editable_recipe':'hamr cast export JOB',
+                          'display_suggestions':'hamr cast displays JOB',
+                          'display_suggestions':'hamr cast displays JOB',
+                          'dossier':'hamr cast dossier JOB --role NAME --json',
+                          'review':'hamr cast review JOB --serve',
+                          'review_data':'hamr cast review JOB --json',
+                          'preview_edit':'hamr cast review JOB --edit FILE --json',
+                          'apply_edit':'hamr cast review JOB --edit FILE --apply --json',
+                          'tickets':'hamr cast tickets --json',
+                          'report':'hamr cast report JOB OCCURRENCE --expect-revision N --expected SPEAKER --reason EVIDENCE',
+                          'repair':'hamr repair JOB --cast-file FILE --expect-revision REVISION',
+                          'voice_choices':['built-in cast','saved reference','narrator'],
+                          'details':'plan.full_cast; plan.utterances[].cast'},
             'exit_status': {'success': 0, 'error': 2, 'needs_review': 3, 'interrupted': 130}}
 
 
@@ -111,11 +136,13 @@ def read_job(db, job_id):
 
 
 def watch_token(db, root, job_id):
+    from .jobs import RENDER_PROGRESS_FILE
+
     row = db.execute('SELECT updated FROM jobs WHERE id = ?', (job_id,)).fetchone()
     if row is None:
         read_job(db, job_id)
     checkpoints = []
-    for name in ('qa-progress.json', 'pipeline.json'):
+    for name in ('qa-progress.json', 'pipeline.json', RENDER_PROGRESS_FILE):
         try:
             checkpoints.append((root / 'jobs' / job_id / name).stat().st_mtime_ns)
         except FileNotFoundError:
@@ -126,7 +153,7 @@ def watch_token(db, root, job_id):
 def snapshot(root, job, *, content=False, verify=False):
     from . import quote_timing
     from .performance import status as performance_status
-    from .jobs import final_path, publication_report, verify_publication
+    from .jobs import final_path, publication_report, render_progress, verify_publication
 
     jid = job['id']
     revision = job['revision']
@@ -156,7 +183,7 @@ def snapshot(root, job, *, content=False, verify=False):
         'mastering': job.get('mastering', 'off'),
         'updated': job['updated'], 'source_sha256': job['document']['source_sha256'],
         'plan_sha256': job['plan']['plan_sha256'],
-        'progress': job.get('progress', {}),
+        'progress': render_progress(root / 'jobs' / jid, job),
         'error_code': (job.get('error') or {}).get('code'),
         'reviews': reviews, 'publication_verified': verified,
         'audio': str(final / 'book.m4b') if status == 'ready' and verified is not False else None,
@@ -170,10 +197,15 @@ def snapshot(root, job, *, content=False, verify=False):
     for name, file in (('speech_checks', 'qa-progress.json'), ('pipeline', 'pipeline.json')):
         try:
             progress = json.loads((root / 'jobs' / jid / file).read_text())
-            if progress['plan_sha256'] == result['plan_sha256']:
+            current_revision = name!='speech_checks' or progress.get('revision',revision)==revision
+            if progress['plan_sha256'] == result['plan_sha256'] and current_revision:
                 fields = ('phase', 'updated', 'observed_unique_takes', 'remaining_unique_takes',
                           'completed_utterances', 'total_utterances', 'reused_observations', 'eta_seconds')
                 result[name] = {k: progress[k] for k in fields if k in progress}
+                if name=='speech_checks' and isinstance(stage:=progress.get('supplemental'),dict):
+                    fields = ('stage','label','observer_sha256','completed_unique_takes',
+                              'total_unique_takes','reused_observations')
+                    result[name]['supplemental'] = {k:stage[k] for k in fields if k in stage}
         except (OSError, ValueError, KeyError, TypeError):
             pass
     if intake:=job.get('intake'):

@@ -21,6 +21,22 @@ def characters():
     return loadjson(CATALOG)['characters']
 
 
+def palette_profiles(palette):
+    profiles = loadjson(CATALOG).get('palette_profiles',{})
+    result = {}
+    for voice in palette:
+        if not voice.startswith(PREFIX) or (card:=profiles.get(voice[len(PREFIX):])) is None:
+            continue
+        root = ASSETS / voice[len(PREFIX):]
+        try:
+            metadata = loadjson(root / 'voice.json')
+        except FileNotFoundError:
+            continue
+        if card['reference_sha256']==metadata['reference_sha256'] and (root / 'reference.wav').is_file():
+            result[voice] = {name:card[name] for name in ('register','presentation') if name in card}
+    return result
+
+
 def sample_kind(entry):
     return loadjson(CATALOG).get('preview_kind', entry.get('sample_kind', 'audition'))
 
@@ -135,6 +151,10 @@ def sample(identifier):
 
 
 def resolve_voice(store, name):
+    from . import cast_series
+
+    if name.startswith(cast_series.PREFIX):
+        return cast_series.resolve(store,name)
     if not name.startswith(PREFIX):
         if not re.fullmatch(r'[A-Za-z0-9_-]{1,64}', name):
             raise Error('voice_name', 'Use a saved voice name or cast:CHARACTER.')

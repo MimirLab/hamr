@@ -18,17 +18,81 @@ def job(tmp_path):
 def test_snapshot_path_replacement(job):
     s,j,source=job; source.write_text('Replaced source at same path'); assert Path(j['snapshot']).read_text().startswith('# First')
 
+def test_repeated_clip_checks_reuse_only_the_same_verified_files(job, monkeypatch):
+    import audiobook.jobs as module
+    from audiobook.core import filehash, loadjson
+
+    store, saved, _ = job
+    clip = clip_key(saved['plan']['utterances'][0],saved)
+    directory = store.root/'clips'/clip
+    receipt_path, pcm = directory/'receipt.json', directory/'audio.pcm'
+    receipt = {**loadjson(receipt_path),'voice_sha256':'voice-a','metadata':{'checked':True}}
+    writejson(receipt_path,receipt)
+    hashed = []
+
+    def record_hash(path):
+        hashed.append(path)
+        return filehash(path)
+
+    monkeypatch.setattr(module,'filehash',record_hash)
+    first = valid_clip(store,clip,voice_sha256='voice-a')
+    assert first==receipt
+    first['metadata']['checked'] = False
+    assert valid_clip(store,clip,voice_sha256='voice-a')==receipt
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+    assert hashed==[pcm]
+    assert valid_clip(store,clip,fresh=True)==receipt
+    assert hashed==[pcm,pcm]
+
+    writejson(receipt_path,{**receipt,'voice_sha256':'voice-b'})
+    assert valid_clip(store,clip,voice_sha256='voice-a') is None
+    assert valid_clip(store,clip,voice_sha256='voice-b')['voice_sha256']=='voice-b'
+    stamp = pcm.stat()
+    with pcm.open('r+b') as audio:
+        audio.write(b'\xff\xff')
+    os.utime(pcm,ns=(stamp.st_atime_ns,stamp.st_mtime_ns))
+    assert valid_clip(store,clip,voice_sha256='voice-b') is None
+
+
+def test_equivalent_state_path_reuses_existing_job_and_pinned_asset_root(job):
+    original, saved, _ = job
+    reopened = Store(original.root/'runtime'/'..')
+    assert reopened.root == original.root
+    assert reopened.get(saved['id']) == saved
+
 def test_publish_and_idempotent_resume(job):
     s,j,_=job; a=render(s,j['id']); assert a['status']=='ready'; b=render(s,j['id']); assert b['output']==a['output']; assert b['metrics']['clips_rendered']==0
     companion=json.loads((Path(a['output'])/'companion.json').read_text()); assert companion['chapters'][1]['start_sample']>companion['chapters'][0]['start_sample']
+
+
+def test_removing_a_pronunciation_restores_the_saved_reading_and_take(job):
+    store,original,_ = job
+    expected = [clip_key(unit,original) for unit in original['plan']['utterances']]
+    repair(store,original['id'],alias='Keep=Retain',expect_revision=1)
+    revised = store.get(original['id'])
+    assert revised['plan']['aliases']=={'Keep':'Retain'}
+    assert clip_key(revised['plan']['utterances'][0],revised) not in expected
+
+    repair(store,original['id'],alias='Keep=',expect_revision=2)
+    restored = store.get(original['id'])
+    assert restored['plan']['aliases']=={}
+    assert restored['plan']['utterances']==original['plan']['utterances']
+    assert [clip_key(unit,restored) for unit in restored['plan']['utterances']]==expected
+    result = render(store,original['id'],allow_synthesis=False)
+    assert result['status']=='ready' and result['metrics']['clips_rendered']==0
 
 def test_cpu_only_resume_refuses_missing_take_before_engine(job,monkeypatch):
     import audiobook.jobs as module
     s,j,_=job;k=clip_key(j['plan']['utterances'][0],j);s.safe_remove(s.root/'clips'/k)
     def forbidden(*args):raise AssertionError('CPU-only path must never initialize the speech backend')
     monkeypatch.setattr(module,'Engine',forbidden)
-    with pytest.raises(Error,match='CPU-only resume'):render(s,j['id'],allow_synthesis=False)
-    assert s.get(j['id'])['error']['code']=='synthesis_required'
+    with pytest.raises(Error,match='skipped speech synthesis'):
+        render(s,j['id'],allow_synthesis=False)
+    error = s.get(j['id'])['error']
+    assert error['code']=='synthesis_required'
+    from audiobook.installation import command
+    assert command(s.root,'resume',j['id']) in error['action']
+    assert 'saved speech profile' in error['action']
 
 def test_cpu_only_resume_assembles_cached_speech_without_engine(job,monkeypatch):
     import audiobook.jobs as module
@@ -64,6 +128,10 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     monkeypatch.setattr(module,'Engine',Fake)
     first=render(s,j['id'],max_new_takes=1)
     assert first['status']=='paused' and first['error']['code']=='render_batch_complete'
+    import shlex
+    recovery=shlex.split(first['error']['action'])
+    assert '--home' in recovery and recovery[recovery.index('--home')+1]==str(s.root)
+    assert recovery[-4:]==['resume',j['id'],'--max-new-takes','1']
     assert first['progress']['unique_takes_rendered_this_run']==1
     assert events[0]=='enter' and events[-1]=='exit'
     kept={k:valid_clip(s,k)['sha256'] for k in s.get(j['id'])['clips'].values()}
@@ -71,6 +139,156 @@ def test_render_budget_closes_engine_and_resumes_without_repeating_completed_tak
     assert second['status']=='ready' and second['metrics']['clips_rendered']==1
     assert all(valid_clip(s,k)['sha256']==sha for k,sha in kept.items())
     assert events.count('enter')==events.count('exit')==2
+
+
+def test_render_eta_reuses_recent_measurements_and_counts_distinct_takes(job,monkeypatch,tmp_path):
+    from types import SimpleNamespace
+    from audiobook import jobs
+
+    store, fixture, _ = job
+    saved_clip = clip_key(fixture['plan']['utterances'][0],fixture)
+    pcm = (store.root/'clips'/saved_clip/'audio.pcm').read_bytes()
+    _, receipt = validate_pcm(pcm)
+    source = tmp_path/'repeat.md'
+    source.write_text(''.join(f'# Chapter {i}\n\nThe same words.\n\n' for i in range(1,21)))
+    result = create(store,source,output=tmp_path/'outputs')
+    book = store.get(result['job'])
+    book['backend'] = {'test':'eta-profile'}
+    book['voice'] = fixture['voice']
+    store.save(book)
+    unique = len({clip_key(unit,book) for unit in book['plan']['utterances']})
+    assert 13<unique<len(book['plan']['utterances'])
+    elapsed = 0
+    startup_delay = 0
+    beginnings = []
+
+    def synthesize(store, book, selected, parallel, session, *, record_timing):
+        nonlocal elapsed
+        beginnings.append(jobs.render_progress(store.path(book),book)['eta_seconds'])
+        elapsed += startup_delay
+        for unit,clip in selected:
+            elapsed += 4
+            yield unit,clip,pcm,dict(receipt),0
+
+    monkeypatch.setattr(jobs,'time',SimpleNamespace(monotonic=lambda:elapsed,time=jobs.time.time))
+    monkeypatch.setattr(jobs,'generate_with_timing',synthesize)
+    first = render(store,book['id'],max_new_takes=12)['progress']
+    assert first['completed_utterances']>12
+    assert first['eta_seconds']==4*(unique-12)
+    assert first['synthesis_rate']['observed_takes']==12
+
+    startup_delay = 24
+    next_batch = render(store,book['id'],max_new_takes=1)['progress']
+    assert beginnings==[None,first['eta_seconds']]
+    assert next_batch['unique_takes_rendered_this_run']==1
+    assert next_batch['synthesis_rate']['remaining_takes']==unique-13
+    assert next_batch['eta_seconds']==pytest.approx((48+28)/13*(unique-13))
+
+    changed = store.get(book['id'])
+    changed['backend'] = {'test':'different-eta-profile'}
+    store.save(changed)
+    fresh = render(store,book['id'],max_new_takes=1)['progress']
+    assert beginnings[-1] is None and fresh['eta_seconds'] is None
+    assert fresh['synthesis_rate']['observed_takes']==1
+
+
+def test_live_render_progress_wakes_watch_and_survives_interruption(job, monkeypatch):
+    from contextlib import closing
+    from audiobook import jobs, operator_cli
+
+    store, original, _ = job
+    jid = original['id']
+    first,second = original['plan']['utterances']
+    first_key,second_key = (clip_key(unit,original) for unit in (first,second))
+    cache = store.root/'clips'
+    pcm = (cache/first_key/'audio.pcm').read_bytes()
+    _,receipt = validate_pcm(pcm)
+    store.safe_remove(cache/first_key)
+    store.safe_remove(cache/second_key)
+
+    class WorkerExit(BaseException):
+        pass
+
+    def interrupted(store, job, selected, parallel, engine_session, *, record_timing):
+        with closing(operator_cli.connect(store.root)) as reader:
+            token = operator_cli.watch_token(reader,store.root,jid)
+            unit,identity = selected[0]
+            yield unit,identity,pcm,dict(receipt),0
+            update = operator_cli.watch_token(reader,store.root,jid)
+            assert update[0]==token[0] and update!=token
+            database = operator_cli.read_job(reader,jid)
+            assert database['progress']['completed_utterances']==0 and not database['clips']
+            assert operator_cli.snapshot(store.root,database)['progress']['completed_utterances']==1
+            raise WorkerExit
+
+    monkeypatch.setattr(jobs,'RENDER_PROGRESS_INTERVAL',0)
+    monkeypatch.setattr(jobs,'generate_with_timing',interrupted)
+    with pytest.raises(WorkerExit):
+        render(store,jid)
+    outcome = jobs.summary(store,store.get(jid))
+    assert outcome['status']=='paused' and outcome['verified_clips']==1
+    assert outcome['progress']['completed_utterances']==1
+
+    def resume(store, job, selected, parallel, engine_session, *, record_timing):
+        assert selected==[(second,second_key)]
+        assert jobs.render_progress(store.path(job),job)['unique_takes_rendered_this_run']==0
+        yield second,second_key,pcm,dict(receipt),0
+
+    monkeypatch.setattr(jobs,'generate_with_timing',resume)
+    result = render(store,jid)
+    assert result['status']=='ready' and result['progress']['completed_utterances']==2
+    assert result['metrics']['clips_reused']==1
+    assert valid_clip(store,first_key,fresh=True)['sha256']==receipt['sha256']
+
+
+@pytest.mark.parametrize('interrupt',[False,True])
+def test_watch_shows_dialogue_timing_until_take_commits_or_worker_stops(job,monkeypatch,interrupt):
+    from contextlib import closing
+    from audiobook import jobs, operator_cli
+
+    store,original,_ = job
+    jid = original['id']
+    unit = original['plan']['utterances'][0]
+    clip = store.root/'clips'/clip_key(unit,original)
+    pcm = (clip/'audio.pcm').read_bytes()
+    _,receipt = validate_pcm(pcm)
+    option = {'binding':'source-checked-turn','side':0}
+    original['continued_dialogue'] = {'units':{unit['id']:option}}
+    store.save(original)
+    checkpoints = []
+
+    class WorkerExit(BaseException):
+        pass
+
+    def check_timing(active_store, rendering, selected, synthesize):
+        assert selected==option and active_store is store
+        with closing(operator_cli.connect(store.root)) as reader:
+            token = operator_cli.watch_token(reader,store.root,jid)
+            assert token[-1] is not None
+            checkpoints.append(token)
+            saved = operator_cli.read_job(reader,jid)
+            assert 'timing' not in saved['progress']
+            live = operator_cli.snapshot(store.root,saved)['progress']
+            assert live['completed_utterances']==1
+            assert live['timing']['stage']=='continued_dialogue'
+            assert live['timing']['utterance']==unit['id'] and live['timing']['started']>0
+        if interrupt:
+            raise WorkerExit
+        return pcm,dict(receipt)
+
+    monkeypatch.setattr(jobs.continued_dialogue,'render',check_timing)
+    if interrupt:
+        with pytest.raises(WorkerExit):
+            render(store,jid)
+        result = jobs.summary(store,store.get(jid))
+        assert result['status']=='paused' and result['progress']['completed_utterances']==1
+    else:
+        result = render(store,jid)
+        assert result['status']=='ready' and result['progress']['completed_utterances']==2
+        with closing(operator_cli.connect(store.root)) as reader:
+            assert operator_cli.watch_token(reader,store.root,jid)[-1]!=checkpoints[0][-1]
+    assert 'timing' not in result['progress']
+    assert len(checkpoints)==1
 
 
 def test_invalid_render_budget_does_not_change_job(job):
@@ -96,8 +314,18 @@ def test_no_clobber_directory_race(tmp_path):
     assert a.exists() and b.exists()
 
 def test_repair_reuses_unaffected_clip(job):
-    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]; repair(s,j['id'],alias='0.08=zero point zero eight'); new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
+    s,j,_=job; render(s,j['id']); old=[clip_key(u,j) for u in j['plan']['utterances']]
+    repaired = repair(s,j['id'],alias='0.08=zero point zero eight')
+    new=s.get(j['id']); newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert old[0]!=newkeys[0] and old[-1]==newkeys[-1] and valid_clip(s,newkeys[-1])
+    assert new['clips']=={} and valid_clip(s,old[0]) and not valid_clip(s,newkeys[0])
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
+    command = [sys.executable,'-m','hamr','--home',str(s.root),'status',j['id']]
+    plain = subprocess.check_output(command,text=True)
+    assert 'Saved audio matches 1 of 2 takes in the current plan.' in plain
+    status = json.loads(subprocess.check_output(command+['--json'],text=True))
+    assert (status['verified_clips'],status['total_unique_takes'])==(1,2)
+    assert s.get(j['id'])==new
 
 
 def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job):
@@ -114,7 +342,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
         k=clip_key(u,j);_,receipt=validate_pcm(data);receipt['key']=k
         atomic(s.root/'clips'/k/'audio.pcm',data);writejson(s.root/'clips'/k/'receipt.json',receipt)
     oldkeys=[clip_key(u,j) for u in j['plan']['utterances']];s.save(j)
-    repair(s,j['id'],upgrade_rules=True)
+    repaired = repair(s,j['id'],upgrade_rules=True)
     new=s.get(j['id']);newkeys=[clip_key(u,new) for u in new['plan']['utterances']]
     assert new['plan']['rule_revision']==RULES
     assert oldkeys[0]!=newkeys[0] and oldkeys[-1]==newkeys[-1]
@@ -122,6 +350,7 @@ def test_abbreviation_upgrade_changes_only_affected_keys_and_invalidates_qa(job)
     assert new['document']==j['document'] and new['voice']==j['voice']
     assert new['audio_gate'] and new['audio_gate_approved_plan'] is None
     assert new['audio_gate_approved_takes'] is None and new['audio_review']==[]
+    assert repaired['verified_clips']==1 and repaired['total_unique_takes']==2
 
 def test_cleanup_protects_symlink_and_pins(job,tmp_path):
     s,j,_=job; outside=tmp_path/'sentinel'; outside.mkdir(); (outside/'keep').write_text('keep'); (s.root/'clips'/'symlink').symlink_to(outside,target_is_directory=True)
@@ -216,6 +445,24 @@ def test_explicit_reimport_preserves_saved_verified_edit(job):
     s,j,_=job; b=j['document']['blocks'][1]
     repair(s,j['id'],block_id=b['id'],text='Keep the verified zero point zero eight milligrams.'); repair(s,j['id'],reimport=True)
     saved=s.get(j['id']); assert any(x['source']=='Keep the verified zero point zero eight milligrams.' for x in saved['document']['blocks']); assert saved['voice']==j['voice']
+
+
+def test_retake_keeps_the_saved_plan_even_when_its_context_reader_changed(job):
+    from copy import deepcopy
+    from audiobook.core import key
+
+    store,original,_ = job
+    original['plan']['policy']['context_implementation'] = 'previous-context-reader'
+    original['plan']['plan_sha256'] = key({k:v for k,v in original['plan'].items() if k!='plan_sha256'})
+    store.save(original)
+    selected = original['plan']['utterances'][0]
+    repair(store,original['id'],retake=selected['id'],expect_revision=original['revision'])
+    revised = store.get(original['id'])
+    expected = deepcopy(original['plan'])
+    expected['utterances'][0]['seed'] = selected.get('seed',42)+1
+    expected['plan_sha256'] = key({k:v for k,v in expected.items() if k!='plan_sha256'})
+    assert revised['plan']==expected and revised['document']==original['document']
+    assert revised['backend']==original['backend'] and revised['voice']==original['voice']
 
 
 def test_reimport_rebases_retaken_source_and_cleanup_keeps_the_new_audio_pin(job,monkeypatch):
@@ -386,6 +633,28 @@ def test_prerelease_schemas_migrate_without_changing_payload(job,previous_schema
     s,j,_=job; original=s.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]; s.db.execute(f'PRAGMA user_version={previous_schema}');s.db.commit();s.db.close()
     migrated=Store(s.root);assert migrated.db.execute('PRAGMA user_version').fetchone()[0]==SCHEMA;assert migrated.db.execute('SELECT payload FROM jobs WHERE id=?',(j['id'],)).fetchone()[0]==original
 
+def test_current_store_opens_without_taking_a_writer_lock(job):
+    from contextlib import closing
+
+    writer,saved,_ = job
+    writer.db.execute('BEGIN IMMEDIATE')
+    try:
+        with closing((review:=Store(writer.root)).db):
+            assert review.get(saved['id'])==saved
+    finally:
+        writer.db.rollback()
+
+
+def test_current_schema_repairs_missing_ticket_table(tmp_path):
+    from contextlib import closing
+
+    with closing((store:=Store(tmp_path/'state')).db):
+        store.db.execute('DROP TABLE cast_tickets')
+        store.db.commit()
+    with closing((repaired:=Store(tmp_path/'state')).db):
+        assert repaired.db.execute('SELECT count(*) FROM cast_tickets').fetchone()==(0,)
+
+
 def test_accepting_unchanged_old_review_cannot_approve_a_changed_other_take(job):
     from audiobook.qa import accept
     s,j,_=job;render(s,j['id']);j=s.get(j['id']);first=j['plan']['utterances'][0];last=j['plan']['utterances'][-1]
@@ -418,10 +687,21 @@ def test_parallel_checkpoint_deduplicates_identical_missing_takes(job,monkeypatc
             data=(np.sin(np.arange(RATE*3)*2*np.pi*200/RATE)*10000).astype('<i2').tobytes()
             return validate_pcm(data)
     monkeypatch.setattr(module,'Engine',Fake)
+    monkeypatch.setattr(module,'RENDER_PROGRESS_INTERVAL',60)
+    saves = []
+    save = s.save
+
+    def record_save(state, **options):
+        saves.append((state['status'], len(state['clips'])))
+        save(state, **options)
+
+    monkeypatch.setattr(s,'save',record_save)
     result=render(s,j['id']);saved=s.get(j['id'])
     assert result['status']=='ready' and len(calls)==2 and active[1]==2
     assert saved['clips']['u00001']==saved['clips']['u00003']
     assert saved['progress']['completed_utterances']==3
+    assert all(count==0 for status,count in saves if status=='rendering')
+    assert ('ready',3) in saves
     companion=json.loads((Path(result['output'])/'companion.json').read_text())
     assert [u['id'] for u in companion['segments']]==['u00001','u00002','u00003']
 

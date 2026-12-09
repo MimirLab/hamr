@@ -47,9 +47,13 @@ An eager whisper can carry a written sigh and a moment of emphasis in one contin
 
 “She lowered her voice” calls for softer speech. “To a whisper” makes the direction more specific, and “he muttered” gives the line a low, private delivery. A pair of quotation marks can still carry a cue when OCR reads one as curly and the other as straight.
 
-On Linux with CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whispered lines in the same passage and let the narrator return for the words between them. It follows where Breeze actually speaks the quoted words and can adjust the direction when a quote starts or ends at a different time. It checks the full passage before using the take. Run `hamr setup` to install the updated runtime. [Continuous dialogue and engine support](docs/ENGINES.md#timed-whispers)
+On Linux with CPU Q6, CPU Q8, Vulkan Q8, or Vulkan F16, Hamr can direct two whispered lines in the same passage and let the narrator return for the words between them. It follows where Breeze actually speaks the quoted words and can adjust the direction when a quote starts or ends at a different time. It checks the full passage before using the take. Run `hamr setup` to install the updated runtime. [Continuous dialogue and engine support](docs/ENGINES.md#timed-whispers)
 
-A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word, timing, or level check.
+A whisper can also open the passage. Hamr can time it from an ordinary recording, then keep that recording if a directed take fails the word or timing check. Output mastering handles volume separately.
+
+In Full Cast, a character can finish the same thought after a narrator’s aside or another character’s interruption. Hamr gives Breeze the continuing speaker’s whole thought and checks each cut before putting the other voices back in printed order. The fragments keep a shared mastering level so the change in delivery carries across the interruption. [Interrupted thoughts and expressive narration](docs/USAGE.md#expressive-narration)
+
+A returning character can keep the same voice even when the book first introduced them anonymously. When the narrator explicitly recalls the earlier meeting, Hamr can connect the two appearances. Nearby speech tags and the structure of the exchange determine who actually speaks each line.
 
 ## EPUB to audiobook in three commands
 
@@ -63,7 +67,7 @@ hamr open "$HOME/Downloads/My book.epub" --voice cast:nigel-thornberry
 
 Review the reading plan and enter `y`. Hamr renders and checks the speech, then prints the job ID and the path to a chaptered `book.m4b` under `~/Audiobooks/JOB-r1/`. The folder includes the original document and a timed companion. The same command accepts PDF, Markdown, and text files.
 
-Hamr balances the finished book’s playback level while preserving the differences between whispers, narration, and shouts. It reduces isolated sharp mouth clicks and counts quiet margins at ordinary joins. [Audio mastering](docs/USAGE.md#audio-mastering)
+Hamr balances each voice, keeps whispers and forceful lines distinct, and checks the levels again after export. It accounts for quiet at joins and softens sharp bursts that can sound like microphone clicks. [Audio mastering](docs/USAGE.md#audio-mastering)
 
 Use `--output DIRECTORY` to choose a destination, `--play` to start listening when it finishes, or `--yes` to run unattended. If interrupted, run `hamr resume JOB` with the job ID it printed. [See how recovery works](#resume-and-repair)
 
@@ -84,6 +88,20 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 </details>
 
 ## What hamr can do
+
+### A voice for each character
+
+Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels and nearby cues, from “came the voice of Mira” to an action that connects two of her lines. Character dossiers show representative lines and voice descriptions. Open `hamr cast review JOB --serve` to listen to saved takes, change an actor or reassign an exact line, and see which recordings the edit will affect. [Cast a book](docs/CAST.md#a-cast-inside-one-book)
+
+For a sequel, choose **Link series actor** in cast review to carry a character's exact voice into the next book. [Voice continuity across books](docs/CAST.md#carry-a-voice-into-another-book)
+
+Choose **Recast character** in an enhanced cast review to replace one rejected actor through the creative character pipeline. Preview its affected passages, keep the earlier actor in history, and resume voice preparation while the rest of the cast stays fixed. [Casting quality](docs/CASTING_QUALITY.md)
+
+Development actor preparation also offers an explicit additive vocal-body stage: personality steers the base voice, and unusual anatomy receives a separate vocal direction. This stage is experimental; its text decisions do not establish that the generated voice realizes the intended body. [Character and body qualification](docs/CASTING_QUALITY.md)
+
+Its development technique strategy can separately classify physical form and select code-compiled vocal techniques, preserving the base actor and saving unavailable combinations for research. It remains subject to the same listening and target-model qualification.
+
+Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. For confirmed links, `series cast-file SERIES VOLUME` carries cited background into original voice design, including an earlier accent that the current book omits. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives
 
@@ -147,11 +165,11 @@ A stray “T” at the start of a quote can be re-read against two larger crops.
 
 ### Offline speech-to-text (STT)
 
-“Do open the hatch” is a different instruction from “Do **not** open the hatch.” Before making the M4B, Hamr listens back with local speech recognizers. It checks for dropped or repeated words, changed numbers and units, and missing negations. Two recognizers can corroborate a critical error before Hamr retries a take. An uncertain transcription of an authored laugh can be flagged for listening while the performance is kept.
+“Do open the hatch” is a different instruction from “Do **not** open the hatch.” Before making the M4B, Hamr listens back with local speech recognizers. It checks for dropped or repeated words, changed numbers and units, and missing negations. If two checkers hear an added word after the complete intended reading, Hamr can retake the passage with the same delivery and confirm the new ending with both. An uncertain transcription of an authored laugh can be flagged for listening while the performance is kept.
 
 Setup chooses the checker independently of the voice and speech model. Fluid INT8 runs on eligible Linux systems, and the lighter Whisper pair serves lower-memory machines and Windows x64. Both run on the CPU. `hamr transcribe JOB --utterance u00003 --json` inspects a saved take, and `hamr transcribe "sample.wav" --json` works on a local recording. Refresh an existing checker with `hamr setup --checks-only`. [Checker presets and review](docs/USAGE.md#speech-verifier-presets)
 
-If speech flags hold up publication, `hamr review JOB --serve` opens a local listening desk. Start with possible cutoffs and changed values, filter by chapter, and compare the original text with the intended reading, verifier transcript, and playable take. Use `hamr qa JOB --recheck` after a comparison fix to reuse the saved transcripts. [Review a saved book](docs/USAGE.md#review-saved-speech)
+If speech flags hold up publication, `hamr review JOB --serve` opens a local listening desk. Start with possible cutoffs and changed values, filter by chapter, and compare the original text with the intended reading, verifier transcript, and playable take. When a checker reports extra words after a complete passage, the review groups those cases and shows the words to listen for. Use `hamr qa JOB --recheck` after a comparison fix to reuse the saved transcripts. [Review a saved book](docs/USAGE.md#review-saved-speech)
 
 ### Resume and repair
 
@@ -176,7 +194,7 @@ Hamr can safely try cleaning steady electrical hum during import once you run `h
 
 ## Install on Linux
 
-You'll need Git, Python 3.12 or newer, uv, FFmpeg with ffprobe, and mpv for playback. The Breeze TTS2 runtime uses a Linux x86-64 CPU with AVX2 and the Vulkan loader. A GPU profile also needs a working Vulkan driver. [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
+You'll need Git, Python 3.12 or newer, uv, FFmpeg with ffprobe, and mpv for playback. The CPU/Vulkan Breeze runtime uses a Linux x86-64 CPU with AVX2 and the Vulkan loader. A Vulkan GPU profile also needs its working graphics driver. A Linux RTX 5090 can instead use the managed [native CUDA profile](docs/ENGINES.md#rtx-5090-cuda-trial). [Install uv](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```sh
 git clone https://github.com/MimirLab/hamr.git
@@ -198,7 +216,7 @@ Start with `hamr setup`. It recommends a model for the graphics device and avail
 
 **Vulkan** lets Breeze use an AMD, NVIDIA, or Intel graphics device through its driver. **F16** stores the model weights at 16-bit precision. **Quantization** makes the model smaller so it can run with less storage and memory. Q8, Q6, and Q4 are progressively smaller. They can change delivery as well as speed.
 
-F16 is a starting point for a discrete GPU with 12–16 GiB of graphics memory, or try Q8 with 8 GiB. On CPU, Q8 has passed short book and recovery tests. Q4 is the lowest-memory option if Q8 will not fit. Close GPU-heavy applications or step down a size if setup reports insufficient memory. If Vulkan is unavailable, check the loader and driver with `hamr doctor` and `vulkaninfo --summary`.
+F16 is a starting point for a discrete GPU with 12–16 GiB of graphics memory, or try Q8 with 8 GiB. On CPU, start with Q8. On Linux, Q6 keeps timed whispers and uses less memory. Q4 uses the least memory. Close GPU-heavy applications or step down a size if setup reports insufficient memory. If Vulkan is unavailable, check the loader and driver with `hamr doctor` and `vulkaninfo --summary`.
 
 <details>
 <summary>Compare profiles, download sizes, and hardware requirements</summary>
@@ -214,18 +232,18 @@ The sizes below are the engine and its weights. Checker setup adds approximately
 | `vulkan-q8-cpu-text-encoder` | Vulkan GPU + CPU text encoding | 4–6 GiB | 8–12 GiB | 3.39 GiB | Moves text encoding to CPU. Available in setup, memory savings and render trials pending. |
 | `cpu-f16` | CPU | 0 | 10–16 GiB | 5.92 GiB | Least compression and largest RAM budget. Available in setup, render trials pending. |
 | `cpu-q8` | CPU | 0 | 8–12 GiB | 3.34 GiB | **Tested on Linux and Windows** with short audiobook renders, speech checks and resume after forced exit. Long-book timing depends on the CPU. |
-| `cpu-q6` | CPU | 0 | 7–11 GiB | 2.93 GiB | Intermediate RAM and precision. Available in setup, render trials pending. |
+| `cpu-q6` | CPU | 0 | 7–11 GiB | 2.88 GiB | Lower memory than Q8. Short Full Cast and timed-whisper controls passed on Linux x86_64. |
 | `cpu-q4` | CPU | 0 | 6–10 GiB | 2.43 GiB | Smallest CPU model. Available in setup, render trials pending. |
 
 ¹ Estimates are for Linux x86-64 with AVX2. GPU profiles need a Vulkan driver. CPU profiles still need the Vulkan loader. The [Windows setup](docs/ENGINES.md#what-hamr-can-use) uses its own pinned runtime.
 
 ² Memory figures are estimates for planning. GPU ranges use the [upstream footprints](https://github.com/HoppouAI/Breeze-TTS-2.cpp/blob/4110a9fff4e47d4d1ba850d92d81f3ba86bf39c6/README.md#weights) with headroom; system RAM and CPU-offload peaks haven't been measured. Other applications, reference length and parallel generation affect what fits. Integrated graphics share system RAM.
 
-³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the three profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
+³ Linux downloads include the runtime, selected weights and model terms, before cache reuse. Windows downloads about 52 MiB more for the four profiles with the updated Linux runtime. Leave at least another 1 GiB for extraction and headroom. One GiB is 1,024³ bytes.
 
-F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). On Linux RTX 5090, `hamr setup --cuda-stage` can activate a locally staged Breeze runtime after a speech check. See the [staged CUDA requirements](docs/ENGINES.md#rtx-5090-cuda-trial) for the pinned files and free memory requirement. MLX remains a research path.
+F16 has rendered long narration on a Radeon RX 6800 XT with 16 GiB. Q8 has produced a continuous take over 45 seconds on the same card. See the [measured controls and tensor recipes](docs/ENGINES.md#what-the-quantization-labels-mean). The experimental [RTX 5090 CUDA adapter](docs/ENGINES.md#rtx-5090-cuda-trial) supports managed acquisition with `hamr setup --profile cuda-bf16-fast-decode`, or an existing isolated installation with `hamr setup --cuda-stage`. Native setup, voice design and ordinary cloning have passed on Linux x86_64. Suggested and `--auto` setup prefer it on a single supported GPU with at least 27 GiB free VRAM and the full 20 GiB host planning budget available. Setup verifies native speech before replacing the current engine. Fresh native `--auto` activation and audible character quality remain separate qualification work. Other CUDA recipes and MLX remain under research.
 
-As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available; Q4 on a 4 GiB card will be tight. Start small on integrated graphics. Without usable GPU support, try `cpu-q4` if you have enough system RAM. Doctor checks current memory, so an open game or another model can change its recommendation.
+As a rough starting point: **12–16 GiB GPU → F16**, **8 GiB → Q8**, **6 GiB → Q6**, **4 GiB → Q4**. F16 should have at least 9 GiB available. Q4 on a 4 GiB card will be tight. Start small on integrated graphics. For CPU rendering, follow `hamr doctor` to choose a profile that fits current system memory. An open game or another model can change its recommendation.
 
 You can also check the hardware yourself:
 
@@ -257,6 +275,8 @@ To choose a specific engine, run `hamr setup --profile vulkan-f16`, replacing `v
 Setup downloads models. Planning, rendering, and speech verification happen locally. Books, job data, and personal reviews stay on your computer. Fresh installs use `~/.local/share/hamr` for local state. Set `HAMR_HOME` or pass `--home` to use another directory. Existing installations retain their owned legacy state, and `audiobook` remains an alias for `hamr`.
 
 ## Working on hamr
+
+Software checks cover code behavior and recovery. Casting quality also requires real model output, contrasting characters and listening to ordinary cloned speech; passing mocked tests or matching transcripts does not establish it. [Casting evaluation](docs/CASTING_QUALITY.md)
 
 [Command guide](docs/USAGE.md) · [Linux manual](docs/man/hamr.1) · [Cast guide](docs/CAST.md) · [Release notes](RELEASE.md) · [Published releases](https://github.com/MimirLab/hamr/releases) · [MIT application code](LICENSE)
 

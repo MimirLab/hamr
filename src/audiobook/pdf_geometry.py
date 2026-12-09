@@ -1,5 +1,6 @@
 """Visible unrotated CropBox geometry; unsupported rotations abstain."""
-from ctypes import byref, c_double, c_int, create_string_buffer
+from ctypes import byref, c_double, c_int, c_void_p, cast, create_string_buffer
+from itertools import groupby
 import re
 
 from pypdfium2 import raw
@@ -8,6 +9,8 @@ from pypdfium2 import raw
 NOTE_ICON = re.compile(r'(?:^|\n)(?P<icon>\uf05a)\r?\n(?:A (?:SHORT )?)?NOTE\b', re.I)
 TIP_ICON = re.compile(r'(?:^|\n)(?P<icon>\uf0eb)\r?\n(?P<heading>[A-Za-z])')
 ICON_FONT = re.compile(rb'(?:[A-Z]{6}\+)?FontAwesome5Free-(?:Solid|Regular)')
+ITALIC_FLAG = 1 << 6
+ITALIC_NAME = re.compile(rb'(?:Italic|Oblique)(?:MT|PSMT|PS|Std|Pro)?$',re.I)
 
 
 def known_icon(textpage,index,value):
@@ -57,6 +60,32 @@ def glyph_baseline(textpage,index,crop_bottom,fallback):
     if raw.FPDFText_GetCharOrigin(textpage,index,byref(x),byref(y)):
         return y.value-crop_bottom
     return fallback
+
+
+def italic_glyph_spans(textpage, positions, text, padding, fonts):
+    """Project the style of visible native glyphs onto the reconstructed line."""
+    def italic(position):
+        obj = raw.FPDFText_GetTextObject(textpage,position[2])
+        font = raw.FPDFTextObj_GetFont(obj) if obj else None
+        if not font:
+            return False
+        identity = cast(font,c_void_p).value
+        if identity not in fonts:
+            flag = raw.FPDFFont_GetFlags(font)
+            angle = c_int()
+            inclined = raw.FPDFFont_GetItalicAngle(font,byref(angle)) and bool(angle.value)
+            name = create_string_buffer(256)
+            written = raw.FPDFFont_GetBaseFontName(font,name,len(name))
+            named = 0<written<=len(name) and ITALIC_NAME.search(name.value)
+            fonts[identity] = bool((flag>=0 and flag&ITALIC_FLAG) or inclined or named)
+        return fonts[identity]
+
+    for emphasized,run in groupby(positions,italic):
+        if emphasized:
+            glyphs = list(run)
+            a,b = glyphs[0][0]-padding,glyphs[-1][1]-padding
+            yield {'kind':'font_style','style':'italic','source_start':a,'source_end':b,
+                   'source':text[a:b],'reading':text[a:b]}
 
 
 def crop_glyphs(textpage,box):

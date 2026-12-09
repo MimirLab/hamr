@@ -1,7 +1,7 @@
 """Small, explicit written forms with exact offsets into the text they edit."""
 import re
 
-from .spoken_forms import identifier, number
+from .spoken_forms import ABILITY_RARITY, identifier, number, roman
 
 LEFT = r'(?<![\w./:@#$+-])(?<![0-9],)'
 RIGHT = r'(?!\w|[./:@-]\w|\$)'
@@ -10,11 +10,25 @@ UNITS = {'mL': 'milliliter', '°C': 'degree Celsius', '°F': 'degree Fahrenheit'
 CLOCK_LABEL = r'(?:departure|arrival)(?: time)?|clock reads'
 CLOCK = r'(?i:' + CLOCK_LABEL + r')(?:\s*:\s*|\s+)(?:[01]?[0-9]|2[0-3]):[0-5][0-9]'
 CLOCK_END = RIGHT + r'(?!\s+(?:UTC|GMT|ratio|seconds?|minutes?|milliseconds?|hours?)\b)'
+CLOCK_SPACE = r'[ \t\u00a0\u202f]'
+CLOCK_DESIGNATOR = re.compile(rf"{CLOCK_SPACE}+o['’]clock(?!\w)",re.I)
 # A recognizer can put a sentence stop between an explicit clock label and
 # its value. The cue must be immediately adjacent to the value in its text.
 CLOCK_OBSERVATION = re.compile(r'\b((?i:departure time|arrival time|clock reads)(?:[,:]\s*|\.\s+|\s+))'
                                r'([01]?[0-9]|2[0-3])[.:]?([0-5][0-9])' + CLOCK_END)
-READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in (
+ARROW = r'[ \t]*(?:->|→)[ \t]*'
+ROW_END = r'(?=[ \t]*[.!?]?[ \t]*(?:\n|$))'
+ROMAN_VALUE = r'[IVXLCDM]{1,8}'
+LABELLED_COUNT = r'(?:0|[1-9][0-9]{0,8})[ \t]+[a-z]{2,24}'
+RARITY_TAG = rf'\[{ABILITY_RARITY}\]'
+PROGRESSIONS = (
+    ('rank_transition', LEFT + ROMAN_VALUE + ARROW + ROMAN_VALUE + ROW_END),
+    ('count_transition', LEFT + LABELLED_COUNT + ARROW + LABELLED_COUNT + ROW_END),
+    ('rarity_transition',
+     rf"(?<=\w)[ \t]+{RARITY_TAG}{ARROW}[^\W\d_][\w’'() \t-]{{0,79}}?{RARITY_TAG}" + ROW_END),
+)
+PROGRESSION_KINDS = {kind for kind,_ in PROGRESSIONS}
+FORMS = (
     ('room_identifier', r'\b[Rr]oom\s+0[0-9]{1,11}' + RIGHT),
     ('clock_time', r'\b' + CLOCK + CLOCK_END),
     ('literal_clock', LEFT + r'(?:[01][0-9]|2[0-3]):[0-5][0-9]' + RIGHT),
@@ -22,7 +36,9 @@ READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in (
     ('measurement', LEFT + AMOUNT + r'[^\S\n]*(?:mL|°[CF])' + RIGHT),
     ('decimal_precision', LEFT + r'[+-]?[0-9]{1,9}\.[0-9]{0,11}0' + RIGHT + r'(?!,[0-9])'),
     ('task_label', LEFT + r'TODO' + RIGHT),
-)))
+)
+READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind,pattern in FORMS))
+PROGRESSION_READINGS = re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind,pattern in (*PROGRESSIONS,*FORMS)))
 
 
 def decimal(raw):
@@ -43,16 +59,46 @@ def decimal(raw):
     return sign + spoken + (' point ' + identifier(fraction) if dot else '')
 
 
-def clock_words(hour, minute):
+def clock_words(hour, minute, *, has_designator=False):
     minutes = int(minute)
-    return number(int(hour)) + (' o’clock' if minutes == 0 else (' oh ' if minutes < 10 else ' ') + number(minutes))
+    if minutes == 0:
+        return number(int(hour)) + ('' if has_designator else ' o’clock')
+    return number(int(hour)) + (' oh ' if minutes < 10 else ' ') + number(minutes)
+
+
+def clock_seconds_words(hour, minute, seconds):
+    count = int(seconds)
+    unit = 'second' if count==1 else 'seconds'
+    return f'{clock_words(hour,minute)} and {number(count)} {unit}'
 
 
 def clock_observation(text):
     return CLOCK_OBSERVATION.sub(lambda m: m[1] + clock_words(m[2],m[3]), text)
 
 
+def arrow_transition(kind, raw):
+    before,after = re.split(ARROW,raw,maxsplit=1)
+    if kind=='rarity_transition':
+        label,later = after.rsplit('[',1)
+        earlier,later = before.strip()[1:-1],later[:-1]
+        return f', {earlier}, to {label.rstrip()}, {later}', {'from':earlier,'to':later}
+    if kind=='count_transition':
+        left,first_unit = before.split()
+        right,last_unit = after.split()
+        singular,plural = sorted((first_unit,last_unit),key=len)
+        if first_unit!=last_unit and plural not in (singular+'s',singular+'es'):
+            return None
+        return (f'{decimal(left)} {first_unit} to {decimal(right)} {last_unit}',
+                {'from':int(left),'to':int(right),'from_unit':first_unit,'to_unit':last_unit})
+    left,right = roman(before),roman(after)
+    if left is None or right is None or len(before)==len(after)==1:
+        return None
+    return f'{decimal(str(left))} to {decimal(str(right))}', {'from':left,'to':right}
+
+
 def render(kind, raw):
+    if kind in PROGRESSION_KINDS:
+        return arrow_transition(kind,raw)
     if kind == 'room_identifier':
         label, digits = raw.split()
         return label + ' ' + identifier(digits), {'digits': digits}
@@ -77,17 +123,25 @@ def render(kind, raw):
     return decimal(raw), {'number': raw}
 
 
-def expand(text, protected=(), kinds=None, *, task_label=False):
+def expand(text, protected=(), kinds=None, *, task_label=False, progression=False):
     protected = [*protected, *(match.span() for match in re.finditer(r'(?i)\b(?:https?://|www\.)\S+', text))]
     out, edits = [], []
     cursor = output_pos = 0
-    for match in READINGS.finditer(text):
+    patterns = PROGRESSION_READINGS if progression else READINGS
+    for match in patterns.finditer(text):
         a, b = match.span()
         if (kinds is not None and match.lastgroup not in kinds or
                 match.lastgroup=='task_label' and not task_label or
                 any(a < end and b > start for start, end in protected)):
             continue
-        value, fields = render(match.lastgroup, match[0])
+        if match.lastgroup in PROGRESSION_KINDS:
+            line_end = text.find('\n',b)
+            line = text[text.rfind('\n',0,a)+1:line_end if line_end>=0 else len(text)]
+            if line.count('->')+line.count('→')!=1:
+                continue
+        if (reading:=render(match.lastgroup,match[0])) is None:
+            continue
+        value,fields = reading
         out.extend((text[cursor:a], value))
         start = output_pos + (a - cursor)
         output_pos = start + len(value)

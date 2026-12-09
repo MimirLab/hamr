@@ -7,7 +7,7 @@ from audiobook.core import Error
 from audiobook.importers import markdown
 from audiobook.pipeline import critical
 from audiobook.planner import plan
-from audiobook.speech_compare import comparison_tokens
+from audiobook.speech_compare import comparison_tokens, notation_observation
 
 
 def events(result):
@@ -24,6 +24,19 @@ def speech(result):
 
 def reading(text, **config):
     return plan(markdown(text.encode()),{'context':config})
+
+
+def test_both_saved_faithful_48_contexts_replay_the_same_reading():
+    doc = markdown(b'The clock read 7:43. There are 222 books.')
+    current = plan(doc, rule_revision='faithful-48')
+    for fingerprint in ('55083207f18db804c6511425305af649a2649d31ddac8e2ebe677c38f142d3b3',
+                        'f3f7c083534b2e8ca6b0e24d56f79860df32ba191da192908cbe37feb1454221'):
+        policy = {**current['policy'], 'context_implementation':fingerprint}
+        approved = plan(doc, policy, rule_revision='faithful-48')
+        assert approved['policy']['context_implementation']==fingerprint
+        assert speech(approved)==speech(current)
+    with pytest.raises(Error, match='different contextual reader'):
+        plan(doc, {**current['policy'], 'context_implementation':'0'*64}, rule_revision='faithful-48')
 
 
 def test_owned_occurrences_keep_distinct_numeric_roles_and_literal_scope():
@@ -463,6 +476,100 @@ def test_dates_use_a_whole_named_date_or_a_source_bound_chronology():
     assert selected(events(reading('## Timeline\n\n6/1/69 – Readiness test'))[0])['fields']['month'] is None
 
 
+def test_named_calendar_dates_keep_the_printed_unknown_year_digit():
+    source='On the fourteenth day of August 190‒ a tiny paragraph appeared.'
+    result=reading(source)
+    event,=events(result)
+    assert event['source']=='fourteenth day of August 190‒'
+    assert selected(event)['fields']=={'month':'8','day':'14','year':None,'year_prefix':'190'}
+    assert speech(result)==source.replace('190‒','nineteen-oh-something')
+    assert speech(plan(markdown(source.encode()),rule_revision='faithful-147'))==source
+    assert speech(reading('August 14, 198‒ was hot.'))=='August fourteenth, nineteen-eighty-something was hot.'
+    assert speech(reading('The twenty-first of August 191‒ was hot.'))=='The twenty-first of August nineteen-ten-something was hot.'
+    for text in ('Sheet 190‒ was torn.', 'On 14 August 190‒195 years were counted.',
+                 'On 31 April 190‒ it rained.', 'On 14st August 190‒ it rained.',
+                 'The file reads `14 August 190‒`.', 'On August 14, 190—he stopped.'):
+        assert 'something' not in speech(reading(text))
+
+
+def test_qa_accepts_masked_year_notation_only_when_the_date_reading_matches():
+    expected='On the fourteenth day of August nineteen-oh-something a tiny paragraph appeared.'
+    for prefix in ('190 something', '19...oh, something', 'nineteen oh something'):
+        heard=f'On the 14th day of August {prefix}, a tiny paragraph appeared.'
+        assert comparison_tokens(notation_observation(expected,heard))==comparison_tokens(expected)
+    for text in ('14th day of August 1900', '14th day of August 1900 something',
+                 '14th day of August 191 something', '14th day of August nineteen oh',
+                 '15th day of August 190 something', '14th day of July 190 something'):
+        heard=f'On the {text}, a tiny paragraph appeared.'
+        assert comparison_tokens(notation_observation(expected,heard))!=comparison_tokens(expected)
+
+
+@pytest.mark.parametrize(('expected','heard','changed'),[
+    ('They can tell anyone a word about it.', 'They can tell any one a word about it.',
+     'They can tell any two a word about it.'),
+    ('Every one now turned out his pockets.', 'Everyone now turned out his pockets.',
+     'Everyone turned out his pockets.'),
+    ('I know a firstrate yearling when I see one.', 'I know a first-rate yearling when I see one.',
+     'I know a second-rate yearling when I see one.'),
+    ('There were twoscore detectives within call.', 'There were two score detectives within call.',
+     'There were three score detectives within call.'),
+    ('He played with the penholder on the desk.', 'He played with the pen holder on the desk.',
+     'He played with the pen on the desk.'),
+    ('The motorcar was already outside.', 'The motor car was already outside.',
+     'The motor car was outside.'),
+    ('The artilleryman made a rush for it.', 'The artillery man made a rush for it.',
+     'The artillerymen made a rush for it.'),
+    ('The artillerymen held their ground.', 'The artillery men held their ground.',
+     'The artillery man held their ground.'),
+    ('We saw an iron-work railing.', 'We saw an ironwork railing.',
+     'We saw an iron railing.'),
+    ('Send the plainclothes officer here.', 'Send the plain clothes officer here.',
+     'Send the officer here.'),
+    ('Close the portcullis now.', 'Close the port cullis now.',
+     'Close the port now.'),
+])
+def test_qa_matches_attested_compound_spacing_at_the_same_spoken_site(expected,heard,changed):
+    words=comparison_tokens(expected)
+    assert comparison_tokens(notation_observation(expected,heard))==words
+    assert comparison_tokens(notation_observation(expected,changed))!=words
+    assert comparison_tokens(notation_observation(heard,expected))==comparison_tokens(heard)
+
+
+def test_qa_does_not_align_compounds_at_a_different_site_or_in_an_identifier():
+    expected='Both came forward. They would speak to anyone next.'
+    assert 'any one' in notation_observation(expected,'They would speak to any one first.')
+    exact='Copy penholder_notes from the table.'
+    heard='Copy pen holder notes from the table.'
+    assert comparison_tokens(notation_observation(exact,heard))!=comparison_tokens(exact)
+    assert notation_observation('Open the motorcar.json report.', 'Open the motor car.json report.')==(
+        'Open the motor car.json report.')
+    assert notation_observation('Select asset.motorcar from the menu.', 'Select asset.motor car from the menu.')==(
+        'Select asset.motor car from the menu.')
+    assert notation_observation('The lookout spoke.', 'The look out spoke.')=='The look out spoke.'
+
+
+def test_qa_resolves_the_same_spoken_adverb_in_a_reporting_phrase():
+    for source,raw in (
+        ('asked Terry hoarsely,','asked Terry Horsley.'),
+        ('“I heard you,” she answered hoarsely.','I heard you. She answered Horsley.'),
+        ('Horsley turned, then asked Terry hoarsely.','Horsley turned then asked Terry Horsley.'),
+    ):
+        assert comparison_tokens(notation_observation(source,raw))==comparison_tokens(source)
+
+
+def test_qa_preserves_a_changed_word_and_an_actual_horsley_name():
+    for source,raw in (
+        ('asked Terry hoarsely,','asked Terry harshly.'),
+        ('asked Terry hoarsely,','asked Terry Harshley.'),
+        ('asked Terry hoarsely,','Terry Horsley.'),
+        ('asked Terry hoarsely,','asked Larry Horsley.'),
+        ('asked Terry hoarsely,','asked Terry Horsley, then stopped.'),
+        ('Only Horsley answered.','Only Huxley answered.'),
+        ('The word hoarsely is printed here.','The word Horsley is printed here.'),
+    ):
+        assert notation_observation(source,raw)==raw
+
+
 def test_qa_holds_a_lost_measurement_instruction_at_matching_date_and_fraction():
     exact='The hearing is scheduled for April third. Add one quarter cup of water.'
     assert 'measurement_instruction' in critical(exact,'The hearing is scheduled for April 3rd and one quarter cup of water.')
@@ -537,6 +644,36 @@ def test_compound_expressions_own_their_operands_and_units():
     assert 'math_or_unit' in critical('The panel measures ten by twenty centimeters.','The panel measures ten to twenty centimeters.')
     assert 'math_or_unit' not in critical('The panel measures ten by twenty centimeters.','The panel measures 10 x 20 cm.')
     assert 'math_or_unit' in critical('The panel measures ten by twenty centimeters.','The panel measures 10 x 20 mm.')
+
+
+def test_percentage_ranges_preserve_both_printed_endpoints():
+    source = 'A 20-25% boost. A 3.5 – 4.25% margin. The rate was 8%.'
+    doc = markdown(source.encode())
+    current = plan(doc)
+    assert speech(current) == ('A twenty to twenty five percent boost. '
+                               'A three point five to four point two five percent margin. The rate was eight percent.')
+    pairs = events(current)[:2]
+    assert [event['source'] for event in pairs] == ['20-25%','3.5 – 4.25%']
+    assert [selected(event)['fields'] for event in pairs] == [
+        {'start':'20','end':'25','scale':'percent'},
+        {'start':'3.5','end':'4.25','scale':'percent'},
+    ]
+    for event in pairs:
+        first,last = event['expression_span']
+        assert source[first:last] == event['source']
+    old = plan(doc, rule_revision='faithful-373')
+    assert 'two zero dash two five%' in speech(old)
+    assert plan(doc,old['policy'],rule_revision='faithful-373') == old
+
+
+def test_percentage_range_preserves_literal_arithmetic_and_identifier_context():
+    assert speech(reading('Calculate 20-25%.')) == 'Calculate twenty minus twenty five percent.'
+    assert speech(reading('Enter exactly 20-25%.')) == 'Enter exactly 20-25%.'
+    assert speech(reading('The code is 20-25%.')) == 'The code is 20-25%.'
+    assert speech(reading('The value is `20-25%`.')) == 'The value is 20-25%.'
+    for text in ('If 20-25% = x, solve for x.','The expression includes 20-25% 7.',
+                 'The rate is 20-25‰.','The rate is −20-25%.','The display reads 10–20-25%.'):
+        assert all(selected(event)['kind'] != 'percentage_range' for event in events(reading(text)))
 
 
 def test_quote_and_table_conventions_are_scoped_to_their_source():
@@ -953,3 +1090,42 @@ def test_opening_clock_reads_temporal_clauses_and_retains_other_colon_roles():
     assert selected(events(reading('The ratio was 7:43.'))[0])['kind']=='ratio'
     assert selected(events(reading('Elapsed time: 07:43.'))[0])['kind']=='duration'
     assert speech(reading('Type `At 7:43, stay close.` exactly.'))=='Type At 7:43, stay close. exactly.'
+
+
+@pytest.mark.parametrize('source,spoken,surface',[
+    ('The notice said at about 4:30 o’clock in the afternoon.',
+     'The notice said at about four thirty o’clock in the afternoon.','4:30'),
+    ("At 4:00 o'clock, the doors opened.","At four o'clock, the doors opened.",'4:00'),
+    ('She came at 11:42 in the morning.','She came at eleven forty two in the morning.','11:42'),
+    ('The edition was released at 4:40\u00a0p.m. Then we left.',
+     'The edition was released at four forty P M. Then we left.','4:40\u00a0p.m.'),
+    ('She came at 8:09\u202fp.\u00a0m. and waited.','She came at eight oh nine P M and waited.','8:09\u202fp.\u00a0m.'),
+    ('Launch was 9:32:01\u00a0a.m. EDT.','Launch was nine thirty two and one second A M EDT.','9:32:01\u00a0a.m.'),
+])
+def test_authorial_clock_words_and_nonbreaking_meridiem(source, spoken, surface):
+    result = reading(source)
+    clock, = events(result)
+    assert clock['source']==surface and selected(clock)['kind']=='clock_time'
+    assert speech(result)==spoken and result['decisions'][0]['source']==source
+    assert not critical(spoken,source)
+
+
+def test_clock_expansion_preserves_pinned_plans_and_other_colon_roles():
+    doc = markdown('Wait until 4:40\u00a0p.m. or meet at about 4:30 o’clock in the afternoon.'.encode())
+    old = plan(doc,rule_revision='faithful-141')
+    assert speech(old) == 'Wait until four colon four zero p.m. or meet at about four colon three zero o’clock in the afternoon.'
+    assert old['policy']['context_implementation']=='4ca1874755f46cc9672d9273d62c6e9945ea2bcbfabf8d5e7d26fbb414cbaf51'
+    assert plan(doc,old['policy'],rule_revision='faithful-141')['plan_sha256']==old['plan_sha256']
+    assert selected(events(reading('The ratio was 4:30 o’clock in the display.'))[0])['kind']=='ratio'
+    assert selected(events(reading('Elapsed time: 04:30 in the afternoon.'))[0])['kind']=='duration'
+    assert speech(reading('Type `4:40\u00a0p.m.` exactly.'))=='Type 4:40 p.m. exactly.'
+
+
+def test_clock_comparison_keeps_minutes_seconds_and_meridiem():
+    expected = 'Launch was nine thirty two and twenty six seconds A M EDT.'
+    observed = 'Launch was 9:32:26\u00a0a.m. EDT.'
+    assert comparison_tokens(expected)==comparison_tokens(observed)
+    assert not critical(expected,observed)
+    assert 'quantity' in critical(expected,observed.replace(':32',':33'))
+    assert 'quantity' in critical(expected,observed.replace(':26',':25'))
+    assert 'math_or_unit' in critical(expected,observed.replace('a.m.','p.m.'))

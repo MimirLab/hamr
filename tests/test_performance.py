@@ -28,6 +28,27 @@ def plan_source(tmp_path,text,performance_mode='experimental',**overrides):
     return planner.plan(inspect(source),{'performance':performance_mode,**overrides})
 
 
+@pytest.mark.parametrize('source',[WHISPER,SIGH])
+def test_pinned_direction_without_speech_keeps_saved_words_request_and_history(tmp_path,source):
+    from copy import deepcopy
+
+    original=plan_source(tmp_path,source)
+    assert performance.bind(original,IDENTITY,VOICE)
+    previous={u['performance_candidate']['id']:deepcopy(u) for u in original['utterances']
+              if u.get('performance')}
+    assert previous
+    for unit in previous.values():unit['performance'].pop('speech',None)
+    retained=deepcopy(previous)
+    replay=plan_source(tmp_path,source)
+    assert performance.bind(replay,IDENTITY,VOICE,previous=previous)
+    assert [u['text'] for u in replay['utterances']]==[u['text'] for u in original['utterances']]
+    assert [performance.request(u) for u in replay['utterances']]==[
+        performance.request(u) for u in original['utterances']]
+    assert [performance.request_identity(u) for u in replay['utterances']]==[
+        performance.request_identity(u) for u in original['utterances']]
+    assert previous==retained
+
+
 def test_planner_owns_literal_events_and_attributed_direction_without_shortening_sentence(tmp_path):
     result=plan_source(tmp_path,f'# Scene\n\n[sigh]\n\n“I thought we had more time,” she said.\n\n{WHISPER}\n\n'
                        '“Try again!” she shouted.\n\n“Perhaps tomorrow,” she said through tears.\n\n'
@@ -879,6 +900,81 @@ def test_markdown_pronoun_emphasis_reaches_the_default_request(tmp_path,monkeypa
     assert 'Stress the word you' in performance.request(unit)[1]['instruction']
 
 
+@pytest.mark.parametrize('report,recipe',[('asked','contrastive_emphasis'),('whispered','whisper')])
+def test_full_cast_preserves_emphasis_on_the_exact_owned_quote(tmp_path,monkeypatch,report,recipe):
+    monkeypatch.setattr(performance.sys,'platform','linux')
+    path=tmp_path/'book.md'
+    path.write_text(f'“Is that the way *you* manage?” Alice {report}.',encoding='utf-8')
+    doc=inspect(path)
+    current=planner.plan(doc,{'full_cast':{}})
+    saved=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-163')
+    introduced=planner.plan(doc,{'full_cast':{}},rule_revision='faithful-164')
+    assert {**introduced['full_cast'],'identity_revision':saved['full_cast']['identity_revision']}==saved['full_cast']
+    assert [(u['text'],u['cast']['speaker']) for u in current['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in introduced['utterances']]
+    assert any(e['kind']=='typographic_emphasis'
+               for e in introduced['utterances'][0]['performance_candidate']['evidence'])
+    actor,narrator = current['utterances']
+    assert actor['text']=='“Is that the way you manage?”' and actor['cast']['label']=='Alice'
+    assert narrator['text']==f'Alice {report}.' and narrator['cast']['speaker']=='narrator'
+    assert 'performance_candidate' not in narrator
+    assert all(evidence['kind']!='typographic_emphasis'
+               for evidence in saved['utterances'][0].get('performance_candidate',{}).get('evidence',[]))
+    cue = actor['performance_candidate']
+    assert cue['recipe']==recipe and cue['speech']==actor['text']
+    mark = next(row for row in cue['evidence'] if row['kind']=='typographic_emphasis')
+    assert mark['speaker']==actor['cast']['speaker']
+    block = next(block for block in doc.blocks if block.id==mark['block'])
+    assert block.source[slice(*mark['target_span'])]=='you'
+    voice = {'name':'Fixture voice','reference_sha256':'a'*64,'transcript':'I have an answer.'}
+    assert performance.bind(current,pinned_linux_profile('vulkan-q8'),voice)
+    speech,direction = performance.request(actor)
+    assert speech==actor['text'] and 'word you' in direction['instruction']
+    off = planner.plan(doc,{'full_cast':{},'performance':'off'})
+    assert not any(unit.get('performance_candidate') for unit in off['utterances'])
+
+
+@pytest.mark.parametrize('style',['marked_word','all_italic','partial_word','upright'])
+def test_native_pdf_projects_only_usable_typography_onto_the_actor(tmp_path,monkeypatch,style):
+    from reportlab.pdfgen import canvas
+    from audiobook import pdf_geometry
+
+    path = tmp_path/'book.pdf'
+    page = canvas.Canvas(str(path),invariant=True)
+    line = page.beginText(60,740)
+    if style in ('marked_word','partial_word'):
+        line.setFont('Times-Roman',12)
+        line.textOut('"Is that the way ')
+        line.setFont('Times-Italic',12)
+        line.textOut('you' if style=='marked_word' else 'yo')
+        line.setFont('Times-Roman',12)
+        line.textOut(('' if style=='marked_word' else 'u')+' manage?" Alice asked.')
+    else:
+        line.setFont('Times-Italic' if style=='all_italic' else 'Times-Roman',12)
+        line.textOut('"Is that the way you manage?" Alice asked.')
+    page.drawText(line)
+    page.save()
+    doc = inspect(path)
+    block, = doc.blocks
+    glyph_marks = block.locator.get('pdf_font_styles',[])
+    assert [row['source'] for row in glyph_marks]=={
+        'marked_word':['you'],'all_italic':[block.source],'partial_word':['yo'],'upright':[]}[style]
+    result = planner.plan(doc,{'full_cast':{}})
+    actor,narrator = result['utterances']
+    assert [actor['text'],narrator['text']]==['"Is that the way you manage?"','Alice asked.']
+    assert actor['cast']['label']=='Alice' and narrator['cast']['speaker']=='narrator'
+    assert ('performance_candidate' in actor)==(style=='marked_word')
+    assert 'performance_candidate' not in narrator
+    old = planner.plan(doc,{'full_cast':{}},rule_revision='faithful-164')
+    assert not any(unit.get('performance_candidate') for unit in old['utterances'])
+    if style=='marked_word':
+        mark, = actor['performance_candidate']['evidence']
+        assert block.source[slice(*mark['target_span'])]=='you'
+    monkeypatch.setattr(pdf_geometry,'italic_glyph_spans',lambda *args:[])
+    baseline, = inspect(path).blocks
+    assert baseline.id==block.id and baseline.source==block.source
+
+
 @pytest.mark.parametrize('text',[
     '“Did you read *It* yesterday?” she asked.',
     '“Did *you*nger soldiers see you before dark?” she asked.',
@@ -1272,13 +1368,16 @@ def test_saved_041_plan_binds_its_original_directions_after_setup(tmp_path,monke
 def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp_path):
     received=[]
     reference=tmp_path/'voice.wav'
-    reference.write_bytes(b'fixture waveform identity')
-    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),'transcript':'Fixture.'}
+    original=b'fixture waveform identity'
+    reference.write_bytes(original)
+    voice={'reference':str(reference),'reference_sha256':digest(original),'transcript':'Fixture.'}
 
     class Client:
         @contextmanager
         def stream(self,method,endpoint,*,data,files):
-            received.append((dict(data),files['ref_audio'][1].read()))
+            if 'instruction' in data:
+                reference.write_bytes(b'reference changed before multipart serialization')
+            received.append((dict(data),files['ref_audio'][1]))
             yield self
         status_code=200
         headers={'x-sample-rate':str(RATE),'x-sample-format':'s16le'}
@@ -1292,10 +1391,17 @@ def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp
     _,base=engine.speech('A short control.',voice)
     _,directed=engine.speech('A short control.',voice,instruction='Use a quiet voice.')
     assert 'instruction' not in received[0][0] and received[1][0]['instruction']=='Use a quiet voice.'
-    assert received[0][1]==received[1][1]==reference.read_bytes()
+    assert received[0][1]==received[1][1]==original
     assert received[0][0]['ref_text']==received[1][0]['ref_text']==voice['transcript']
     assert received[1][0]['cfg_scale']=='1' and directed['request_sha256']!=base['request_sha256']
     assert directed['request_sha256']==key(directed['request'])
+    assert directed['request']['reference_audio_sha256']==digest(received[1][1])
+    with pytest.raises(backend.Error,match='Saved voice reference changed'):
+        engine.speech('A short control.',voice)
+    reference.unlink()
+    with pytest.raises(backend.Error,match='Saved voice reference is missing'):
+        engine.speech('A short control.',voice)
+    assert len(received)==2
 
 
 class FakeEngine:
@@ -1398,6 +1504,104 @@ def test_queue_binds_preview_and_render_to_same_directed_request(tmp_path,monkey
     saved=store.get(job['id'])
     clip=jobs.valid_clip(store,jobs.clip_key(saved['plan']['utterances'][0],saved))
     assert clip['control_request']==preview
+    def unnecessary_engine(*args,**kwargs):
+        pytest.fail('Preview must reuse the exact cached recording without loading Breeze.')
+    monkeypatch.setattr(jobs,'Engine',unnecessary_engine)
+    assert cli.main(['--home',str(store.root),'preview',job['id'],'--utterance',request,'--json'])==0
+    reused=json.loads(capsys.readouterr().out)
+    assert reused['cached_recording'] and reused['receipt']['sha256']==clip['sha256']
+
+
+def test_passage_preview_preserves_prior_recordings(tmp_path, monkeypatch, capsys):
+    store, job = queued(tmp_path, SIGH + '\n\n# Later\n\nThe room was quiet.')
+    first, *_, second = (unit['id'] for unit in job['plan']['utterances'])
+    command = ['--home', str(store.root), 'preview', job['id'], '--json', '--utterance']
+    tone = TONE
+
+    class Engine(FakeEngine):
+        def speech(self, text, voice, **options):
+            _, receipt = super().speech(text, voice, **options)
+            return tone, {**receipt, **backend.validate_pcm(tone)[1]}
+
+    monkeypatch.setattr(jobs, 'Engine', Engine)
+
+    def audition(unit):
+        assert cli.main([*command, unit]) == 0
+        result = json.loads(capsys.readouterr().out)
+        path = Path(result['preview'])
+        audio = path.read_bytes()
+        assert result['audio_sha256'] == digest(audio)
+        return path, audio
+
+    legacy = store.path(job) / 'preview.wav'
+    legacy.write_bytes(b'previous audition')
+    original, original_audio = audition(first)
+    other, other_audio = audition(second)
+    assert original != other
+    tone = TONE + TONE
+    retake, retake_audio = audition(first)
+    assert retake_audio != original_audio and retake != original
+    assert audition(first) == (retake, retake_audio)
+    assert original.read_bytes() == original_audio
+    assert other.read_bytes() == other_audio
+    assert legacy.read_bytes() == b'previous audition'
+    assert len(list(store.path(job).glob('preview-*.wav'))) == 3
+
+
+@pytest.mark.parametrize('mode', ['continued_dialogue','narration_context'])
+def test_book_preview_and_saved_comparison_follow_the_render_timing_path(tmp_path,monkeypatch,capsys,mode):
+    from audiobook import continued_dialogue,narration_retake
+
+    store,job=queued(tmp_path)
+    unit=job['plan']['utterances'][0]
+    bound={'binding':'a'*64,'side':0}
+    renderer = narration_retake if mode=='narration_context' else continued_dialogue
+    timed_pcm = TONE + TONE
+    calls = []
+
+    def timed(store,bound_job,option,synthesize):
+        assert option is bound
+        calls.append(bound_job['id'])
+        return timed_pcm,{**backend.validate_pcm(timed_pcm)[1],mode:{'binding':bound['binding']}}
+
+    monkeypatch.setattr(renderer,'selection',lambda j,u:bound if u['id']==unit['id'] else None)
+    monkeypatch.setattr(renderer,'render',timed)
+    command=['--home',str(store.root),'preview',job['id'],'--utterance',unit['id'],'--json']
+    assert cli.main(command)==0
+    preview=json.loads(capsys.readouterr().out)
+    assert not preview['cached_recording']
+    assert preview['receipt'][mode]['binding']==bound['binding']
+    binding = preview['source_binding']
+    assert binding['source_sha256']==job['document']['source_sha256']
+    assert binding['source_blocks']==unit['sources']
+    assert binding['book_clip_key']==preview['clip_key']
+    assert binding['backend_sha256']==preview['backend_sha256']
+    assert not list((store.root/'clips').iterdir())
+    assert store.get(job['id'])==job
+
+    controls=tmp_path/'compares.json'
+    writejson(controls,{'Saved':{}})
+    assert cli.main([*command,'--compare',str(controls)])==0
+    comparison=json.loads(capsys.readouterr().out)
+    saved_manifest=loadjson(Path(comparison['manifest']))
+    assert saved_manifest['source_binding']==binding
+    [audition]=saved_manifest['takes']
+    assert not audition['cached_recording'] and audition['book_clip_key']==preview['clip_key']
+    assert audition['receipt']['sha256']==preview['receipt']['sha256']
+    assert len(calls)==2 and not list((store.root/'clips').iterdir())
+    assert store.get(job['id'])==job
+
+    jobs.render(store,job['id'],max_new_takes=1)
+    saved=store.get(job['id'])
+    clip=saved['clips'][unit['id']]
+    assert clip==preview['clip_key'] and len(calls)==3
+    assert jobs.valid_clip(store,clip)['sha256']==preview['receipt']['sha256']
+    assert cli.main([*command,'--compare',str(controls)])==0
+    comparison=json.loads(capsys.readouterr().out)
+    [audition]=loadjson(Path(comparison['manifest']))['takes']
+    assert audition['cached_recording'] and comparison['reused_takes']==1
+    assert audition['receipt']['sha256']==preview['receipt']['sha256']
+    assert len(calls)==3
 
 
 def test_preview_comparison_preserves_book_and_records_each_effective_request(tmp_path, monkeypatch, capsys):
@@ -1445,6 +1649,143 @@ def test_preview_comparison_preserves_book_and_records_each_effective_request(tm
         assert digest(wav.read_bytes()) == take['audio_sha256']
         with wave.open(str(wav), 'rb') as audio:
             assert audio.readframes(audio.getnframes()) == TONE
+
+
+def test_adopt_audition_keeps_the_exact_cross_backend_take_through_qa(tmp_path,monkeypatch,capsys):
+    from audiobook import cast_dossier_repair, passage_audition, preview_compare
+
+    store, job = queued(tmp_path,'The lantern lit the stairs.')
+    job['voice'] = {**VOICE,'reference_sha256':'b'*64}
+    job['backend'] = IDENTITY
+    job['audio_gate'] = False
+    store.save(job)
+    unit,neighbor = job['plan']['utterances']
+
+    class AuditionEngine(FakeEngine):
+        def speech(self,text,voice,**options):
+            pcm,receipt = backend.validate_pcm(TONE+TONE)
+            request = {'transport':'fixture','fields':{'text':text},'reference_audio_sha256':voice['reference_sha256']}
+            return pcm,{**receipt,'actual_device':'CPU','request':request,'request_sha256':key(request)}
+
+    monkeypatch.setattr(preview_compare,'Engine',AuditionEngine)
+    manifest = Path(preview_compare.audition(store,job,unit,{'Chosen':{'seed':43}})['manifest'])
+    trial = loadjson(manifest)
+    [take] = trial['takes']
+    produced_wav = manifest.with_name(take['file'])
+    saved_wav = produced_wav.read_bytes()
+    original_backend = key(job['backend'])
+    job['backend'] = {**IDENTITY,'profile':'fixture-gpu'}
+    store.save(job)
+    monkeypatch.setattr(jobs,'Engine',FakeEngine)
+    old = jobs.render(store,job['id'])
+    old_file = Path(old['output'])/'book.m4b'
+    old_hash = digest(old_file.read_bytes())
+    job = store.get(job['id'])
+    other_clip = job['clips'][neighbor['id']]
+    old_clip = job['clips'][unit['id']]
+    command = ['--home',str(store.root),'repair',job['id'],'--json',
+               '--adopt-audition',str(manifest),'--take','Chosen','--expect-revision',str(job['revision'])]
+
+    produced_wav.write_bytes(saved_wav+b'changed')
+    assert cli.main(command)==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='audition_manifest'
+    assert store.get(job['id'])==job
+    produced_wav.write_bytes(saved_wav)
+
+    modified = {**trial,'source_binding':{**trial['source_binding'],'speaker':'another actor'}}
+    other_manifest = manifest.with_name(key(modified)+'.json')
+    writejson(other_manifest,modified)
+    bad_scope = [str(other_manifest) if arg==str(manifest) else arg for arg in command]
+    assert cli.main(bad_scope)==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='audition_scope'
+    assert store.get(job['id'])==job
+
+    assert cli.main(command)==0
+    applied = json.loads(capsys.readouterr().out)['adopted_audition']
+    saved = store.get(job['id'])
+    clip = applied['clip_key']
+    assert clip!=old_clip and saved['clips'][neighbor['id']]==other_clip
+    assert saved['plan']==job['plan'] and saved['revision']==job['revision']+1
+    assert passage_audition.preserves_plan(saved)
+    assert applied['producer']['backend_sha256']==original_backend!=key(saved['backend'])
+    assert applied['pcm_sha256']==digest(TONE+TONE)
+    assert jobs.valid_take(store,saved,unit,clip)['backend_sha256']==original_backend
+    assert cli.main(command)==2
+    assert json.loads(capsys.readouterr().out)['error']['code']=='revision_changed'
+    assert cli.main([*command[:-1],str(saved['revision'])])==0
+    capsys.readouterr()
+    assert store.get(job['id'])==saved
+
+    def unexpected_engine(*args,**kwargs):
+        pytest.fail('The selected audition and its neighbors must render from saved PCM.')
+
+    monkeypatch.setattr(jobs,'Engine',unexpected_engine)
+    produced_wav.unlink()
+    (store.root/'clips'/clip/'audio.pcm').unlink()
+    with monkeypatch.context() as frozen:
+        frozen.setattr(cast_dossier_repair,'pending_refresh',unexpected_engine)
+        frozen.setattr(jobs,'bind_speech',unexpected_engine)
+        assert cli.main(['--home',str(store.root),'resume',job['id'],'--no-synthesis','--json'])==3
+        held = json.loads(capsys.readouterr().out)
+    assert held['status']=='needs_review' and not jobs.final_path(saved).exists()
+    assert (store.root/'clips'/clip/'audio.pcm').read_bytes()==TONE+TONE
+
+    def disagreement(store,job,utterances,python,model):
+        rows,identity,metadata = observation(store,job,utterances,python,model)
+        for row in rows:
+            if row['utterance']==unit['id']:
+                row['text'] = 'The lantern did not light the stairs.'
+                row['segments'][0]['text'] = row['text']
+        return rows,identity,metadata
+
+    monkeypatch.setattr(pipeline.qa_cache,'observer_identity',lambda *args:{'model_files':{}})
+    with monkeypatch.context() as changed:
+        changed.setattr(pipeline.qa_cache,'observe',disagreement)
+        checked = pipeline.run(store,job['id'],Path('/unused'),Path('/unused'),max_new_takes=0)
+    assert checked['status']=='needs_review'
+    assert jobs.clip_key(unit,store.get(job['id']))==clip
+    assert not store.get(job['id']).get('automatic_retakes')
+
+    monkeypatch.setattr(pipeline.qa_cache,'observe',observation)
+    qa.check(store,job['id'],Path('/unused'),Path('/unused'),require_review=True)
+    finished = jobs.render(store,job['id'],allow_synthesis=False)
+    assert finished['status']=='ready'
+    output = Path(finished['output'])
+    assert output!=old_file.parent and digest(old_file.read_bytes())==old_hash
+    [record] = loadjson(output/'report.json')['adopted_auditions']
+    assert record==applied
+    assert jobs.verify_publication(output,store.get(job['id']))
+
+    jobs.repair(store,job['id'],retake=unit['id'])
+    latest = store.get(job['id'])
+    assert not latest['audition_selections']
+    assert not passage_audition.preserves_plan(latest)
+    assert jobs.clip_key(latest['plan']['utterances'][0],latest)!=clip
+    assert jobs.clip_key(latest['plan']['utterances'][1],latest)==other_clip
+    assert passage_audition.recording_path(store,saved,applied['pcm_sha256']).is_file()
+
+
+def test_archived_audition_keeps_its_reported_producer_and_rejects_changed_evidence(tmp_path):
+    from audiobook.passage_audition import producer_for
+
+    span = {'block':'first','start':10,'end':28}
+    words = 'The lantern shone.'
+    raw = {'sha256':digest(TONE),'request':{'reference_audio_sha256':'b'*64},'actual_device':'CPU'}
+    raw['request_sha256'] = key(raw['request'])
+    original = {'status':'complete','backend_profile':'cpu-q4','takes':{'A':{
+        'pcm_sha256':raw['sha256'],'request':raw['request'],'request_sha256':raw['request_sha256'],
+        'device':'CPU','words':words,'reading':span}}}
+    data = json.dumps(original).encode()
+    checksum = digest(data)
+    path = tmp_path/(checksum+'.archive.json')
+    path.write_bytes(data)
+    report = {'expected_words':words,'source_binding':{'reading_parts':[span]}}
+    take = {'receipt':raw,'archived_take':{'report_sha256':checksum,'id':'A'}}
+    expected = {'backend_sha256':None,'profile':'cpu-q4','device':'CPU','archive_receipt_sha256':checksum}
+    assert producer_for(report,take,tmp_path/'comparison.json')==expected
+    path.write_bytes(data+b' ')
+    with pytest.raises(backend.Error,match='original producer receipt'):
+        producer_for(report,take,tmp_path/'comparison.json')
 
 
 def test_preview_comparison_recovers_only_verified_takes_after_interruption(tmp_path, monkeypatch, capsys):

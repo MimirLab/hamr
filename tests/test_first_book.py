@@ -121,17 +121,21 @@ def test_open_uses_automatically_selected_fluid_for_publication(tmp_path,capsys,
     source.write_text('A quiet bird waited on an old oak branch.')
     store,job=prepared(tmp_path,source)
     (store.root/'settings.json').write_text('{}')
-    whisper=tmp_path/'whisper'
-    whisper.mkdir()
-    for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
-        (whisper/name).touch()
+    whisper,confirming=(tmp_path/'whisper',tmp_path/'confirming')
+    for model in (whisper,confirming):
+        model.mkdir()
+        for name in ('model.bin','config.json','tokenizer.json','vocabulary.txt'):
+            (model/name).touch()
     writejson(store.root/'speech-checks.json',{
         'schema_version':1,'requested_profile':'auto','python':sys.executable,
-        'model':str(whisper),'second_model':str(whisper),'fluid':{
+        'model':str(whisper),'second_model':str(confirming),'fluid':{
             'profile':'fluid-int8','python':sys.executable,'model':str(tmp_path),
             'lock_sha256':filehash(asr_fluid.LOCK)}})
     monkeypatch.setattr(asr_fluid,'memory_available',lambda:8*1024**3)
     monkeypatch.setattr('audiobook.pipeline.memory_available',lambda:8*1024**3)
+    from audiobook.checks_setup import observer
+    assert observer(store)[2]==confirming
+    assert observer(store,use_second=False)[2] is None
     monkeypatch.setattr(cli,'create',lambda *args,**kwargs:jobs.summary(store,job))
     monkeypatch.setattr(asr_fluid.Recipe,'identity',lambda self:{'profile':'fluid-int8',
         'model_files':{},'model_sha256':'fluid-weights','device':'cpu','compute_type':'int8-weights'})
@@ -337,10 +341,24 @@ def test_repair_and_review_reject_stale_revision(tmp_path, capsys):
 
 
 def test_automation_discovery_and_completion_do_not_create_state(tmp_path, capsys):
+    from audiobook.core import Error
+
     home = tmp_path / 'unused'
     result = invoke(home, capsys, 'agent', 'capabilities')
     assert 'open' in result['cli']['commands']
     assert result['cli']['commands']['setup']['arguments']
+    controls = result['expressive_narration']['instruction_guidance']
+    assert controls['field']=='cfg_scale' and controls['allowed_values']==[1,2,2.5,3]
+    assert controls['serial_above']==1 and controls['serial_parallel']==1
+    for value in controls['allowed_values']:
+        performance.validate_guidance(value,controls['serial_parallel'])
+        if value>controls['serial_above']:
+            with pytest.raises(Error,match='serial audition'):
+                performance.validate_guidance(value,2)
+        else:
+            performance.validate_guidance(value,2)
+    with pytest.raises(Error,match='Choose Breeze guidance'):
+        performance.validate_guidance(4)
     assert not home.exists()
     for shell in ('bash', 'zsh', 'fish'):
         assert cli.main(['--home', str(home), 'completion', shell]) == 0

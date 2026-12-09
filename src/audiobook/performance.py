@@ -14,6 +14,7 @@ from .source_math import MATH_SPANS
 from .source_passages import Continuation, SourcePassages, legacy_prose_scope
 
 MODES = ('auto', 'off', 'experimental')
+INSTRUCTION_GUIDANCE = (1, 2, 2.5, 3)
 CONTEXT_VERSION = 36
 RULES_FILE = Path(__file__).with_name('performance_rules.json')
 CATALOG_FILE = Path(__file__).with_name('catalog.json')
@@ -119,7 +120,7 @@ def validated_frame_guidance(value):
 
 
 def validate_guidance(value, parallel=1):
-    if type(value) not in (int, float) or value not in (1, 2, 2.5, 3):
+    if type(value) not in (int, float) or value not in INSTRUCTION_GUIDANCE:
         raise Error('speech_guidance', 'Choose Breeze guidance of 1, 2, 2.5, or 3.')
     if value != 1 and parallel != 1:
         raise Error('speech_guidance', 'Stronger guidance needs a serial audition.')
@@ -1094,6 +1095,16 @@ def add_structural_directions(units, by_id, decisions, occurrences, disabled, di
     return count
 
 
+def candidate_summary(mode, candidates, registry_sha, *, context_version, automatic_prose):
+    summary = {'mode':mode, 'bound':not candidates, 'candidates':candidates,
+               'active':0, 'registry_sha256':registry_sha}
+    if mode=='auto' and automatic_prose:
+        summary['automatic_scope'] = 'prose'
+    if context_version>=2:
+        summary['context_version'] = context_version
+    return summary
+
+
 def annotate(plan, document, *, automatic_prose=True, context_version=None, passages=None, formula_blocks=None):
     """Recognize cues only when the compiled request has one demonstrable owner."""
     mode = plan['policy'].get('performance', 'auto')
@@ -1469,12 +1480,8 @@ def annotate(plan, document, *, automatic_prose=True, context_version=None, pass
         candidates += apply_passage_instructions(plan['utterances'], instructions, by_id,
                                                 document.source_sha256, registry_sha, registry['schema_version'])
     if full_delivery or candidates or 'performance' in plan['policy']:
-        plan['performance'] = {'mode':mode, 'bound':not candidates, 'candidates':candidates,
-                               'active':0, 'registry_sha256':registry_sha}
-        if expressive_default:
-            plan['performance']['automatic_scope'] = 'prose'
-        if modern_context:
-            plan['performance']['context_version'] = version
+        plan['performance'] = candidate_summary(mode,candidates,registry_sha,context_version=version,
+                                                automatic_prose=automatic_prose)
         if document_policy.get('performance',{}).get('tuning'):
             plan['performance']['tuning_state']='active' if tuning else 'inactive'
         if instructions:
@@ -1482,7 +1489,12 @@ def annotate(plan, document, *, automatic_prose=True, context_version=None, pass
 
 
 def candidate_id(source_digest, candidate):
-    identity=[source_digest,candidate['source'],candidate['recipe'],candidate['neutral']]
+    source = candidate['source']
+    if 'parts' in source:
+        # Dialogue grouping is editable semantic evidence. The exact source
+        # occurrence, wording and requested delivery identify a saved decision.
+        source = {**source, 'parts':[{k:v for k,v in part.items() if k!='turn'} for part in source['parts']]}
+    identity=[source_digest,source,candidate['recipe'],candidate['neutral']]
     if tuning:=candidate.get('tuning'):identity.append(tuning)
     if 'passage_instruction' in candidate:
         identity.append(('passage_instruction', candidate['passage_instruction']))
@@ -1495,29 +1507,53 @@ def candidate_id(source_digest, candidate):
     return key(identity)
 
 
+def source_blocks(source):
+    return {part['block'] for part in (*source.get('parts', [source]), *source.get('reading_parts', []))}
+
+
+def rebase_source(source, mapping):
+    if not source_blocks(source) <= mapping.keys():
+        return None
+    if 'parts' in source:
+        return {**source, **{
+            field:[{**part, 'block':mapping[part['block']]} for part in source[field]]
+            for field in ('parts', 'reading_parts') if field in source
+        }}
+    return {**source, 'block':mapping[source['block']]}
+
+
 def rebase(previous, mapping, fallbacks, source_digest):
     rebased = {}
+    redirects = {}
     for unit in previous.values():
         candidate = unit['performance_candidate']
-        source = candidate['source']
-        if source['block'] not in mapping:
+        source = rebase_source(candidate['source'], mapping)
+        if source is None:
             continue
-        new_candidate = {**candidate,'source':{**source,'block':mapping[source['block']]}}
+        new_candidate = {**candidate,'source':source}
         new_id = candidate_id(source_digest,new_candidate)
         new_candidate['id'] = new_id
+        redirects[candidate['id']] = new_id
+        redirects[candidate_id(source_digest,candidate)] = new_id
         new_unit = {**unit,'performance_candidate':new_candidate}
         if 'performance' in unit:
             new_unit['performance'] = {**unit['performance'],'source':new_candidate['source'],'id':new_id}
         rebased[new_id] = new_unit
+    for unit in rebased.values():
+        for field in ('performance_candidate','performance'):
+            if anchor := unit.get(field,{}).get('anchor'):
+                unit[field] = {**unit[field], 'anchor':redirects.get(anchor,anchor)}
     for entry in fallbacks:
         if entry.get('retired_after_reimport'):
             continue
-        source = entry['source']
-        if source['block'] not in mapping:
+        source = rebase_source(entry['source'], mapping)
+        if source is None:
             entry['retired_after_reimport'] = True
             continue
-        entry['source'] = {**source,'block':mapping[source['block']]}
+        entry['source'] = source
         entry['candidate'] = candidate_id(source_digest,entry)
+        if anchor := entry.get('anchor'):
+            entry['anchor'] = redirects.get(anchor,anchor)
     return rebased
 
 
@@ -1553,16 +1589,27 @@ def supports_prose_direction(backend):
             or (platform,profile,revision,archive) in compatible_runtime_archives())
 
 
-def bind(plan, backend, voice, *, fallbacks=(), previous=None):
+def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     """Freeze planned requests once a job has a pinned backend and narrator."""
     summary = plan.get('performance')
     if not summary or summary['bound'] or not backend or not voice:
         return False
+    from . import cuda_speech
+    from .dialogue_identity import for_rules
+
     registry = loadjson(RULES_FILE)
     previous = previous or {}
     current_fallbacks = [entry for entry in fallbacks if not entry.get('retired_after_reimport')]
-    fallback_ids = {entry['candidate'] for entry in current_fallbacks if not entry.get('variant')}
-    instructions_only = {entry['candidate'] for entry in current_fallbacks if entry.get('variant')=='instruction_only'}
+    source_digest = plan.get('full_cast',{}).get('source_sha256')
+    if source_digest:
+        # Read old compound IDs without replacing their recorded history.
+        previous = {**previous, **{candidate_id(source_digest, u['performance_candidate']):u
+                                  for u in previous.values()}}
+    def fallback_id(entry):
+        return (candidate_id(source_digest, entry) if source_digest and 'parts' in entry.get('source',{})
+                else entry['candidate'])
+    fallback_ids = {fallback_id(entry) for entry in current_fallbacks if not entry.get('variant')}
+    instructions_only = {fallback_id(entry) for entry in current_fallbacks if entry.get('variant')=='instruction_only'}
     # A queue created before backend setup still needs to bind its saved direction.
     compatible_registry = summary['registry_sha256'] in (key(registry), *registry.get('compatible_registry_sha256', ()))
     platform = backend.get('runtime_platform',sys.platform)
@@ -1572,10 +1619,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
     backend_target = {'profile':backend.get('profile'),'runtime':backend.get('runtime_revision'),
                       'archive_sha256':archive_sha256,'model_sha256':backend.get('model_sha256'),
                       'platform':platform}
-    reference = key({'reference_sha256':voice['reference_sha256'],'transcript':voice['transcript']}) if (
-        voice.get('reference_sha256') and voice.get('transcript')) else None
-    pinned_direction = compatible_registry and reference is not None and supports_prose_direction(backend)
-    prose = pinned_direction and summary.get('automatic_scope') == 'prose'
+    supported_prose = compatible_registry and supports_prose_direction(backend)
+    cuda_instruction = (compatible_registry and for_rules(plan.get('rule_revision'))>=254
+                        and cuda_speech.matches_pinned_recipe(backend))
     automatic = registry['automatic_directions']
     full_delivery = summary.get('context_version',1)>=3
     settings = backend.get('settings',{})
@@ -1584,27 +1630,37 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
     candidates.sort(key=lambda item:'anchor' in item[1])
     active_ids=set()
     for unit,candidate in candidates:
+        selected_voice = (voices or {}).get(unit.get('cast',{}).get('speaker'),voice)
+        reference = key({'reference_sha256':selected_voice['reference_sha256'],'transcript':selected_voice['transcript']}) if (
+            selected_voice.get('reference_sha256') and selected_voice.get('transcript')) else None
+        pinned_direction = supported_prose and reference is not None
+        prose = pinned_direction and summary.get('automatic_scope') == 'prose'
         cid = candidate['id']
+        legacy_id = None
+        if source_digest and 'reading_parts' in candidate['source']:
+            legacy_source = {k:v for k,v in candidate['source'].items() if k!='reading_parts'}
+            legacy_id = candidate_id(source_digest, {**candidate, 'source':legacy_source})
         schedule = candidate.get('frame_guidance')
         scheduled = schedule is not None
         if scheduled and not (reference and supports_frame_guidance(backend,multiple='windows' in schedule)):
             raise Error('frame_guidance_unavailable', 'This passage needs a voice reference and a backend with frame-local guidance.')
         if candidate.get('narration_instruction') and not supports_narration_conditioning(backend):
             raise Error('narration_conditioning_unavailable','This passage needs a backend with separate narration conditioning.')
-        if cid in fallback_ids:
+        if cid in fallback_ids or legacy_id in fallback_ids:
             unit['performance_state'] = 'neutral_fallback'
             continue
         if (anchor:=candidate.get('anchor')) and anchor not in active_ids:
             unit['performance_state']='anchor_neutral'
             continue
-        if cid in previous:
-            old = previous[cid]
+        if (old := previous.get(cid) or previous.get(legacy_id)) is not None:
             active = old.get('performance')
             unit['performance_state'] = old.get('performance_state','unqualified')
             if active:
-                unit['text'] = active['speech']
-                unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence') if field in candidate}}
-                if cid in instructions_only:
+                # Earlier pinned directions can omit speech. The saved unit
+                # retains the words; synthesis may also contain vocal markers.
+                unit['text'] = active['speech'] if 'speech' in active else old['text']
+                unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence','source','id') if field in candidate}}
+                if cid in instructions_only or legacy_id in instructions_only:
                     use_instruction_only(unit)
                 active_ids.add(cid)
             continue
@@ -1624,8 +1680,15 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
         legacy_direction = candidate.get('instruction') and (recipe in automatic['prose'] or
                             (recipe in automatic['direct_attribution'] and direct_attribution))
         policy_direction = any('policy_cue' in e for e in candidate.get('evidence', ()))
+        scoped_instruction = ('passage_instruction' in candidate or 'scene_score' in candidate
+                              or 'listener_effect' in candidate)
+        cuda_plain_direction = (cuda_instruction and reference is not None and scoped_instruction
+                                and candidate.get('instruction') and not candidate.get('control_labels')
+                                and not candidate.get('event') and not candidate.get('tuning')
+                                and not scheduled and not candidate.get('narration_instruction')
+                                and candidate['cfg_scale']==1 and candidate['speech']==unit['text']==candidate['synthesis'])
         directed = (prose and (full_delivery or legacy_direction or policy_direction)
-                    or pinned_direction and 'passage_instruction' in candidate or scheduled)
+                    or pinned_direction and scoped_instruction or cuda_plain_direction or scheduled)
         enabled = backend.get('runtime_revision') and (summary['mode']=='experimental' or qualified or directed)
         if enabled:
             unit['text'] = candidate['speech']
@@ -1633,12 +1696,12 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
                 if candidate.get('tuning'):
                     raise Error('speech_guidance','Stronger custom guidance requires serial generation.')
                 candidate={**candidate,'cfg_scale':1}
-            suffix=candidate.get('voice_suffixes',{}).get(voice.get('character'))
+            suffix=candidate.get('voice_suffixes',{}).get(selected_voice.get('character'))
             if suffix and (summary['mode']=='experimental' or directed):
                 candidate={**candidate,'instruction':candidate['instruction']+' '+suffix}
             unit['performance'] = candidate
             active_ids.add(cid)
-            if (cid in instructions_only or (directed and candidate.get('control_labels'))
+            if (cid in instructions_only or legacy_id in instructions_only or (directed and candidate.get('control_labels'))
                     or (directed and full_delivery and event and event['position']!='within'
                         and not qualified and candidate.get('instruction'))):
                 use_instruction_only(unit)
@@ -1648,6 +1711,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None):
                 unit['performance_state']='qualified' if qualified else 'automatic'
         else:
             unit['performance_state'] = 'unqualified'
+    from .cast_reactions import bind as bind_reactions
+
+    bind_reactions(plan,backend,voices or {})
     summary['active'] = sum('performance' in unit for unit in plan['utterances'])
     if summary.get('instruction_state') == 'planned':
         count = sum('passage_instruction' in unit.get('performance', {}) for unit in plan['utterances'])
@@ -1662,6 +1728,8 @@ def request(unit):
     performance = unit.get('performance')
     text = unit['text']
     options = {'seed':unit.get('seed',42)}
+    if reaction:=unit.get('reaction'):
+        return '(laugh)', {**options,'instruction':reaction['instruction'],'cfg_scale':1}
     if performance:
         text = performance['synthesis']
         options.update(instruction=performance.get('instruction'), cfg_scale=performance['cfg_scale'])
@@ -1685,6 +1753,8 @@ def use_instruction_only(unit):
 
 
 def request_identity(unit):
+    if reaction:=unit.get('reaction'):
+        return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision']}
     active = unit.get('performance')
     if active:
         identity={field:active.get(field) for field in ('recipe','synthesis','instruction','cfg_scale','revision')}
@@ -1704,6 +1774,10 @@ def status(job):
 
 
 def lexical_observation(unit, observed):
+    if unit.get('reaction'):
+        from .cast_reactions import lexical_observation as reaction_observation
+
+        return reaction_observation(observed)
     if unit.get('fragment_echo'):
         from .fragments import lexical_observation as fragment_observation
         observed = fragment_observation(unit,observed)

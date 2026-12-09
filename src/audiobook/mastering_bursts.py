@@ -84,7 +84,29 @@ def observe(path, size):
         return regions
 
 
-def plan(units, takes, receipts):
+def _valid_scan(scan, samples):
+    if not isinstance(scan, dict) or type(scan.get('samples')) is not int or scan['samples'] != samples:
+        return False
+    regions = scan.get('regions')
+    if not isinstance(regions, list):
+        return False
+    previous_end = RADIUS-1
+    for region in regions:
+        if (not isinstance(region, list) or len(region) != 2 or
+                any(type(bound) is not int for bound in region)):
+            return False
+        start, end = region
+        if start <= previous_end or end > samples - RADIUS or end - start <= 2 * FADE:
+            return False
+        previous_end = end
+    return True
+
+
+def plan(units, takes, receipts, *, cache=None):
+    """Plan treatment and retain scans for the exact PCM when given a cache."""
+    saved = cache.get('takes') if cache is not None and cache.get('recipe') == RECIPE else None
+    if not isinstance(saved, dict):
+        saved = {}
     seen = {}
     edits = {}
     for unit, (path, _), receipt in zip(units, takes, receipts, strict=True):
@@ -92,11 +114,16 @@ def plan(units, takes, receipts):
             continue
         sha = receipt['sha256']
         if sha not in seen:
-            seen[sha] = observe(path, receipt['samples'])
-        if seen[sha]:
+            samples = receipt['samples']
+            prior = saved.get(sha)
+            seen[sha] = prior if _valid_scan(prior, samples) else {
+                'samples': samples, 'regions': observe(path, samples)}
+        if regions := seen[sha]['regions']:
             edits[unit['id']] = {'recipe': RECIPE, 'source_pcm_sha256': sha,
                                  'crossover_hz': CROSSOVER, 'attenuation_db': ATTENUATION_DB,
-                                 'regions': seen[sha]}
+                                 'regions': regions}
+    if cache is not None:
+        cache.update(recipe=RECIPE, takes=seen)
     return edits
 
 

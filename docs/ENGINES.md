@@ -9,17 +9,18 @@ The fit estimate uses the graphics driver and current available memory. Startup 
 | Host | Runtime and model | Evidence |
 | --- | --- | --- |
 | Linux x86_64 with Vulkan | Hamr's pinned Breeze build for F16 and Q8. Hoppou 0.1.7 for Q6, Q4 and Q8 with CPU text encoding. | F16 and Q8 passed matched controls and interrupted timed dialogue on RX 6800 XT. Q8 also passed chaptered publication. Render trials are pending for Q6, Q4 and CPU text encoding. |
-| Linux x86_64 on CPU | Hamr's pinned Breeze build for Q8. The same Hoppou formats for smaller CPU profiles. | Q8 passed real render, forced interruption, recovery, offline speech checking and decoded playback. Long-book turnaround and other precisions need trials. |
+| Linux x86_64 on CPU | Hamr's pinned Breeze build for Q8 and Q6, stock Hoppou for F16 and Q4. | Q8 passed render, interruption recovery and decoded playback. Short Q6 Full Cast and two-quotation whisper controls passed speech and M4B checks. Long-book turnaround needs further trials. |
 | Windows x86_64 with AVX2 | The upstream Hoppou Windows ZIP, same matched model files | **CPU Q8 tested.** Setup, checked publication and forced-exit recovery passed on native Windows. The Vulkan preview still needs a physical Windows GPU trial. [Hosted run](https://github.com/MimirLab/hamr/actions/runs/44863152453) |
 | Apple Silicon | Swift/MLX BF16 and affine INT8 are first candidates | Research. Needs an owned Apple adapter and target-device trials. |
-| NVIDIA with a working Vulkan driver | The Hoppou route above | Native CUDA remains a separate comparison. |
+| Linux x86_64 with one RTX 5090 | Managed official BF16 CUDA when its memory budgets fit; the Hoppou route remains available | Native setup, design and ordinary clone controls passed. Matched Vulkan comparison and fresh `--auto` activation remain open. |
+| Other NVIDIA with a working Vulkan driver | The Hoppou route above | Other native CUDA recipes remain separate comparisons. |
 | AMD Strix Halo | Vulkan as available through Hoppou | Speakrail ROCm remains a separate comparison. |
 
-Linux needs the Vulkan loader even when using the CPU profile. Windows uses the loader installed by the graphics driver. For Windows use PowerShell with Git, uv, Python 3.12, FFmpeg and ffprobe available. mpv is used for playback.
+The Linux CPU/Vulkan runtime needs the Vulkan loader even when using the CPU profile. Native CUDA does not use that loader. Windows uses the loader installed by the graphics driver. For Windows use PowerShell with Git, uv, Python 3.12, FFmpeg and ffprobe available. mpv is used for playback.
 
 ### Timed whispers
 
-The updated Linux build directs an explicit whispered quotation inside one continuous reading. It can cover both quotations when the same speaker continues across a reporting clause. Hamr can set two separate directions, one for the narrator and one for the words inside a quote. It verifies the decoded boundaries with its installed checkers and can adjust the cue if its first boundary estimate fails. It can use an independently measured take or ordinary narration when the timing remains uncertain. Run `hamr setup` with Vulkan F16, Vulkan Q8, or CPU Q8 to install this runtime. The portable build uses an Ubuntu 22.04 toolchain. Windows and the other Linux model profiles use the pinned upstream runtime. [Corresponding source and build instructions](https://github.com/MimirLab/hamr/releases/download/v0.4.7/breeze-quote-guidance-d488305-source.tar.gz)
+The updated Linux build directs an explicit whispered quotation inside one continuous reading. It can cover both quotations when the same speaker continues across a reporting clause. Hamr can set two separate directions, one for the narrator and one for the words inside a quote. It verifies the decoded boundaries with its installed checkers and can adjust the cue if its first boundary estimate fails. It can use an independently measured take or ordinary narration when the timing remains uncertain. Run `hamr setup` with Vulkan F16, Vulkan Q8, CPU Q8, or CPU Q6 to install this runtime. The portable build uses an Ubuntu 22.04 toolchain. Windows and the other Linux model profiles use the pinned upstream runtime. [Corresponding source and build instructions](https://github.com/MimirLab/hamr/releases/download/v0.4.7/breeze-quote-guidance-d488305-source.tar.gz)
 
 ### Set up on Windows
 
@@ -91,11 +92,25 @@ With the same narration text, reference and seed, this configuration produced 43
 
 A locally staged CUDA adapter uses this configuration through Hamr's engine session. It starts Breeze in a dedicated Python environment, verifies the pinned code and model files, and requires 27 GiB of free memory on the RTX 5090 before loading the model. Hamr verifies the request, reference and returned PCM before committing a take.
 
+Managed acquisition uses the same adapter and runtime settings:
+
+```sh
+hamr setup --profile cuda-bf16-fast-decode --engine-only
+```
+
+This experimental profile needs Linux x86_64, an RTX 5090, `uv` and Git. Background jobs need those tools on their service's PATH. It acquires the pinned checkout, complete model and 109 hash-locked package artifacts in an isolated CPython 3.12.16 environment. The source-only SoX Python wrapper is built from its pinned archive using the locked tools. Cache reuse verifies artifact hashes and the installed package inventory; an older ready marker alone cannot approve changed packages. Failed dependency validation clears that candidate's ready marker so the next setup can rebuild from verified assets. Existing active settings remain in place until the native device and complete speech check pass. The installer does not stop other applications to free VRAM.
+
+The managed reconstruction reproduced the earlier qualified source, model and complete package inventory exactly. Its native GPU setup and activation also passed on the RTX 5090. The saved backend then completed five voice designs and five instruction-free reference clones, with verified device, request and PCM receipts. These checks establish operation, not audible character quality. To reuse a local cache, pass `--cache DIRECTORY` with `official-source`, `official-weights` and optionally `wheelhouse` inside it. Keep managed assets available for jobs pinned to them. Repeat setup reuses verified downloads and a completed environment. The printed artifact download total excludes the additional managed Python and Git checkout.
+
+On a single Linux x86_64 RTX 5090, the recommendation prefers this native route when at least 27 GiB of device memory and the full 20 GiB host planning budget are available. `hamr setup --auto` can select it through the same speech-verification and activation gate as explicit setup. Unknown or tight memory, multiple GPUs, shared memory and an unverified CUDA device mask keep the existing CPU/Vulkan recommendation. An empty or `-1` `CUDA_VISIBLE_DEVICES` hides CUDA; a single-device `0` mask is compatible with this recipe. Other masks need explicit device verification. No model loads or allocations change during advice, and setup does not stop other applications. The host-memory range remains a planning estimate; this recommendation does not establish superior sound or support for other NVIDIA models. Fresh unattended CUDA activation through `--auto` remains a native qualification step separate from the completed explicit-setup controls.
+
 ```sh
 hamr --home cuda-control setup --cuda-stage /path/to/staged-breeze --engine-only
 ```
 
-The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` to set up the offline speech checker through the same setup command. Staging and automatic selection remain separate work.
+The stage contains the pinned clean checkout in `official-source`, the pinned model in `official-weights`, the catalog's official package record in `official-weights-verified.json`, and the isolated CUDA Python environment at `python/bin/python`. Hamr checks the stage and synthesizes a short control before activating it. Keep the staged files available for jobs that use this engine. Omit `--engine-only` from either setup command to install the offline speech checker too.
+
+The pinned Qwen tokenizer package can print `SoX could not be found!` during import. Its eagerly imported 25 Hz tokenizer uses Python SoX for an external normalization command; the bundled Breeze tokenizer selects the 12 Hz implementation. The staged 12 Hz recipe has completed design and clone requests with that warning present. Check the worker's actual readiness and request/PCM receipts when diagnosing startup. The separate 25 Hz normalization path still needs an external SoX installation and its own qualification.
 
 In a short two-chapter test, Hamr generated and verified an actor reference on CUDA. After a forced process exit, it preserved the reference and the first committed clip byte for byte and rendered all nine passages. A recheck of the same recordings resolved an article disagreement. The remaining compound-word check still holds M4B publication.
 

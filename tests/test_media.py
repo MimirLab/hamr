@@ -1,6 +1,7 @@
 """Real FFmpeg/MP4 controls; tone PCM tests packaging, never TTS quality."""
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -10,6 +11,7 @@ import numpy as np
 import pytest
 from mutagen.mp4 import MP4
 from PIL import Image
+from audiobook import jobs
 from audiobook.backend import validate_pcm
 from audiobook.core import Store,RATE,atomic,writejson,Error,filehash
 from audiobook.jobs import create,clip_key,render,repair,valid_clip,verify_publication
@@ -25,6 +27,34 @@ def prepared(tmp_path,source):
         key=clip_key(u,job);_,receipt=validate_pcm(data);receipt['key']=key
         atomic(store.root/'clips'/key/'audio.pcm',data);writejson(store.root/'clips'/key/'receipt.json',receipt)
     return store,job
+
+
+@pytest.mark.parametrize('change', ['link', 'replace'])
+def test_saved_take_check_handles_a_change_during_hashing(tmp_path, monkeypatch, change):
+    source = tmp_path/'book.txt'
+    source.write_text('A complete source passage.\n')
+    store, job = prepared(tmp_path, source)
+    unit = job['plan']['utterances'][0]
+    clip = clip_key(unit, job)
+    audio = store.root/'clips'/clip/'audio.pcm'
+    expected = valid_clip(store, clip, fresh=True)
+    changed = False
+
+    def concurrent_review(path):
+        nonlocal changed
+        checksum = filehash(path)
+        if not changed and path == audio:
+            changed = True
+            if change == 'link':
+                os.link(audio, tmp_path/'checked-playback.pcm')
+            else:
+                atomic(audio, bytes(audio.stat().st_size))
+        return checksum
+
+    monkeypatch.setattr(jobs, 'filehash', concurrent_review)
+    checked = valid_clip(store, clip, fresh=True)
+    assert changed
+    assert checked == (expected if change == 'link' else None)
 
 
 @pytest.mark.parametrize('count',[254,255,256])
@@ -115,6 +145,44 @@ def test_real_cli_metadata_clear_remux_preserves_packets_clips_and_previous_book
     assert MP4(third/'book.m4b')['\xa9ART']==['Source author']
     assert MP4(third/'book.m4b')['covr']
     assert packet_hash(third/'book.m4b')==audio
+
+
+@pytest.mark.parametrize('legacy_checkpoint',[False,True])
+def test_metadata_repackage_requires_the_original_recording_even_at_the_same_length(tmp_path,legacy_checkpoint):
+    source=tmp_path/'book.txt'
+    source.write_text('The printed sentence stays the same.')
+    store,job=prepared(tmp_path,source)
+    job['mastering']='off'
+    store.save(job)
+    jid=job['id']
+    original=Path(render(store,jid,allow_synthesis=False)['output'])
+    original_packet_hash=packet_hash(original/'book.m4b')
+    original_manifest=json.loads((original/'manifest.json').read_text())
+    original_report=json.loads((original/'report.json').read_text())
+    repair(store,jid,metadata={'title':'An updated title'})
+    revision=store.get(jid)
+    assert revision['plan']['plan_sha256']==original_manifest['plan_sha256']
+    assert revision['metadata_repackage']['takes_sha256']==original_manifest['takes_sha256']
+    if legacy_checkpoint:
+        del revision['metadata_repackage']['takes_sha256']
+        store.save(revision)
+    clip=clip_key(revision['plan']['utterances'][0],revision)
+    directory=store.root/'clips'/clip
+    samples=valid_clip(store,clip)['samples']
+    replacement=(10000*np.sin(np.arange(samples)*2*np.pi*330/RATE)).astype('<i2').tobytes()
+    _,receipt=validate_pcm(replacement)
+    atomic(directory/'audio.pcm',replacement)
+    writejson(directory/'receipt.json',{**receipt,'key':clip})
+    outcome=render(store,jid,allow_synthesis=False)
+    assert outcome['status']=='ready' and outcome['metrics']['clips_rendered']==0
+    export=Path(outcome['output'])
+    report=json.loads((export/'report.json').read_text())
+    assert report['publication_metadata']['audio_stream_copy'] is False
+    # Older FFmpeg decoders can emit the final AAC frame's padding.
+    assert report['pcm_samples']==original_report['pcm_samples']
+    assert report['decoded_audio']==original_report['decoded_audio']
+    assert packet_hash(export/'book.m4b')!=original_packet_hash
+    assert packet_hash(original/'book.m4b')==original_packet_hash
 
 
 def test_a_playable_but_shortened_container_is_rejected(tmp_path):

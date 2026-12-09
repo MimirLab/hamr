@@ -45,6 +45,15 @@ def official_package():
     return catalog['runtimes']['official-cuda'], catalog['packages']['official']
 
 
+def matches_pinned_recipe(identity):
+    if identity.get('adapter') != ADAPTER:
+        return False
+    runtime, package = official_package()
+    return (identity.get('profile') == PROFILE and identity.get('runtime_revision') == runtime['revision']
+            and identity.get('model_sha256') == key(package)
+            and identity.get('settings') == {'device':'cuda','parallel':1})
+
+
 def source_digest(source):
     files = [source/'configs/fast.json']
     for name in ('breeze_infer', 'models'):
@@ -66,7 +75,9 @@ def environment_digest(python):
 
 
 def validate(identity):
-    runtime, package = official_package()
+    if not matches_pinned_recipe(identity):
+        raise ValueError('CUDA recipe identity')
+    _, package = official_package()
     model = Path(identity['model'])
     for entry in package['files']:
         path = model/entry['path']
@@ -75,9 +86,7 @@ def validate(identity):
     cuda = identity['cuda']
     python = Path(identity['binary'])
     source = Path(cuda['source'])
-    if (identity['profile'] != PROFILE or identity['runtime_revision'] != runtime['revision']
-            or identity['model_sha256'] != key(package) or identity['settings'] != {'device':'cuda','parallel':1}
-            or filehash(WORKER) != cuda['worker_sha256'] or filehash(python) != identity['binary_sha256']
+    if (filehash(WORKER) != cuda['worker_sha256'] or filehash(python) != identity['binary_sha256']
             or source_digest(source) != cuda['source_sha256']
             or environment_digest(python) != cuda['environment_sha256']):
         raise ValueError('CUDA recipe identity')

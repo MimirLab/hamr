@@ -15,6 +15,8 @@ from threading import Lock
 
 
 COMMENT_LIMIT = 4000
+DESTINATIONS = ('listening', 'cast')
+OPTION_LABELS = tuple('ABCDEFGH')
 
 PAGE = Template("""<!doctype html>
 <html lang="en">
@@ -44,6 +46,8 @@ button { color: #25342d; background: #fffaf1; }
 input { accent-color: #426349; }
 footer { margin-top: 1.5rem; }
 .state { margin: 0 0 .25rem; font-size: .9rem; color: #546457; }
+aside { margin: .8rem 0; padding: .7rem 1rem; background: #fffaf1; border-left: .2rem solid #897c61; }
+aside p { margin: .4rem 0; }
 </style>
 <main>
 <h1>$title</h1>
@@ -187,7 +191,11 @@ def load_pack(root):
 def take_options(pair):
     if 'sample' in pair:
         return ('sample',)
-    return ('A', 'B', 'C') if 'C' in pair else ('A', 'B')
+    sides = tuple(side for side in OPTION_LABELS if side in pair)
+    unknown = {side for side in pair if len(side)==1 and side.isupper()}-set(OPTION_LABELS)
+    if unknown or len(sides)<2 or sides!=OPTION_LABELS[:len(sides)]:
+        raise ValueError('Use two to eight consecutive audio options, starting with A and B.')
+    return sides
 
 
 def choices(pair):
@@ -245,7 +253,13 @@ def render(pack, picks, comments=None, *, inbox=False):
             labels = [label for value, label in ((picks.get(key), 'Pick saved'), (comments.get(key), 'Comment saved')) if value]
             status = ' · '.join([*labels, 'awaiting follow-up']) if labels else 'Ready to listen'
             state = f'<p class="state" id="state-{key}">{status}</p>'
-        sections.append(f'<section>{state}<h2>{title}</h2><p>{prompt}</p><blockquote>{words}</blockquote>'
+        clarification = ''.join('<p>' + escape(note).replace('\n', '<br>') + '</p>'
+                                for note in pair.get('review_clarifications', ()))
+        if clarification:
+            clarification = '<aside><strong>Test clarification</strong>' + clarification + '</aside>'
+        original_prompt = (f'<details><summary>Original experiment prompt</summary><p>{prompt}</p></details>'
+                           if clarification else f'<p>{prompt}</p>')
+        sections.append(f'<section>{state}<h2>{title}</h2>{clarification}{original_prompt}<blockquote>{words}</blockquote>'
                         f'{"".join(players)}<fieldset><legend>Your pick</legend>{options}</fieldset>'
                         f'<label class="comment-label" for="comment-{key}">Comment</label>'
                         f'<textarea id="comment-{key}" data-review="{key}" rows="3" maxlength="{COMMENT_LIMIT}" '
@@ -365,20 +379,72 @@ class Inbox:
             )''')
             if 'comment' not in {row['name'] for row in db.execute('PRAGMA table_info(entries)')}:
                 db.execute("ALTER TABLE entries ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+            if 'destination' not in {row['name'] for row in db.execute('PRAGMA table_info(entries)')}:
+                db.execute("ALTER TABLE entries ADD COLUMN destination TEXT NOT NULL DEFAULT 'listening'")
+            db.execute('''CREATE TABLE IF NOT EXISTS review_clarifications (
+                entry TEXT NOT NULL, sample_sha256 TEXT NOT NULL, note_sha256 TEXT NOT NULL,
+                note TEXT NOT NULL, PRIMARY KEY (entry, sample_sha256, note_sha256)
+            )''')
 
     def connect(self):
         db = sqlite3.connect(self.path)
         db.row_factory = sqlite3.Row
         return db
 
-    def entries(self, *, completed=False):
-        query = 'SELECT id, sample, source, pick, comment, resolution FROM entries'
-        if not completed:
-            query += ' WHERE resolution IS NULL'
-        with closing(self.connect()) as db:
-            return [{**row, 'sample': json.loads(row['sample'])} for row in db.execute(query + ' ORDER BY rowid')]
+    @staticmethod
+    def sample_identity(sample):
+        value = json.dumps(sample, sort_keys=True, separators=(',', ':')).encode()
+        return hashlib.sha256(value).hexdigest()
 
-    def add(self, directory):
+    def clarify(self, review_id, note, *, expected_sample_sha256):
+        """Append context for exact material without rewriting its ballot or prose."""
+        if not isinstance(note, str) or not note.strip() or len(note) > COMMENT_LIMIT:
+            raise ValueError('A review clarification must contain 1 to 4000 characters.')
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            row = db.execute('SELECT sample FROM entries WHERE id=?', (review_id,)).fetchone()
+            if not row or self.sample_identity(json.loads(row['sample'])) != expected_sample_sha256:
+                raise ValueError('Read the exact registered sample before clarifying its test.')
+            db.execute('INSERT OR IGNORE INTO review_clarifications VALUES (?, ?, ?, ?)',
+                       (review_id, expected_sample_sha256, hashlib.sha256(note.encode()).hexdigest(), note))
+
+    def clarifications(self):
+        result = {}
+        with closing(self.connect()) as db:
+            for row in db.execute('SELECT entry, sample_sha256, note FROM review_clarifications ORDER BY rowid'):
+                result.setdefault((row['entry'], row['sample_sha256']), []).append(row['note'])
+        return result
+
+    def entries(self, *, completed=False, destination=None):
+        if destination is not None and destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
+        query = 'SELECT id, sample, source, pick, comment, resolution FROM entries'
+        filters = []
+        if not completed:
+            filters.append('resolution IS NULL')
+        if destination is not None:
+            filters.append('destination = ?')
+        if filters:
+            query += ' WHERE ' + ' AND '.join(filters)
+        with closing(self.connect()) as db:
+            return [{**row, 'sample': json.loads(row['sample'])} for row in db.execute(
+                query + ' ORDER BY rowid', () if destination is None else (destination,))]
+
+    def set_destination(self, identifiers, destination):
+        identifiers = list(dict.fromkeys(identifiers))
+        if destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
+        with closing(self.connect()) as db, db:
+            db.execute('BEGIN IMMEDIATE')
+            if any(not db.execute('SELECT 1 FROM entries WHERE id=?', (identifier,)).fetchone()
+                   for identifier in identifiers):
+                raise ValueError('Choose registered review entries.')
+            db.executemany('UPDATE entries SET destination=? WHERE id=? AND destination<>?',
+                           ((destination, identifier, destination) for identifier in identifiers))
+
+    def add(self, directory, *, destination=None):
+        if destination is not None and destination not in DESTINATIONS:
+            raise ValueError('Unknown review destination.')
         directory = directory.resolve()
         pack, files = load_pack(directory)
         pairs = {pair['id']: pair for pair in pack['pairs']}
@@ -400,8 +466,10 @@ class Inbox:
                 prior = db.execute('SELECT sample FROM entries WHERE id = ?', (review_id,)).fetchone()
                 if prior and prior['sample'] != value:
                     raise ValueError(f'{review_id} already exists with different material. Use a new ID for changed audio or prose.')
-                db.execute('INSERT OR IGNORE INTO entries (id, sample, source) VALUES (?, ?, ?)',
-                           (review_id, value, str(directory)))
+                db.execute('INSERT OR IGNORE INTO entries (id, sample, source, destination) VALUES (?, ?, ?, ?)',
+                           (review_id, value, str(directory), destination or 'listening'))
+                if destination is not None:
+                    db.execute('UPDATE entries SET destination=? WHERE id=?', (destination, review_id))
                 if key in picks:
                     db.execute('UPDATE entries SET pick = ? WHERE id = ? AND pick IS NULL AND resolution IS NULL',
                                (picks[key], review_id))
@@ -410,8 +478,14 @@ class Inbox:
                                (comments[key], review_id))
 
     def snapshot(self, *, include_comments=False):
-        entries = self.entries()
-        pack = {'id': 'hamr-listening-inbox', 'pairs': [row['sample'] for row in entries]}
+        entries = self.entries(destination='listening')
+        notes = self.clarifications()
+        pairs = []
+        for row in entries:
+            sample = row['sample']
+            extra = notes.get((row['id'], self.sample_identity(sample)))
+            pairs.append({**sample, 'review_clarifications': extra} if extra else sample)
+        pack = {'id': 'hamr-listening-inbox', 'pairs': pairs}
         names = {pair[side] for pair in pack['pairs'] for side in take_options(pair)}
         files = {name: self.audio / Path(name).name for name in names}
         snapshot = (pack, files, {row['id']: row['pick'] for row in entries if row['pick']})
@@ -419,9 +493,10 @@ class Inbox:
             return (*snapshot, {row['id']: row['comment'] for row in entries if row['comment']})
         return snapshot
 
-    def record(self, picks, *, imported=False, comments=None):
+    def record(self, picks, *, imported=False, comments=None, destination=None):
         comments = {} if comments is None else comments
-        if not isinstance(picks, dict) or not isinstance(comments, dict):
+        if (destination is not None and destination not in DESTINATIONS
+                or not isinstance(picks, dict) or not isinstance(comments, dict)):
             return 400
         with closing(self.connect()) as db, db:
             db.execute('BEGIN IMMEDIATE')
@@ -429,6 +504,9 @@ class Inbox:
                 row = db.execute('SELECT sample, pick, comment, resolution FROM entries WHERE id = ?', (review_id,)).fetchone()
                 if not row:
                     return 400
+                if destination is not None and db.execute(
+                        'SELECT destination FROM entries WHERE id=?', (review_id,)).fetchone()[0] != destination:
+                    return 409
                 pair = {review_id: json.loads(row['sample'])}
                 if review_id in picks and not check_picks({review_id: picks[review_id]}, pair):
                     return 400
@@ -463,8 +541,12 @@ def inbox_main(argv):
     commands = parser.add_subparsers(dest='command', required=True)
     add = commands.add_parser('add', help='Enqueue one pack without resetting existing picks')
     add.add_argument('pack', type=Path)
+    add.add_argument('--destination', choices=DESTINATIONS, help='Review surface; existing routing is retained when omitted')
     listing = commands.add_parser('list', help='Read open entries and picks')
     listing.add_argument('--all', action='store_true', help='Include completed entries')
+    route = commands.add_parser('route', help='Move registered entries between review surfaces while retaining feedback')
+    route.add_argument('entries', nargs='+')
+    route.add_argument('--destination', choices=DESTINATIONS, required=True)
     importer = commands.add_parser('import-picks', help='Import picks downloaded from a registered pack or the inbox')
     importer.add_argument('file', type=Path)
     complete = commands.add_parser('complete', help='Remove a processed entry from the inbox and retain its history')
@@ -472,13 +554,19 @@ def inbox_main(argv):
     complete.add_argument('--pick', help='Require the saved pick to match')
     complete.add_argument('--result', required=True)
     complete.add_argument('--expect-comment', help='Reject completion if the saved comment changed')
+    clarify = commands.add_parser('clarify', help='Append test context without changing the original material or feedback')
+    clarify.add_argument('entry')
+    clarify.add_argument('--expect-sample-sha256', required=True)
+    clarify.add_argument('--note-file', type=Path, required=True)
     web = commands.add_parser('serve', help='Serve the inbox on loopback')
     web.add_argument('--port', type=int, default=8772)
     args = parser.parse_args(argv)
     inbox = Inbox(args.directory.resolve())
     try:
         if args.command == 'add':
-            inbox.add(args.pack)
+            inbox.add(args.pack, destination=args.destination)
+        elif args.command == 'route':
+            inbox.set_destination(args.entries, args.destination)
         elif args.command == 'list':
             print(json.dumps(inbox.entries(completed=args.all), ensure_ascii=False, indent=2))
         elif args.command == 'import-picks':
@@ -494,8 +582,12 @@ def inbox_main(argv):
                 raise ValueError('The download conflicts with existing feedback or a completed or unknown entry.')
         elif args.command == 'complete':
             inbox.complete(args.entry, args.pick, args.result, expected_comment=args.expect_comment)
+        elif args.command == 'clarify':
+            inbox.clarify(args.entry, args.note_file.read_text(encoding='utf-8'),
+                          expected_sample_sha256=args.expect_sample_sha256)
         else:
-            serve(lambda: inbox.snapshot(include_comments=True), inbox.record, args.port, inbox=True)
+            serve(lambda: inbox.snapshot(include_comments=True),
+                  lambda picks, **kwargs: inbox.record(picks, destination='listening', **kwargs), args.port, inbox=True)
     except (OSError, ValueError, KeyError) as exc:
         parser.error(str(exc))
 

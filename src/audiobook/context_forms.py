@@ -13,6 +13,14 @@ NATURAL_CURRENCY_NAMES = {'USD':'dollar', 'GBP':'pound'}
 SYMBOLS = {'$': 'dollar sign', '€': 'euro sign', '£': 'pound sign'}
 MONTHS = ('', 'January', 'February', 'March', 'April', 'May', 'June', 'July', 'August',
           'September', 'October', 'November', 'December')
+MONTH_PATTERN = '(?:'+'|'.join(MONTHS[1:])+')'
+DAY_WORDS = {ordinal(day):day for day in range(1, 32)}
+CALENDAR_DAY = (r'(?:[0-9]{1,2}(?:st|nd|rd|th)?|'+
+                '|'.join(sorted(DAY_WORDS,key=len,reverse=True)).replace(' ',r'[ -]')+')')
+MASKED_YEAR_DATE = re.compile(
+    rf'(?:(?P<first_month>{MONTH_PATTERN})[^\S\r\n]+(?P<after_day>{CALENDAR_DAY})|'
+    rf'(?P<before_day>{CALENDAR_DAY})[^\S\r\n]+(?:(?:day[^\S\r\n]+)?of[^\S\r\n]+)?(?P<last_month>{MONTH_PATTERN}))'
+    r',?[^\S\r\n]+(?P<year_prefix>[1-9][0-9]{2})‒(?![‒–—]|[^\S\r\n]*[0-9])',re.I)
 
 DIGITS = r'[0-9]{1,9}'
 DECIMAL = DIGITS + r'(?:\.[0-9]{1,12})?'
@@ -22,6 +30,8 @@ BOUNDS = {'≥':('greater_or_equal','greater than or equal to'),'>=':('greater_o
           '≤':('less_or_equal','less than or equal to'),'<=':('less_or_equal','less than or equal to'),
           '>':('greater','greater than'),'<':('less','less than'),'≈':('approximately','approximately')}
 RATES = {'%':('percent','percent'),'‰':('per_mille','per mille'),'bp':('basis_point','basis points')}
+PERCENTAGE_RANGE = re.compile(rf'({DECIMAL})(?:-|[^\S\r\n]*–[^\S\r\n]*)({DECIMAL})[^\S\r\n]*%')
+PERCENTAGE_RANGE_TAIL = r'(?![%‰]|[^\S\r\n]*(?:[=+×÷*/]|[+−-]?[0-9]))'
 UNIT_NAMES = {'kg':'kilograms','g':'grams','mg':'milligrams','km':'kilometers','cm':'centimeters',
               'mm':'millimeters','m':'meters','s':'seconds','h':'hours','L':'liters','K':'kelvin',
               'mL':'milliliters','°C':'degrees Celsius','°F':'degrees Fahrenheit','°':'degrees',
@@ -77,6 +87,12 @@ def year_words(year, technical=False):
     return number_spoken(year)
 
 
+def masked_year_words(prefix):
+    century,decade=divmod(int(prefix),10)
+    tail=number_spoken(str(decade*10)) if decade else 'oh'
+    return f'{number_spoken(str(century))}-{tail}-something'.replace(' ','-')
+
+
 def singular_unit(label):
     if label.startswith('degrees '):
         return label.replace('degrees ', 'degree ', 1)
@@ -111,6 +127,7 @@ def patterns(left,right,months):
         ('historical_money','CR-N014',r'£[0-9]{1,6}[ \t]+[0-9]{1,2}s[ \t]+[0-9]{1,2}d'),
         ('coded_money','CR-N013',r'(?:'+NAMED_CURRENCIES+r')[ \t]+'+SIGNED),
         ('telephone','CR-N027',r'[0-9]{3}-[0-9]{3}-[0-9]{4}(?:[ \t]+(?:ext\.?|extension)[ \t]+[0-9]{1,6})?'),
+        ('masked_year_date','CR-N025',rf'(?i:{MASKED_YEAR_DATE.pattern})'),
         ('date_range','CR-N044',month+r'[ \t]+[0-9]{1,2}\s*[–—-]\s*[0-9]{1,2}'),
         ('named_date','CR-N025',month+r'[ \t]+[0-9]{1,2}(?:st|nd|rd|th)?(?:,[ \t]+[1-9][0-9]{3})?'),
         ('uncertainty','CR-N034',UNCERTAINTY.pattern),
@@ -118,6 +135,7 @@ def patterns(left,right,months):
         ('duration_units','CR-N022',r'[0-9]{1,5}h[0-9]{1,2}m(?:[0-9]{1,2}s)?'),
         ('coordinate','CR-N033',SIGNED+r'°[NSEW]'),
         ('dimension','CR-N019',DECIMAL+r'(?:\s*×\s*'+DECIMAL+r'){1,2}(?:[ \t]*'+units+r')?'),
+        ('percentage_range','CR-N015',r'(?<![−–])' + PERCENTAGE_RANGE.pattern + PERCENTAGE_RANGE_TAIL),
         ('measurement_range','CR-N043',SIGNED+r'\s*[–—]\s*'+SIGNED+r'[ \t]*'+units),
         ('compound_unit','CR-N018',SIGNED+r'[ \t]*'+units+r'/'+units),
         ('range','CR-N010',DECIMAL+r'\s*[–—]\s*'+DECIMAL),
@@ -147,6 +165,18 @@ def patterns(left,right,months):
 def expand(kind, raw, env):
     """Interpret an admitted form using a source-bound role or explicit convention."""
     owns_identifier=env.cue('identifier') or kind=='uncertainty' and env.header_cue('identifier')
+    if kind=='percentage_range':
+        if owns_identifier or env.header_cue('identifier'):
+            return [literal(raw)]
+        first,last = PERCENTAGE_RANGE.fullmatch(raw).groups()
+        if env.cue('math'):
+            if '–' in raw:
+                return [literal(raw)]
+            return [Candidate('binary_operation',{'left':first,'right':last,'operator':'subtract',
+                             'right_scale':'percent'},number_spoken(first)+' minus '+number_spoken(last)+' percent',
+                             ('governor',))]
+        return [Candidate('percentage_range',{'start':first,'end':last,'scale':'percent'},
+                          number_spoken(first)+' to '+number_spoken(last)+' percent',('syntax',))]
     if owns_identifier and kind in ('telephone','uncertainty','scientific','date_time','mixed_fraction','chemical','version'):
         return [Candidate('label' if kind=='uncertainty' else 'identifier',{'exact':raw},None,('governor',))] if kind=='uncertainty' else [Candidate('identifier',{'exact':raw},raw,('governor',))]
     if kind in ('money_range','money_rate'):
@@ -193,6 +223,27 @@ def expand(kind, raw, env):
             return [literal(raw)]
         digits=base.replace('-','');spoken=', '.join(identifier(part) for part in base.split('-'))
         return [Candidate('telephone',{'digits':digits,'extension':extension},spoken+(' extension '+identifier(extension) if extension else ''),('governor' if not extension else 'syntax',))]
+    if kind=='masked_year_date':
+        match = MASKED_YEAR_DATE.fullmatch(raw)
+        month = (match['first_month'] or match['last_month']).capitalize()
+        month_number = MONTHS.index(month)
+        source_day = (match['after_day'] or match['before_day']).lower()
+        if numeric := re.fullmatch(r'([0-9]{1,2})(st|nd|rd|th)?',source_day):
+            day = int(numeric[1])
+            if numeric[2] and numeric[2]!=('th' if 11<=day%100<=13 else {1:'st',2:'nd',3:'rd'}.get(day%10,'th')):
+                return [literal(raw)]
+        else:
+            day = DAY_WORDS[source_day.replace('-',' ')]
+        if not 1<=day<=monthrange(2000,month_number)[1] or env.literal_mention():
+            return [literal(raw)]
+        prefix = match['year_prefix']
+        date = raw[:match.start('year_prefix')]
+        if numeric:
+            start,end = match.span('after_day' if match['first_month'] else 'before_day')
+            date = date[:start]+ordinal(day)+date[end:]
+        speech = date+masked_year_words(prefix)
+        return [Candidate('partial_date',{'month':str(month_number),'day':str(day),'year':None,
+                                         'year_prefix':prefix},speech,('syntax',))]
     if kind in ('named_date','date_range'):
         month,first,tail=re.fullmatch(r'([A-Za-z]+)\s+([0-9]+)(.*)',raw).groups()
         month_num=str(MONTHS.index(month))

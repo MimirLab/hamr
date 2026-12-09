@@ -1,0 +1,196 @@
+{
+  "schema_version": 1,
+  "profiles": {
+    "harrier270_q8": {
+      "gpu_backends": ["rocm", "vulkan"],
+      "architecture": "gemma3",
+      "pooling": "last",
+      "dimensions": 640,
+      "maximum_context": 32768,
+      "context": 2048,
+      "target": {
+        "repo": "mykor/harrier-oss-v1-270m-GGUF",
+        "revision": "fe07a2a15994730f1b8f13943927bc8198bd7fa7",
+        "bytes": 291544768,
+        "sha256": "fe12f3583dbbb832def4cffeb46c0d0ab49a3288542d5cdbaeb1741315a01b87",
+        "url": "https://huggingface.co/mykor/harrier-oss-v1-270m-GGUF/resolve/fe07a2a15994730f1b8f13943927bc8198bd7fa7/harrier-oss-v1-270M-Q8_0.gguf",
+        "path": "harrier-oss-v1-270M-Q8_0.gguf"
+      },
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery: ",
+      "document_prefix": "",
+      "observed_peak_mib": 397
+    },
+    "octen4_q8": {
+      "gpu_backends": ["rocm", "vulkan"],
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 2560,
+      "maximum_context": 32768,
+      "context": 2048,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "document_prefix": " ",
+      "target": {
+        "repo": "mradermacher/Octen-Embedding-4B-GGUF",
+        "revision": "023f2d3d725370c5ff48c8e92bc273c5dfef0236",
+        "bytes": 4279660800,
+        "sha256": "e5aaa4f088c667e85b2a82dc2d47fa55c99764eda9739e9bd16add79286422cf",
+        "url": "https://huggingface.co/mradermacher/Octen-Embedding-4B-GGUF/resolve/023f2d3d725370c5ff48c8e92bc273c5dfef0236/Octen-Embedding-4B.Q8_0.gguf",
+        "path": "Octen-Embedding-4B.Q8_0.gguf"
+      }
+    },
+    "octen8_q6": {
+      "gpu_backends": ["rocm", "vulkan"],
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 4096,
+      "maximum_context": 32768,
+      "context": 2048,
+      "query_prefix": "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:",
+      "document_prefix": " ",
+      "target": {
+        "repo": "tex8/Octen-Embedding-8B-GGUF",
+        "revision": "de97f2529c698ab4fb54f45720f1452112fcffb9",
+        "bytes": 6947321504,
+        "sha256": "67d36d05097d2ea38d688a95f302a15c80fbc5b398d7e09b70d413f784c6ea7a",
+        "url": "https://huggingface.co/tex8/Octen-Embedding-8B-GGUF/resolve/de97f2529c698ab4fb54f45720f1452112fcffb9/Octen-Embedding-8B-Q6_K.gguf",
+        "path": "Octen-Embedding-8B-Q6_K.gguf"
+      }
+    },
+    "voyage4nano_q8": {
+      "architecture": "qwen3",
+      "pooling": "mean",
+      "dimensions": 2048,
+      "maximum_context": 32768,
+      "context": 2048,
+      "target": {
+        "repo": "MongoDB/voyage-4-nano-GGUF",
+        "revision": "03547551689253732502486d62de4cd0970d6564",
+        "bytes": 374128832,
+        "sha256": "c6ed6cc898d50ae1a4492809affadc6c0d023f8ac05c07a37abe20c563152560",
+        "url": "https://huggingface.co/MongoDB/voyage-4-nano-GGUF/resolve/03547551689253732502486d62de4cd0970d6564/voyage-4-nano-Q8_0.gguf",
+        "path": "voyage-4-nano-Q8_0.gguf"
+      },
+      "query_prefix": "Represent the query for retrieving supporting documents: ",
+      "document_prefix": "Represent the document for retrieval: ",
+      "observed_peak_mib": 1016,
+      "unicode_normalization": "NFC"
+    },
+    "embeddinggemma2_adq6": {
+      "architecture": "gemma-embedding2",
+      "pooling": "mean",
+      "dimensions": 768,
+      "maximum_context": 8192,
+      "context": 2048,
+      "target": {
+        "repo": "AtomicChat/embeddinggemma-2-GGUF",
+        "revision": "0a5ae4949c0d02bde0cc6b5e4a38a4515e044bbc",
+        "bytes": 245302848,
+        "sha256": "0702bd78997f143a8b53f8997302720866e4cdfc85f162f5c3b5f538cf453f7b",
+        "url": "https://huggingface.co/AtomicChat/embeddinggemma-2-GGUF/resolve/0a5ae4949c0d02bde0cc6b5e4a38a4515e044bbc/embeddinggemma-2-AD-Q6_K.gguf",
+        "path": "embeddinggemma-2-AD-Q6_K.gguf"
+      },
+      "query_prefix": "task: search result | query: ",
+      "document_prefix": "",
+      "observed_peak_mib": 598,
+      "document_template": "title: {title_or_none} | text: {text}"
+    },
+    "f2llm80_q8": {
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 320,
+      "maximum_context": 40960,
+      "context": 2048,
+      "target": {
+        "repo": "mradermacher/F2LLM-v2-80M-GGUF",
+        "revision": "f39be191bbbd6d6f13894d53d63c8291d7b31182",
+        "bytes": 91051808,
+        "sha256": "fb2a92e51dba7120d5369704502520814775b27c116d27ed039690106bf224ee",
+        "url": "https://huggingface.co/mradermacher/F2LLM-v2-80M-GGUF/resolve/f39be191bbbd6d6f13894d53d63c8291d7b31182/F2LLM-v2-80M.Q8_0.gguf",
+        "path": "F2LLM-v2-80M.Q8_0.gguf"
+      },
+      "query_prefix": "Instruct: Given a question, retrieve passages that can help answer the question.\nQuery: ",
+      "document_prefix": "",
+      "observed_peak_mib": 281
+    },
+    "jina5_nano_q8": {
+      "architecture": "eurobert",
+      "bidirectional": true,
+      "pooling": "last",
+      "dimensions": 768,
+      "context": 2048,
+      "maximum_context": 8192,
+      "query_prefix": "Query: ",
+      "document_prefix": "Document: ",
+      "gpu_backends": ["rocm", "vulkan"],
+      "target": {
+        "repo": "jinaai/jina-embeddings-v5-text-nano-retrieval-GGUF",
+        "revision": "59cfaceeeb7d738c404659435af4c0da74d06c96",
+        "path": "v5-nano-retrieval-Q8_0.gguf",
+        "url": "https://huggingface.co/jinaai/jina-embeddings-v5-text-nano-retrieval-GGUF/resolve/59cfaceeeb7d738c404659435af4c0da74d06c96/v5-nano-retrieval-Q8_0.gguf",
+        "bytes": 232883776,
+        "sha256": "86b6e6279e9b9e71389f02a082764a2ac2b15a50e37482c26f98d69092f12442"
+      }
+    },
+    "jina5_small_q8": {
+      "architecture": "qwen3",
+      "pooling": "last",
+      "dimensions": 1024,
+      "context": 2048,
+      "maximum_context": 32768,
+      "query_prefix": "Query: ",
+      "document_prefix": "Document: ",
+      "gpu_backends": ["rocm", "vulkan"],
+      "target": {
+        "repo": "jinaai/jina-embeddings-v5-text-small-retrieval-GGUF",
+        "revision": "78b0ebcb4c870fdfef409e578b65288b49a4fa90",
+        "path": "v5-small-retrieval-Q8_0.gguf",
+        "url": "https://huggingface.co/jinaai/jina-embeddings-v5-text-small-retrieval-GGUF/resolve/78b0ebcb4c870fdfef409e578b65288b49a4fa90/v5-small-retrieval-Q8_0.gguf",
+        "bytes": 639447424,
+        "sha256": "b759677362414e664160ffb017fbc74c300feaa4ad4085f69f2cc1bfa12ccb71"
+      }
+    },
+    "gist_small_q8": {
+      "architecture": "bert",
+      "pooling": "cls",
+      "dimensions": 384,
+      "maximum_context": 512,
+      "context": 512,
+      "target": {
+        "repo": "mradermacher/GIST-small-Embedding-v0-GGUF",
+        "revision": "368b1090593aaf41820af15ac0dca02ef638ccb2",
+        "bytes": 36685760,
+        "sha256": "02e1bf5f3b6d06647871d933b364ffb60e8d33fe5dc7f4722d54cac12ed005d5",
+        "url": "https://huggingface.co/mradermacher/GIST-small-Embedding-v0-GGUF/resolve/368b1090593aaf41820af15ac0dca02ef638ccb2/GIST-small-Embedding-v0.Q8_0.gguf",
+        "path": "GIST-small-Embedding-v0.Q8_0.gguf"
+      },
+      "query_prefix": "",
+      "document_prefix": "",
+      "observed_peak_mib": 89
+    },
+    "leaf_ir_q8_with_head": {
+      "architecture": "bert",
+      "pooling": "mean",
+      "dimensions": 768,
+      "maximum_context": 512,
+      "context": 512,
+      "target": {
+        "repo": "Savyasaachin/mdbr-leaf-ir-Q8_0-GGUF",
+        "revision": "346c5c27d48a3f9e684539dedc7748c53bdc369f",
+        "bytes": 25279968,
+        "sha256": "fa45a1af579db6f73c11bf29a46dcf4811aa28a0058f6ac64f0ec504f0af8181",
+        "url": "https://huggingface.co/Savyasaachin/mdbr-leaf-ir-Q8_0-GGUF/resolve/346c5c27d48a3f9e684539dedc7748c53bdc369f/mdbr-leaf-ir-q8_0.gguf",
+        "path": "mdbr-leaf-ir-q8_0.gguf"
+      },
+      "query_prefix": "Represent this sentence for searching relevant passages: ",
+      "document_prefix": "",
+      "observed_peak_mib": 78,
+      "raw_dimensions": 384,
+      "head": {
+        "path": "model.safetensors",
+        "sha256": "b3e7c0e1ef65e39a5ef1ca3bc5e4aef5feafb6e204bd161503145ed062f12c69",
+        "bytes": 1182880,
+        "url": "https://huggingface.co/MongoDB/mdbr-leaf-ir/resolve/4262131b32c3182bd06e67e92ae69d7bd66e0c5c/2_Dense/model.safetensors"
+      }
+    }
+  }
+}
