@@ -1,6 +1,6 @@
 # hamr development
 
-- Creative casting can rewrite a malformed or clipped portrait once within the existing writer. It preserves the rejected draft and resumes the correction without repeating the concept or source dossier. Independent character review and the complete-prose limit still apply; repeated failures stay held. Completed personas and selected voices keep their existing bindings.
+- Creative casting can rewrite a malformed or clipped portrait once within the existing writer. It preserves the rejected draft and resumes the correction without repeating the concept or source dossier. Repeated conflict IDs receive one independent anchor check while retaining the reported list. Independent character review and the complete-prose limit still apply; repeated failures stay held. Completed personas and selected voices keep their existing bindings.
 
 - Character biography writing keeps distinct notes in the same category, including complementary speech habits and development that a later note describes. Exact repeated prose is omitted. Writer refreshes retain earlier paragraphs and keep an existing voice reference when its complete casting material is unchanged.
 

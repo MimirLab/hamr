@@ -524,7 +524,10 @@ def test_only_older_incomplete_portraits_refresh_the_completed_creative_cache():
             'creative_personas':{'mira':{'concept':CONCEPT,'error':'local_text_reply'}}}
     assert not cast_actor.creative_current(ledger)
     ledger['creative_personas']['mira']['persona']=PERSONA
+    assert not cast_actor.creative_current(ledger)
+    ledger['creative_personas']['mira']['review']={'fidelity':'drift','coherence':'coherent'}
     assert cast_actor.creative_current(ledger)
+    del ledger['creative_personas']['mira']['review']
     del ledger['creative_personas']['mira']['persona']
     ledger['portrait_recovery_revision']=cast_imagination.PORTRAIT_RECOVERY_REVISION
     assert cast_actor.creative_current(ledger)
@@ -570,6 +573,41 @@ def test_a_complete_last_sentence_cannot_hide_a_clipped_corrective_sentence():
     with pytest.raises(Error,match='synthetic casting persona'):
         cast_imagination.complete(StillBroken,prepared,entry,lambda *_:None)
     assert 'persona' not in entry and len(entry['persona_expansion_attempts'])==2
+
+
+@pytest.mark.parametrize('judgment',['compatible','contradiction','unclear'])
+def test_repeated_conflict_ids_keep_one_independent_check_and_the_reported_flags(judgment):
+    role,bio,projection=inputs()
+    bio['claims'].append({'id':'habit','statement':'Mira is kind to anxious strangers.',
+        'facet':'relationships','scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted'})
+    prepared=cast_imagination.material(role,bio,projection)
+    anchor=next(iter(prepared['review_anchors']));checked=[]
+    class Repeated:
+        def decide(self,messages,schema,tokens):
+            if 'coherence' in schema['properties']:
+                return {'conflicts':[anchor,anchor],'coherence':'coherent',
+                        'dominant_impression':'Playful and kind mischief.'},{}
+            state=json.loads(messages[1]['content']);checked.append(state['anchors'])
+            assert list(state['anchors'])==[anchor]
+            return {anchor:judgment},{}
+    review,_=cast_imagination.review(Repeated(),prepared,CONCEPT,PERSONA)
+    assert len(checked)==1 and review['reported_conflicts']==[anchor,anchor]
+    assert review['conflicts']==([] if judgment=='compatible' else [anchor])
+    assert review['fidelity']==('fit' if judgment=='compatible' else 'drift')
+
+
+def test_a_wrong_typed_portrait_can_reach_the_bounded_format_correction():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class WrongType(Model):
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait'}:return {'portrait':None},{}
+            if set(schema['properties'])=={'sentences'}:
+                assert json.loads(messages[1]['content'])['format_repair']['previous_characters'] is None
+                return {'sentences':[s if s.endswith('.') else s+'.' for s in PERSONA['portrait'].split('. ')]},{}
+            return super().decide(messages,schema,tokens)
+    entry={};cast_imagination.complete(WrongType,prepared,entry,lambda *_:None)
+    assert cast_imagination.ready(entry,prepared)
+    assert entry['persona_expansion_attempts'][0]['reply']=={'portrait':None}
 
 
 def test_repeated_extraction_keeps_one_creative_card_and_all_facet_context():

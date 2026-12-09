@@ -288,8 +288,9 @@ def expand(runtime,prepared,concept,*,previous=None,reject=None):
     prompt=EXPAND
     if previous is not None:
         prior=previous['reply']
+        prior_text=prior.get('portrait') if isinstance(prior,dict) else None
         state['format_repair']={'problem':previous['problem'],
-            'previous_characters':len(prior.get('portrait','')) if isinstance(prior,dict) else None}
+            'previous_characters':len(prior_text) if isinstance(prior_text,str) else None}
         prompt=FORMAT_REPAIR
         schema={'type':'object','properties':{'sentences':{'type':'array','minItems':3,'maxItems':3,
             'items':{'type':'string','minLength':40,'maxLength':240}}},
@@ -310,10 +311,11 @@ def expand(runtime,prepared,concept,*,previous=None,reject=None):
 
 
 def portrait_recovery_current(ledger):
-    """Refresh old format holds without regenerating any completed persona."""
+    """Refresh old output-format holds without regenerating completed stages."""
     if ledger.get('portrait_recovery_revision')==PORTRAIT_RECOVERY_REVISION:
         return True
-    return not any(row.get('error')=='local_text_reply' and 'concept' in row and 'persona' not in row
+    return not any(row.get('error')=='local_text_reply' and 'concept' in row
+                   and ('persona' not in row or 'review' not in row)
                    for row in ledger.get('creative_personas',{}).values())
 
 
@@ -370,10 +372,10 @@ def review(runtime,prepared,concept,persona):
             or not bounded_text(reply['dominant_impression'],180)
             or (anchors and (not isinstance(reply['conflicts'],list)
                              or len(reply['conflicts'])>min(3,len(anchors))
-                             or any(not isinstance(value,str) or value not in anchors for value in reply['conflicts'])
-                             or len(set(reply['conflicts']))!=len(reply['conflicts'])))):
+                             or any(not isinstance(value,str) or value not in anchors for value in reply['conflicts'])))):
         raise Error('local_text_reply','The creative casting review is invalid.')
-    conflicts=reply.get('conflicts',[])
+    reported=reply.get('conflicts',[])
+    conflicts=list(dict.fromkeys(reported))
     checked={}
     if conflicts:
         checked,comparison=check_conflicts(runtime,{identifier:anchors[identifier] for identifier in conflicts},
@@ -382,6 +384,7 @@ def review(runtime,prepared,concept,persona):
         observed={**observed,'anchor_comparison':comparison}
     retained=[identifier for identifier in conflicts if checked[identifier]!='compatible']
     return {**reply,'conflicts':retained,
+            **({'reported_conflicts':deepcopy(reported)} if reported!=conflicts else {}),
             **({'flagged_conflicts':conflicts,'anchor_checks':checked} if checked else {}),
             'fidelity':'drift' if retained else 'fit',
             'input_sha256':key([REVISION,prepared['input_sha256'],concept,persona])},observed
