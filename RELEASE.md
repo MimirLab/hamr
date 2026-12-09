@@ -1,5 +1,7 @@
 # hamr development
 
+- Creative casting can rewrite a malformed or clipped portrait once within the existing writer. It preserves the rejected draft and resumes the correction without repeating the concept or source dossier. Independent character review and the complete-prose limit still apply; repeated failures stay held. Completed personas and selected voices keep their existing bindings.
+
 - Character biography writing keeps distinct notes in the same category, including complementary speech habits and development that a later note describes. Exact repeated prose is omitted. Writer refreshes retain earlier paragraphs and keep an existing voice reference when its complete casting material is unchanged.
 
 - Fresh source rules can keep an interrogator's untagged follow-up question after a cut-off denial when a checked voice introduction, the named respondent and the continuing physical challenge agree. Reporting prose keeps the narrator, conflicting evidence preserves the prior owner, and earlier saved rules retain their behavior.

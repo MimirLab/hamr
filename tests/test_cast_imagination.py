@@ -442,6 +442,95 @@ def test_a_complete_portrait_can_end_with_a_quoted_image():
     assert persona['portrait'].endswith('crown.”')
 
 
+def test_a_boundary_clipped_portrait_is_rewritten_and_independently_reviewed():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    clipped=(PERSONA['portrait']+' ')*4
+    clipped=clipped[:899]+'x'
+    assert len(clipped)==900 and not cast_imagination.complete_prose(clipped,900,24)
+    class Corrected(Model):
+        portraits=0
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait'}:
+                self.portraits+=1
+                state=json.loads(messages[1]['content'])
+                assert state['casting_concept']==CONCEPT
+                if self.portraits==1:
+                    assert 'format_repair' not in state
+                    return {'portrait':clipped},{'attempt':1}
+                assert state['format_repair']['previous_reply']=={'portrait':clipped}
+                assert 'Rewrite' in messages[0]['content']
+                assert 'compatible imaginative detail' in messages[0]['content']
+                return deepcopy(PERSONA),{'attempt':2}
+            return super().decide(messages,schema,tokens)
+    model=Corrected();entry={};stages=[]
+    cast_imagination.complete(lambda:model,prepared,entry,stages.append)
+    assert entry['persona']==PERSONA and cast_imagination.ready(entry,prepared)
+    assert entry['persona_expansion_attempts'][0]['reply']=={'portrait':clipped}
+    assert entry['persona_expansion_attempts'][0]['observation']=={'attempt':1}
+    assert entry['persona_recovery']['failed_attempts']==1
+    assert model.portraits==2 and len(model.calls)==2  # concept and independent fidelity
+    assert 'after_cast_persona_expansion_attempt' in stages
+    saved=deepcopy(entry)
+    cast_imagination.complete(lambda:pytest.fail('A completed portrait generated again.'),prepared,entry,lambda *_:None)
+    assert entry==saved
+
+
+def test_portrait_recovery_resumes_after_saving_the_invalid_draft():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class Corrected(Model):
+        portraits=0
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait'}:
+                self.portraits+=1
+                if self.portraits==1:return {'portrait':PERSONA['portrait'].rstrip('.')},{}
+                assert 'format_repair' in json.loads(messages[1]['content'])
+                return deepcopy(PERSONA),{}
+            return super().decide(messages,schema,tokens)
+    model=Corrected();entry={}
+    def interrupted(stage):
+        if stage=='after_cast_persona_expansion_attempt':raise InterruptedError
+    with pytest.raises(InterruptedError):
+        cast_imagination.complete(lambda:model,prepared,entry,interrupted)
+    assert 'concept' in entry and 'persona' not in entry
+    assert len(entry['persona_expansion_attempts'])==1
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    assert model.portraits==2 and cast_imagination.ready(entry,prepared)
+    assert len(model.calls)==2
+
+
+def test_exhausted_format_recovery_stays_held_without_repeated_requests():
+    source=graph();_,bio,_=inputs()
+    class StillClipped(Model):
+        portraits=0
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait'}:
+                self.portraits+=1
+                return {'portrait':PERSONA['portrait'].rstrip('.')},{}
+            return super().decide(messages,schema,tokens)
+    model=StillClipped();ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    cast_actor.complete(lambda:model,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
+    entry=ledger['creative_personas']['mira']
+    assert len(entry['persona_expansion_attempts'])==model.portraits==2
+    assert 'persona' not in entry and ledger['profiles']['mira']['error']=='creative_casting_review'
+    assert cast_actor.creative_current(ledger)
+    cast_actor.complete(lambda:pytest.fail('Exhausted recovery started another request.'),[('mira',bio)],source,ledger,lambda *_:None)
+    assert len(entry['persona_expansion_attempts'])==2
+
+
+def test_only_older_incomplete_portraits_refresh_the_completed_creative_cache():
+    ledger={'creative_casting_revision':1,'creative_casting_recipe':cast_imagination.recipe(),
+            'creative_personas':{'mira':{'concept':CONCEPT,'error':'local_text_reply'}}}
+    assert not cast_actor.creative_current(ledger)
+    ledger['creative_personas']['mira']['persona']=PERSONA
+    assert cast_actor.creative_current(ledger)
+    del ledger['creative_personas']['mira']['persona']
+    ledger['portrait_recovery_revision']=cast_imagination.PORTRAIT_RECOVERY_REVISION
+    assert cast_actor.creative_current(ledger)
+    del ledger['portrait_recovery_revision']
+    del ledger['creative_personas']['mira']['concept']
+    assert cast_actor.creative_current(ledger)  # unrelated malformed core is outside this repair
+
+
 def test_repeated_extraction_keeps_one_creative_card_and_all_facet_context():
     role,bio,projection=inputs();original=deepcopy(bio['claims'][0])
     bio['claims']=[original,{**original,'id':'duplicate','facet':'speech_behavior',

@@ -1764,9 +1764,9 @@ def creative_current(ledger):
         return False
     if not creative_enabled(ledger):
         return True
-    from .cast_imagination import recipe
+    from .cast_imagination import portrait_recovery_current,recipe
 
-    return ledger.get('creative_casting_recipe')==recipe()
+    return ledger.get('creative_casting_recipe')==recipe() and portrait_recovery_current(ledger)
 
 
 def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint=None):
@@ -2000,9 +2000,11 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         checkpoint('after_cast_actor_series_gesture')
     ledger['phrasing_revision'] = PHRASING_REVISION
     if creative_enabled(ledger):
-        from .cast_imagination import recipe
+        from .cast_imagination import PORTRAIT_RECOVERY_REVISION,portrait_recovery_current,recipe
 
         ledger['creative_casting_recipe'] = recipe()
+        if not portrait_recovery_current(ledger):
+            ledger['portrait_recovery_revision'] = PORTRAIT_RECOVERY_REVISION
     if frame_enabled:
         from . import cast_frame_distillation, cast_character_frame, cast_vocal_body
 
