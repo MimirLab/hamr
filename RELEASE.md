@@ -2,6 +2,8 @@
 
 Full Cast progress is consolidated on `main` for continued development. This snapshot includes source attribution and shared ticket claims, character evidence and creative casting, dedicated cast review, series continuity, targeted repair, mastering and managed NVIDIA CUDA. It preserves the earlier main-branch export, decimal-reading and cold-start fixes. See [current scope and remaining work](docs/FULL_CAST_STATUS.md).
 
+Linux qualification passed 6,256 tests with one platform skip. Windows preview is unfinished: its initial job status masked 14 failed checks. The workflow now stops on native command failures, and the remaining portability cases are recorded in the status page. A green job from the earlier workflow does not establish Windows qualification.
+
 - Source vocal actions retain their performer separately from narrator reporting, exact witnesses and semantic kinds. New non-laugh actions remain pending execution qualification even when a marker exists. Explicit synthetic previews preserve the book words and never bind automatically; existing laughs and saved takes remain compatible.
 - Source-backed repeated interruptions follow the witnessed blocker. A clothing reveal prefers its explicitly printed full name over an unrelated person sharing the first name, while preserving the short-role fallback.
 - Normal automatic RTX 5090 CUDA activation and three subsequent accepted-reference requests passed native device, request and PCM checks. Host and device budgets, model settings and existing routes are unchanged. Listening quality remains separate.

@@ -13,11 +13,14 @@ The December 9, 2026 consolidation brings the accumulated Full Cast work onto `m
 | Series continuity | Reviewed role links, cited evidence across volumes and exact accepted voice reuse | Keep identity evidence separate from creative casting inventions; preserve independent people who share a name or description. |
 | Rendering and recovery | Pinned local inference, cached references and takes, source-preserving repair, natural mastering and checked export | Existing accepted audio and earlier editions remain available. A private audition plan must not replace a newer complete book. |
 | NVIDIA CUDA | Managed RTX 5090 BF16 setup, automatic selection when budgets fit, verified native device/request/PCM receipts and cold-start recovery | Normal automatic setup and subsequent reference speech have passed locally. This does not qualify other GPU models or guarantee artistic quality. |
+| Windows portability | Windows runtime, installation and preview paths remain available for development | The consolidation log reports 14 failed runtime-contract checks, 115 passes and one skip. PowerShell had masked the failures; CI now propagates native command errors. Windows is not qualified by that earlier green job. |
 | Vocal actions | Separate source performer and narrator ownership, semantic event kinds, exact witnesses and explicit synthetic request previews | Newly captured non-laugh actions remain pending execution qualification, including those with catalogue markers. Synthetic candidates never bind automatically. The existing laugh route and saved recordings remain compatible. |
 
 ## Continuing work
 
 Character understanding and the resulting audio remain the primary targets. Further work must address missed or distorted temperament, accent, age, physical form and expressive intent using actual model output and listening. Software regressions and transcripts establish their narrower contracts only.
+
+The Linux consolidation run passed 6,256 tests with one platform skip, followed by archive and installed-command checks. The outstanding Windows cases include CRLF/source-span handling in document readers, default text encoding, flat ODF intake and an unsafe-archive-path fixture. Preserve their failing evidence and repair them before claiming Windows qualification; these are deferred portability work, separate from vocal-performance research.
 
 The current pain, pleasure, alarm, laughter and crying comparisons are paused with their checkpoints preserved. Their inputs, unfinished recordings, private books and listener data are not shipped in this repository. No general CUDA vocal-event capability is enabled by this consolidation. A source verb, a marker spelling and a convincing acoustic performance remain separate pieces of evidence.
 
