@@ -422,6 +422,8 @@ def test_incomplete_persona_or_truncated_delivery_does_not_reach_an_actor(change
         def decide(self,messages,schema,tokens):
             if set(schema['properties'])=={'portrait'}:
                 return {**PERSONA,**changes},{}
+            if set(schema['properties'])=={'sentences'}:
+                return {'sentences':[changes['portrait']]*3},{}
             return super().decide(messages,schema,tokens)
     ledger={'revision':cast_actor.REVISION,'profiles':{}}
     cast_actor.complete(Incomplete,[('mira',bio)],source,ledger,lambda *_:None,creative_casting=True)
@@ -450,17 +452,17 @@ def test_a_boundary_clipped_portrait_is_rewritten_and_independently_reviewed():
     class Corrected(Model):
         portraits=0
         def decide(self,messages,schema,tokens):
-            if set(schema['properties'])=={'portrait'}:
+            if set(schema['properties']) in ({'portrait'},{'sentences'}):
                 self.portraits+=1
                 state=json.loads(messages[1]['content'])
                 assert state['casting_concept']==CONCEPT
                 if self.portraits==1:
                     assert 'format_repair' not in state
                     return {'portrait':clipped},{'attempt':1}
-                assert state['format_repair']['previous_reply']=={'portrait':clipped}
-                assert 'Rewrite' in messages[0]['content']
-                assert 'compatible imaginative detail' in messages[0]['content']
-                return deepcopy(PERSONA),{'attempt':2}
+                assert state['format_repair']['previous_characters']==900
+                assert clipped not in messages[1]['content']
+                assert 'Compatible invention' in messages[0]['content']
+                return {'sentences':[s if s.endswith('.') else s+'.' for s in PERSONA['portrait'].split('. ')]},{'attempt':2}
             return super().decide(messages,schema,tokens)
     model=Corrected();entry={};stages=[]
     cast_imagination.complete(lambda:model,prepared,entry,stages.append)
@@ -480,11 +482,11 @@ def test_portrait_recovery_resumes_after_saving_the_invalid_draft():
     class Corrected(Model):
         portraits=0
         def decide(self,messages,schema,tokens):
-            if set(schema['properties'])=={'portrait'}:
+            if set(schema['properties']) in ({'portrait'},{'sentences'}):
                 self.portraits+=1
                 if self.portraits==1:return {'portrait':PERSONA['portrait'].rstrip('.')},{}
                 assert 'format_repair' in json.loads(messages[1]['content'])
-                return deepcopy(PERSONA),{}
+                return {'sentences':[s if s.endswith('.') else s+'.' for s in PERSONA['portrait'].split('. ')]},{}
             return super().decide(messages,schema,tokens)
     model=Corrected();entry={}
     def interrupted(stage):
@@ -503,7 +505,7 @@ def test_exhausted_format_recovery_stays_held_without_repeated_requests():
     class StillClipped(Model):
         portraits=0
         def decide(self,messages,schema,tokens):
-            if set(schema['properties'])=={'portrait'}:
+            if set(schema['properties']) in ({'portrait'},{'sentences'}):
                 self.portraits+=1
                 return {'portrait':PERSONA['portrait'].rstrip('.')},{}
             return super().decide(messages,schema,tokens)
@@ -529,6 +531,45 @@ def test_only_older_incomplete_portraits_refresh_the_completed_creative_cache():
     del ledger['portrait_recovery_revision']
     del ledger['creative_personas']['mira']['concept']
     assert cast_actor.creative_current(ledger)  # unrelated malformed core is outside this repair
+
+
+def test_a_new_recovery_recipe_reuses_the_last_failed_draft_and_keeps_history():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    failed={'reply':{'portrait':PERSONA['portrait'].rstrip('.')},'observation':{},
+            'problem':'Unfinished portrait.','recovery_revision':1}
+    entry={'input_sha256':prepared['input_sha256'],'revision':cast_imagination.REVISION,
+           'concept':deepcopy(CONCEPT),'persona_expansion_attempts':[deepcopy(failed),deepcopy(failed)],
+           'error':'local_text_reply'}
+    class Repaired(Model):
+        corrections=0
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'sentences'}:
+                self.corrections+=1
+                return {'sentences':[s if s.endswith('.') else s+'.' for s in PERSONA['portrait'].split('. ')]},{}
+            return super().decide(messages,schema,tokens)
+    model=Repaired()
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    assert model.corrections==1 and len(model.calls)==1  # independent review only
+    assert cast_imagination.ready(entry,prepared)
+    assert entry['persona_expansion_history']==[[failed,failed]]
+    assert entry['persona_expansion_attempts']==[failed]
+
+
+def test_a_complete_last_sentence_cannot_hide_a_clipped_corrective_sentence():
+    role,bio,projection=inputs();prepared=cast_imagination.material(role,bio,projection)
+    class StillBroken(Model):
+        def decide(self,messages,schema,tokens):
+            if set(schema['properties'])=={'portrait'}:
+                return {'portrait':PERSONA['portrait'].rstrip('.')},{}
+            if set(schema['properties'])=={'sentences'}:
+                sentences=[s if s.endswith('.') else s+'.' for s in PERSONA['portrait'].split('. ')]
+                sentences[1]=sentences[1].rstrip('.')
+                return {'sentences':sentences},{}
+            return super().decide(messages,schema,tokens)
+    entry={}
+    with pytest.raises(Error,match='synthetic casting persona'):
+        cast_imagination.complete(StillBroken,prepared,entry,lambda *_:None)
+    assert 'persona' not in entry and len(entry['persona_expansion_attempts'])==2
 
 
 def test_repeated_extraction_keeps_one_creative_card_and_all_facet_context():
