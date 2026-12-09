@@ -79,6 +79,36 @@ def event_details(kind):
     return {'revision':2,**({'marker':marker} if marker else {'execution_state':'awaiting_mapping'})}
 
 
+def synthesis_candidate(value, instruction):
+    """Synthetic sounds are experimental input, never the printed reading."""
+    from .backend import validate_request
+
+    if (not isinstance(value,dict) or value.keys()-{'text','origin','qualification'}
+            or value.get('origin')!='synthetic_nonlinguistic'
+            or value.get('qualification','unqualified')!='unqualified'
+            or not isinstance(value.get('text'),str) or not value['text'].strip()):
+        raise Error('performance_policy','A vocal synthesis candidate needs text and origin=synthetic_nonlinguistic; it remains unqualified.')
+    validate_request(value['text'],instruction=instruction)
+    return {**value,'qualification':'unqualified'}
+
+
+def request(reaction, *, candidate=False):
+    """An explicit preview can carry an unqualified nonlinguistic hypothesis."""
+    proposed = reaction.get('candidate_synthesis')
+    if candidate:
+        if proposed is None:
+            raise Error('performance_reaction_candidate','This vocal action has no synthetic candidate.')
+        proposed = synthesis_candidate(proposed,reaction['instruction'])
+        text = proposed['text']
+    else:
+        if proposed is not None:
+            raise Error('performance_reaction_candidate','Synthetic vocalization candidates require an explicit candidate preview; execution is unqualified.')
+        if reaction.get('revision',1)>=2 and not reaction.get('marker'):
+            raise Error('performance_reaction_execution','This source vocal action still needs an execution mapping.')
+        text = reaction.get('marker','(laugh)')
+    return text, {'instruction':reaction['instruction'],'cfg_scale':1}
+
+
 def reviewed_reactions(analysis, config, disabled, quoted):
     """Bind reviewed actions without guessing the referent of a pronoun."""
     entries = config.get('vocal_reactions', [])
@@ -86,7 +116,7 @@ def reviewed_reactions(analysis, config, disabled, quoted):
         raise Error('performance_policy', 'vocal_reactions must be a list of source-bound actions.')
     checked = defaultdict(list)
     for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys()-{'source','speaker','kind','instruction','witnesses'}
+        if (not isinstance(entry, dict) or entry.keys()-{'source','speaker','kind','instruction','witnesses','candidate_synthesis'}
                 or not isinstance(entry.get('source'), dict)
                 or entry['source'].keys()!={'block','start','end','sha256'}
                 or not isinstance(entry['source']['block'],str)
@@ -124,9 +154,16 @@ def reviewed_reactions(analysis, config, disabled, quoted):
         from .backend import validate_request
 
         validate_request(marker or kind, instruction=instruction)
+        candidate = {}
+        if 'candidate_synthesis' in entry:
+            if 'instruction' not in entry:
+                raise Error('performance_policy','A synthetic vocalization candidate needs an explicit performance instruction.')
+            candidate = {'candidate_synthesis':synthesis_candidate(entry['candidate_synthesis'],instruction),
+                         'execution_state':'candidate_unqualified'}
         if block.id in disabled:
             continue
         action = {**entry,'source':dict(source),'instruction':instruction,**event_details(kind),
+                  **candidate,
                   'manner':'reviewed','sentence_end':sentence['end'],
                   'witnesses':[dict(row) for row in witnesses],
                   'context':{'block':block.id,'start':sentence['start'],'end':sentence['end'],
@@ -328,6 +365,8 @@ def bind(plan, backend, voices):
         if not capable:
             continue
         for planned in unit.get('reactions_after',()):
+            if 'candidate_synthesis' in planned:
+                continue
             if planned.get('revision',1)>=2 and not planned.get('marker'):
                 continue
             actor = planned['speaker']

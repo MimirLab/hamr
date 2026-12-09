@@ -38,6 +38,110 @@ def source_action(block, text, speaker, kind, **direction):
                       'sha256':digest(text.encode())},'speaker':speaker,'kind':kind,**direction}
 
 
+@pytest.mark.parametrize(('verb','kind'),[('screamed','scream'),('groaned','groan')])
+def test_synthetic_candidate_preserves_source_and_actor_without_automatic_execution(tmp_path,verb,kind):
+    from copy import deepcopy
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,f'Mira {verb} in agony.')
+    baseline=plan(doc,{'full_cast':{}})
+    role,=[r['id'] for r in baseline['full_cast']['roles'] if r['label']=='Mira']
+    entry=source_action(doc.blocks[-1],doc.blocks[-1].source,role,kind,
+        instruction='An involuntary cry of extreme pain in the selected voice. No spoken words.',
+        candidate_synthesis={'text':'GAHHHH','origin':'synthetic_nonlinguistic'})
+    result=plan(doc,{'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+        'performance':{'vocal_reactions':[entry]}}})
+    parent,action=next((u,a) for u in result['utterances'] for a in u.get('reactions_after',()))
+    assert parent['cast']['speaker']=='narrator' and action['speaker']==role
+    assert action['source']==entry['source'] and action['execution_state']=='candidate_unqualified'
+    assert action['candidate_synthesis']['qualification']=='unqualified'
+    assert 'qualification' not in entry['candidate_synthesis']
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in baseline['utterances']]
+    voices={r['id']:{'reference_sha256':r['id'],'transcript':'The bridge is clear.'}
+            for r in result['full_cast']['roles']}
+    performance.bind(result,backend(),voices['narrator'],voices=voices)
+    assert result['performance']['cast_reactions']=={'planned':1,'active':0}
+    assert not any(u.get('reaction') for u in result['utterances'])
+    preview={'id':'preview','text':'','cast':{'speaker':role},'reaction':action,'seed':73}
+    saved=deepcopy(preview)
+    reference=voices[role]
+    job={'voice':voices['narrator'],'cast_voices':voices}
+    assert effective_voice(job,preview) is reference
+    assert performance.request(preview,candidate=True)==('GAHHHH',{
+        'seed':73,'instruction':entry['instruction'],'cfg_scale':1})
+    assert preview==saved and effective_voice(job,preview) is reference
+    with pytest.raises(Error,match='explicit candidate preview'):
+        performance.request(preview)
+    first=performance.request_identity(preview,candidate=True)
+    other=deepcopy(preview)
+    other['reaction']['candidate_synthesis']['text']='AAAHHH'
+    assert performance.request_identity(other,candidate=True)!=first
+    assert performance.lexical_observation(preview,'Open the door.')=='Open the door.'
+
+
+def test_speech_through_pain_remains_distinct_from_a_synthetic_pain_cry(tmp_path):
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,'“Stay with me,” Mira said.','Mira screamed in agony.')
+    baseline=plan(doc,{'full_cast':{}})
+    speech=next(u for u in baseline['utterances'] if u['text']=='“Stay with me,”')
+    role=speech['cast']['speaker']
+    entry=source_action(doc.blocks[-1],doc.blocks[-1].source,role,'scream',
+        instruction='A raw wordless cry of agony.',
+        candidate_synthesis={'text':'GAHHHH','origin':'synthetic_nonlinguistic'})
+    policy={'full_cast':{},'document':{'source_sha256':doc.source_sha256,'performance':{
+        'vocal_reactions':[entry],'passage_instructions':{
+            doc.blocks[1].id:{'text':speech['text'],'instruction':'Speak these exact words through pain.'},
+            doc.blocks[-1].id:{'text':doc.blocks[-1].source,'instruction':'Narrate the sudden agony with restraint.'}}}}}
+    result=plan(doc,policy)
+    voices={r['id']:{'reference_sha256':r['id'],'transcript':'The bridge is clear.'}
+            for r in result['full_cast']['roles']}
+    performance.bind(result,backend(),voices['narrator'],voices=voices)
+    spoken=next(u for u in result['utterances'] if u['text']==speech['text'])
+    report=next(u for u in result['utterances'] if u['text']==doc.blocks[-1].source)
+    assert performance.request(spoken)[0]==speech['text'] and spoken['cast']['speaker']==role
+    assert performance.request(spoken)[1]['instruction']=='Speak these exact words through pain.'
+    assert report['cast']['speaker']=='narrator'
+    assert performance.request(report)[1]['instruction']=='Narrate the sudden agony with restraint.'
+    assert 'GAHHHH' not in ''.join(u['text'] for u in result['utterances'])
+    with pytest.raises(Error,match='separate vocal actions'):
+        performance.request(spoken,candidate=True)
+
+
+@pytest.mark.parametrize('proposal',[
+    {'text':'','origin':'synthetic_nonlinguistic'},
+    {'text':'GAHHHH','origin':'book_text'},
+    {'text':'GAHHHH','origin':'synthetic_nonlinguistic','qualification':'qualified'},
+    {'text':'GAHHHH','origin':'synthetic_nonlinguistic','speaker':'another actor'},
+])
+def test_synthetic_candidates_cannot_claim_book_origin_qualification_or_a_different_actor(tmp_path,proposal):
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,'Mira screamed.')
+    role,=[r['id'] for r in plan(doc,{'full_cast':{}})['full_cast']['roles'] if r['label']=='Mira']
+    entry=source_action(doc.blocks[-1],doc.blocks[-1].source,role,'scream',
+                        instruction='A wordless cry.',candidate_synthesis=proposal)
+    with pytest.raises(Error) as caught:
+        plan(doc,{'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+             'performance':{'vocal_reactions':[entry]}}})
+    assert caught.value.code=='performance_policy'
+
+
+def test_synthetic_candidate_requires_a_direction_and_an_explicit_proposal(tmp_path):
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,'Mira screamed.')
+    role,=[r['id'] for r in plan(doc,{'full_cast':{}})['full_cast']['roles'] if r['label']=='Mira']
+    entry=source_action(doc.blocks[-1],doc.blocks[-1].source,role,'scream',
+        candidate_synthesis={'text':'GAHHHH','origin':'synthetic_nonlinguistic'})
+    with pytest.raises(Error,match='explicit performance instruction'):
+        plan(doc,{'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+             'performance':{'vocal_reactions':[entry]}}})
+    with pytest.raises(Error,match='no synthetic candidate'):
+        performance.request({'text':'','reaction':{'kind':'laugh','instruction':'A dry laugh.'}},candidate=True)
+
+
 def test_named_wordless_actions_preserve_narrator_words_and_event_owners(tmp_path):
     source,doc=book(tmp_path,'txt',OPENING,
         'Mira sobbed softly. Jon gasped. Mira groaned in pain. Jon sighed with relief.')

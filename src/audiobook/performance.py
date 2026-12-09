@@ -1724,14 +1724,17 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     return True
 
 
-def request(unit):
+def request(unit, *, candidate=False):
     performance = unit.get('performance')
     text = unit['text']
     options = {'seed':unit.get('seed',42)}
     if reaction:=unit.get('reaction'):
-        if reaction.get('revision',1)>=2 and not reaction.get('marker'):
-            raise Error('performance_reaction_execution','This source vocal action still needs an execution mapping.')
-        return reaction.get('marker','(laugh)'), {**options,'instruction':reaction['instruction'],'cfg_scale':1}
+        from .cast_reactions import request as reaction_request
+
+        text,settings = reaction_request(reaction,candidate=candidate)
+        return text, {**options,**settings}
+    if candidate:
+        raise Error('performance_reaction_candidate','Candidate previews apply only to separate vocal actions; spoken delivery retains the book words.')
     if performance:
         text = performance['synthesis']
         options.update(instruction=performance.get('instruction'), cfg_scale=performance['cfg_scale'])
@@ -1754,10 +1757,18 @@ def use_instruction_only(unit):
     unit['performance_state']='instruction_only'
 
 
-def request_identity(unit):
+def request_identity(unit, *, candidate=False):
     if reaction:=unit.get('reaction'):
+        if candidate or 'candidate_synthesis' in reaction:
+            from .cast_reactions import request as reaction_request
+
+            text,_ = reaction_request(reaction,candidate=candidate)
+            return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
+                    'variant':'synthetic_nonlinguistic_candidate','synthesis':text,'qualification':'unqualified'}
         return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
                 **({'marker':reaction['marker']} if 'marker' in reaction else {})}
+    if candidate:
+        raise Error('performance_reaction_candidate','Candidate previews apply only to separate vocal actions.')
     active = unit.get('performance')
     if active:
         identity={field:active.get(field) for field in ('recipe','synthesis','instruction','cfg_scale','revision')}
