@@ -153,6 +153,14 @@ FRAMED_SPEECH = re.compile(
     r"(?:intended|intends?|planned|plans?|wanted|wants?|hoped|hopes?)\s+to|would|might|could)\b",re.I)
 BASIS = ('narrator_assertion','self_report','third_party_report','observed_behavior','inference')
 STANCE = ('asserted','claimed','denied','hypothetical','inferred')
+DENIAL_STATUS = ('explicit_denial','no_denial','unclear')
+DENIAL_REVIEW = (
+    ' For each observation labeled denied, separately report denial_status. '
+    'explicit_denial means the evidence actually reports someone denying or rejecting the '
+    'account described by that observation. no_denial means it does not. unclear means '
+    'the source leaves this unsettled. A hostile criticism, unfavorable trait or explicit '
+    'negative fact can be asserted; it is not a denial of that description. A denial about '
+    'a different account does not count. Select witnesses for the observation as usual.')
 FORMATION_GUIDANCE = (
     ' Established tutelage, formal training or an expressly enduring interest is a background '
     'identity fact even when mentioned during one event. A single action cannot prove training '
@@ -1917,6 +1925,16 @@ def review_reused_witnesses(acquire, claims, verdicts, validity, witnesses, evid
     return checks
 
 
+def denial_verdict(verdict, claim, audit):
+    """A denied label needs a separately reported denial in the same review."""
+    if verdict!='supported' or claim['stance']!='denied':
+        return verdict
+    answer = (audit or {}).get('answer')
+    if answer=='explicit_denial':
+        return verdict
+    return 'unsupported' if answer=='no_denial' else 'ambiguous'
+
+
 def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_repair=None):
     from . import cast_character_dimension
 
@@ -2019,6 +2037,10 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
         shape = {slot:{'verdict':enumeration(VERDICTS),'scope':enumeration(scopes),
                        'witnesses':{'type':'array','maxItems':6,'items':enumeration(choices[slot])}}
                  for slot in eligible}
+        denied = {slot for slot,row in eligible.items()
+                  if packet.get('review_denial_status') and row['stance']=='denied'}
+        for slot in denied:
+            shape[slot]['denial_status'] = enumeration(DENIAL_STATUS)
         schema = {'type':'object','properties':{
             slot:{'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
             for slot,fields in shape.items()},'required':list(eligible),'additionalProperties':False}
@@ -2042,10 +2064,12 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
         if continued:
             instruction += (' A continuing_narration entry identifies the subject of that line from '
                             'its earlier source lines. Use the line itself to check the content and scope.')
+        if denied:
+            instruction += DENIAL_REVIEW
         messages = [{'role':'system','content':instruction},{'role':'user','content':json.dumps(
             {**state,'verdict_definitions':VERDICTS,'scope_definitions':scopes},ensure_ascii=False)}]
         options = {'cache_prompt':True} if cache_prompt else {}
-        reply,observed = acquire().decide(messages,schema,62*len(eligible)+24,**options)
+        reply,observed = acquire().decide(messages,schema,62*len(eligible)+24+12*len(denied),**options)
         if reply.keys()!=eligible.keys():
             raise Error('local_text_reply','Local claim review returned an invalid claim ID.')
         for slot,row in eligible.items():
@@ -2055,8 +2079,15 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                     or not isinstance(value['witnesses'],list) or len(value['witnesses'])>6
                     or any(not isinstance(line,str) or line not in choices[slot] for line in value['witnesses'])):
                 raise Error('local_text_reply','Local claim review returned an invalid judgment or witness.')
+            if slot in denied and value['denial_status'] not in DENIAL_STATUS:
+                raise Error('local_text_reply','Local claim review returned an invalid denial status.')
             scope = value['scope']
             verdict = value['verdict']
+            if slot in denied:
+                audit = {'answer':value['denial_status'],'reported_verdict':verdict}
+                observed = {**(observed or {}),'denial_reviews':{
+                    **(observed or {}).get('denial_reviews',{}),row['id']:audit}}
+                verdict = denial_verdict(verdict,row,audit)
             if scope=='other_character' or verdict=='supported' and not value['witnesses']:
                 verdict = 'unsupported'
             if packet.get('formation_only') and verdict=='supported' and scope!='identity':
@@ -2150,6 +2181,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                         verdicts[identifier] = 'supported'
                         validity[identifier] = scopes[identifier]
                         witnesses[identifier] = new
+                        if audit:=(measurement or {}).get('denial_reviews',{}).get(identifier):
+                            observed = {**(observed or {}),'denial_reviews':{
+                                **(observed or {}).get('denial_reviews',{}),identifier:audit}}
                         accepted.append(identifier)
             observed = {**(observed or {}),'subject_scope_retry':{
                 'attempted':list(unanchored),'accepted':accepted,'verdicts':reconsidered,
@@ -2539,6 +2573,9 @@ def accepted(packets, ledger):
                     continue
                 if verdict not in VERDICTS or claim.get('rejection') and verdict=='supported':
                     raise Error('cast_analysis_receipt','A saved character judgment is invalid.')
+                if packet.get('review_denial_status'):
+                    audit = (window.get('judgment') or {}).get('denial_reviews',{}).get(claim['id'])
+                    verdict = denial_verdict(verdict,claim,audit)
                 scope = window.get('validity',{}).get(claim['id'],claim['scope'])
                 if scope not in VALIDITY:
                     raise Error('cast_analysis_receipt','A saved character judgment has an invalid scope.')

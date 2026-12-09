@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 66
+ROLE_EVIDENCE_REVISION = 67
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1311,6 +1311,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         and any(context_bridge_needed(row,role,labels) for row in evidence)):
                     retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['keep_context_bridges'] = True
+                if role_evidence_revision>=67 and not (
+                        boundary.get('outlook_commitment') or boundary.get('narrated_disposition')):
+                    # Reuse extraction, but never inherit a verdict that did not
+                    # distinguish an expressed denial from a negative description.
+                    retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
+                    boundary['review_denial_status'] = True
                 if extraction_priors:
                     current = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     aliases = list(dict.fromkeys(identifier for identifier in reversed(extraction_priors)

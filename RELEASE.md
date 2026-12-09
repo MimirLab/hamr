@@ -1,5 +1,7 @@
 # hamr development
 
+- New character evidence checks whether a denial was actually expressed when a model labels an observation `denied`. The existing reviewer records that decision separately from its general verdict, so hostile criticism and unfavorable descriptions do not become denied facts. Earlier extraction can be reused, while the changed review is checked again. Saved older recipes and selected actors retain their existing contracts. Broader source interpretation and vocal quality remain under qualification.
+
 - Creative casting can rewrite a malformed or clipped portrait once within the existing writer. It preserves the rejected draft and resumes the correction without repeating the concept or source dossier. Repeated conflict IDs receive one independent anchor check while retaining the reported list. Independent character review and the complete-prose limit still apply; repeated failures stay held. Completed personas and selected voices keep their existing bindings.
 
 - Character biography writing keeps distinct notes in the same category, including complementary speech habits and development that a later note describes. Exact repeated prose is omitted. Writer refreshes retain earlier paragraphs and keep an existing voice reference when its complete casting material is unchanged.
