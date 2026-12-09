@@ -1778,9 +1778,11 @@ def review_portrayal_scope(acquire, claim, proof, evidence):
     return {'answer':reply['answer'],'observation':observation}
 
 
-def witnessed_portrayal_phase(claim, scope, proof, evidence):
+def witnessed_portrayal_phase(claim, scope, proof, evidence, *, utterance=False):
     """Keep a single narrated portrayal local unless its evidence gives it a duration."""
-    if (scope!='narrative_phase' or claim['facet'] not in PORTRAYAL_SCOPE_FACETS
+    eligible = claim['facet'] in PORTRAYAL_SCOPE_FACETS or (
+        utterance and claim['facet']=='speech_behavior')
+    if (scope!='narrative_phase' or not eligible
             or claim['basis'] not in ('narrator_assertion','observed_behavior')
             or claim['stance']!='asserted' or not proof):
         return scope
@@ -2256,7 +2258,9 @@ def review(acquire, packet, evidence, claims, *, cache_prompt=False, subject_rep
                 claim_id = row['id']
                 if verdicts[claim_id]=='supported':
                     validity[claim_id] = witnessed_portrayal_phase(
-                        row,validity.get(claim_id,row['scope']),witnesses[claim_id],by_id)
+                        row,validity.get(claim_id,row['scope']),witnesses[claim_id],by_id,
+                        utterance=bool(packet.get('check_utterance_phase') and
+                            (observed or {}).get('narrated_property_reviews',{}).get(claim_id,{}).get('kind')=='utterance'))
         if packet.get('review_outlook_time') and not subject_repair:
             for row in eligible.values():
                 identifier = row['id']
@@ -2695,7 +2699,10 @@ def accepted(packets, ledger):
                     dossier['evidence'].update((item,evidence[item]) for item in claim['support'])
                 if verdict=='supported':
                     if packet.get('check_portrayal_phase'):
-                        scope = witnessed_portrayal_phase(claim,scope,proof,evidence)
+                        scope = witnessed_portrayal_phase(claim,scope,proof,evidence,
+                            utterance=bool(packet.get('check_utterance_phase') and
+                                (window.get('judgment') or {}).get('narrated_property_reviews',{}).get(
+                                    claim['id'],{}).get('kind')=='utterance'))
                     scope=cast_character_dimension.scope(dimension_audit,scope)
                     resolved = {name:value for name,value in claim.items() if name!='id'} | {'scope':scope}
                     if packet.get('printed_motives') and printed_lasting_motive(claim,scope,proof,evidence):

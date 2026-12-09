@@ -1,5 +1,7 @@
 # hamr development
 
+- A single quoted utterance no longer becomes a lasting speech characteristic solely from a model's phase label. Fresh character evidence reuses its existing utterance/property audit and duration check to keep that observation local. Narrated vocal qualities and supported longer speech patterns remain available, while the exact words, speaker, source evidence and earlier saved recipes are preserved. No model stage is added.
+
 - Characterization evidence retains the immediately preceding named narration when a selected passage uses third-person pronouns. That exact context travels with the passage through extraction, source review, smaller-window recovery and creative casting. The existing ownership check can distinguish a trait's subject from someone merely mentioned in the passage. Context resolves the person; it does not establish that the main passage states a quality. Source wording, dialogue ownership and selected voices stay unchanged.
 
 - New character evidence checks whether a denial was actually expressed when a model labels an observation `denied`. The existing reviewer records that decision separately from its general verdict, so hostile criticism and unfavorable descriptions do not become denied facts. Earlier extraction can be reused, while the changed review is checked again. Saved older recipes and selected actors retain their existing contracts. Broader source interpretation and vocal quality remain under qualification.

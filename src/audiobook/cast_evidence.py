@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 68
+ROLE_EVIDENCE_REVISION = 69
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -1349,6 +1349,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     # distinguish an expressed denial from a negative description.
                     retain_extraction(key([*packet_binding,*([boundary] if boundary else [])])[:24])
                     boundary['review_denial_status'] = True
+                if (role_evidence_revision>=69 and 'speech_behavior' in wanted
+                        and boundary.get('narrated_property_revision')):
+                    retain_extraction(key([*packet_binding,boundary])[:24])
+                    boundary['check_utterance_phase'] = True
                 if extraction_priors:
                     current = key([*packet_binding,*([boundary] if boundary else [])])[:24]
                     aliases = list(dict.fromkeys(identifier for identifier in reversed(extraction_priors)
@@ -1370,6 +1374,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            and 'relationships' in wanted else {}),
                        **({'check_description_request':True} if role_evidence_revision>=46 else {}),
                        **({'check_portrayal_phase':True} if role_evidence_revision>=47
-                           and PORTRAYAL_SCOPE_FACETS.intersection(wanted) else {}),
+                           and (PORTRAYAL_SCOPE_FACETS.intersection(wanted)
+                                or boundary.get('check_utterance_phase')) else {}),
                        **({'check_claim_participant':True} if role_evidence_revision>=48 else {}),
                        **({'described_actions':observed} if observed else {})}
