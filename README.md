@@ -101,7 +101,7 @@ Development actor preparation also offers an explicit additive vocal-body stage:
 
 Its development technique strategy can separately classify physical form and select code-compiled vocal techniques, preserving the base actor and saving unavailable combinations for research. It remains subject to the same listening and target-model qualification.
 
-Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. [Series dossiers](docs/CAST.md#build-a-series-dossier)
+Use `hamr series` in development builds to register volumes in order, connect characters revealed under another name, and review the evidence from each book together. For confirmed links, `series cast-file SERIES VOLUME` carries cited background into original voice design, including an earlier accent that the current book omits. [Series dossiers](docs/CAST.md#build-a-series-dossier)
 
 ### Scans and archives
 

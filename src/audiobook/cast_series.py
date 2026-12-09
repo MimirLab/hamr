@@ -101,10 +101,13 @@ def carry(store, source_sha256, base, recipe, record):
     """Apply saved series actors to the reviewed cast for the same edition."""
     if not isinstance(base,dict) or base.get('source_sha256')!=source_sha256:
         raise Error('series_cast_base','Use a reviewed cast file for this exact source edition.')
-    if (not isinstance(recipe,dict) or recipe.keys()!={'schema_version','source_sha256','roles'}
+    if (not isinstance(recipe,dict) or recipe.keys()-{'series_background'}!={'schema_version','source_sha256','roles'}
             or recipe['schema_version']!=1 or recipe['source_sha256']!=source_sha256
-            or not isinstance(recipe['roles'],dict) or not recipe['roles']):
-        raise Error('series_cast_carry','Use an actor-only series cast file for this exact source edition.')
+            or not isinstance(recipe['roles'],dict) or not (recipe['roles'] or recipe.get('series_background'))):
+        raise Error('series_cast_carry','Use a saved-actor or linked-background series cast file for this exact source edition.')
+    from .cast_actor import background_inputs
+
+    background = background_inputs(recipe)
     roles = base.get('roles',{})
     if not isinstance(roles,dict):
         raise Error('cast_roles','Cast roles must map role IDs to voice or role settings.')
@@ -134,7 +137,7 @@ def carry(store, source_sha256, base, recipe, record):
             previous = {**previous,'label':labels[role]}
         resolve(store,choice['voice'])
         roles[role] = {**previous,'voice':choice['voice']}
-    return {**base,'roles':roles}
+    return {**base,'roles':roles, **({'series_background':{**background_inputs(base), **background}} if background else {})}
 
 
 def resolve(store, selector):

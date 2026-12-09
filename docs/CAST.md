@@ -357,6 +357,16 @@ When a later book reveals something about the character without giving them a sp
 
 Once a linked role has a saved actor, choose its source job and export a cast file for another volume. The generated recipe reuses the checked reference and transcript. Listener-facing audio metadata uses the destination volume's local speaker label.
 
+To design original voices from the prepared linked biographies, export a cast file without selecting individual observations. Hamr gathers the other confirmed appearances automatically, retaining source volume, exact witnesses, scene scope and interpretive prose separately. The ordinary enhanced actor preparation uses this material for background and creative characterization. An earlier printed accent can guide a later actor, while current explicit voice descriptions and chosen voices retain precedence. The source speaker assignments stay local to each book.
+
+```sh
+hamr series cast-file SERIES_ID 2 --json >background.json
+hamr series cast-file SERIES_ID 2 --base reviewed-cast.json --carry background.json --json >reviewed-with-background.json
+hamr open "Book two.epub" --cast-file reviewed-with-background.json --voice cast:the-stanley-parable-narrator
+```
+
+This import needs prepared biographies and confirmed character links. Matching names alone do not join people. Links that identify different people from the same volume must be resolved before importing their background. Previously added citation-only passages without a prepared character biography are still available in the dossier; they are not automatically interpreted by this import.
+
 ```sh
 hamr series cast-file SERIES_ID 1 --actor LINK_ID=JOB --json >cast.json
 hamr open "Book one.epub" --cast-file cast.json --voice cast:the-stanley-parable-narrator

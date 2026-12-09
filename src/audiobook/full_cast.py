@@ -285,6 +285,9 @@ class Analysis:
         self.name_actor_forms = name_actor_forms
         self.series_portrayal = {}
         self.series_embodiment = {}
+        from .cast_actor import background_inputs
+
+        self.series_background = background_inputs(config)
         if 'series_portrayal' in config:
             from .cast_actor import series_inputs
 
@@ -416,6 +419,8 @@ class Analysis:
                         or requires_direct_selection(config,role['id'],voice)):
                     role.pop('voice',None)
         self.palette = palette
+        if any(role not in self.roles for role in self.series_background):
+            raise Error('series_background_role', 'Use background for the exact linked role in this edition.')
         for role in self.series_portrayal:
             if role not in self.roles or self.roles[role].get('voice'):
                 raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')
@@ -922,7 +927,7 @@ class Analysis:
                 actors=actors)
             for role,biography in design_biographies.items():
                 role_inference = inference or cast_actor.creative_enabled(actors,role)
-                if role in biographies:
+                if role in biographies or role in self.series_background:
                     dossiers.setdefault(role,{})['biography'] = biography
                 if proposal:=cast_actor.inspect(self.roles[role],biography,actors,
                                                source_portrayal=self.source_voice_fit>=3,

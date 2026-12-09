@@ -96,7 +96,7 @@ def execute(store, args):
 
                 if args.base is None or args.carry is None or any(
                         (args.actor, args.register, args.portrayal, args.embodiment)):
-                    raise Error('series_cast_carry','Use --base and --carry together with an existing actor cast file.')
+                    raise Error('series_cast_carry','Use --base and --carry together with a saved-actor or linked-background cast file.')
                 volume_cast.selection(series, (args.volume,))
                 volume = series['volumes'][args.volume - 1]
                 record = volume_cast.find_record(store, series, volume, args.cast_analysis)

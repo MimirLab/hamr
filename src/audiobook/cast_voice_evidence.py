@@ -25,7 +25,7 @@ ORIGIN = re.compile(
 CONDITIONAL = re.compile(r'\b(?:if|suppose|pretend|wish)\b[^.!?;…]*$', re.I)
 REPORTED = re.compile(
     r"^\s*(?i:(?:He|She|They)\s+(?:spoke\s+(?:English\s+)?with|had|has)\s+(?:an?\s+)?)"
-    r"(?P<accent>(?:(?:faint|slight|strong|polished|fancy)\s+)?"
+    r"(?P<accent>(?:(?:faint|slight|strong|polished|fancy|refined)\s+)?"
     r"(?P<place>[A-Z][^\W\d_]+(?:[ -][A-Z][^\W\d_]+){0,2})\s+accent)\b")
 UNSPECIFIED = re.compile(r'\b(?:Asian|European|Foreign|Unknown|Unfamiliar)\b')
 TAG_AFTER_QUOTE = re.compile(r'^\s*[”,".!?]*\s*(?:said|asked|called|replied)\s+$',re.I)

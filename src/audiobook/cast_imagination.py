@@ -137,6 +137,8 @@ def material(role,biography,projection, *, dialogue=None):
     selected=dict(list(selected.items())[:limit])
     def card(rows):
         return {'statement':rows[0]['statement'],
+                **({'observed_volumes':list(dict.fromkeys(row['observed_volume'] for row in rows
+                      if 'observed_volume' in row))} if any('series_source' in row for row in rows) else {}),
                 'facets':list(dict.fromkeys(row['facet'] for row in rows)),
                 'scopes':list(dict.fromkeys(row['scope'] for row in rows)),
                 'bases':list(dict.fromkeys(row['basis'] for row in rows)),

@@ -659,11 +659,74 @@ def series_inputs(config):
 
 def source_pronunciation(analysis, ledger):
     field = 'reviewed_source_pronunciation' if ledger.get('reviewed_pronunciation') else 'source_pronunciation'
-    return getattr(analysis,field,{})
+    result = dict(getattr(analysis,field,{}))
+    for role, cards in getattr(analysis, 'series_background', {}).items():
+        local = result.get(role, ())
+        if any(row['authority'] == 'explicit_voice' for row in local):
+            continue
+        linked = []
+        for card in cards:
+            for claim in card['biography']['claims']:
+                accent = claim.get('source_observation', {}).get('accent')
+                if (accent and claim['facet'] == 'speech_behavior' and claim['scope'] in STABLE
+                        and claim['basis'] == 'narrator_assertion' and claim['stance'] == 'asserted'
+                        and claim.get('witnesses')):
+                    linked.append({'id':key([role,card['appearance'],claim['id']])[:24],
+                        'authority':'explicit_voice','direction':f'Speak English with a {accent}.',
+                        'source':claim['witnesses'][0],
+                        'series_source':{name:card[name] for name in ('link','appearance','source_sha256')}})
+        if linked:
+            result[role] = [*local, *linked]
+    return result
+
+
+def background_inputs(config):
+    background = config.get('series_background', {})
+    if not isinstance(background, dict) or (background and not SERIES_ID.fullmatch(config.get('source_sha256', ''))):
+        raise Error('series_background_policy', 'Use a source-bound background file from hamr series cast-file.')
+    for role, cards in background.items():
+        if not isinstance(role, str) or not role or role == 'narrator' or not isinstance(cards, list) or not cards:
+            raise Error('series_background_policy', 'Linked background must belong to a character.')
+        for card in cards:
+            if (not isinstance(card, dict) or card.keys() != {'link','appearance','source_sha256','biography','sha256'}
+                    or not all(isinstance(card[name], str) and SERIES_ID.fullmatch(card[name])
+                               for name in ('link','source_sha256','sha256'))
+                    or not isinstance(card['appearance'], str) or not re.fullmatch(r'[1-9][0-9]*:.+', card['appearance'])
+                    or not isinstance(card['biography'], dict)
+                    or not all(isinstance(card['biography'].get(name), list) for name in ('claims','evidence','sections'))
+                    or card['sha256'] != key({name:value for name,value in card.items() if name != 'sha256'})):
+                raise Error('series_background_policy', 'A linked background record has changed; regenerate the series cast file.')
+    return background
+
+
+def with_background(biography, cards, role):
+    """Keep series material in casting; never add it to source speaker evidence."""
+    result = {**biography, **{name:list(biography.get(name, ())) for name in ('claims','evidence','sections')}}
+    for card in cards:
+        origin = card['biography']
+        provenance = {name:card[name] for name in ('link','appearance','source_sha256')}
+        ids = {row['id']:key([card['appearance'],row['id']])[:24]
+               for field in ('claims','evidence') for row in origin[field]}
+        for claim in origin['claims']:
+            if any(row['id'] == ids[claim['id']] for row in result['claims']):
+                continue
+            result['claims'].append({**claim, 'id':ids[claim['id']], 'role':role,
+                'support':[ids[item] for item in claim['support']], 'series_source':provenance,
+                'witnesses':[{**row,'evidence':ids[row['evidence']]} for row in claim.get('witnesses', ())]})
+        present = {row['id'] for row in result['evidence']}
+        result['evidence'].extend({**row,'id':ids[row['id']]} for row in origin['evidence'] if ids[row['id']] not in present)
+        result['sections'].extend({**row,'claims':[ids[item] for item in row['claims']], 'series_source':provenance}
+                                  for row in origin['sections'] if not any(
+                                      old.get('series_source') == provenance and old['text'] == row['text']
+                                      for old in result['sections']))
+    return result
 
 
 def voice_biographies(analysis, biographies, *, pronunciation=(), inference=None, actors=None):
     series = getattr(analysis,'series_portrayal',{})
+    for role, cards in getattr(analysis, 'series_background', {}).items():
+        if role in analysis.roles and not analysis.roles[role].get('voice'):
+            biographies[role] = with_background(biographies.get(role, {}), cards, role)
     for role in series.keys() | getattr(analysis,'series_embodiment',{}).keys():
         if role not in analysis.roles or analysis.roles[role].get('voice'):
             raise Error('series_portrayal_role', 'Choose an original actor for the exact linked role in this edition.')

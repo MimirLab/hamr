@@ -1,5 +1,7 @@
 # hamr development
 
+- A series cast file can automatically carry cited background from other confirmed character appearances into original actor design. It retains each observation's source volume and scope, uses an earlier printed accent when the current book omits it, and preserves current explicit voice cues and chosen actors. Background can be combined with an existing reviewed cast without changing its speaker ranges. New identity links still require review; audible casting quality remains under qualification.
+
 - Explicit development preparation can interpret how an already-attributed turn tries to build listeners' enthusiasm. It uses the complete turn and bounded source context independently of biography claims. The saved choice survives recovery; changed prompts or context retain earlier decisions, and disabling the stage preserves its results. Narrator, System, hidden text and changed reading ownership are excluded. This remains experimental, with no default activation or completed-book acting qualification.
 
 - An explicit development `vocal_body_strategy='techniques'` classifies physical form separately and lets the model select versioned vocal techniques whose instructions are compiled by code. Classification, selection and compilation resume independently; unknown forms or unavailable techniques remain held for research. Existing preparations retain their method, and selected actors stay pinned. The technique inventory and rendered combinations remain experimental and do not enable a new default casting path.

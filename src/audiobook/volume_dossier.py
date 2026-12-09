@@ -342,7 +342,11 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
     volume_cast.selection(series, [number])
     volume = series['volumes'][number - 1]
     if not (choices or registers or portrayals or embodiments):
-        raise Error('series_actor_choice', 'Choose a saved actor or a reviewed character observation.')
+        background = linked_background(store, series, mode, number)
+        if not background:
+            raise Error('series_actor_choice', 'Prepare and link character appearances with background, or choose a saved actor or reviewed observation.')
+        return {'schema_version': 1, 'source_sha256': volume['source_sha256'],
+                'roles': {}, 'series_background': background}
     selected = {}
     for choice in choices:
         identifier, separator, job_id = choice.partition('=')
@@ -388,6 +392,45 @@ def actor_file(store, series, mode, number, choices, registers=(), portrayals=()
             **({'series_register': provenance} if provenance else {}),
             **({'series_embodiment': embodied} if embodied else {}),
             **({'series_portrayal': portrayed} if portrayed else {})}
+
+
+def linked_background(store, series, mode, number):
+    """Carry cited character material through already confirmed identity links."""
+    parent = volumes.directory(store, series['id']) / 'cast-links'
+    if not parent.exists():
+        return {}
+    volumes.owned_folder(parent.parent, parent.name)
+    background, identities = {}, {}
+    for path in sorted(parent.glob('*.json')):
+        identity = volumes.checked_json(path)
+        if identity.get('mode') != mode or not any(
+                row['id'].startswith(f'{number}:') for row in identity['members']):
+            continue
+        linked = dossier(store, series, mode, path.stem)
+        target, = [row for row in linked['appearances'] if row['volume'] == number]
+        role = target['id'].partition(':')[2]
+        known = identities.setdefault(role, {})
+        for row in linked['appearances']:
+            previous = known.setdefault(row['volume'], row['id'])
+            if previous != row['id']:
+                raise Error('series_background_identity', 'Resolve conflicting identity links before importing character background.')
+            if row['volume'] == number or not row.get('biography', {}).get('claims'):
+                continue
+            biography = row['biography']
+            claims = [claim for claim in biography['claims'] if claim.get('role') == row['id'].partition(':')[2]]
+            if not claims:
+                continue
+            claimed = {claim['id'] for claim in claims}
+            supported = {item for claim in claims for item in claim['support']}
+            biography = {**({'persona_revision':biography['persona_revision']} if 'persona_revision' in biography else {}),
+                         'claims':claims, 'evidence':[item for item in biography['evidence'] if item['id'] in supported],
+                         'sections':[item for item in biography.get('sections', ()) if set(item['claims']) <= claimed]}
+            card = {'link': path.stem, 'appearance': row['id'],
+                    'source_sha256': row['source_sha256'], 'biography': biography}
+            cards = background.setdefault(role, [])
+            if not any(item['appearance'] == row['id'] and item['biography'] == biography for item in cards):
+                cards.append({**card, 'sha256': key(card)})
+    return background
 
 
 def chosen_observations(store, series, mode, number, choices, kind):
