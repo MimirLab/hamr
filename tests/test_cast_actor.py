@@ -800,6 +800,17 @@ def test_biography_omits_repeated_prose_without_losing_a_distinct_note():
     assert [s['text'] for s in sections]==['Mira is quiet.','Mira gives people time to answer.']
 
 
+def test_matching_biography_prose_keeps_independent_claim_links_for_review():
+    common={'scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted','support':[]}
+    claims={'first':{**common,'facet':'disposition','statement':'Mira is quiet.'},
+            'second':{**common,'facet':'disposition','statement':'Mira normally speaks little.'},
+            'bond':{**common,'facet':'relationships','statement':'Mira trusts her friends.'}}
+    rows=[{'topic':'disposition','text':'Mira is quiet.','claims':[slot]} for slot in ('c1','c2')]
+    sections,_=cast_persona.write(Model([{'sections':rows}]),{'mira':'Mira'},'mira',claims,
+                                  topics=cast_persona.SUPPORTING_TOPICS)
+    assert [s['claims'] for s in sections]==[['first'],['second']]
+
+
 def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts():
     evidence = {'one':{'chapter':1,'scene':1},'two':{'chapter':2,'scene':2}}
     claims = {identifier:{'id':identifier,'facet':facet,'scope':scope,'support':[source],

@@ -606,7 +606,7 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
             text = claim_text(selected)
         # Topics classify notes; distinct notes can carry different sides or
         # phases of a character. Deduplicate prose rather than dropping a topic.
-        marker = ' '.join(text.casefold().split())
+        marker = (topic,' '.join(text.casefold().split()),tuple(sorted(references)))
         if marker not in written_text and not WORKING_NOTE.search(text) and not EVIDENCE_COMMENT.search(text):
             sections.append({'topic':topic,'text':text,'claims':references})
             written_text.add(marker)
