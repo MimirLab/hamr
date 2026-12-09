@@ -30,7 +30,8 @@ ROOT_FILES = {'README.md', 'RELEASE.md', 'LICENSE', 'pyproject.toml', 'uv.lock',
               'fixtures/chm_ordered.chm', 'docs/INTAKE.md',
               'tools/performance_review.py', 'tools/master_cast_gallery.py', 'docs/ENGINES.md',
               'PKG-INFO', '.gitignore', 'AGENTS.md', 'tools/check_release.py',
-              'docs/USAGE.md', 'docs/CAST.md', 'docs/ARTWORK.md', 'docs/listen/manifest.json',
+              'docs/USAGE.md', 'docs/CAST.md', 'docs/CASTING_QUALITY.md', 'docs/FULL_CAST_STATUS.md',
+              'docs/ARTWORK.md', 'docs/listen/manifest.json',
               'docs/art/hamr-storyforge.png', 'docs/art/hamr-listener.png',
               'docs/demo/lantern.md', 'docs/demo/lantern-plain.mp3', 'docs/demo/lantern-expressive.mp3',
               'docs/man/hamr.1', 'docs/man/audiobook.1'}
@@ -39,6 +40,8 @@ SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in 
 CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
 CAST_NAME_ASSET = 'audiobook/cast_name_usage.json'
 CAST_CREATURE_ASSET = 'audiobook/cast_creature_frames.json'
+CUDA_SETUP_ASSETS = {'audiobook/cuda-runtime-assets.json', 'audiobook/cuda-runtime.lock',
+                     'audiobook/cuda-runtime-source.lock', 'audiobook/cuda_speech_worker.py'}
 
 
 INTAKE_ASSETS = {
@@ -111,7 +114,8 @@ def audit(path, version):
                                        or re.fullmatch(r'docs/listen/[a-z0-9-]+\.mp3', name)
                                        or name == 'fixtures/technical.md')
         if not (allowed_runtime or runtime in TIMING_NAME_ASSETS or runtime in SPEECH_REVIEW_ASSETS
-                or runtime in CAST_REVIEW_ASSETS or runtime in (CAST_NAME_ASSET, CAST_CREATURE_ASSET)
+                or runtime in CAST_REVIEW_ASSETS or runtime in CUDA_SETUP_ASSETS
+                or runtime in (CAST_NAME_ASSET, CAST_CREATURE_ASSET)
                 or allowed_metadata or allowed_source
                 or allowed_preview or allowed_manual or runtime in INTAKE_ASSETS or runtime in INTAKE_NOTICES):
             raise ReleaseError(f'Unexpected release file: {name}')
@@ -142,6 +146,9 @@ def audit(path, version):
     if package + 'audiobook/wash_setup.py' in files:
         if package + 'audiobook/wash-runtime.lock' not in files:
             raise ReleaseError('Missing the pinned voice preparation runtime.')
+    if package + 'audiobook/cuda_setup.py' in files:
+        if not {package+name for name in CUDA_SETUP_ASSETS} <= files.keys():
+            raise ReleaseError('Missing pinned CUDA setup inputs or speech worker.')
     if package + 'audiobook/cadence.py' in files:
         if package + 'audiobook/cast_cadence.json' not in files:
             raise ReleaseError('Missing the source-role cadence registry.')

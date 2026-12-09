@@ -48,6 +48,20 @@ def test_cast_timing_code_requires_its_resident_rules(tmp_path):
     assert audit(wheel(tmp_path,files),'0.2.1')['characters']==1
 
 
+@pytest.mark.parametrize('missing', [
+    'cuda-runtime-assets.json', 'cuda-runtime.lock', 'cuda-runtime-source.lock', 'cuda_speech_worker.py',
+])
+def test_managed_cuda_setup_requires_all_pinned_inputs(tmp_path, missing):
+    files=contents()
+    files['audiobook/cuda_setup.py']=b'# Managed pinned CUDA setup.\n'
+    for name in ('cuda-runtime-assets.json','cuda-runtime.lock','cuda-runtime-source.lock','cuda_speech_worker.py'):
+        files['audiobook/'+name]=b'{}\n' if name.endswith('.json') else b'# Public runtime input.\n'
+    assert audit(wheel(tmp_path,files),'0.2.1')['characters']==1
+    del files['audiobook/'+missing]
+    with pytest.raises(ReleaseError,match='CUDA setup inputs'):
+        audit(wheel(tmp_path,files),'0.2.1')
+
+
 def test_voice_level_control_requires_its_resident_policy(tmp_path):
     files=contents()
     files['audiobook/mastering_levels.py']=b'# Voice calibration and delivery controller.\n'
@@ -60,6 +74,7 @@ def test_voice_level_control_requires_its_resident_policy(tmp_path):
 @pytest.mark.parametrize('name', [
     '.git/config', 'evidence/book-plan.json', 'jobs/state.sqlite',
     'audiobook/cast_assets/example/sample.wav',
+    'audiobook/cuda-private-state.json',
     'docs/art/hamr-storyforge.png',
     'docs/listen/example.mp3',
 ])
@@ -109,6 +124,8 @@ def test_source_archive_uses_same_boundary(tmp_path):
     files['README.md'] = b'Public documentation.'
     files['tests/test_faithful3.py'] = b'# Generic regression test module with a version in its name.\n'
     files['docs/USAGE.md'] = b'Public command guide.'
+    files['docs/CASTING_QUALITY.md'] = b'Public casting quality target.'
+    files['docs/FULL_CAST_STATUS.md'] = b'Public development status.'
     files['docs/art/hamr-storyforge.png'] = b'Public illustration fixture.'
     result = audit(source(tmp_path, files), '0.2.1')
     assert result['character_files'] == 2 and result['public_introductions'] == 1
