@@ -51,7 +51,8 @@ FORMATION_CLAUSE_JOIN = re.compile(r'(?:[,;…]|\.{2,})\s*(?:(?:and|but|also)\s+
 FORMATION_ACCOUNT_LEAD = re.compile(
     r"^(?:(?:well|look|so|actually|anyway|let['’]s see)[,;… ]+)?I(?:['’]m| am| was)\b",re.I)
 FORMATION_ACCOUNT_FRAME = re.compile(
-    r'\b(?:if|unless|suppos\w*|pretend\w*|wish\w*|imagin\w*)\b|[“”"‘]|(?<!\w)\x27',re.I)
+    r'(?P<condition>\b(?:if|unless|suppos\w*|pretend\w*|wish\w*|imagin\w*)\b)'
+    r'|[“”"‘]|(?<!\w)\x27',re.I)
 REPORTING_NOUN = re.compile(r'the (?P<head>[^\W\d_]+)',re.I)
 PLURALS = {'man':'men','woman':'women','person':'people','child':'children'}
 SUBJECT_LEAVES = re.compile(
@@ -827,6 +828,9 @@ def reported_formation(row, role, *, coordinated=False):
                             or FORMATION_ACCOUNT_FRAME.search(prefix) or '?' in line):
                         continue
                     if place:=specific_place(line,match.end()):
+                        if any(frame.lastgroup=='condition' for frame in
+                               FORMATION_ACCOUNT_FRAME.finditer(line[place[1]:])):
+                            continue
                         # Keep the exact volunteered clause. Other facts in the
                         # same passage still belong to ordinary extraction.
                         offset = span['start']+words[sentence['start']:sentence['end']].index(line)

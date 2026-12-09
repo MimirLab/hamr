@@ -37,6 +37,8 @@ def test_coordinated_background_retains_the_exact_owned_clause(text,expected):
     '“I’m reading this: \\"I’m a dancer, and I’m from Lagos.\\"”',
     '“I’m thirty, and I’m not from Lagos.”',
     '“I’m thirty, and I’m from Lagos?”',
+    '“I’m a traveler, and I’m from Lagos, if anyone asks.”',
+    '“I’m a traveler, and I’m from Lagos unless they know me.”',
 ])
 def test_unowned_or_framed_words_do_not_become_volunteered_background(text):
     assert not cast_evidence.reported_formation(source(text),'mira',coordinated=True)
