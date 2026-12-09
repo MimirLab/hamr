@@ -44,13 +44,18 @@ def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty
     from .cast_evidence import NAME_CONTINUATION
 
     sources=[]
+    contexts=[]
     roles=set()
     spoken_roles=set()
     quoted=False
     names={label:role for role,label in labels.items()}
+    expanded=[]
     for span in proof:
         row=evidence[span['evidence']]
-        start,end=span['start'],span['end']
+        if context:=row.get('preceding_narration'):
+            expanded.append((context,0,len(context['source']['text']),True))
+        expanded.append((row,span['start'],span['end'],False))
+    for row,start,end,is_context in expanded:
         spoken=[*row['speech'],*(row.get('reporting',()) if not include_reporting else ()),
                 *row.get('unresolved_reports',())]
         if revision>=2:
@@ -60,8 +65,9 @@ def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty
                     if speech.get('speaker') in labels:
                         spoken_roles.add(speech['speaker'])
         words=witness_narration(row,start,end,spoken)
-        if (words:=' '.join(words.split())) and words not in sources:
-            sources.append(words)
+        selected=contexts if is_context else sources
+        if (words:=' '.join(words.split())) and words not in selected:
+            selected.append(words)
         for mark in row['mentions']:
             if (start<=mark['start']<mark['end']<=end and mark['role'] in labels
                     and not any(s['start']<mark['end'] and mark['start']<s['end'] for s in spoken)):
@@ -106,6 +112,8 @@ def narrated_property(claim, proof, evidence, labels, *, revision=3, allow_empty
     if not property_text or not sources and not allow_empty:
         return {'error':'unresolved_property_source'}
     state={'property':property_text,'exact_narration':sources,'people':list(choices)}
+    if contexts:
+        state['preceding_narration']=contexts
     return {'input_sha256':key([revision,state,choices]),'state':state,'choices':choices,
             **({'revision':revision} if revision>=3 else {})}
 

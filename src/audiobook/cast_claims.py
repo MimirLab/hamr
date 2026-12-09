@@ -374,6 +374,11 @@ def evidence_state(packet, evidence):
                                                  else 'direct' if mark['basis'] in DIRECT else 'inferred'),
                                     'words':source[mark['start']:mark['end']]} for mark in row['speech']
                                    if mark['basis']!='unverified_dialogue']}
+        if context:=row.get('preceding_narration'):
+            # Source context remains attached to its exact passage. It is not
+            # another freely citable claim or an automatic pronoun assignment.
+            rendered,_,_=evidence_state(packet,[context])
+            excerpts[slot]['preceding_narration']=rendered['evidence']['e1']
         if uncertain:
             excerpts[slot]['unverified_dialogue'] = 'Omitted words have no source-confirmed owner and cannot support a claim.'
         if reports:

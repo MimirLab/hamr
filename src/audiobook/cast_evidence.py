@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 67
+ROLE_EVIDENCE_REVISION = 68
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -705,6 +705,34 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
     return index,corpus
 
 
+def preceding_narration(corpus,block_order):
+    """Retain one neighboring source window, without assigning its subject."""
+    result={}
+    for prior,row in zip(corpus,corpus[1:]):
+        if (prior['chapter']!=row['chapter'] or prior['scene']!=row['scene']
+                or block_order[row['source']['block']]-block_order[prior['source']['block']] not in (0,1)):
+            continue
+        if any(not any(s['start']<mark['end'] and mark['start']<s['end'] for s in prior['speech'])
+               for mark in prior['mentions']):
+            result[row['id']]=prior
+    return result
+
+
+def contextual_narration(evidence,preceding):
+    """Keep context attached to its passage even when claim windows split."""
+    result=[]
+    for row in evidence:
+        source=row['source']['text']
+        masked=list(source)
+        for span in (*row['speech'],*row.get('unresolved_reports',())):
+            masked[span['start']:span['end']]=' '*(span['end']-span['start'])
+        if (prior:=preceding.get(row['id'])) and re.search(r'\b(?:he|she|his|her|they|their|them|it|its)\b',
+                                                          ''.join(masked),re.I):
+            row={**row,'preceding_narration':prior,'id':key([row['id'],prior])[:24]}
+        result.append(row)
+    return result
+
+
 def evidence_index(analysis):
     return scan(analysis)[0]
 
@@ -1007,6 +1035,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35,
                            verify_reactions=role_evidence_revision>=39)
     catalog = {occurrence_id(row):row for row in corpus}
+    preceding = preceding_narration(corpus,analysis.block_order) if role_evidence_revision>=68 else {}
     contexts = (reflection_context(corpus,analysis.block_order,experiences=role_evidence_revision>=38)
                 if role_evidence_revision>=13 else {})
     episodes = choice_episodes(corpus,analysis.block_order) if role_evidence_revision>=28 else {}
@@ -1156,6 +1185,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             if role in descriptions:
                 evidence.extend(named_windows(analysis,role,group,descriptions[role]))
                 evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
+            if role_evidence_revision>=68 and group in ('character','characterization'):
+                evidence=contextual_narration(evidence,preceding)
             if retain_self_reports and role_evidence_revision>=66:
                 # Semantic retrieval can supply a clear self-report too. Bind
                 # it after all source additions, not only the lexical sample.
@@ -1163,9 +1194,10 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                             if not authored_formation(row,role)
                             and (witnesses:=reported_formation(row,role,coordinated=True))}
             if evidence:
-                seen = {mark['role'] for row in evidence for mark in row['mentions']}
-                seen.update(mark['speaker'] for row in evidence for mark in row['speech'])
-                seen.update(row['viewpoint']['speaker'] for row in evidence if 'viewpoint' in row)
+                contextual=[row['preceding_narration'] for row in evidence if 'preceding_narration' in row]
+                seen = {mark['role'] for row in (*evidence,*contextual) for mark in row['mentions']}
+                seen.update(mark['speaker'] for row in (*evidence,*contextual) for mark in row['speech'])
+                seen.update(row['viewpoint']['speaker'] for row in (*evidence,*contextual) if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 boundary = {'named_subject_witnesses':True} if named_subjects else {}
                 if reported:

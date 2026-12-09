@@ -110,15 +110,18 @@ def context_for(rows, role, evidence, *, budget=1000, seen=()):
             item={'text':witness.get('text','').strip()}
             if part and len(part['source']['text'])<=600:
                 text=part['source']['text']
-                labels={mark['role']:text[mark['start']:mark['end']] for mark in part['mentions']}
+                contextual=[part,*([part['preceding_narration']] if 'preceding_narration' in part else [])]
+                labels={mark['role']:source['source']['text'][mark['start']:mark['end']]
+                        for source in contextual for mark in source['mentions']}
                 labels[role['id']]=role['label']
-                for mark in part['speech']:
-                    if mark.get('speaker') is not None:
-                        labels.setdefault(mark['speaker'],'another character')
-                for owner in (part.get('viewpoint',{}).get('speaker'),
-                              part.get('narrated_introduction',{}).get('role')):
-                    if owner is not None:
-                        labels.setdefault(owner,'another character')
+                for source in contextual:
+                    for mark in source['speech']:
+                        if mark.get('speaker') is not None:
+                            labels.setdefault(mark['speaker'],'another character')
+                    for owner in (source.get('viewpoint',{}).get('speaker'),
+                                  source.get('narrated_introduction',{}).get('role')):
+                        if owner is not None:
+                            labels.setdefault(owner,'another character')
                 state,_,_=evidence_state({'role':role['id'],'labels':labels},[part])
                 expanded={**state['evidence']['e1'],'source_id':part['id']}
                 if len(expanded['text'])<=600:
