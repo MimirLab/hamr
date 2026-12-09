@@ -2583,6 +2583,9 @@ def complete_dossiers(acquire, analysis, packets, receipt, save, *, profile=None
         ledger['packet_context'] = packet_context
     if ledger.get('persona_revision')!=cast_persona.REVISION:
         if ledger.get('persona_revision') not in range(cast_persona.WRITING_REVISION,cast_persona.REVISION):
+            if ledger.get('personas'):
+                ledger.setdefault('persona_history',[]).append({
+                    'revision':ledger.get('persona_revision'),'personas':ledger['personas']})
             ledger['personas'] = {}
         else:
             for role,items in ledger['personas'].items():

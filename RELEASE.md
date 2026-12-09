@@ -1,5 +1,7 @@
 # hamr development
 
+- Character biography writing keeps distinct notes in the same category, including complementary speech habits and development that a later note describes. Exact repeated prose is omitted. Writer refreshes retain earlier paragraphs and keep an existing voice reference when its complete casting material is unchanged.
+
 - Fresh source rules can keep an interrogator's untagged follow-up question after a cut-off denial when a checked voice introduction, the named respondent and the continuing physical challenge agree. Reporting prose keeps the narrator, conflicting evidence preserves the prior owner, and earlier saved rules retain their behavior.
 
 - Creative casting retains bounded full cited paragraphs so a short claim can keep its surrounding character context. It prioritizes the source facts behind identity summaries within the existing topic budget and omits a summary when those facts are already present. The portrait writer expands the interpreted concept with explicit constraints and dialogue; independent review still receives the full material. Changed writer generations retain their history and selected actors. Character and audible quality remain under qualification.

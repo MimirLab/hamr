@@ -760,6 +760,46 @@ def test_biography_writer_offers_only_sections_supported_by_its_claim_group():
     assert rows==[]
 
 
+def test_biography_keeps_complementary_notes_sharing_a_topic():
+    common={'basis':'narrator_assertion','stance':'asserted','support':[]}
+    claims={
+        'reserve':{**common,'facet':'disposition','scope':'recurring_habit',
+                   'statement':'Mira remains shy around strangers.'},
+        'growth':{**common,'facet':'narrative_change','scope':'narrative_phase',
+                  'statement':'Since the storm, Mira volunteers to lead the rescue crew.'},
+        'guests':{**common,'facet':'speech_behavior','scope':'recurring_habit',
+                  'statement':'Mira speaks formally with guests.'},
+        'friends':{**common,'facet':'speech_behavior','scope':'recurring_habit',
+                   'statement':'Mira teases her close friends.'},
+        'crew':{**common,'facet':'relationships','scope':'recurring_habit',
+                'statement':'Mira trusts her rescue crew.'},
+    }
+    reply={'sections':[
+        {'topic':'disposition','text':'Mira is reserved around strangers.','claims':['c1']},
+        {'topic':'disposition','text':'Mira remains shy and now volunteers to lead the rescue crew.',
+         'claims':['c1','c2']},
+        {'topic':'speech_behavior','text':'Mira speaks formally with guests.','claims':['c3']},
+        {'topic':'speech_behavior','text':'Mira teases her close friends.','claims':['c4']},
+    ]}
+    sections,_=cast_persona.write(Model([reply]),{'mira':'Mira'},'mira',claims,
+                                  topics=cast_persona.SUPPORTING_TOPICS)
+    assert len(sections)==4
+    assert sections[1]['claims']==['reserve','growth']
+    assert [s['text'] for s in sections]==[s['text'] for s in reply['sections']]
+
+
+def test_biography_omits_repeated_prose_without_losing_a_distinct_note():
+    claim={'facet':'disposition','scope':'recurring_habit','basis':'narrator_assertion',
+           'stance':'asserted','statement':'Mira is quiet and patient.','support':[]}
+    rows=[{'topic':'disposition','text':text,'claims':['c1']} for text in (
+        'Mira is quiet.', '  Mira  is quiet. ', 'Mira gives people time to answer.')]
+    claims={'quiet':claim,'voice':{**claim,'facet':'speech_behavior'},
+            'bond':{**claim,'facet':'relationships'}}
+    sections,_=cast_persona.write(Model([{'sections':rows}]),{'mira':'Mira'},'mira',claims,
+                                  topics=cast_persona.SUPPORTING_TOPICS)
+    assert [s['text'] for s in sections]==['Mira is quiet.','Mira gives people time to answer.']
+
+
 def test_archetype_selection_keeps_independent_scenes_and_other_playable_facts():
     evidence = {'one':{'chapter':1,'scene':1},'two':{'chapter':2,'scene':2}}
     claims = {identifier:{'id':identifier,'facet':facet,'scope':scope,'support':[source],
@@ -1740,7 +1780,7 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
              'scope':'recurring_habit','basis':'narrator_assertion','stance':'asserted','facet':'relationships'}
     biography['claims'].append(trait)
     biography['sections'] = [{'topic':'archetype','text':trait['statement'],'claims':['trait']}]
-    biography['persona_revision'] = cast_persona.WRITING_REVISION
+    biography['persona_revision'] = cast_persona.REVISION-1
     cards = []
     if linked_volume:
         cards.append({'link':'a'*64,'observation':'b'*64,'facet':'relationships',
@@ -1779,8 +1819,12 @@ def test_actor_keeps_its_reference_recipe_when_only_persona_replay_changes(linke
 
 @pytest.mark.parametrize('revision,reuse', [
     (cast_persona.WRITING_REVISION-1,False),(cast_persona.WRITING_REVISION,True)])
-def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reuse):
+def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reuse,monkeypatch):
     from audiobook import cast_analysis, cast_claims
+
+    # Exercise a replay-only upgrade even when the current release is itself a
+    # writer change and has no older compatible replay revision.
+    monkeypatch.setattr(cast_persona,'REVISION',cast_persona.WRITING_REVISION+1)
 
     reviewed = {'claims':[],'sections':[],'verdicts':[]}
     saved = {'bea':{'reviewed':reviewed,'incomplete':{'claims':[],'error':'local_text_reply'}}}
@@ -1794,6 +1838,26 @@ def test_dossier_upgrade_reuses_the_writer_only_for_replay_changes(revision,reus
     assert ledger['personas']==({'bea':{'reviewed':reviewed}} if reuse else {})
     assert ledger['complete']
     assert not receipt['actors']['complete'] and not receipt['scenes']['complete']
+
+
+def test_writer_upgrade_archives_old_paragraphs_and_is_idempotent():
+    from copy import deepcopy
+    from audiobook import cast_analysis,cast_claims
+
+    saved={'mira':{'old':{'claims':['pride'],'character':'Mira',
+                         'sections':[{'topic':'disposition','text':'Mira protects her pride.',
+                                      'claims':['pride']}],'verdicts':['supported']}}}
+    before=deepcopy(saved)
+    ledger={'revision':cast_claims.REVISION,'persona_revision':cast_persona.WRITING_REVISION-1,
+            'packets':{},'personas':saved,'complete':True}
+    receipt={'dossier':ledger,'actors':{'complete':True},'scenes':{'complete':True}}
+    graph=Analysis(Document('Quiet','text','quiet',[Block('body','A quiet room.',{})]),{})
+    acquire=lambda:pytest.fail('An empty source must not acquire a model.')
+    for _ in range(2):
+        cast_analysis.complete_dossiers(acquire,graph,[],receipt,lambda *_:None)
+    assert not ledger['personas'] and ledger['persona_revision']==cast_persona.REVISION
+    assert ledger['persona_history']==[{'revision':cast_persona.WRITING_REVISION-1,'personas':before}]
+    assert saved==before
 
 
 def test_biography_distinguishes_a_child_from_the_adults_she_encounters():

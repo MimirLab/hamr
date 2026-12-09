@@ -13,9 +13,11 @@ from .local_judgment import choose
 from .local_text import CompletionLimit, ContextLimit
 
 
-REVISION = 32
-# Revision 24 changes the archetype request; saved earlier writing stays source-bound.
-WRITING_REVISION = 24
+REVISION = 33
+# Refresh earlier writing that could drop complementary notes sharing a topic.
+WRITING_REVISION = 33
+# Later writer refreshes need not invalidate an otherwise identical actor.
+ACTOR_COMPATIBILITY_REVISION = 24
 CHARACTER_FACETS = {'disposition', 'wants_and_costs', 'public_mask', 'relationships', 'narrative_change', 'speech_behavior'}
 TOPIC_FACETS = {
     'archetype': CHARACTER_FACETS | {'social_formation'},
@@ -585,12 +587,12 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
 
     rows,observation = ask(topics)
     sections = []
-    written_topics = set()
+    written_text = set()
     for row in rows:
         topic = row['topic']
         references = list(dict.fromkeys(ids[slot] for slot in row['claims']))
         selected = [claims[identifier] for identifier in references]
-        if topic in written_topics or not relevant_topic(topic,selected,evidence,repeated_sites=repeated_sites):
+        if not relevant_topic(topic,selected,evidence,repeated_sites=repeated_sites):
             continue
         text = biography_prose(' '.join(row['text'].split()),ids.keys(),selected)
         if text and not COMPLETE_SENTENCE.search(text):
@@ -602,9 +604,12 @@ def write(runtime, labels, role, claims, evidence=None, *, topics=TOPICS, repeat
             ):
                 continue
             text = claim_text(selected)
-        if not WORKING_NOTE.search(text) and not EVIDENCE_COMMENT.search(text):
+        # Topics classify notes; distinct notes can carry different sides or
+        # phases of a character. Deduplicate prose rather than dropping a topic.
+        marker = ' '.join(text.casefold().split())
+        if marker not in written_text and not WORKING_NOTE.search(text) and not EVIDENCE_COMMENT.search(text):
             sections.append({'topic':topic,'text':text,'claims':references})
-            written_topics.add(topic)
+            written_text.add(marker)
     sections.sort(key=lambda section: section['topic']!='archetype')
     return sections,observation
 

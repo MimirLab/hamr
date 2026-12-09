@@ -11,7 +11,8 @@ from .cast_embodiment import CREATURE_VOICE_FIT, PROFILES as BODY_PROFILES, acto
 from .cast_voice_routes import (BODY_DIRECTIONS, CHILD_DIRECTION, DEEP_WARRIOR, STOIC_PRESENCE, STOIC_WARRIOR,
                                 CREATURE_ALIASES, WARRIOR_DIRECTION, creature_direction,
                                 PRONUNCIATION as PRONUNCIATION_ROUTES, pronunciation_route)
-from .cast_persona import CHARACTER_FACETS, REVISION as PERSONA_REVISION, WRITING_REVISION
+from .cast_persona import (ACTOR_COMPATIBILITY_REVISION, CHARACTER_FACETS,
+                          REVISION as PERSONA_REVISION)
 from .core import Error, key
 from .local_text import ContextLimit
 from .spoken_forms import number
@@ -1721,10 +1722,10 @@ def matches_earlier_persona(row, projection):
     revision = projection.get('persona_revision',0)
     if 'design' not in row or projection['revision']!=REVISION or revision>PERSONA_REVISION:
         return False
-    # The actor prompts use the same portrayal guidance from persona revision 12 onward.
-    # Match the entire earlier projection and preserve its original reference recipe key.
+    # Writer refreshes can change their cache epoch without changing this actor.
+    # Match the entire earlier projection and preserve its reference recipe key.
     return any(row['input_sha256']==key({**projection,'persona_revision':earlier})
-               for earlier in range(max(12,WRITING_REVISION),revision))
+               for earlier in range(ACTOR_COMPATIBILITY_REVISION,revision))
 
 
 def projection_revision(ledger, row):
