@@ -1,5 +1,7 @@
 # hamr development
 
+- Creative casting retains bounded full cited paragraphs so a short claim can keep its surrounding character context. It prioritizes the source facts behind identity summaries within the existing topic budget and omits a summary when those facts are already present. The portrait writer expands the interpreted concept with explicit constraints and dialogue; independent review still receives the full material. Changed writer generations retain their history and selected actors. Character and audible quality remain under qualification.
+
 - Creative character concepts request complete, concise trait phrases within the existing field limits. The versioned writer refreshes generated concepts while retaining source dossiers, prior generations and selected actors. This repairs observed clipped phrases; broader character and audible quality remain under qualification.
 
 - Fresh enhanced character evidence retains a clearly attributed origin inside a longer self-introduction, including passages added by semantic retrieval. It keeps the speaker's account and exact source clause without consuming the model's claim budget or hiding the rest of the passage. Earlier evidence recipes retain their behavior; creative portraits and chosen voices remain separate.

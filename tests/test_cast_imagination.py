@@ -116,6 +116,33 @@ def test_prompt_changes_invalidate_the_old_generation(monkeypatch):
     monkeypatch.setattr(cast_imagination,'CORE',cast_imagination.CORE+' A revised creative direction.')
     assert cast_imagination.material(role,bio,projection)['input_sha256']!=first['input_sha256']
 
+
+def test_changed_writer_revision_cannot_reuse_a_saved_creative_generation(monkeypatch):
+    role,bio,projection=inputs();model=Model();entry={}
+    first=cast_imagination.material(role,bio,projection)
+    cast_imagination.complete(lambda:model,first,entry,lambda *_:None)
+    previous=deepcopy(entry)
+    monkeypatch.setattr(cast_imagination,'REVISION',cast_imagination.REVISION+1)
+    second=cast_imagination.material(role,bio,projection)
+    assert not cast_imagination.ready(entry,second)
+    cast_imagination.complete(lambda:model,second,entry,lambda *_:None)
+    assert len(model.calls)==6 and entry['previous_generations']==[previous]
+
+
+def test_expansion_uses_the_concept_while_review_keeps_the_full_character_material():
+    role,bio,projection=inputs()
+    projection['edition_direction']='A shy adult minotaur with a clear Welsh accent.'
+    bio['claims'][0]['witnesses']=[{'text':'Mira is a playful prankster who reassures shy friends.'}]
+    prepared=cast_imagination.material(role,bio,projection)
+    model=Model();entry={}
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    core,expanded,reviewed=[state for prompt,state in model.calls]
+    assert expanded['casting_concept']==entry['concept']
+    assert expanded['actor_constraints']==core['actor_constraints']==reviewed['actor_constraints']
+    assert 'character_material' not in expanded and 'source_context' not in expanded
+    assert reviewed['character_material']==core['character_material']
+    assert reviewed['source_context']==core['source_context']
+
 def test_name_only_material_gets_a_creative_persona():
     role,bio,projection=inputs();bio['claims']=[]
     prepared=cast_imagination.material(role,bio,projection)
@@ -449,7 +476,7 @@ def test_a_capability_keeps_literal_storyworld_context_without_repeated_votes():
     bio['claims']+=[power,{**power,'id':'power-again','scope':'narrative_phase'}]
     state=cast_imagination.material(role,bio,projection)['state']
     ability,=[row for row in state['character_material'].values() if 'knowledge' in row['facets']]
-    assert ability['source_context']==[
+    assert [part['text'] for part in state['source_context']]==[
         'She sensed an Axiom governing the river currents.',
         'She bent the water around her without touching it.']
     assert 'capabilities_context' not in state
@@ -464,8 +491,7 @@ def test_source_qualifiers_survive_a_plain_statement_without_repeating_the_witne
                    {**claim,'id':'meeting','statement':'Mira met the inventor.'}]
     original=deepcopy(bio)
     prepared=cast_imagination.material(role,bio,projection,dialogue={'occurrences':0,'samples':[]})
-    contexts=[part for card in prepared['state']['character_material'].values()
-              for part in card.get('source_context',())]
+    contexts=[part['text'] for part in prepared['state']['source_context']]
     assert contexts==[text]
     assert bio==original and not prepared['review_anchors']
 
@@ -480,9 +506,10 @@ def test_extra_character_context_does_not_displace_domain_context_or_grow_its_bu
     bio['claims']=[{**base,'id':'meeting','statement':'Mira greeted a friend.',
                    'witnesses':[{'text':'Mira greeted the friend with her usual playful grin.'}]},*biography]
     prepared=cast_imagination.material(role,bio,projection)
-    cards=prepared['state']['character_material'].values()
-    assert sum(len(part) for card in cards for part in card.get('source_context',()))==4000
-    assert all(len(card['source_context'])==2 for card in cards if 'knowledge' in card['facets'])
+    contexts=prepared['state']['source_context']
+    assert sum(len(part['text']) for part in contexts)==4000
+    assert len(contexts)==8
+    assert all(part['text'][0] in '0123' for part in contexts)
 
 
 def test_opposite_stances_remain_distinct_creative_material():
@@ -492,3 +519,135 @@ def test_opposite_stances_remain_distinct_creative_material():
     assert {row['stance'] for row in state['character_material'].values()}=={'asserted','denied'}
     assert [row['stance'] for row in state['direct_character_qualities']]==['asserted']
 
+
+def test_repeated_identity_prose_does_not_become_a_second_character_constraint():
+    role,bio,projection=inputs()
+    summary='Mira is a playful prankster, a whirlwind of irreverent joy.'
+    bio['sections']=[{'topic':'identity_and_formation','text':summary,'claims':['kind']}]
+    projection['identity']=[summary]
+    projection['edition_direction']='A warm, quiet adult woman with a refined English accent.'
+    before=deepcopy((bio,projection))
+    prepared=cast_imagination.material(role,bio,projection)
+    assert prepared['state']['character_material']['c1']['statement']=='Mira is a playful prankster.'
+    assert prepared['review_anchors']['c1']['statement']=='Mira is a playful prankster.'
+    assert prepared['review_anchors']['constraint:edition_direction']==projection['edition_direction']
+    assert 'identity' not in prepared['state']['actor_constraints']
+    assert (bio,projection)==before
+    entry={};model=Model()
+    cast_imagination.complete(lambda:model,prepared,entry,lambda *_:None)
+    assert len(model.calls)==3
+    assert cast_imagination.attach(projection,entry,prepared)['identity']==[summary]
+
+
+@pytest.mark.parametrize('citations',[[],['unrepresented'],['kind','unrepresented']])
+def test_identity_background_is_retained_when_its_claims_are_not_all_present(citations):
+    role,bio,projection=inputs()
+    summary='Mira grew up speaking Welsh in a family of travelling musicians.'
+    bio['sections']=[{'topic':'identity_and_formation','text':summary,'claims':citations}]
+    projection['identity']=[summary]
+    prepared=cast_imagination.material(role,bio,projection)
+    assert prepared['state']['actor_constraints']['identity']==[summary]
+    assert prepared['review_anchors']['constraint:identity']==[summary]
+
+
+def test_sparse_or_independently_supplied_identity_survives_summary_consolidation():
+    role,bio,projection=inputs();bio['claims']=[]
+    bio['sections']=[{'topic':'identity_and_formation','text':'A generated sentence.','claims':[]}]
+    projection['identity']=['A reviewed childhood in Naples.']
+    prepared=cast_imagination.material(role,bio,projection)
+    assert prepared['state']['actor_constraints']['identity']==projection['identity']
+
+
+def test_cited_background_facts_reach_a_bounded_window_before_their_summary_is_omitted():
+    role,bio,projection=inputs()
+    for index in range(30):
+        bio['claims'].append({'id':f'background-{index}',
+            'statement':f'Mira studied instrument number {index}.','facet':'social_formation',
+            'scope':'identity','basis':'narrator_assertion','stance':'asserted'})
+    accent={**bio['claims'][-1],'id':'accent','statement':'Mira speaks with a refined English accent.'}
+    bio['claims'].append(accent)
+    summary='Mira has a refined English accent and a family history of musical training.'
+    bio['sections']=[{'topic':'identity_and_formation','text':summary,'claims':['accent','background-29']}]
+    projection['identity']=[summary]
+    before=deepcopy((bio,projection))
+    prepared=cast_imagination.material(role,bio,projection)
+    statements=[row['statement'] for row in prepared['state']['character_material'].values()]
+    assert len(statements)==22
+    assert statements[0]=='Mira is a playful prankster.'
+    assert accent['statement'] in statements and bio['claims'][-2]['statement'] in statements
+    assert 'identity' not in prepared['state']['actor_constraints']
+    assert accent['statement'] in [row.get('statement') for row in prepared['review_anchors'].values()]
+    assert (bio,projection)==before
+
+
+def test_complete_cited_paragraph_retains_a_development_that_the_claim_omits():
+    role,bio,projection=inputs()
+    words=('Mira used to avoid responsibility. Then her expedition changed her. '
+           'She became determined to protect her companions, while keeping her mischievous humor.')
+    source={'id':'development','source':{'block':'development','start':0,'end':len(words),'text':words},
+            'chapter':'later','scene':2,'mentions':[{'role':'mira','start':0,'end':4}],'speech':[]}
+    bio['claims'].append({'id':'change','role':'mira','statement':'An expedition changed Mira.',
+        'facet':'narrative_change','scope':'event','basis':'narrator_assertion','stance':'asserted',
+        'witnesses':[{'evidence':'development','start':words.index('Then her expedition'),
+                      'end':words.index('Then her expedition')+len('Then her expedition changed her.'),
+                      'text':'Then her expedition changed her.'}]})
+    bio['evidence']=[source]
+    original=deepcopy(bio)
+    prepared=cast_imagination.material(role,bio,projection)
+    assert any(part['text']==words for part in prepared['state']['source_context'])
+    assert list(prepared['state']).index('source_context')<list(prepared['state']).index('character_material')
+    assert bio==original
+    changed=deepcopy(bio)
+    changed['evidence'][0]['source']['text']=words.replace('determined','patient')
+    assert cast_imagination.material(role,changed,projection)['input_sha256']!=prepared['input_sha256']
+
+
+def test_full_context_keeps_speaker_metadata_and_redacts_unverified_words():
+    role,bio,projection=inputs()
+    text='Mira smiled. "You have wings," said Nola. "UNVERIFIED WORDS"'
+    quoted=text.index('"');last=text.index('"',quoted+1)+1;unknown=text.index('"',last)
+    source={'id':'line','source':{'block':'line','start':0,'end':len(text),'text':text},
+            'chapter':'one','scene':1,'mentions':[{'role':'mira','start':0,'end':4},
+                {'role':'nola','start':text.index('Nola'),'end':text.index('Nola')+4}],
+            'speech':[{'speaker':'nola','basis':'direct_attribution','start':quoted,'end':last},
+                      {'speaker':None,'basis':'unverified_dialogue','start':unknown,'end':len(text)}]}
+    bio['claims']=[{'id':'smile','role':'mira','statement':'Mira smiled.','facet':'relationships',
+        'scope':'event','basis':'narrator_assertion','stance':'asserted',
+        'witnesses':[{'evidence':'line','start':0,'end':12,'text':'Mira smiled.'}]}]
+    bio['evidence']=[source]
+    prepared=cast_imagination.material(role,bio,projection)
+    context,=prepared['state']['source_context']
+    assert 'UNVERIFIED WORDS' not in context['text']
+    assert context['speech'][0]['speaker']=='Nola'
+    assert context['speech'][0]['ownership']=='direct'
+    assert prepared['state']['character_material']['c1']['statement']=='Mira smiled.'
+
+
+def test_uncited_source_cannot_enter_the_character_context():
+    role,bio,projection=inputs()
+    text='Mira was quietly playful.'
+    used={'id':'used','source':{'block':'used','start':0,'end':len(text),'text':text},
+          'chapter':'one','scene':1,'mentions':[{'role':'mira','start':0,'end':4}],'speech':[]}
+    unused={**deepcopy(used),'id':'unused','source':{'block':'unused','start':0,'end':24,'text':'Nola was a solemn tyrant.'}}
+    bio['claims'][0]['witnesses']=[{'evidence':'used','start':0,'end':len(text),'text':text}]
+    bio['evidence']=[used,unused]
+    result=cast_imagination.material(role,bio,projection)
+    assert [part['source_id'] for part in result['state']['source_context']]==['used']
+    assert 'solemn tyrant' not in json.dumps(result)
+
+
+def test_flagged_anchor_comparison_receives_source_context_without_clearing_itself():
+    role,bio,projection=inputs()
+    bio['claims'][0]['witnesses']=[{'text':'Mira once hid her jokes, but she now enjoys playful company.'}]
+    prepared=cast_imagination.material(role,bio,projection)
+    class ContextModel(Model):
+        def decide(self,messages,schema,tokens):
+            fields=set(schema['properties'])
+            if fields<=set(prepared['review_anchors']):
+                state=json.loads(messages[1]['content'])
+                assert state['source_context']==prepared['state']['source_context']
+                return {name:'contradiction' for name in fields},{}
+            return super().decide(messages,schema,tokens)
+    entry={}
+    cast_imagination.complete(lambda:ContextModel(fidelity='drift'),prepared,entry,lambda *_:None)
+    assert entry['review']['fidelity']=='drift'

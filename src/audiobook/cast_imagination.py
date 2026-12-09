@@ -8,8 +8,8 @@ from .core import Error,key
 from .cast_feedback import guidance as feedback_guidance
 
 
-REVISION = 9
-CONTEXT_REVISION = 1
+REVISION = 10
+CONTEXT_REVISION = 5
 CORE = (
     'You are casting a distinctive audiobook character. Choose a unifying character concept from '
     'the supplied material: their ordinary spirit, archetypal energy and way of meeting the world. '
@@ -88,18 +88,38 @@ def statement_key(row):
     return (' '.join(text.casefold().split()).rstrip('.'),row.get('stance'))
 
 
-def context_for(rows, *, budget=1000, seen=()):
-    """Keep complete source passages beside an abstract character statement."""
+def context_for(rows, role, evidence, *, budget=1000, seen=()):
+    """Keep a cited source paragraph, including what a short paraphrase omits."""
+    from .cast_claims import evidence_state
+
     snippets={}
     for row in rows:
         for witness in row.get('witnesses',()):
-            text=witness.get('text','').strip()
-            if text and len(text)<=600 and ' '.join(text.split()) not in seen:
-                snippets.setdefault(' '.join(text.split()),text)
+            part=evidence.get(witness.get('evidence'))
+            item={'text':witness.get('text','').strip()}
+            if part and len(part['source']['text'])<=600:
+                text=part['source']['text']
+                labels={mark['role']:text[mark['start']:mark['end']] for mark in part['mentions']}
+                labels[role['id']]=role['label']
+                for mark in part['speech']:
+                    if mark.get('speaker') is not None:
+                        labels.setdefault(mark['speaker'],'another character')
+                for owner in (part.get('viewpoint',{}).get('speaker'),
+                              part.get('narrated_introduction',{}).get('role')):
+                    if owner is not None:
+                        labels.setdefault(owner,'another character')
+                state,_,_=evidence_state({'role':role['id'],'labels':labels},[part])
+                expanded={**state['evidence']['e1'],'source_id':part['id']}
+                if len(expanded['text'])<=600:
+                    item=expanded
+            text=item['text']
+            marker=' '.join(text.split())
+            if text and len(text)<=600 and marker not in seen:
+                snippets.setdefault(marker,item)
     chosen=[]
-    for text in snippets.values():
-        if sum(map(len,chosen))+len(text)<=budget:
-            chosen.append(text)
+    for item in snippets.values():
+        if sum(len(row['text']) for row in chosen)+len(item['text'])<=budget:
+            chosen.append(item)
         if len(chosen)==3:
             break
     return chosen
@@ -131,6 +151,12 @@ def material(role,biography,projection, *, dialogue=None):
     for marker,rows in statements.items():
         for facet in dict.fromkeys(row.get('facet') for row in rows):
             groups.setdefault(facet,[]).append(marker)
+    identity_claims={identifier for section in biography.get('sections',())
+                     if section['topic']=='identity_and_formation'
+                     and section['text'] in projection.get('identity',())
+                     for identifier in section.get('claims',())}
+    for markers in groups.values():
+        markers.sort(key=lambda marker:not any(row['id'] in identity_claims for row in statements[marker]))
     limit=min(32,12+2*isqrt(len(statements)))
     for rank in range(max(map(len,groups.values()),default=0)):
         for markers in groups.values():
@@ -153,33 +179,52 @@ def material(role,biography,projection, *, dialogue=None):
         'edition_direction','identity','body','narrator_presentation','narrated_ages',
         'specific_edition_ages','printed_pronunciation','casting_names','casting_setting')
         if projection.get(name)}
+    # A generated summary is not an additional constraint when all its cited
+    # observations are already present. Repeating its interpretation can drown
+    # out the source and the character's development. Keep unmatched background.
+    represented={row['id'] for marker in selected for row in statements[marker]}
+    redundant={section['text'] for section in biography.get('sections',())
+               if section['topic']=='identity_and_formation' and section.get('claims')
+               and set(section['claims'])<=represented}
+    if 'identity' in constraints:
+        remaining=[text for text in constraints['identity'] if text not in redundant]
+        if remaining:
+            constraints['identity']=remaining
+        else:
+            constraints.pop('identity')
     reviewed=biography.get('reviewed_series_portrayal',projection.get('reviewed_series_portrayal',()))
     state={'character':role['label'],'direct_character_qualities':direct,'character_material':cards,
            'actor_constraints':constraints,'reviewed_character_observations':list(reviewed)}
     if feedback:=projection.get('casting_feedback'):
         state['casting_feedback'] = feedback
-    # Facet labels and source context keep a setting's specialized vocabulary
-    # intelligible: an abstract power title need not become a moral attitude.
-    contextual=0
-    for marker,item in zip(selected,cards.values(),strict=True):
-        if 'knowledge' in item['facets'] and contextual<4:
-            if context:=context_for(statements[marker]):
-                item['source_context']=context
-                contextual+=1
-    # A factual paraphrase can omit the temperament stated beside it. Share
-    # the existing maximum context budget with other character facets while
-    # retaining every selected storyworld-domain passage.
-    used=[text for item in cards.values() for text in item.get('source_context',())]
-    budget=4000-sum(map(len,used));seen={' '.join(text.split()) for text in used}
-    contextual=0
-    for marker,item in zip(selected,cards.values(),strict=True):
-        if 'source_context' in item or contextual==4:
-            continue
-        if context:=context_for(statements[marker],budget=min(1000,budget),seen=seen):
-            item['source_context']=context
-            budget-=sum(map(len,context));seen.update(' '.join(text.split()) for text in context)
-            contextual+=1
+    # Source language carries temporal development and specialized vocabulary
+    # that flat claim summaries can lose. Keep the same bounded context budget.
     evidence={row['id']:row for row in biography.get('evidence',())}
+    contexts=[];seen=set();handled=set();knowledge_count=0
+    for marker,item in zip(selected,cards.values(),strict=True):
+        if 'knowledge' not in item['facets'] or knowledge_count==4:
+            continue
+        chosen=context_for(statements[marker],role,evidence,budget=min(1000,4000-sum(
+            len(row['text']) for row in contexts)),seen=seen)
+        contexts.extend(chosen);seen.update(' '.join(row['text'].split()) for row in chosen)
+        handled.add(marker)
+        if chosen:
+            knowledge_count+=1
+    remaining=sorted(zip(selected,cards.values(),strict=True),
+                     key=lambda pair:'narrative_change' not in pair[1]['facets'])
+    contextual=0
+    for marker,item in remaining:
+        if marker in handled or contextual==4:
+            continue
+        chosen=context_for(statements[marker],role,evidence,budget=min(1000,4000-sum(
+            len(row['text']) for row in contexts)),seen=seen)
+        if chosen:
+            contexts.extend(chosen);seen.update(' '.join(row['text'].split()) for row in chosen)
+            contextual+=1
+    # Preserve the supplied source sequence rather than making the claim's
+    # extraction topic determine how the excerpts are presented.
+    order={identifier:index for index,identifier in enumerate(evidence)}
+    contexts.sort(key=lambda row:order.get(row.get('source_id'),len(order)))
     source_rows={row['id']:row for marker in selected for row in statements[marker]}
     if dialogue is not None:
         state['character_dialogue']=dialogue['samples']
@@ -187,6 +232,11 @@ def material(role,biography,projection, *, dialogue=None):
                                    'selected':len(dialogue['samples'])}
     elif snippets:=owned_dialogue(source_rows,evidence):
         state['character_dialogue']=snippets
+    state={'character':role['label'],'source_context':contexts,
+           **{name:state[name] for name in (
+               'actor_constraints','reviewed_character_observations','casting_feedback',
+               'character_dialogue','dialogue_sampling','direct_character_qualities','character_material')
+              if name in state}}
     # Bind all source claims, including those beyond the bounded writing window.
     prompts=recipe()['prompt_sha256']
     binding=key([REVISION,prompts,role,claims,biography.get('evidence',()),state])
@@ -218,7 +268,12 @@ def generate_core(runtime,prepared):
 def expand(runtime,prepared,concept):
     fields={'portrait':{'type':'string','minLength':160,'maxLength':900}}
     schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
-    state={**prepared['state'],'casting_concept':concept}
+    # Expand the interpretation already made by CORE, rather than asking the
+    # writer to distil the same dossier again. The independent review still sees
+    # the full source material. Explicit constraints and dialogue stay available.
+    state={name:value for name,value in prepared['state'].items()
+           if name not in ('source_context','character_material','direct_character_qualities')}
+    state['casting_concept']=concept
     reply,observed=runtime.decide([{'role':'system','content':feedback_guidance(EXPAND,state)},
         {'role':'user','content':json.dumps(state,ensure_ascii=False)}],schema,384)
     if (not isinstance(reply,dict) or reply.keys()!=fields.keys()
@@ -244,11 +299,13 @@ def review_anchors(state,source_cards):
     return anchors
 
 
-def check_conflicts(runtime,anchors,proposal, *, character='',feedback=None):
+def check_conflicts(runtime,anchors,proposal, *, character='',feedback=None,source_context=()):
     values=['contradiction','compatible','unclear']
     fields={identifier:{'type':'string','enum':values} for identifier in anchors}
     schema={'type':'object','properties':fields,'required':list(fields),'additionalProperties':False}
     state={'character':character,'anchors':anchors,'proposed_casting':proposal}
+    if source_context:
+        state['source_context']=list(source_context)
     if feedback:
         state['casting_feedback']=feedback
     reply,observed=runtime.decide([{'role':'system','content':feedback_guidance(CHECK,state)},
@@ -285,7 +342,8 @@ def review(runtime,prepared,concept,persona):
     checked={}
     if conflicts:
         checked,comparison=check_conflicts(runtime,{identifier:anchors[identifier] for identifier in conflicts},
-            state['proposed_casting'],character=state['character'],feedback=state.get('casting_feedback'))
+            state['proposed_casting'],character=state['character'],feedback=state.get('casting_feedback'),
+            source_context=state.get('source_context',()))
         observed={**observed,'anchor_comparison':comparison}
     retained=[identifier for identifier in conflicts if checked[identifier]!='compatible']
     return {**reply,'conflicts':retained,
