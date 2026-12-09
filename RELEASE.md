@@ -1,5 +1,7 @@
 # hamr development
 
+- Creative character concepts request complete, concise trait phrases within the existing field limits. The versioned writer refreshes generated concepts while retaining source dossiers, prior generations and selected actors. This repairs observed clipped phrases; broader character and audible quality remain under qualification.
+
 - Fresh enhanced character evidence retains a clearly attributed origin inside a longer self-introduction, including passages added by semantic retrieval. It keeps the speaker's account and exact source clause without consuming the model's claim budget or hiding the rest of the passage. Earlier evidence recipes retain their behavior; creative portraits and chosen voices remain separate.
 
 - Fresh Full Cast source rules keep a bare boy/girl description from imposing a child voice. The wording still informs presentation and characterization; explicit youth and numeric ages retain their existing constraints. Saved earlier source rules remain readable with their original behavior.
