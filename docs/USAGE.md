@@ -142,6 +142,10 @@ When a character recoils and shouts a short order, Full Cast can attribute it to
 
 A separately styled reaction to a game health alert can use the character’s voice when the display names its recipient and the surrounding prose follows that person from seeing the alert to checking their injury. The alert keeps its configured reading voice.
 
+Full Cast also records wordless actions such as “Mira sobbed” or “Jon gasped” with the named performer. The reporting sentence keeps its narrator reading. The action records its event type, source span, and surrounding sentence so the delivery can distinguish pain, relief, pleasure, or another emotional context. An unbound pronoun, a figurative sound, or an ambiguous “cried” tag does not establish a new vocal performer.
+
+A reviewed action can be supplied in `document.performance.vocal_reactions`. Each entry selects a `speaker` from the book’s cast, a supported `kind`, and a `source` containing the raw `block`, `start`, `end`, and `sha256`. Optional `witnesses` use the same source-span format to retain the actor and emotional context; `instruction` carries the reviewed performance direction. Source checksums, edition binding, and a unique narrated occurrence must match. This supports a witnessed action such as “She sobbed” without guessing its owner from a pronoun. Narrator delivery directions remain in `passage_instructions`. An action with no registered synthesis marker stays captured with `execution_state=awaiting_mapping`. Planned actions need execution and listening qualification before they establish the audible result.
+
 The same rules recognize locally attached speaker descriptions, such as “whispered the night watchman,” “the doctor replied firmly,” and “her brother answered quietly.” Those descriptions identify the turn being directed.
 
 Voice descriptions attached to the reporting clause can also direct one quotation. “She said, her voice barely audible” asks for softer speech when the possessive refers to the same speaker. An introduction such as “She said, in a whisper:” directs the quotation that follows. Hamr records the reporting verb, voice description and quoted span together.

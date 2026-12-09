@@ -387,7 +387,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                                     f'Run hamr resume {jid} to check the current takes.')
                     first,second=row['comparison_text'],spoken_observation(other,u)
                     if u.get('reaction'):
-                        if words:=shared_speech(first,second):
+                        if words:=shared_speech(first,second,u['reaction']['kind']):
                             confirmed.append((u,{'reaction_spoken_words'},
                                               {'pcm_sha256':row['pcm_sha256'],'observer_sha256':[key(observer),key(confirming_observer)],
                                                'matched_words':words}))

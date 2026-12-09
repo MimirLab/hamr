@@ -32,6 +32,160 @@ def backend():
             'settings':{'device':'cpu'}}
 
 
+def source_action(block, text, speaker, kind, **direction):
+    start = block.source.index(text)
+    return {'source':{'block':block.id,'start':start,'end':start+len(text),
+                      'sha256':digest(text.encode())},'speaker':speaker,'kind':kind,**direction}
+
+
+def test_named_wordless_actions_preserve_narrator_words_and_event_owners(tmp_path):
+    source,doc=book(tmp_path,'txt',OPENING,
+        'Mira sobbed softly. Jon gasped. Mira groaned in pain. Jon sighed with relief.')
+    store=Store(tmp_path/'state')
+    writejson(store.root/'settings.json',backend())
+    job=store.get(jobs.create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
+    units=job['plan']['utterances']
+    reactions=[u for u in units if u.get('reaction')]
+    assert [(u['cast']['label'],u['reaction']['kind']) for u in reactions]==[
+        ('Mira','sob'),('Jon','gasp'),('Mira','groan'),('Jon','sigh')]
+    for take in reactions:
+        action=take['reaction']
+        parent=next(u for u in units if u['id']==action['after'])
+        assert parent['cast']['speaker']=='narrator'
+        assert take['text']=='' and performance.request(take)[0]==f'({action["kind"]})'
+        assert effective_voice(job,take)==job['cast_voices'][take['cast']['speaker']]
+        context=action['context']
+        block=next(b for b in doc.blocks if b.id==context['block'])
+        assert digest(block.source[context['start']:context['end']].encode())==context['sha256']
+    groan=next(u for u in reactions if u['reaction']['kind']=='groan')
+    context=groan['reaction']['context']
+    assert 'in pain' in doc.blocks[-1].source[context['start']:context['end']]
+    previous=plan(doc,{'full_cast':{}},rule_revision='faithful-557')
+    assert [(word,u['cast']['speaker']) for u in units for word in u['text'].split()]==[
+        (word,u['cast']['speaker']) for u in previous['utterances'] for word in u['text'].split()]
+    assert not any(u.get('reactions_after') for u in previous['utterances'])
+
+
+def test_reviewed_pronoun_actions_keep_emotion_performer_and_narrator_direction_independent(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,
+        'Mira held the splintered hand.','She groaned in pain.',
+        'Jon settled into the warm bath.','He groaned with pleasure.')
+    default=plan(doc,{'full_cast':{}})
+    assert not any(u.get('reactions_after') for u in default['utterances'])
+    roles={r['label']:r['id'] for r in default['full_cast']['roles']}
+    entries=[source_action(doc.blocks[2],'She groaned in pain.',roles['Mira'],'groan',
+                           instruction='A brief involuntary groan of pain. No spoken words.'),
+             source_action(doc.blocks[4],'He groaned with pleasure.',roles['Jon'],'groan',
+                           instruction='A quiet, relaxed groan of pleasure. No spoken words.')]
+    narrator=next(u for u in default['utterances'] if u['text']=='She groaned in pain.')
+    policy={'full_cast':{},'document':{'source_sha256':doc.source_sha256,'performance':{
+        'vocal_reactions':entries,
+        'passage_instructions':{doc.blocks[2].id:{'text':narrator['text'],
+            'instruction':'Narrate the sudden pain with restrained concern.'}},
+    }}}
+    result=plan(doc,policy)
+    voices={r['id']:{'reference_sha256':r['id'],'transcript':'The bridge is clear.'}
+            for r in result['full_cast']['roles']}
+    performance.bind(result,backend(),voices['narrator'],voices=voices)
+    reactions=[u for u in result['utterances'] if u.get('reaction')]
+    assert [u['cast']['speaker'] for u in reactions]==[roles['Mira'],roles['Jon']]
+    assert [performance.request(u)[1]['instruction'] for u in reactions]==[r['instruction'] for r in entries]
+    parent=next(u for u in result['utterances'] if u['id']==reactions[0]['reaction']['after'])
+    assert parent['cast']['speaker']=='narrator'
+    assert performance.request(parent)[1]['instruction']=='Narrate the sudden pain with restrained concern.'
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances'] if u['text']]==[
+        (u['text'],u['cast']['speaker']) for u in default['utterances']]
+    policy['performance']='off'
+    assert not any(u.get('reactions_after') for u in plan(doc,policy)['utterances'])
+
+
+def test_nonvocal_figures_negation_recollection_and_ambiguous_cries_do_not_invent_events(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,
+        'Mira did not sob. Jon almost gasped. Mira could have groaned. Jon sobbed silently. '
+        'Mira sobbed yesterday. Mira remembered how Jon sobbed. If Jon groaned, Mira would leave. '
+        'Mira groaned or Jon gasped; no one knew. The wind groaned. She sobbed. '
+        'Mira cried, “Look out!” Mira was in pain but made no sound. '
+        'Mira screamed at herself. Mira roared in her head.')
+    assert not any(u.get('reactions_after') for u in plan(doc,{'full_cast':{}})['utterances'])
+
+
+def test_source_action_is_captured_without_borrowing_a_different_execution_marker(tmp_path):
+    _,doc=book(tmp_path,'txt',OPENING,'Mira roared in pain.',
+               'Jon hissed. Mira roared, “Get out!”')
+    result=plan(doc,{'full_cast':{}})
+    actions=[row for u in result['utterances'] for row in u.get('reactions_after',())]
+    labels={r['id']:r['label'] for r in result['full_cast']['roles']}
+    assert [(labels[a['speaker']],a['kind']) for a in actions]==[('Mira','roar'),('Jon','hiss')]
+    assert all(a['execution_state']=='awaiting_mapping' and 'marker' not in a for a in actions)
+    voices={role:{'reference_sha256':role,'transcript':'The bridge is clear.'} for role in labels}
+    performance.bind(result,backend(),voices['narrator'],voices=voices)
+    assert not any(u.get('reaction') for u in result['utterances'])
+    assert result['performance']['cast_reactions']=={'planned':2,'active':0}
+    assert any(u['text']=='Mira roared in pain.' and u['cast']['speaker']=='narrator'
+               for u in result['utterances'])
+
+
+def test_reviewed_action_retains_independent_actor_witness_and_rejects_stale_evidence(tmp_path):
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,'Mira lifted the box.','She whimpered.')
+    roles={r['label']:r['id'] for r in plan(doc,{'full_cast':{}})['full_cast']['roles']}
+    witness=source_action(doc.blocks[1],doc.blocks[1].source,roles['Mira'],'whimper')['source']
+    action=source_action(doc.blocks[2],'She whimpered.',roles['Mira'],'whimper',witnesses=[witness])
+    policy={'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+        'performance':{'vocal_reactions':[action]}}}
+    result=plan(doc,policy)
+    planned,=[a for u in result['utterances'] for a in u.get('reactions_after',())]
+    assert planned['witnesses']==[witness] and planned['speaker']==roles['Mira']
+    witness['sha256']='0'*64
+    with pytest.raises(Error,match='witness no longer matches'):
+        plan(doc,policy)
+
+
+@pytest.mark.parametrize('fault',['source','speaker','kind','duplicate','quote','cast_scope'])
+def test_reviewed_actions_reject_stale_unowned_or_unprojectable_ranges(tmp_path,fault):
+    from audiobook.core import Error
+
+    _,doc=book(tmp_path,'txt',OPENING,'She sobbed.','“Stay here,” Mira said.')
+    roles={r['label']:r['id'] for r in plan(doc,{'full_cast':{}})['full_cast']['roles']}
+    action=source_action(doc.blocks[1],'She sobbed.',roles['Mira'],'sob')
+    entries=[action]
+    if fault=='source': action['source']['sha256']='0'*64
+    if fault=='speaker': action['speaker']='unknown'
+    if fault=='kind': action['kind']='laser'
+    if fault=='duplicate': entries.append(dict(action))
+    if fault in ('quote','cast_scope'):
+        entries[:]=[source_action(doc.blocks[-1],'“Stay here,”' if fault=='quote' else 'Mira said.',roles['Mira'],'sob')]
+    policy={'full_cast':{},'document':{'source_sha256':doc.source_sha256,
+        'performance':{'vocal_reactions':entries}}}
+    if fault=='cast_scope':
+        # This interval is deliberately assigned to Mira; a wordless action
+        # cannot silently disappear when its supposed report is spoken dialogue.
+        anchor=entries[0]['source']
+        policy['full_cast'].update(source_sha256=doc.source_sha256,spans=[{
+            **{field:anchor[field] for field in ('block','start','end')},
+            'speaker':roles['Mira'],'expected_source_sha256':anchor['sha256'],
+            'reviewed':True,'reason':'Fixture checks a report assigned to a character.'}])
+    with pytest.raises(Error) as caught:
+        plan(doc,policy)
+    assert caught.value.code==('performance_reaction_scope' if fault=='cast_scope' else 'performance_policy')
+
+
+def test_nonlaugh_observation_keeps_extra_words_and_distinct_event_kinds():
+    from audiobook.cast_reactions import shared_speech
+
+    event={'reaction':{'kind':'sob'}}
+    assert performance.lexical_observation(event,'[sobbing]')==''
+    assert performance.lexical_observation(event,'(sobbing)')==''
+    for text in ('[laughing]','[sobbing] Open the window.','Open the window.'):
+        assert performance.lexical_observation(event,text)==text
+    assert shared_speech('[sobbing]','[sobbing]','sob')==[]
+    assert shared_speech('Open the window.','Open the window.','sob')==['open','the','window']
+    legacy={'text':'','reaction':{'kind':'laugh','instruction':'A dry laugh.','revision':1}}
+    assert performance.request(legacy)[0]=='(laugh)'
+    assert performance.request_identity(legacy)=={'reaction':'laugh','instruction':'A dry laugh.','revision':1}
+
+
 @pytest.mark.parametrize('extension',['txt','md','pdf'])
 def test_ordinary_plan_keeps_two_sequential_reactions_with_their_actors(tmp_path,extension):
     source,doc=book(tmp_path,extension,OPENING,REACTION,FOLLOWING)

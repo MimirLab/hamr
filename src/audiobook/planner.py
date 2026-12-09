@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=557
+RULE_NUMBER=558
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -335,7 +335,12 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES):
         from .cast_reactions import collect
         reactions = collect(casting,policy,document_policy,expanded=rule_revision!='faithful-38',
-                            simultaneous=rule_revision in ('faithful-51',*SHARED_SPEECH_RULES))
+                            simultaneous=rule_revision in ('faithful-51',*SHARED_SPEECH_RULES),
+                            vocal_actions=rule_revision in rules_since(558))
+    reaction_config = document_policy.get('performance',{})
+    if isinstance(reaction_config,dict) and reaction_config.get('vocal_reactions') and (
+            not casting or rule_revision not in rules_since(558)):
+        raise Error('performance_policy','Reviewed vocal reactions require Full Cast and the current planning rules.')
     resolver=None
     unified_source = rule_revision in PROSE_SOURCE_RULES
     if rule_revision in CONTEXTUAL_RULES:
@@ -987,6 +992,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         result['schema_version'] = 2
         if any(unit.get('reactions_after') for unit in utterances):
             result['performance']['bound'] = False
+        if rule_revision in rules_since(558):
+            from .cast_reactions import verify_reviewed_scope
+
+            verify_reviewed_scope(result,reactions)
     if intake:=doc.metadata.get('intake'):
         source_fields = ('page','member','occurrence','frame','label','route','status',
                          'raw_OCR_reused','reason','location_id','sheet','slide','part')

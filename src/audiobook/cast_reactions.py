@@ -1,11 +1,12 @@
 """Bind independently owned vocal reactions to preserved source narration."""
 from collections import defaultdict
+from functools import cache
 from itertools import groupby
 import re
 
 from .boundaries import sentence_spans
 from .cast_mix import GROUP, groups
-from .core import RATE, digest, key
+from .core import Error, RATE, digest, key, loadjson
 from .dialogue_analysis import visible_source
 
 
@@ -38,6 +39,103 @@ VOCALIZATION = re.compile(
     r'(?:heh|hah|ha)(?:[ ,.-]*(?:heh|hah|ha)){0,7})[.!?]*',re.I)
 WEAK_WORDS = frozenset('a an the and or of to uh um ah oh huh hm hmm ha hah heh'.split())
 PAUSE_FIELDS = ('cadence', 'pause_samples', 'authored_pause_samples')
+SELF_ADDRESS = re.compile(r'^\s+at (?:himself|herself|themselves|myself)\b',re.I)
+EVENT_VERBS = {
+    'sob':r'sobbed', 'cry':r'wept', 'gasp':r'gasped', 'groan':r'groaned',
+    'sigh':r'sighed', 'cough':r'coughed', 'sniffle':r'sniffled',
+    'hiccup':r'hiccupped', 'sneeze':r'sneezed',
+    'scream':r'screamed', 'shriek':r'shrieked', 'roar':r'roared', 'hiss':r'hissed',
+    'giggle':r'giggled', 'cackle':r'cackled', 'whimper':r'whimpered',
+    'pant':r'panted', 'moan':r'moaned', 'snort':r'snorted', 'gag':r'gagged',
+    'retch':r'retched', 'hum':r'hummed', 'whistle':r'whistled',
+}
+
+
+@cache
+def event_registry():
+    from .performance import RULES_FILE
+
+    return loadjson(RULES_FILE)
+
+
+def event_marker(kind):
+    """Capture source acts even when execution has no registered marker yet."""
+    registry = event_registry()
+    if event := registry['events'].get(kind):
+        return event['marker']
+    if kind in registry['literal_markers'] and kind != 'pause':
+        return f'({kind})'
+    if kind in EVENT_VERBS:
+        return None
+    raise Error('performance_policy', f'Unknown vocal reaction kind {kind!r}.')
+
+
+def event_instruction(kind):
+    return f'Give one brief, natural {kind.replace("_", " ")} in the same voice. No spoken words.'
+
+
+def event_details(kind):
+    marker = event_marker(kind)
+    return {'revision':2,**({'marker':marker} if marker else {'execution_state':'awaiting_mapping'})}
+
+
+def reviewed_reactions(analysis, config, disabled, quoted):
+    """Bind reviewed actions without guessing the referent of a pronoun."""
+    entries = config.get('vocal_reactions', [])
+    if not isinstance(entries, list):
+        raise Error('performance_policy', 'vocal_reactions must be a list of source-bound actions.')
+    checked = defaultdict(list)
+    for entry in entries:
+        if (not isinstance(entry, dict) or entry.keys()-{'source','speaker','kind','instruction','witnesses'}
+                or not isinstance(entry.get('source'), dict)
+                or entry['source'].keys()!={'block','start','end','sha256'}
+                or not isinstance(entry['source']['block'],str)
+                or not isinstance(entry.get('speaker'),str) or entry['speaker'] not in analysis.roles
+                or not isinstance(entry.get('kind'),str)):
+            raise Error('performance_policy', 'A vocal reaction needs an exact source span, known speaker and event kind.')
+        source = entry['source']
+        block = analysis.blocks.get(source['block'])
+        start,end = source['start'],source['end']
+        if (block is None or block.role!='body' or block.issue
+                or type(start) is not int or type(end) is not int or not 0<=start<end<=len(block.source)
+                or digest(block.source[start:end].encode())!=source['sha256']):
+            raise Error('performance_policy', 'The vocal reaction no longer matches its source span.')
+        sentence = next((row for row in sentence_spans(block.source)
+                         if row['start']<=start<end<=row['end']), None)
+        if sentence is None or any(start<b and a<end for a,b in quoted.get(block.id,())):
+            raise Error('performance_policy', 'Select a narrated action within one source sentence for a vocal reaction.')
+        kind = entry['kind']
+        marker = event_marker(kind)
+        witnesses = entry.get('witnesses', [source])
+        if not isinstance(witnesses,list) or not witnesses:
+            raise Error('performance_policy', 'Vocal reaction witnesses must be exact source spans.')
+        for witness in witnesses:
+            if (not isinstance(witness,dict) or witness.keys()!={'block','start','end','sha256'}
+                    or not isinstance(witness['block'],str) or witness['block'] not in analysis.blocks
+                    or type(witness['start']) is not int or type(witness['end']) is not int):
+                raise Error('performance_policy', 'Vocal reaction witnesses must be exact source spans.')
+            original = analysis.blocks[witness['block']].source
+            if (not 0<=witness['start']<witness['end']<=len(original)
+                    or digest(original[witness['start']:witness['end']].encode())!=witness['sha256']):
+                raise Error('performance_policy', 'A vocal reaction witness no longer matches the source.')
+        instruction = entry.get('instruction',event_instruction(kind))
+        if not isinstance(instruction,str) or not instruction.strip():
+            raise Error('performance_policy', 'A vocal reaction instruction must be nonempty text.')
+        from .backend import validate_request
+
+        validate_request(marker or kind, instruction=instruction)
+        if block.id in disabled:
+            continue
+        action = {**entry,'source':dict(source),'instruction':instruction,**event_details(kind),
+                  'manner':'reviewed','sentence_end':sentence['end'],
+                  'witnesses':[dict(row) for row in witnesses],
+                  'context':{'block':block.id,'start':sentence['start'],'end':sentence['end'],
+                             'sha256':digest(block.source[sentence['start']:sentence['end']].encode())},
+                  'source_policy':key(entry)}
+        if any(row['source']==source and row['speaker']==entry['speaker'] for row in checked[block.id]):
+            raise Error('performance_policy', 'More than one vocal reaction selects the same source action and speaker.')
+        checked[block.id].append(action)
+    return checked
 
 
 def original_laugh(text, cue):
@@ -74,7 +172,8 @@ def named_laughs(text, actor, preceding_beat, vocal):
         past = PRIOR_ACTION.match(tail)
         if not (quiet or past):
             manner = found['manner'] or (adverb['manner'] if adverb else 'ordinary')
-            yield subject['actor'],subject.start('actor'),end,manner
+            kind = next((kind for kind in EVENT_VERBS if found.groupdict().get(kind)), 'laugh')
+            yield subject['actor'],subject.start('actor'),end,manner,kind
         consumed = quiet or past
         follow = JOIN.match(text,end+(consumed.end() if consumed else 0))
         if not follow:
@@ -116,7 +215,7 @@ def tag_groups(actions, text):
                 action[GROUP] = identity
 
 
-def collect(analysis, policy, document_policy, *, expanded, simultaneous=False):
+def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -132,14 +231,13 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False):
                 if label.casefold() not in ('i','he','she','they','you','we','it'):
                     names[label.casefold()].add(role)
     subjects = {name:next(iter(roles)) for name,roles in names.items() if len(roles)==1}
-    if not subjects:
-        return {}
     labels = '|'.join(re.escape(name) for name in sorted(subjects,key=len,reverse=True))
     first_person = expanded and analysis.discovery['identity_revision']>=2
     subject = rf'\s*(?P<actor>{labels}{"|I" if first_person else ""})\s+'
     cue = re.compile(subject+LAUGH_VERB,re.I)
     actor = re.compile(subject,re.I)
-    vocal = re.compile(LAUGH_VERB,re.I)
+    verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items())
+    vocal = re.compile(f'(?:{LAUGH_VERB}|{verbs}\\b)' if vocal_actions else LAUGH_VERB,re.I)
     joint = re.compile(rf'\s*(?P<actors>(?:{labels})(?:\s+and\s+(?:{labels}))+)'
                        r'\s+(?:both\s+)?'+LAUGH_VERB,re.I) if simultaneous else None
     beat = re.compile(
@@ -149,6 +247,7 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False):
     for turn in analysis.discovery['quotation_fragments']:
         for part in turn['parts']:
             quoted[part['block']].append((part['start'],part['end']))
+    reviewed = reviewed_reactions(analysis,document_policy.get('performance',{}),disabled,quoted) if vocal_actions else {}
     approved = {}
     for block in analysis.document.blocks:
         if block.role!='body' or block.issue or block.id in disabled or block.id in document_policy.get('blocks',{}):
@@ -160,15 +259,20 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False):
             candidate = text[first:stop].rstrip()
             if not candidate.endswith(('.', '!')):
                 continue
-            together = list(joint_laugh(candidate,joint)) if joint else []
-            matches = together or (named_laughs(candidate,actor,beat,vocal) if expanded else original_laugh(candidate,cue))
+            together = [(*row,'laugh') for row in joint_laugh(candidate,joint)] if joint else []
+            matches = together or (named_laughs(candidate,actor,beat,vocal) if expanded else (
+                (*row,'laugh') for row in original_laugh(candidate,cue)))
             actions = []
-            for label,relative_start,relative_end,manner in matches:
+            for label,relative_start,relative_end,manner,kind in matches:
                 owner = (viewpoint['speaker'] if viewpoint else None) if label.casefold()=='i' else subjects.get(label.casefold())
                 if owner is None:
                     continue
                 start,end = first+relative_start,first+relative_end
+                if kind=='scream' and SELF_ADDRESS.match(text[end:stop]):
+                    continue
                 if any(start<b and a<end for a,b in quoted.get(block.id,())):
+                    continue
+                if kind!='laugh' and any(first<b and a<stop for a,b in quoted.get(block.id,())):
                     continue
                 if text[start:end]!=block.source[start:end]:
                     continue
@@ -177,16 +281,36 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False):
                           'sha256':digest(block.source[start:end].encode())}
                 presentation = analysis.presentation_label(viewpoint,block.id,start,owner)
                 actions.append({
-                    'kind':'laugh','manner':manner,'speaker':owner,
+                    'kind':kind,'manner':manner,'speaker':owner,
                     'source':source,'sentence_end':first+len(candidate),
-                    'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH),'revision':REVISION,
+                    'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH) if kind=='laugh' else event_instruction(kind),
+                    **({**event_details(kind),'context':{
+                        'block':block.id,'start':first,'end':first+len(candidate),
+                        'sha256':digest(block.source[first:first+len(candidate)].encode())}} if vocal_actions else {'revision':REVISION}),
                     **({'presentation_label':presentation} if presentation else {}),
                 })
             if actions:
                 if simultaneous:
                     tag_groups(actions, text)
                 approved.setdefault(block.id,[]).extend(actions)
+    for block_id,actions in reviewed.items():
+        # Reviewed source actions replace overlapping inferred actions for that
+        # performer, without changing the owner of any narrated word.
+        inferred = approved.get(block_id,[])
+        approved[block_id] = sorted([
+            row for row in inferred if not any(row['speaker']==action['speaker']
+                and row['source']['start']<action['source']['end']
+                and action['source']['start']<row['source']['end'] for action in actions)
+        ]+actions,key=lambda row:row['source']['start'])
     return approved
+
+
+def verify_reviewed_scope(plan, collected):
+    expected = {row['source_policy'] for rows in collected.values() for row in rows if 'source_policy' in row}
+    found = [row['source_policy'] for unit in plan['utterances'] for row in unit.get('reactions_after',())
+             if 'source_policy' in row]
+    if set(found)!=expected or len(found)!=len(expected):
+        raise Error('performance_reaction_scope', 'A reviewed vocal action did not map to one narrated source occurrence.')
 
 
 def bind(plan, backend, voices):
@@ -204,6 +328,8 @@ def bind(plan, backend, voices):
         if not capable:
             continue
         for planned in unit.get('reactions_after',()):
+            if planned.get('revision',1)>=2 and not planned.get('marker'):
+                continue
             actor = planned['speaker']
             if not voices.get(actor) or unit.get('performance',{}).get('event',{}).get('kind')==planned['kind']:
                 continue
@@ -239,15 +365,20 @@ def bind(plan, backend, voices):
     }
 
 
-def lexical_observation(observed):
-    return '' if VOCALIZATION.fullmatch(observed.strip()) else observed
+def lexical_observation(observed, kind='laugh'):
+    if kind=='laugh':
+        return '' if VOCALIZATION.fullmatch(observed.strip()) else observed
+    event = event_registry()['events'].get(kind,{})
+    labels = '|'.join(map(re.escape,dict.fromkeys([kind.replace('_',' '),*event.get('asr_annotations',())])))
+    annotation = rf'(?:\[(?:{labels})\]|\((?:{labels})\))[.!?]*'
+    return '' if re.fullmatch(annotation,observed.strip(),re.I) else observed
 
 
-def shared_speech(first, second):
+def shared_speech(first, second, kind='laugh'):
     """Find corroborated speech inside a request with no expected words."""
     from .speech_compare import comparison_tokens
 
-    left, right = (comparison_tokens(lexical_observation(text)) for text in (first, second))
+    left, right = (comparison_tokens(lexical_observation(text,kind)) for text in (first, second))
     if left and left == right and any(word not in WEAK_WORDS for word in left):
         return left
     pairs = set(zip(right,right[1:]))

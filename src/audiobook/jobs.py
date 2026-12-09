@@ -1342,7 +1342,10 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     def ts(sec):
         ms=round(sec*1000); return f'{ms//3600000:02}:{ms//60000%60:02}:{ms//1000%60:02}.{ms%1000:03}'
     def caption(row):
-        return f'[{row["cast"]["label"]} laughs]' if row.get('reaction') else row['text']
+        if reaction:=row.get('reaction'):
+            action = f': {reaction["kind"].replace("_", " ")}' if 'marker' in reaction else ' laughs'
+            return f'[{row["cast"]["label"]}{action}]'
+        return row['text']
     shared_bounds = {}
     for row in rows:
         if (group := row.get(cast_mix.GROUP)) and row['cast'].get('shared_dialogue'):

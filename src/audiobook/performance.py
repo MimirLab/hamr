@@ -924,8 +924,8 @@ def eligible(block, decision, disabled, role='body', modes=('listen',), *, all_f
 
 def performance_preferences(document_policy, known):
     config = document_policy.get('performance', {})
-    if not isinstance(config, dict) or set(config)-{'disabled_blocks','contextual_dialogue','tuning','attribution_cues','passage_instructions'}:
-        raise Error('performance_policy', 'Performance policy supports disabled_blocks, contextual_dialogue, tuning, attribution_cues and passage_instructions.')
+    if not isinstance(config, dict) or set(config)-{'disabled_blocks','contextual_dialogue','tuning','attribution_cues','passage_instructions','vocal_reactions'}:
+        raise Error('performance_policy', 'Performance policy supports disabled_blocks, contextual_dialogue, tuning, attribution_cues, passage_instructions and vocal_reactions.')
     blocks = config.get('disabled_blocks', [])
     if not isinstance(blocks,list) or any(not isinstance(block,str) or block not in known for block in blocks):
         raise Error('performance_policy', 'Performance policy names unknown source blocks.')
@@ -1729,7 +1729,9 @@ def request(unit):
     text = unit['text']
     options = {'seed':unit.get('seed',42)}
     if reaction:=unit.get('reaction'):
-        return '(laugh)', {**options,'instruction':reaction['instruction'],'cfg_scale':1}
+        if reaction.get('revision',1)>=2 and not reaction.get('marker'):
+            raise Error('performance_reaction_execution','This source vocal action still needs an execution mapping.')
+        return reaction.get('marker','(laugh)'), {**options,'instruction':reaction['instruction'],'cfg_scale':1}
     if performance:
         text = performance['synthesis']
         options.update(instruction=performance.get('instruction'), cfg_scale=performance['cfg_scale'])
@@ -1754,7 +1756,8 @@ def use_instruction_only(unit):
 
 def request_identity(unit):
     if reaction:=unit.get('reaction'):
-        return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision']}
+        return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
+                **({'marker':reaction['marker']} if 'marker' in reaction else {})}
     active = unit.get('performance')
     if active:
         identity={field:active.get(field) for field in ('recipe','synthesis','instruction','cfg_scale','revision')}
@@ -1777,7 +1780,7 @@ def lexical_observation(unit, observed):
     if unit.get('reaction'):
         from .cast_reactions import lexical_observation as reaction_observation
 
-        return reaction_observation(observed)
+        return reaction_observation(observed,unit['reaction']['kind'])
     if unit.get('fragment_echo'):
         from .fragments import lexical_observation as fragment_observation
         observed = fragment_observation(unit,observed)
