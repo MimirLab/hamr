@@ -463,6 +463,29 @@ def test_distinctive_clothing_requires_one_later_named_speaker(competing_reveal)
     assert first['speaker']==(None if competing_reveal else 'linus')
 
 
+def test_clothing_reveal_prefers_the_printed_full_name_over_another_persons_given_name():
+    lines=[
+        '“I work elsewhere,” said Linus.',
+        '***',
+        '“You went without me,” rumbled a tall man in a green velvet coat.',
+        'The rain continued outside.',
+        'The porter in a green velvet coat—Linus Calder, the night guard—spoke up.',
+        '“I’ll check,” said Linus Calder.',
+    ]
+    doc=Document('Night shift','text','clothing-shared-given-name',[
+        Block(str(i),line,{}) for i,line in enumerate(lines)])
+    config={'full_cast':{'roles':{'other':{'label':'Linus'},'porter':{'label':'Linus Calder'}}}}
+    result=plan(doc,config)
+    fragments=result['full_cast']['quotation_fragments']
+    assert fragments[0]['speaker']=='other'
+    assert fragments[1]['speaker']==fragments[2]['speaker']=='porter'
+    assert any(u['cast']['speaker']=='narrator' and 'rumbled a tall man' in u['text']
+               for u in result['utterances'])
+    previous=plan(doc,config,rule_revision='faithful-559')
+    assert previous['full_cast']['quotation_fragments'][1]['speaker']=='other'
+    assert [d['spoken'] for d in result['decisions']]==[d['spoken'] for d in previous['decisions']]
+
+
 def test_cast_keeps_caption_and_parenthetical_punctuation_with_speech():
     texts = [
         '[Illustration: Anthea suddenly screamed, "It\'s alive!"]',

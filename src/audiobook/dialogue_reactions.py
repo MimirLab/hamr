@@ -159,7 +159,7 @@ def self_encouragement(sequence, pos, scene):
         break
 
 
-def distinctive_clothing(sequence, pos, scene):
+def distinctive_clothing(sequence, pos, scene, *, exact_named_reveals=False):
     row = sequence.row(pos, scene, 1)
     if not row or row.before.strip() or not row.words().endswith(','):
         return
@@ -179,9 +179,10 @@ def distinctive_clothing(sequence, pos, scene):
         first = reveal['name'].split()[0]
         neighbors = sequence.turns.get(index+1,())
         owners = {q['speaker'] for q in neighbors}
-        # The short name may already be the established role even if a later
-        # reporting clause spells out the name in full.
-        owner = names.get(first) or names.get(reveal['name'])
+        # A printed full name distinguishes people who share a given name.
+        # Keep the established short role when no full-name role exists.
+        full = names.get(reveal['name'])
+        owner = full if exact_named_reveals and full else names.get(first) or full
         if (owner and scene_scope(sequence.roles[owner]) is None and neighbors and neighbors[0]['scene']==later
                 and owners <= {None, owner, names.get(reveal['name'])}):
             matches[reveal['name']] = owner,index
@@ -360,11 +361,11 @@ def surprised_partner(sequence,pos,scene):
             yield [*assignments(owner,remark,explanation),*assignments(listener,question,thanks)],proof,set()
 
 
-def source_reactions(sequence):
+def source_reactions(sequence, *, exact_named_reveals=False):
     for pos, turns in sequence.turns.items():
         scene = turns[0]['scene']
         if len(turns)==1:
-            yield from distinctive_clothing(sequence,pos,scene)
+            yield from distinctive_clothing(sequence,pos,scene,exact_named_reveals=exact_named_reveals)
             yield from acknowledged_interruption(sequence,pos,scene)
             yield from unanswered_invitation(sequence,pos,scene)
             yield from asks_about_an_action(sequence,pos,scene)

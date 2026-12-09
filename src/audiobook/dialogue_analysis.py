@@ -4385,7 +4385,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=233:
             from .dialogue_reactions import source_reactions
 
-            handoffs = chain(handoffs,source_reactions(sequence))
+            handoffs = chain(handoffs,source_reactions(sequence,exact_named_reveals=identity_revision>=441))
         if identity_revision>=234:
             from .dialogue_witnessed_turns import witnessed_turns
 
