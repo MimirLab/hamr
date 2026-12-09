@@ -16915,6 +16915,69 @@ def test_parting_snort_requires_same_named_actor_on_both_sides(depiction):
         assert not found
 
 
+@pytest.mark.parametrize('fault',[None,'third_speaker','entrant','scene','closing','pronoun','different_movement','not_repeat'])
+def test_repeated_departure_block_requires_two_witnessed_actors_and_consistent_actions(fault):
+    from audiobook.cast_sequence import SourceSequence
+    from audiobook.dialogue_reactions import witnessed_blocked_departure
+
+    lines=[
+        'Iris stepped in front of Rowan.',
+        '“Listen,” she said. “I have more to say.”',
+        '“Let me pass,” said Rowan. He tried stepping past her. She blocked him.',
+        '“It matters to me.” She folded her arms. “I apologize.”',
+        'She frowned.',
+        '“Sure.”',
+        'He made to step around her again, and she got in his way again. “I said, wait!”',
+        '“What now?”',
+    ]
+    if fault=='third_speaker': lines[4]='“I am here,” said Nora.'
+    if fault=='entrant': lines[4]='Nora entered the room.'
+    if fault=='closing': lines[6]+=' said Nora.'
+    if fault=='pronoun': lines[6]=lines[6].replace('his way','her way')
+    if fault=='different_movement': lines[2]=lines[2].replace('She blocked him.','He blocked him.')
+    if fault=='not_repeat': lines[6]=lines[6].replace('I said, wait!','What did you say?')
+    blocks=[Block(str(index),text,{}) for index,text in enumerate(lines)]
+    known={1:'iris',2:'rowan',**({4:'nora'} if fault=='third_speaker' else {})}
+    fragments=[{'id':f'{index}-{match.start()}','scene':0,'continued':False,
+                'speaker':known.get(index,'rowan' if index==6 else None),
+                'basis':'explicit_reporting_clause' if index in known else 'enhanced_cast' if index==6 else None,
+                'parts':[{'block':str(index),'start':match.start(),'end':match.end()}]}
+               for index,text in enumerate(lines) for match in re.finditer('“[^”]+”',text)]
+    roles={name:{'label':name.title()} for name in ('iris','rowan','nora')}
+    scenes={str(i):1 if fault=='scene' and i==4 else 0 for i in range(len(blocks))}
+    sequence=SourceSequence(blocks,{b.id:i for i,b in enumerate(blocks)},scenes,roles,fragments)
+    result=list(witnessed_blocked_departure(sequence))
+    if fault is None:
+        (fragment,speaker,proof),=result
+        assert fragment['parts'][0]['block']=='6' and speaker=='iris'
+        assert [part['block'] for part in proof]==list(map(str,range(7)))
+    else:
+        assert not result
+
+
+def test_repeated_departure_block_routes_only_the_interruption_in_the_normal_plan():
+    lines=[
+        '“Listen,” said Iris.',
+        '“I have more to say,” she said.',
+        '“Let me pass,” said Rowan. He tried stepping past her. She blocked him.',
+        '“It matters to me.” She folded her arms. “I apologize.”',
+        'She frowned.',
+        '“Sure.”',
+        'He made to step around her again, and she got in his way again. “I said, wait!”',
+        '“What now?”',
+    ]
+    book=Document('The blocked door','text','repeated-blocker-source',[
+        Block(str(i),text,{}) for i,text in enumerate(lines)])
+    result=plan(book,{'full_cast':{}})
+    interruption,=[u for u in result['utterances'] if u['text']=='“I said, wait!”']
+    assert interruption['cast']['label']=='Iris'
+    assert any(u['cast']['speaker']=='narrator' and 'got in his way again.' in u['text']
+               for u in result['utterances'])
+    prior=plan(book,{'full_cast':{}},rule_revision='faithful-558')
+    assert ''.join(''.join(u['text'].split()) for u in result['utterances'])==''.join(
+        ''.join(u['text'].split()) for u in prior['utterances'])
+
+
 def test_choked_off_interjection_retains_the_named_speaker():
     from audiobook.cast_sequence import SourceSequence
     from audiobook.dialogue_reactions import witnessed_dialogue_followthrough

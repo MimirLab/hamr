@@ -4870,7 +4870,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if identity_revision>=439:
             from .dialogue_confrontation import witnessed_interrupted_questions
 
-            for fragment,speaker,proof in witnessed_interrupted_questions(sequence):
+            recoveries=witnessed_interrupted_questions(sequence)
+            if identity_revision>=440:
+                from .dialogue_reactions import witnessed_blocked_departure
+
+                recoveries=chain(recoveries,witnessed_blocked_departure(sequence))
+            for fragment,speaker,proof in recoveries:
                 if (fragment.get('basis') not in (None,'contextual_speaker','enhanced_cast')
                         or speaker in fragment.get('excluded_speakers',())):
                     continue

@@ -608,6 +608,74 @@ def snorts_before_leaving(sequence, position, scene, row):
         yield assignments(next(iter(owners)), row), proof, ()
 
 
+REPEATED_BLOCK = re.compile(
+    r'(?P<leaver>He|She) made to step around (?P<other>him|her) again, '
+    r'and (?P<blocker>he|she) got in (?P<possessive>his|her) way again\.[ \t]*')
+BLOCKS_FIRST = re.compile(
+    r'\b(?P<leaver>He|She) tried stepping past (?P<other>him|her)\.[ \t]+'
+    r'(?P<blocker>He|She) blocked (?P<object>him|her)\.[ \t]*$')
+REPEATED_HALT = re.compile(r'I said,[ \t]*(?:wait|stop|hold on)[.!]',re.I)
+FOLLOWTHROUGH_REPORT = re.compile(
+    r'[ \t]*(?P<actor>he|she) (?:said|asked|replied|answered|snarled|insisted)\.[ \t]*',re.I)
+
+
+def witnessed_blocked_departure(sequence):
+    """A repeated physical interception identifies the speaker who stops a departure."""
+    for pos,group in sequence.turns.items():
+        scene=group[0]['scene']
+        row=sequence.row(pos,scene,1)
+        if (not row or row.after.strip() or not REPEATED_HALT.fullmatch(row.words())
+                or not (again:=REPEATED_BLOCK.fullmatch(row.before))):
+            continue
+        leaver,blocker=again['leaver'].casefold(),again['blocker'].casefold()
+        if (leaver==blocker or again['other']!={'he':'him','she':'her'}[blocker]
+                or again['possessive']!={'he':'his','she':'her'}[leaver]):
+            continue
+        first=pos
+        while first and sequence.scenes.get(sequence.blocks[first-1].id)==scene:
+            first-=1
+        moves=[]
+        for earlier in range(max(first,pos-6),pos):
+            beat=sequence.row(earlier,scene,1)
+            if (not beat or not (move:=BLOCKS_FIRST.search(beat.after))
+                    or move['leaver'].casefold()!=leaver or move['blocker'].casefold()!=blocker
+                    or move['other']!=again['other'] or move['object']!={'he':'him','she':'her'}[leaver]
+                    or beat.quotes[0].get('basis')!='explicit_reporting_clause'):
+                continue
+            if owner:=sequence.owner(beat):
+                moves.append((earlier,owner))
+        if not moves:
+            continue
+        movement,departing=moves[-1]
+        anchors=[]
+        for earlier in range(first,movement):
+            quotes=sequence.turns.get(earlier,())
+            anchor=sequence.row(earlier,scene,len(quotes)) if len(quotes) in (1,2) else None
+            if not anchor:
+                continue
+            report=anchor.after if len(quotes)==1 else anchor.text[anchor.parts[0]['end']:anchor.parts[1]['start']]
+            tag=FOLLOWTHROUGH_REPORT.fullmatch(report)
+            owner=sequence.owner(anchor)
+            trusted=any(q.get('basis')=='explicit_reporting_clause' for q in quotes)
+            if not trusted and not anchor.before.strip() and all(q.get('basis')=='contextual_speaker' for q in quotes):
+                prior=sequence.row(earlier-1,scene,1)
+                trusted=bool(prior and sequence.owner(prior)==owner
+                             and prior.quotes[0].get('basis')=='explicit_reporting_clause')
+            if trusted and tag and tag['actor'].casefold()==blocker and owner and owner!=departing:
+                anchors.append((earlier,owner))
+        if len({owner for _,owner in anchors})!=1:
+            continue
+        beginning,stopping=anchors[0]
+        actors={departing,stopping}
+        confirmed={q['speaker'] for quotes in sequence.turns.values() for q in quotes
+                   if q['scene']==scene and sequence.order[q['parts'][0]['block']]<=pos
+                   and q.get('basis')=='explicit_reporting_clause' and q.get('speaker')}
+        if confirmed!=actors:
+            continue
+        if proof:=sequence.proof(max(first,beginning-1),pos,scene,actors):
+            yield row.quotes[0],stopping,proof
+
+
 def witnessed_dialogue_followthrough(sequence):
     for position, group in sequence.turns.items():
         scene = group[0]['scene']
