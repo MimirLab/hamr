@@ -592,7 +592,8 @@ def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tm
         source.write_text(text,encoding='utf-8')
     document = inspect(source)
     prior = plan(document,{'full_cast':{}},rule_revision='faithful-162')
-    reading = plan(document,{'full_cast':{}})
+    # This regression compares the adjacent revisions that introduced the split.
+    reading = plan(document,{'full_cast':{}},rule_revision='faithful-163')
     assert prior['utterances'][-1]['text']==f'{right} {tail}'
     assert [unit['text'] for unit in reading['utterances']]==[left,tag,right,tail]
     assert {**reading['full_cast'],'identity_revision':prior['full_cast']['identity_revision']}==prior['full_cast']
@@ -603,6 +604,15 @@ def test_fronted_clause_brings_only_its_completed_thought_into_the_joint_take(tm
     assert first['cast']['speaker']==second['cast']['speaker']==reading['utterances'][-1]['cast']['speaker']
     assert not list(continued_dialogue.source_turns(reading,5))
     assert not list(continued_dialogue.source_turns(prior))
+    # Current dossiers can evolve independently; preserve today's reading too.
+    current = plan(document,{'full_cast':{}})
+    assert [unit['text'] for unit in current['utterances']]==[unit['text'] for unit in reading['utterances']]
+    for field in ('roles','quotation_fragments','dialogue_turns'):
+        assert current['full_cast'][field]==reading['full_cast'][field]
+    current_first,current_second,current_option = next(continued_dialogue.source_turns(current))
+    assert current_option['parts']==option['parts']
+    assert current_first['cast']['speaker']==first['cast']['speaker']
+    assert current_second['cast']['speaker']==second['cast']['speaker']
     for unit in reading['utterances']:
         part, = unit['cast']['reading_parts']
         line = next(row['spoken'] for row in reading['decisions'] if row['block']==part['block'])
