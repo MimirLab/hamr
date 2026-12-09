@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "hamr"
-version = "0.4.9.dev162"
+version = "0.4.9.dev174"
 description = "hamr: local audiobooks with recoverable jobs, character voices and source provenance"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -60,7 +60,7 @@ only-include = [
     "tools/performance_review.py", "tools/master_cast_gallery.py",
     "tests", "fixtures/technical.md", "fixtures/chm_ordered.chm", ".gitignore",
     "README.md", "RELEASE.md", "AGENTS.md", "LICENSE", "pyproject.toml", "uv.lock", "install.sh", "install.ps1",
-    "docs/USAGE.md", "docs/INTAKE.md", "docs/CAST.md", "docs/ARTWORK.md", "docs/ENGINES.md", "docs/listen", "docs/man",
+    "docs/USAGE.md", "docs/INTAKE.md", "docs/CAST.md", "docs/CASTING_QUALITY.md", "docs/FULL_CAST_STATUS.md", "docs/ARTWORK.md", "docs/ENGINES.md", "docs/listen", "docs/man",
     "docs/art/hamr-storyforge.png", "docs/art/hamr-listener.png",
     "docs/demo/lantern.md", "docs/demo/lantern-plain.mp3", "docs/demo/lantern-expressive.mp3",
 ]

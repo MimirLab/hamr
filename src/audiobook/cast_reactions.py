@@ -78,7 +78,10 @@ def event_instruction(kind):
 
 def event_details(kind):
     marker = event_marker(kind)
-    return {'revision':2,**({'marker':marker} if marker else {'execution_state':'awaiting_mapping'})}
+    if not marker:
+        return {'revision':2,'execution_state':'awaiting_mapping'}
+    return {'revision':2,'marker':marker,
+            **({'execution_state':'awaiting_qualification'} if kind!='laugh' else {})}
 
 
 def synthesis_candidate(value, instruction):
@@ -368,6 +371,10 @@ def bind(plan, backend, voices):
             continue
         for planned in unit.get('reactions_after',()):
             if 'candidate_synthesis' in planned:
+                continue
+            # Preserve the existing laugh route. A catalogue spelling does not
+            # qualify execution of newly captured semantic actions.
+            if planned.get('revision',1)>=2 and planned['kind']!='laugh':
                 continue
             if planned.get('revision',1)>=2 and not planned.get('marker'):
                 continue

@@ -1,4 +1,13 @@
-# hamr development
+# hamr 0.4.9.dev174 — Full Cast development foundation
+
+Full Cast progress is consolidated on `main` for continued development. This snapshot includes source attribution and shared ticket claims, character evidence and creative casting, dedicated cast review, series continuity, targeted repair, mastering and managed NVIDIA CUDA. It preserves the earlier main-branch export, decimal-reading and cold-start fixes. See [current scope and remaining work](docs/FULL_CAST_STATUS.md).
+
+- Source vocal actions retain their performer separately from narrator reporting, exact witnesses and semantic kinds. New non-laugh actions remain pending execution qualification even when a marker exists. Explicit synthetic previews preserve the book words and never bind automatically; existing laughs and saved takes remain compatible.
+- Source-backed repeated interruptions follow the witnessed blocker. A clothing reveal prefers its explicitly printed full name over an unrelated person sharing the first name, while preserving the short-role fallback.
+- Normal automatic RTX 5090 CUDA activation and three subsequent accepted-reference requests passed native device, request and PCM checks. Host and device budgets, model settings and existing routes are unchanged. Listening quality remains separate.
+- Failed experimental casting reviewers and unfinished acoustic recipes are not promoted. Full Cast still needs character-fidelity, emotional-performance and complete-book listening work. The performance experiments are paused with private checkpoints preserved.
+
+## Accumulated development changes
 
 - Rebinding an earlier approved delivery can recover its words from the saved passage when the delivery record omits its redundant speech field. The original words, request and approval history remain intact, including directions whose synthesis text contains vocal markers.
 

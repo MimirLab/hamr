@@ -149,11 +149,17 @@ def test_named_wordless_actions_preserve_narrator_words_and_event_owners(tmp_pat
     writejson(store.root/'settings.json',backend())
     job=store.get(jobs.create(store,source,voice='cast:james-burke',policy={'full_cast':{}})['job'])
     units=job['plan']['utterances']
-    reactions=[u for u in units if u.get('reaction')]
+    assert not any(u.get('reaction') for u in units)
+    assert job['plan']['performance']['cast_reactions']=={'planned':4,'active':0}
+    labels={r['id']:r['label'] for r in job['plan']['full_cast']['roles']}
+    reactions=[{'text':'','cast':{'speaker':a['speaker'],'label':labels[a['speaker']]},
+                'reaction':{**a,'after':u['id']}}
+               for u in units for a in u.get('reactions_after',())]
     assert [(u['cast']['label'],u['reaction']['kind']) for u in reactions]==[
         ('Mira','sob'),('Jon','gasp'),('Mira','groan'),('Jon','sigh')]
     for take in reactions:
         action=take['reaction']
+        assert action['execution_state']=='awaiting_qualification'
         parent=next(u for u in units if u['id']==action['after'])
         assert parent['cast']['speaker']=='narrator'
         assert take['text']=='' and performance.request(take)[0]==f'({action["kind"]})'
@@ -191,7 +197,10 @@ def test_reviewed_pronoun_actions_keep_emotion_performer_and_narrator_direction_
     voices={r['id']:{'reference_sha256':r['id'],'transcript':'The bridge is clear.'}
             for r in result['full_cast']['roles']}
     performance.bind(result,backend(),voices['narrator'],voices=voices)
-    reactions=[u for u in result['utterances'] if u.get('reaction')]
+    assert not any(u.get('reaction') for u in result['utterances'])
+    assert result['performance']['cast_reactions']=={'planned':2,'active':0}
+    reactions=[{'text':'','cast':{'speaker':a['speaker']},'reaction':{**a,'after':u['id']}}
+               for u in result['utterances'] for a in u.get('reactions_after',())]
     assert [u['cast']['speaker'] for u in reactions]==[roles['Mira'],roles['Jon']]
     assert [performance.request(u)[1]['instruction'] for u in reactions]==[r['instruction'] for r in entries]
     parent=next(u for u in result['utterances'] if u['id']==reactions[0]['reaction']['after'])

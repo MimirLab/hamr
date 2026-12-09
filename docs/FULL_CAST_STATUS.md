@@ -1,0 +1,24 @@
+# Full Cast development foundation
+
+The December 9, 2026 consolidation brings the accumulated Full Cast work onto `main` as a basis for continued development. It is not a declaration of finished automatic casting or error-free books. Start new work from `main`; earlier `dev/full-cast-*` branches retain historical snapshots and experimental work.
+
+## Included capabilities
+
+| Area | Available foundation | Qualification boundary |
+| --- | --- | --- |
+| Attribution | Source-bound quotations, narration, thoughts, interface displays, local identities and continuation rules; exact-range reports, shared claims and current-build rechecks | Reviewed source ranges and preservation controls pass. Additional source review continues to find cases; a completed ticket cohort does not prove an error-free book. |
+| Character evidence | Whole-book retrieval, linked series evidence, explicit voice and background cues, age and presentation scope | Explicit character evidence outranks artistic inference. A name remains a useful casting cue when stronger information is absent. |
+| Creative casting | Character concepts, imaginative portraits, pronunciation and voice directions; retained writer and review history | Personality leads; anatomy modifies the character's voice. Compatible invention is welcome. Native model checks still miss some concept conflicts and sometimes reject compatible portraits. Those failed reviewer replacements are excluded. |
+| Cast review and repair | Dedicated book cast review, exact sample/feedback binding, retained choices and later rejections, targeted recasting and passage replacement | Successful synthesis or transcript agreement does not establish good acting, accent or reference quality. Full-book listening remains necessary. |
+| Series continuity | Reviewed role links, cited evidence across volumes and exact accepted voice reuse | Keep identity evidence separate from creative casting inventions; preserve independent people who share a name or description. |
+| Rendering and recovery | Pinned local inference, cached references and takes, source-preserving repair, natural mastering and checked export | Existing accepted audio and earlier editions remain available. A private audition plan must not replace a newer complete book. |
+| NVIDIA CUDA | Managed RTX 5090 BF16 setup, automatic selection when budgets fit, verified native device/request/PCM receipts and cold-start recovery | Normal automatic setup and subsequent reference speech have passed locally. This does not qualify other GPU models or guarantee artistic quality. |
+| Vocal actions | Separate source performer and narrator ownership, semantic event kinds, exact witnesses and explicit synthetic request previews | Newly captured non-laugh actions remain pending execution qualification, including those with catalogue markers. Synthetic candidates never bind automatically. The existing laugh route and saved recordings remain compatible. |
+
+## Continuing work
+
+Character understanding and the resulting audio remain the primary targets. Further work must address missed or distorted temperament, accent, age, physical form and expressive intent using actual model output and listening. Software regressions and transcripts establish their narrower contracts only.
+
+The current pain, pleasure, alarm, laughter and crying comparisons are paused with their checkpoints preserved. Their inputs, unfinished recordings, private books and listener data are not shipped in this repository. No general CUDA vocal-event capability is enabled by this consolidation. A source verb, a marker spelling and a convincing acoustic performance remain separate pieces of evidence.
+
+Use the [casting quality target](CASTING_QUALITY.md), [operator guide](../src/audiobook/agent_guide.md) and [cast guide](CAST.md) for the maintained contracts. Keep improvements in the shared engine and qualify them across characters and books while continuing to deliver complete books for review.
