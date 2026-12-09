@@ -1,8 +1,8 @@
 """Printed vocal identity must survive discovery and reach the actor."""
 import pytest
 
-from audiobook import cast_actor, cast_evidence, planner
-from audiobook.core import Block, Document
+from audiobook import cast_actor, cast_claims, cast_evidence, cast_persona, planner
+from audiobook.core import Block, Document, key
 from audiobook.dialogue_identity import for_rules
 from audiobook.full_cast import Analysis
 
@@ -69,3 +69,50 @@ def test_accent_description_cannot_transfer_to_the_preceding_listener():
     assert not any(r['label']=='Nadia Morozova' for r in graph.roles.values())
     actor,=[identifier for identifier,role in graph.roles.items() if role['label']=='Keiko Hashimoto']
     assert set(graph.source_pronunciation)=={actor}
+
+
+def test_checked_accent_remains_character_background_when_model_review_abstains():
+    graph=analyze(source())
+    actor,=[rid for rid,r in graph.roles.items() if r['label']=='Nadia Morozova']
+    before=key(graph.named_descriptions)
+    legacy=list(cast_evidence.packets(graph,4096,role_evidence_revision=64))
+    packets=list(cast_evidence.packets(graph,4096,role_evidence_revision=65))
+    assert key(graph.named_descriptions)==before
+    assert key(legacy)==key(list(cast_evidence.packets(graph,4096,role_evidence_revision=64)))
+    # No model-approved claim is supplied. Exact narrator properties have the
+    # same retention contract as existing checked register and texture cues.
+    ledger={'revision':cast_claims.REVISION,'persona_revision':cast_persona.REVISION,
+            'personas':{},'packets':{p['id']:{'windows':{},'completed':True} for p in packets}}
+    accepted=cast_claims.accepted(packets,ledger)
+    claim,=[c for c in accepted[actor]['claims'].values() if 'British accent' in c['statement']]
+    assert claim['facet']=='speech_behavior' and claim['stance']=='asserted'
+    assert claim['basis']=='narrator_assertion' and claim['scope']=='recurring_habit'
+    biography=dict(cast_persona.biographies(accepted,ledger))[actor]
+    assert claim['id'] in {c['id'] for c in biography['claims']}
+    # The same fact can be cited by the existing series dossier independently
+    # of whether a prose section was written.
+    from audiobook.volume_dossier import cited_biography
+    volume={'number':1,'id':'volume-one','source_sha256':graph.document.source_sha256}
+    cited=cited_biography(volume,graph.blocks,biography)
+    carried,=[c for c in cited['claims'] if c['id']==claim['id']]
+    assert carried['observed_volume']==1
+    assert all(w['volume']==1 and w['block']=='accent' for w in carried['witnesses'])
+    assert not any('British accent' in c['statement'] for c in
+                   cast_claims.accepted(legacy,{'packets':{}})[actor]['claims'].values())
+
+
+def test_name_or_origin_inference_does_not_become_a_printed_accent_fact():
+    document=Document('Origins','text','self-reported-origin',[
+        Block('origin','“I grew up in Idaho,” said Nadia Morozova.',{}),
+        Block('other','“Good evening,” said Keiko Hashimoto. She had a slight Spanish accent.',{}),
+    ])
+    graph=analyze(document)
+    labels={rid:r['label'] for rid,r in graph.roles.items()}
+    packets=list(cast_evidence.packets(graph,4096,role_evidence_revision=65))
+    records=cast_claims.accepted(packets,{'packets':{}})
+    for role,dossier in records.items():
+        accents=[c for c in dossier['claims'].values() if c.get('source_observation',{}).get('accent')]
+        if labels[role]=='Keiko Hashimoto':
+            assert len(accents)==1 and 'slight Spanish accent' in accents[0]['statement']
+        else:
+            assert not accents

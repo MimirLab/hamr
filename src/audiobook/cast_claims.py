@@ -2434,10 +2434,10 @@ def named_portrayals(packet,dossier):
         if not (fact:=row.get('named_description')):
             continue
         name = packet['labels'][packet['role']]
-        voice = fact['dimension'] in ('register','texture')
+        voice = fact['dimension'] in ('register','texture','accent')
         age = fact['dimension']=='age_years'
         words = ' '.join(fact['description'].split())
-        portrait = f'having {words}' if voice else words
+        portrait = f'having {"a " if fact["dimension"]=="accent" else ""}{words}' if voice else words
         support = {identifier:evidence[identifier] for identifier in (row['id'],*fact.get('support',()))}
         statement = (f"The narrator gives {name}’s age as {fact['value']} in this passage."
                      if age else f'The narrator describes {name} as {portrait}.')

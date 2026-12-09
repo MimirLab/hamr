@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 64
+ROLE_EVIDENCE_REVISION = 65
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -891,8 +891,9 @@ def described_actions(analysis):
 
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
-    dimensions = {'formation':{'presentation','body','age','age_years'},'voice_and_phases':{'register','texture'},
-                  'character':{'presentation','register','texture','body','age','age_years'}}
+    dimensions = {'formation':{'presentation','body','age','age_years','accent'},
+                  'voice_and_phases':{'register','texture','accent'},
+                  'character':{'presentation','register','texture','body','age','age_years','accent'}}
     chosen = set()
 
     for clue in descriptions:
@@ -995,6 +996,15 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     if role_evidence_revision>=8:
         for role,rows in analysis.named_bodies.items():
             descriptions[role] = [*descriptions.get(role,()),*rows]
+    if role_evidence_revision>=65:
+        from .cast_voice_evidence import REPORTED
+
+        for role,rows in getattr(analysis,'reviewed_source_pronunciation',{}).items():
+            for witness in rows:
+                if witness['authority']=='explicit_voice' and (match:=REPORTED.match(witness['source']['text'])):
+                    descriptions[role] = [*descriptions.get(role,()),{
+                        'scope':'recurring_voice_description','dimension':'accent','value':match['accent'],
+                        'description':match['accent'],'source':witness['source']}]
     role_ids = attached.keys() | ranked.keys() | descriptions.keys()
     discovery = bool(semantic and semantic.get('purpose')=='additional_evidence')
     ranked_owned_source = discovery and semantic.get('rank_revision',0)>=2
