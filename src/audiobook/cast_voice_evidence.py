@@ -4,6 +4,7 @@ from itertools import pairwise
 import re
 
 from .cast_voice_routes import PRONUNCIATION
+from .cast_age import AMBIGUOUS_PERSON_AGE_REVISION
 from .core import key
 from .dialogue_analysis import visible_source
 
@@ -335,7 +336,9 @@ def introductions(analysis):
         input_id = key(source)[:24]
         evidence[role][input_id,'presentation'] = {
             'dimension':'presentation','scope':'narrated_introduction','value':PRESENTATION[person],'source':source}
-        age = ('teenage' if qualifier=='teenage' else 'child' if person in ('boy','girl')
+        child = person in ('boy','girl') and (qualifier=='little' or
+            analysis.discovery.get('identity_revision',0)<AMBIGUOUS_PERSON_AGE_REVISION)
+        age = ('teenage' if qualifier=='teenage' else 'child' if child
                else 'older' if qualifier in ('old','elderly') else None)
         if age:
             evidence[role][input_id,'age'] = {

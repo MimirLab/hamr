@@ -1,5 +1,7 @@
 # hamr development
 
+- Fresh Full Cast source rules keep a bare boy/girl description from imposing a child voice. The wording still informs presentation and characterization; explicit youth and numeric ages retain their existing constraints. Saved earlier source rules remain readable with their original behavior.
+
 - A series cast file can automatically carry cited background from other confirmed character appearances into original actor design. It retains each observation's source volume and scope, uses an earlier printed accent when the current book omits it, and preserves current explicit voice cues and chosen actors. Background can be combined with an existing reviewed cast without changing its speaker ranges. New identity links still require review; audible casting quality remains under qualification.
 
 - Explicit development preparation can interpret how an already-attributed turn tries to build listeners' enthusiasm. It uses the complete turn and bounded source context independently of biography claims. The saved choice survives recovery; changed prompts or context retain earlier decisions, and disabling the stage preserves its results. Narrator, System, hidden text and changed reading ownership are excluded. This remains experimental, with no default activation or completed-book acting qualification.

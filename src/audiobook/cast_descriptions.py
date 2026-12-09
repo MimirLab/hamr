@@ -4,7 +4,7 @@ from itertools import pairwise
 import re
 
 from .boundaries import sentence_spans
-from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, age_after_name, years_old
+from .cast_age import AGE_BEFORE_NAME, AGE_ELSEWHERE, AGES, AMBIGUOUS_PERSON_AGE_REVISION, age_after_name, years_old
 from .cast_age import DESCRIPTION as AGE_DESCRIPTION
 from .cast_dossier import source_part
 from .cast_embodiment import BODY, CREATURE_BODY, CREATURE_VOICE_FIT
@@ -98,11 +98,13 @@ def appositive_descriptions(analysis, block, text, scene, names, by_name, occupi
                 ages.add('middle-aged')
             if modifiers & {'teenage','teenaged'}:
                 ages.add('teenage')
-            elif person in ('boy','girl'):
+            elif person in ('boy','girl') and ('little' in modifiers or
+                    analysis.discovery.get('identity_revision',0)<AMBIGUOUS_PERSON_AGE_REVISION):
                 ages.add('child')
             elif 'young-adult' in modifiers:
                 ages.add('young adult')
-            elif modifiers & {'young','youthful'}:
+            elif modifiers & {'young','youthful'} and (person not in ('boy','girl') or
+                    analysis.discovery.get('identity_revision',0)<AMBIGUOUS_PERSON_AGE_REVISION):
                 ages.add('young')
             if len(ages)>1:
                 continue

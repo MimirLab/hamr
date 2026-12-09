@@ -9,6 +9,8 @@ from .spoken_forms import ONES, TENS
 
 AGES = {'adult':'adult','grown-up':'adult','child':'child','baby':'very young child',
         'infant':'very young child','toddler':'toddler'}
+# Bare boy/girl can describe adults; preserve the older saved source recipes.
+AMBIGUOUS_PERSON_AGE_REVISION = 438
 DESCRIPTION = re.compile(
     r'\s+(?:is|was)\s+(?:(?:always|still|now)\s+)?'
     r'(?P<description>(?:a|an|the)\s+(?:(?:young|little|small|hopeful|'
