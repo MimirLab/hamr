@@ -379,6 +379,13 @@ def evidence_state(packet, evidence):
             # another freely citable claim or an automatic pronoun assignment.
             rendered,_,_=evidence_state(packet,[context])
             excerpts[slot]['preceding_narration']=rendered['evidence']['e1']
+        if associated:=row.get('associated_speech'):
+            excerpts[slot]['described_speech_voice'] = {
+                'character':labels[associated['speaker']],
+                'words':associated['source']['text'][associated['start']:associated['end']],
+                'source':associated['source'],
+                'scope':'This observation describes the independently owned utterance here. '
+                        'Temporal extent needs source review; the link alone does not establish a lasting voice trait.'}
         if uncertain:
             excerpts[slot]['unverified_dialogue'] = 'Omitted words have no source-confirmed owner and cannot support a claim.'
         if reports:

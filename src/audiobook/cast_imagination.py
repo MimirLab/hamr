@@ -119,7 +119,8 @@ def context_for(rows, role, evidence, *, budget=1000, seen=()):
                         if mark.get('speaker') is not None:
                             labels.setdefault(mark['speaker'],'another character')
                     for owner in (source.get('viewpoint',{}).get('speaker'),
-                                  source.get('narrated_introduction',{}).get('role')):
+                                  source.get('narrated_introduction',{}).get('role'),
+                                  source.get('associated_speech',{}).get('speaker')):
                         if owner is not None:
                             labels.setdefault(owner,'another character')
                 state,_,_=evidence_state({'role':role['id'],'labels':labels},[part])

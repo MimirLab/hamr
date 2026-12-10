@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 69
+ROLE_EVIDENCE_REVISION = 70
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
@@ -941,6 +941,66 @@ def described_actions(analysis):
     return found
 
 
+def associated_voice_observations(analysis):
+    """Keep a narrated voice observation with its independently owned utterance."""
+    from .cast_descriptions import VOICE_WORDS
+    from .dialogue_analysis import visible_source
+    from .full_cast import authored_ownership
+
+    lead = re.compile(rf'^\s*The voice (?:was|is|sounded) '
+                      rf'(?:(?:very|so|rather|almost|quite) )?(?:high|low|{VOICE_WORDS})\b',re.I)
+    reassigned = re.compile(r"\b(?:not|never|another|different|recording|imitat\w*|impersonat\w*|"
+                            r"pretend\w*|wasn['’]t|isn['’]t)\b",re.I)
+    by_block = defaultdict(list)
+    for fragment in analysis.discovery['quotation_fragments']:
+        for part in fragment['parts']:
+            by_block[part['block']].append(fragment)
+    found = defaultdict(list)
+    scenes = analysis.discovery['block_scenes']
+    for spoken,description in pairwise(analysis.document.blocks):
+        fragments = by_block.get(spoken.id,())
+        if (len(fragments)!=1 or description.role!='body' or spoken.role!='body'
+                or description.issue or spoken.issue or len(spoken.source)>EVIDENCE_CHARS
+                or scenes.get(spoken.id) is None or scenes[spoken.id]!=scenes.get(description.id)
+                or (spoken.locator.get('chapter_id') or spoken.chapter)!=(
+                    description.locator.get('chapter_id') or description.chapter)
+                or description.id in analysis.manual or spoken.id in analysis.manual
+                or by_block.get(description.id) or any(authored_ownership(description.source,description.locator))):
+            continue
+        fragment, = fragments
+        role = fragment.get('speaker')
+        if (role not in analysis.roles or role=='narrator' or fragment.get('kind')!='dialogue'
+                or fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','verified_cast_report')
+                or fragment.get('narrative_use') or fragment.get('spoken_form') or len(fragment['parts'])!=1):
+            continue
+        part, = fragment['parts']
+        sentence = next(iter(sentence_spans(description.source)),None)
+        if (part['end']!=len(spoken.source.rstrip()) or not sentence or not lead.match(sentence['text'])
+                or len(sentence['text'])>EVIDENCE_CHARS or reassigned.search(sentence['text'])
+                or visible_source(spoken)!=spoken.source or visible_source(description)!=description.source):
+            continue
+        if fragment['basis']=='verified_cast_report' and not any(
+                witness['block']==description.id and witness['start']<=sentence['start']
+                and sentence['end']<=witness['end']
+                for witness in fragment.get('attribution_witness',{}).get('parts',())):
+            continue
+        start,end = sentence['start'],sentence['end']
+        raw = description.source[start:end]
+        start += len(raw)-len(raw.lstrip())
+        end -= len(raw)-len(raw.rstrip())
+        source = source_part(analysis.blocks,{'block':spoken.id,'start':0,'end':len(spoken.source)})
+        anchor = source_card(analysis,source)
+        anchor['speech'] = [{'speaker':role,'start':part['start'],'end':part['end'],'basis':fragment['basis']}]
+        anchor['id'] = key(anchor)[:24]
+        source = source_part(analysis.blocks,{'block':description.id,'start':start,'end':end})
+        cue = source_card(analysis,source)
+        cue['associated_speech'] = {'speaker':role,'turn':fragment['id'],'evidence':anchor['id'],
+                                    'source':anchor['source'],'start':part['start'],'end':part['end']}
+        cue['id'] = key(cue)[:24]
+        found[role].append([anchor,cue])
+    return found
+
+
 def named_windows(analysis, role, group, descriptions):
     """Retain compact exact descriptions even in a crowded retrieval window."""
     dimensions = {'formation':{'presentation','body','age','age_years','accent'},
@@ -1028,6 +1088,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
     named_subjects = role_evidence_revision>=3
     actions = described_actions(analysis) if role_evidence_revision>=10 else {}
+    voice_observations = associated_voice_observations(analysis) if role_evidence_revision>=70 else {}
     attached,corpus = scan(analysis, bool(semantic) or role_evidence_revision>=13,
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
@@ -1058,7 +1119,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                     descriptions[role] = [*descriptions.get(role,()),{
                         'scope':'recurring_voice_description','dimension':'accent','value':match['accent'],
                         'description':match['accent'],'source':witness['source']}]
-    role_ids = attached.keys() | ranked.keys() | descriptions.keys()
+    role_ids = attached.keys() | ranked.keys() | descriptions.keys() | voice_observations.keys()
     discovery = bool(semantic and semantic.get('purpose')=='additional_evidence')
     ranked_owned_source = discovery and semantic.get('rank_revision',0)>=2
     for role in sorted(role_ids):
@@ -1117,7 +1178,12 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
             groups.extend(('characterization',(facets,None,NARRATED_DESCRIPTION_QUESTION),
                            portrayal_descriptions[start:start+size])
                           for start in range(0,len(portrayal_descriptions),size))
+        groups.extend(('voice_and_phases',questions['voice_and_phases'],window)
+                      for window in voice_observations.get(role,()))
         for group,(wanted,cue,prompt),episode in groups:
+            # Preserve the raw observation and its owner as one compact source
+            # window; the existing general packets already carry retrieved context.
+            voice_observation = bool(episode and any(row.get('associated_speech') for row in episode))
             candidates = rows
             signals = PORTRAYAL_SIGNALS.get(group,()) if role_evidence_revision>=13 else ()
             if group=='characterization':
@@ -1156,7 +1222,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                         existing.add(identifier)
             remaining = max(3,context//768)
             owned_remaining = (remaining+1)//2
-            for hit in (*linked_hits.get(group,()),*hits_by_group.get(group,())):
+            for hit in (() if voice_observation else (*linked_hits.get(group,()),*hits_by_group.get(group,()))):
                 if semantic and semantic.get('rank_revision') and remaining==0:
                     break
                 if ranked_owned_source and hit.get('channel')=='linked' and not owned_remaining:
@@ -1182,7 +1248,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 note = {'narrated_introduction':link} if link else {'unresolved_narrated_subject':True}
                 marked = {**rows[context_index][0],**note,'id':key([selected,link or note])[:24]}
                 evidence = [marked if row['id']==selected else row for row in evidence]
-            if role in descriptions:
+            if role in descriptions and not voice_observation:
                 evidence.extend(named_windows(analysis,role,group,descriptions[role]))
                 evidence.sort(key=lambda row:(analysis.block_order[row['source']['block']],row['source']['start']))
             if role_evidence_revision>=68 and group in ('character','characterization'):
@@ -1200,6 +1266,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 seen.update(row['viewpoint']['speaker'] for row in (*evidence,*contextual) if 'viewpoint' in row)
                 labels = {item:labels_by_role[item] for item in sorted((seen|{role})&labels_by_role.keys())}
                 boundary = {'named_subject_witnesses':True} if named_subjects else {}
+                if any(row.get('associated_speech') for row in evidence):
+                    boundary.update(associated_voice_observation=True,claim_scope=True)
                 if reported:
                     boundary['reported_formation'] = reported
                 if role_evidence_revision>=4 and any(row.get('unresolved_reports') or any(
@@ -1297,7 +1365,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                 # A bounded narrator-description window is not a choice episode.
                 # Its named subject can be an apposition inside another actor's
                 # sentence; the ordinary source/subject review still applies.
-                if role_evidence_revision>=29 and episode is not None:
+                if (role_evidence_revision>=29 and episode is not None
+                        and not boundary.get('associated_voice_observation')):
                     retain_extraction(key([*packet_binding,boundary])[:24])
                     boundary['check_episode_actor'] = True
                     if role_evidence_revision>=55 and boundary.get('narrated_disposition'):
