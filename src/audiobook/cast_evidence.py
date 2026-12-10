@@ -10,8 +10,11 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 70
+ROLE_EVIDENCE_REVISION = 71
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
+INDEFINITE_REFERENCE = re.compile(
+    r'(?:one|another|other|others|someone|somebody|anyone|anybody|everyone|everybody|'
+    r'each|either|neither|both)(?=\s|$)',re.I)
 EXCHANGE_SPEECH = 'cast_exchange'
 EXPLANATION_SPEECH = 'attested_explanation_continuation'
 REACTION_SPEECH = 'attested_reaction_and_reply'
@@ -531,9 +534,9 @@ def reaction_owners(analysis, fragments):
 
 def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named_subjects=False,
          authored_quotations=False, verify_ownership=False, verify_reporting=False, scope_actions=False,
-         verify_explanations=False, verify_reactions=False):
+         verify_explanations=False, verify_reactions=False, bind_indefinite_references=False):
     from .cast_analysis import weak_context
-    from .dialogue_identity import in_scene, scene_scope
+    from .dialogue_identity import in_scene, nominal_reference, scene_scope
     from .full_cast import NARRATOR
 
     roles = analysis.roles
@@ -541,10 +544,15 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
     uncertain = ({fragment['id'] for fragment in discovery['quotation_fragments'] if weak_context(fragment)}
                  if verify_ownership else set())
     by_name = defaultdict(set)
+    indefinite = set()
     for role,row in roles.items():
         if role!=NARRATOR:
             for name in {row['label'],*row.get('aliases',())}-{role}:
                 by_name[name.casefold()].add(role)
+                if bind_indefinite_references and nominal_reference(name) and INDEFINITE_REFERENCE.match(name):
+                    indefinite.add((role,name.casefold()))
+    references = {(mark['entity'],mark['block'],mark['start'],mark['end'])
+                  for mark in discovery['mentions']} if indefinite else set()
     names = sorted(by_name,key=lambda name:(-len(name),name))
     pattern = re.compile(r'(?<!\w)(?:'+'|'.join(map(re.escape,names))+r')(?!\w)',re.I) if names else None
     proper = set()
@@ -658,7 +666,13 @@ def scan(analysis, whole_edition=False, *, viewpoint_evidence=False, exact_named
                     and mark['start']<match.end() and match.start()<mark['end'] for mark in markings):
                     continue
                 eligible = [role for role in by_name.get(match[0].casefold(),())
-                            if in_scene(scene_scope(roles[role]),scene)]
+                            if in_scene(scene_scope(roles[role]),scene)
+                            # An indefinite reporting label identifies its exact
+                            # source participant, not every later use of the word.
+                            # Reuse the existing identity graph; "one by one"
+                            # and "another day" do not introduce that speaker.
+                            and ((role,match[0].casefold()) not in indefinite
+                                 or (role,block.id,start+match.start(),start+match.end()) in references)]
                 if len(eligible)==1:
                     mentions.append({'role':eligible[0],'start':match.start(),'end':match.end()})
             row = {'source':part,'chapter':block.locator.get('chapter_id') or block.chapter,
@@ -1094,7 +1108,8 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,
                            verify_ownership=role_evidence_revision>=5,verify_reporting=role_evidence_revision>=6,
                            scope_actions=role_evidence_revision>=10,verify_explanations=role_evidence_revision>=35,
-                           verify_reactions=role_evidence_revision>=39)
+                           verify_reactions=role_evidence_revision>=39,
+                           bind_indefinite_references=role_evidence_revision>=71)
     catalog = {occurrence_id(row):row for row in corpus}
     preceding = preceding_narration(corpus,analysis.block_order) if role_evidence_revision>=68 else {}
     contexts = (reflection_context(corpus,analysis.block_order,experiences=role_evidence_revision>=38)

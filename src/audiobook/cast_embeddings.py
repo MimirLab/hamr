@@ -181,7 +181,8 @@ def query_batches(db, runtime, row, corpus, linked, queries, head, binding, fram
 def collect(store,analysis,record,checkpoint,*,discovery=False,previous=None):
     """Return only source identifiers and coverage after the native worker exits."""
     linked,corpus = cast_evidence.scan(analysis,whole_edition=True,viewpoint_evidence=discovery,
-        exact_named_subjects=discovery,authored_quotations=discovery,verify_ownership=discovery,verify_reporting=discovery)
+        exact_named_subjects=discovery,authored_quotations=discovery,verify_ownership=discovery,verify_reporting=discovery,
+        bind_indefinite_references=discovery)
     if discovery:
         # Adjacency alone is a search lead, not an already established link.
         linked = {role:{identifier:entry for identifier,entry in entries.items() if entry[1]}
