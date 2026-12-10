@@ -985,6 +985,135 @@ def injured_supplication(sequence,pos,scene):
         yield assignments(owner,row),proof,()
 
 
+def continued_named_beats(sequence,pos,scene):
+    """Keep a completed named report through a self-directed continuation beat."""
+    group=sequence.turns[pos]
+    row=sequence.row(pos,scene,len(group))
+    first=group[0];owner=sequence.speaker(first)
+    if (not row or owner is None or first.get('basis')!='explicit_reporting_clause'
+            or row.before.strip() or not (mention:=first.get('mention'))
+            or mention['block']!=row.block.id):
+        return
+    name=row.text[mention['start']:mention['end']]
+    if addressed_owners(name,sequence.names(scene))!={owner}:
+        return
+    if len(group)==2:
+        bridge=gap(row)
+        report=re.fullmatch(rf'\s*(?:said|replied|answered|whispered) {re.escape(name)}'
+                            r'(?: [a-z]+ly)?, turning away\.\s*',bridge)
+        if report:
+            yield [(group[1],owner)],verified_parts([row.block]),()
+    elif len(group)==3 and sequence.speaker(group[1])==owner:
+        middle,last=row.parts[1:]
+        beat=re.fullmatch(r'\s*(He|She) (?:caught|stopped) (himself|herself)\.\s*',
+                          row.text[middle['end']:last['start']])
+        if (beat and (beat[1].casefold(),beat[2]) in (('he','himself'),('she','herself'))
+                and compatible(sequence.roles[owner],beat[1].casefold())
+                and row.words(1).endswith(('—','–','--'))):
+            yield [(group[2],owner)],verified_parts([row.block]),()
+
+
+def approaching_named_speaker(sequence,pos,scene):
+    row=sequence.row(pos,scene,3)
+    if not row or row.before.strip():
+        return
+    first,second,third=row.parts
+    introduction=row.text[first['end']:second['start']]
+    cue=re.fullmatch(
+        rf'\s*came a (?:cry|call|shout)\. (?P<observer>He|She) (?:glanced|looked) over '
+        rf'(?P<possessive>his|her) shoulder and saw (?P<name>{NAME}) (?:running|hurrying|coming) over\. '
+        r'(?P=observer) was about to ask (?P<object>him|her) what (?P<actor>he|she) wanted '
+        r'when (?P=actor) (?:latched onto|grabbed) (?P=possessive) arm\.\s*',introduction)
+    spoken=REPORT.fullmatch(row.text[second['end']:third['start']])
+    response=sequence.row(pos+1,scene,1);confirmation=sequence.row(pos+2,scene,2)
+    if not cue or not spoken or not response or not confirmation:
+        return
+    owners=addressed_owners(cue['name'],sequence.names(scene))
+    if len(owners)!=1:
+        return
+    owner,=owners;listener=sequence.owner(response)
+    if (listener and owner!=listener and sequence.owner(confirmation)==owner
+            and confirmation.quotes[0].get('basis')=='explicit_reporting_clause'
+            and cue['actor']==spoken['actor'].casefold()
+            and cue['actor']!=cue['observer'].casefold()
+            and cue['object']=={'he':'him','she':'her'}[cue['actor']]
+            and cue['possessive']=={'he':'his','she':'her'}[cue['observer'].casefold()]
+            and compatible(sequence.roles[owner],cue['actor'])
+            and row.words(0).casefold() in ('wait!','stop!','hey!')
+            and re.search(r'\blet go of me\b',response.words(),re.I)
+            and (proof:=sequence.proof(pos,pos+2,scene,{owner,listener},narrated_transitions=True))):
+        yield assignments(owner,row),proof,()
+
+
+def named_child_account(sequence,pos,scene):
+    row=sequence.row(pos,scene,2)
+    if not row or row.before.strip() or row.after.strip():
+        return
+    cue=re.fullmatch(r'\s*the (?:little )?(girl|boy|child) (?:finally )?got out\. '
+                     r'(She|He) gestured at [^.!?\r\n]{2,100}\.\s*',gap(row))
+    prior=sequence.text(pos-1) or '';account=sequence.text(pos+1) or ''
+    if not cue or not row.words(0).endswith(('—','–','--')) or not row.words(1).endswith(('—','–','--')):
+        return
+    pronoun=cue[2].casefold()
+    possessive={'she':'her','he':'his'}[pronoun]
+    candidates={owner for start,end,owner in sequence.subjects(pos-1,scene) if start==0
+                and re.match(rf' shook {possessive} head quickly; {pronoun} started crying again\.',prior[end:])}
+    if len(candidates)!=1:
+        return
+    owner,=candidates
+    if (cue[1]=='girl' and pronoun!='she' or cue[1]=='boy' and pronoun!='he'
+            or not compatible(sequence.roles[owner],pronoun)):
+        return
+    named={role for _,_,role in sequence.subjects(pos+1,scene)}
+    if named!={owner} or not re.search(r'got separated from (?:her|his) (?:mom|mother|dad|father)\.',account):
+        return
+    if (sequence.scenes.get(sequence.blocks[pos-1].id)==scene
+            and sequence.scenes.get(sequence.blocks[pos+1].id)==scene):
+        proof=verified_parts(sequence.blocks[pos-1:pos+2])
+        yield assignments(owner,row),proof,()
+        question=sequence.row(pos+2,scene,2);reply=sequence.row(pos+3,scene,1)
+        questioner=sequence.owner(question)
+        if (questioner and questioner!=owner and question.quotes[0].get('basis')=='explicit_reporting_clause'
+                and re.search(r"let['’]s go find your (?:mom|mother|dad|father), okay\?",question.words(),re.I)
+                and bare(reply) and re.fullmatch(r'(?:okay|all right|yes)(?:…|\.{3}|[.!])',reply.words(),re.I)
+                and sequence.scenes.get(sequence.blocks[pos+3].id)==scene):
+            yield assignments(owner,reply),verified_parts(sequence.blocks[pos-1:pos+4]),()
+
+
+def acknowledges_own_statement(sequence,pos,scene):
+    row=sequence.row(pos,scene,1);previous=sequence.row(pos-1,scene,2);earlier=sequence.row(pos-2,scene,2)
+    if row and not row.before.strip() and row.after.strip():
+        cue=re.match(rf'\s*(?P<name>{NAME}) tried to play it off (?:casually|calmly|lightly)[—–]',row.after)
+        names=addressed_owners(cue['name'],sequence.names(scene)) if cue else set()
+        if len(names)!=1 or not previous or not earlier:
+            return
+        owner,=names;other=sequence.owner(previous)
+        if (other and other!=owner and sequence.owner(earlier)==owner
+                and earlier.quotes[0].get('basis')=='explicit_reporting_clause'
+                and re.fullmatch(r'(?:oh, )?(?:did|have) I\?',row.words(),re.I)
+                and re.search(r'you (?:told|said|mentioned)[^.!?]{0,65}already',previous.words(),re.I)
+                and all(sequence.scenes.get(sequence.blocks[i].id)==scene for i in (pos-2,pos-1))):
+            yield assignments(owner,row),verified_parts(sequence.blocks[pos-2:pos+1]),()
+
+
+def warning_to_departing_listener(sequence,pos,scene):
+    row=sequence.row(pos,scene,1);opening=sequence.row(pos-1,scene,1);answer=sequence.row(pos+1,scene,1)
+    owner=sequence.owner(opening)
+    candidates={role for start,end,role in sequence.subjects(pos+1,scene) if start==0 and answer
+                and re.fullmatch(r" didn['’]t turn; (?:he|she) just kept walking\.\s*",answer.before[end:])}
+    listener=next(iter(candidates)) if len(candidates)==1 else None
+    if (not owner or not listener or owner==listener or not bare(row) or not answer
+            or sequence.speaker(answer.quotes[0]) not in (None,listener)
+            or opening.quotes[0].get('basis')!='explicit_reporting_clause'
+            or not re.fullmatch(r'what\?',opening.words(),re.I)
+            or not re.fullmatch(r"(?:dude|buddy|mate), (?:don['’]t|do not) be (?:stupid|foolish|reckless)! "
+                                r"You (?:can['’]t|cannot) make it on your own\.",row.words(),re.I)
+            or not re.fullmatch(r"I['’]ll take my chances\.",answer.words(),re.I)):
+        return
+    if all(sequence.scenes.get(sequence.blocks[i].id)==scene for i in (pos-1,pos+1)):
+        yield assignments(owner,row),verified_parts(sequence.blocks[pos-1:pos+2]),()
+
+
 def witnessed_turns(sequence, *, identity_revision=0):
     for pos,group in sequence.turns.items():
         scene = group[0]['scene']
@@ -1026,3 +1155,13 @@ def witnessed_turns(sequence, *, identity_revision=0):
                 yield from injured_supplication(sequence,pos,scene)
         elif len(group)==3:
             yield from repeats_out_loud(sequence,pos,scene)
+        if identity_revision>=443:
+            if len(group) in (2,3):
+                yield from continued_named_beats(sequence,pos,scene)
+            if len(group)==3:
+                yield from approaching_named_speaker(sequence,pos,scene)
+            elif len(group)==2:
+                yield from named_child_account(sequence,pos,scene)
+            elif len(group)==1:
+                yield from acknowledges_own_statement(sequence,pos,scene)
+                yield from warning_to_departing_listener(sequence,pos,scene)
