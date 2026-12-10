@@ -51,6 +51,16 @@ EVENT_VERBS = {
     'bellow':r'bellowed', 'howl':r'howled', 'grunt':r'grunted',
     'growl':r'growled', 'screech':r'screeched',
 }
+DESCRIBED_KINDS = 'sigh|groan|gasp|scream|roar|shriek|whimper|howl|grunt|growl|screech'
+VOCAL_QUALITIES = 'brief|short|long|slow|deep|heavy|soft|quiet|low|drawn-out|choked|strangled|shuddering'
+LET_OUT = re.compile(
+    rf'let out (?:a|another) (?P<qualities>(?:(?:{VOCAL_QUALITIES})(?:,?\s+)){{0,3}})'
+    rf'(?P<described_kind>{DESCRIBED_KINDS})\b',re.I)
+EXPLICIT_AFFECTS = 'pain|agony|triumph|joy|pleasure|fear|alarm|terror|anger|rage|frustration|grief|relief|delight|despair'
+DESCRIBED_AFFECT = re.compile(
+    rf'\s*A (?P<kind>{DESCRIBED_KINDS}) of (?P<affect>(?:{EXPLICIT_AFFECTS})'
+    rf'(?:(?:, | and | mixed with )(?:{EXPLICIT_AFFECTS})){{0,3}})'
+    r'(?P<together> all at once)?[.!](?=\s|$)',re.I)
 
 
 @cache
@@ -224,7 +234,8 @@ def named_laughs(text, actor, preceding_beat, vocal):
         past = PRIOR_ACTION.match(tail)
         if not (quiet or past):
             manner = found['manner'] or (adverb['manner'] if adverb else 'ordinary')
-            kind = next((kind for kind in EVENT_VERBS if found.groupdict().get(kind)), 'laugh')
+            kind = (found.groupdict().get('described_kind') or
+                    next((kind for kind in EVENT_VERBS if found.groupdict().get(kind)), 'laugh')).casefold()
             yield subject['actor'],subject.start('actor'),end,manner,kind
         consumed = quiet or past
         follow = JOIN.match(text,end+(consumed.end() if consumed else 0))
@@ -267,7 +278,8 @@ def tag_groups(actions, text):
                 action[GROUP] = identity
 
 
-def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False):
+def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False,
+            described_actions=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -289,12 +301,18 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
     cue = re.compile(subject+LAUGH_VERB,re.I)
     actor = re.compile(subject,re.I)
     verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items())
-    vocal = re.compile(f'(?:{LAUGH_VERB}|{verbs}\\b)' if vocal_actions else LAUGH_VERB,re.I)
+    choices = f'{LAUGH_VERB}|{verbs}\\b'
+    if described_actions:
+        choices = f'{LAUGH_VERB}|(?:{verbs})\\b|{LET_OUT.pattern}'
+    vocal = re.compile(f'(?:{choices})' if vocal_actions else LAUGH_VERB,re.I)
     joint = re.compile(rf'\s*(?P<actors>(?:{labels})(?:\s+and\s+(?:{labels}))+)'
                        r'\s+(?:both\s+)?'+LAUGH_VERB,re.I) if simultaneous else None
-    beat = re.compile(
+    beat_pattern = (
         rf'(?:shook (?:her|his|their) head|nodded|(?:turned|looked) (?:away|back|up|around|'
-        rf'(?:to|toward|towards|at) (?:{labels})))'+JOIN.pattern,re.I)
+        rf'(?:to|toward|towards|at) (?:{labels})))')
+    if described_actions:
+        beat_pattern = rf'(?:{beat_pattern}|opened (?:her|his|their) mouth)'
+    beat = re.compile(beat_pattern+JOIN.pattern,re.I)
     quoted = defaultdict(list)
     for turn in analysis.discovery['quotation_fragments']:
         for part in turn['parts']:
@@ -332,13 +350,38 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
                 source = {'block':block.id,'start':start,'end':end,
                           'sha256':digest(block.source[start:end].encode())}
                 presentation = analysis.presentation_label(viewpoint,block.id,start,owner)
+                instruction = LAUGH_DIRECTIONS.get(manner,LAUGH) if kind=='laugh' else event_instruction(kind)
+                context_end = first+len(candidate)
+                qualifiers = []
+                if described_actions and kind!='laugh' and (description:=LET_OUT.search(text,start,end)):
+                    quality = description['qualities'].strip()
+                    if quality:
+                        left = description.start('qualities')
+                        right = left+len(description['qualities'].rstrip())
+                        qualifiers.append({'kind':'physical_delivery','source':{
+                            'block':block.id,'start':left,'end':right,
+                            'sha256':digest(block.source[left:right].encode())}})
+                        instruction = f'Give one {quality} {kind} in the same voice. No spoken words.'
+                    continuation = DESCRIBED_AFFECT.match(text,stop)
+                    if (continuation and continuation['kind'].casefold()==kind
+                            and not any(stop<b and a<continuation.end() for a,b in quoted.get(block.id,()))
+                            and text[stop:continuation.end()]==block.source[stop:continuation.end()]):
+                        left,right = continuation.span('affect')
+                        qualifiers.append({'kind':'expressive_intent','source':{
+                            'block':block.id,'start':left,'end':right,
+                            'sha256':digest(block.source[left:right].encode())},
+                            'simultaneous':bool(continuation['together'])})
+                        instruction += f' Let it express {continuation["affect"]}'
+                        instruction += ' together.' if continuation['together'] else '.'
+                        context_end = continuation.end()
                 actions.append({
                     'kind':kind,'manner':manner,'speaker':owner,
                     'source':source,'sentence_end':first+len(candidate),
-                    'instruction':LAUGH_DIRECTIONS.get(manner,LAUGH) if kind=='laugh' else event_instruction(kind),
+                    'instruction':instruction,
+                    **({'source_qualifiers':qualifiers} if qualifiers else {}),
                     **({**event_details(kind),'context':{
-                        'block':block.id,'start':first,'end':first+len(candidate),
-                        'sha256':digest(block.source[first:first+len(candidate)].encode())}} if vocal_actions else {'revision':REVISION}),
+                        'block':block.id,'start':first,'end':context_end,
+                        'sha256':digest(block.source[first:context_end].encode())}} if vocal_actions else {'revision':REVISION}),
                     **({'presentation_label':presentation} if presentation else {}),
                 })
             if actions:

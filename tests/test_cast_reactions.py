@@ -38,6 +38,87 @@ def source_action(block, text, speaker, kind, **direction):
                       'sha256':digest(text.encode())},'speaker':speaker,'kind':kind,**direction}
 
 
+@pytest.mark.parametrize(('description','kind','quality'),[
+    ('Mira let out a long, slow sigh.','sigh','long, slow'),
+    ('Mira let out a drawn-out sigh.','sigh','drawn-out'),
+    ('Mira let out another choked gasp.','gasp','choked'),
+    ('Mira let out a groan.','groan',None),
+])
+def test_described_named_vocal_action_keeps_its_actor_reporting_and_physical_direction(tmp_path,description,kind,quality):
+    _,doc=book(tmp_path,'txt',OPENING,description)
+    result=plan(doc,{'full_cast':{}})
+    parent,action=next((u,a) for u in result['utterances'] for a in u.get('reactions_after',()))
+    mira,=[r['id'] for r in result['full_cast']['roles'] if r['label']=='Mira']
+    assert parent['cast']['speaker']=='narrator' and parent['text']==description
+    assert action['speaker']==mira and action['kind']==kind
+    assert action['execution_state']=='awaiting_qualification'
+    if quality:
+        assert quality in action['instruction'] and 'brief' not in action['instruction']
+        qualifier,=action['source_qualifiers']
+        part=qualifier['source'];text=doc.blocks[-1].source[part['start']:part['end']]
+        assert text==quality and digest(text.encode())==part['sha256']
+    prior=plan(doc,{'full_cast':{}},rule_revision='faithful-560')
+    assert not any(u.get('reactions_after') for u in prior['utterances'])
+    assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==[
+        (u['text'],u['cast']['speaker']) for u in prior['utterances']]
+    voices={r['id']:{'reference_sha256':r['id'],'transcript':'The bridge is clear.'}
+            for r in result['full_cast']['roles']}
+    performance.bind(result,backend(),voices['narrator'],voices=voices)
+    assert result['performance']['cast_reactions']=={'planned':1,'active':0}
+    assert not any(u.get('reaction') for u in result['utterances'])
+
+
+def test_described_scream_retains_simultaneous_intent_without_creating_spoken_words(tmp_path):
+    source='Jon opened his mouth and let out a choked scream. A scream of agony and triumph all at once.'
+    _,doc=book(tmp_path,'txt',OPENING,source)
+    result=plan(doc,{'full_cast':{}})
+    action,=[a for u in result['utterances'] for a in u.get('reactions_after',())]
+    jon,=[r['id'] for r in result['full_cast']['roles'] if r['label']=='Jon']
+    assert action['speaker']==jon and action['kind']=='scream'
+    assert action['execution_state']=='awaiting_mapping'
+    assert 'choked scream' in action['instruction'] and 'agony and triumph together' in action['instruction']
+    intent,=[q for q in action['source_qualifiers'] if q['kind']=='expressive_intent']
+    part=intent['source']
+    assert source[part['start']:part['end']]=='agony and triumph' and intent['simultaneous']
+    assert digest(source[part['start']:part['end']].encode())==part['sha256']
+    context=action['context']
+    assert source[context['start']:context['end']]==source
+    narration=[u['text'] for u in result['utterances'] if doc.blocks[-1].id in u['sources']]
+    assert ''.join(''.join(text.split()) for text in narration)==''.join(source.split())
+    assert all(u['cast']['speaker']=='narrator' for u in result['utterances']
+               if doc.blocks[-1].id in u['sources'])
+
+
+@pytest.mark.parametrize('source',[
+    'Mira did not let out a sigh.',
+    'Mira almost let out a groan.',
+    'Mira let out a soundless scream.',
+    'Mira let out a choked scream only in her mind.',
+    'Mira let out a sigh yesterday.',
+    'Someone let out a deep sigh.',
+    '“Mira let out a sigh,” Jon read from the book.',
+    'Mira let out a scream, “Wait!”',
+])
+def test_described_actions_abstain_on_unbound_silent_hypothetical_and_spoken_acts(tmp_path,source):
+    _,doc=book(tmp_path,'txt',OPENING,source)
+    assert not any(u.get('reactions_after') for u in plan(doc,{'full_cast':{}})['utterances'])
+
+
+@pytest.mark.parametrize('continuation',[
+    'A scream of joy came from Jon.',
+    'A scream of pain or pleasure.',
+    'A scream of triumph, not agony.',
+    'A sigh of relief.',
+])
+def test_described_affect_does_not_borrow_another_actor_ambiguity_negation_or_another_action(tmp_path,continuation):
+    _,doc=book(tmp_path,'txt',OPENING,'Mira let out a scream. '+continuation)
+    result=plan(doc,{'full_cast':{}})
+    action,=[a for u in result['utterances'] for a in u.get('reactions_after',())]
+    assert 'source_qualifiers' not in action
+    assert action['context']['end']==len('Mira let out a scream.')
+    assert not any(word in action['instruction'] for word in ('joy','pain','pleasure','triumph','agony','relief'))
+
+
 @pytest.mark.parametrize(('verb','kind'),[('screamed','scream'),('groaned','groan')])
 def test_synthetic_candidate_preserves_source_and_actor_without_automatic_execution(tmp_path,verb,kind):
     from copy import deepcopy
