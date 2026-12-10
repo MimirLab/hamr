@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev182 — Keep reviewed performance methods across equivalent installations
+# hamr 0.4.9.dev183 — Interpret selected narrator delivery in managed preparation
+
+Explicit enhanced Full Cast preparation can review exact, already narrated source ranges through the existing managed scene stage. The model receives the fixed reader, words and nearby source witnesses and proposes a local storytelling objective. Compatible expressive choices remain distinct from literal delivery facts. Uncertain and no-extra-effect results preserve existing delivery; authored passage directions retain precedence. The result follows the ordinary source-scoped performance path with the accepted narrator voice.
+
+Native text-model comparisons retained both failed interpretations and a corrected prompt with opaque control IDs. Source interpretation and request transport are qualified separately from audible acting. The new route selects neither a new actor nor a reviewed performance bank.
+
+Word review also recognizes a narrowly bounded written hesitation at a later sentence inside a quotation. It retains the sound and neighboring words while keeping other interjections, missing sounds and protected names distinct. This resolves an ASR spelling difference; timing, emotion and performance still require their own review.
+
+## Previous update: reviewed methods across equivalent installations
 
 Reviewed prompt banks can opt into a verified recipe scope for the pinned Linux CUDA adapter. The same reviewed methods can then follow verified assets to another installation folder. Model, runtime, Python binary, inference source, worker, environment fingerprint, execution settings and exact voice conditioning remain part of the scope. Unknown execution options or changed fingerprints do not match. Normal runtime asset and device admission still applies.
 

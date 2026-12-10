@@ -18,6 +18,10 @@ Local vocal-action capture can follow an owned thought seam or an explicit named
 
 ## Included capabilities
 
+Selected Narrator ranges can enter the existing managed scene interpretation during explicit enhanced preparation. Exact source ownership and witnesses bind a local storytelling objective while the narrator's voice and words remain fixed. Optional compatible style is distinct from literal source evidence; uncertain results preserve existing delivery. Opaque-control model checks and ordinary request transport have passed for the bounded initial cases. Listening and transfer remain pending.
+
+Lexical review also preserves quotation-internal hesitation sounds when an ASR spelling differs. A cached replay of 277 actual recordings resolves one spelling-only review row while preserving the other flags, source, voices and audio. This does not establish the hesitation's duration or acting.
+
 The dev178 source update adds bounded named reporting-beat recovery and performer capture for standalone vocal actions after a completed report. Four complete planning replays match the independently qualified inputs; eleven Book One source-only speaker corrections preserve saved-analysis ownership and both Book Two modes. The integrated cohort passed 2,396 relevant software checks, and nine earlier native bank requests retain their inputs. Captured vocal actions still require an execution recipe and listening qualification.
 
 | Area | Available foundation | Qualification boundary |
