@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev179 — Preserve witnessed title identity with retained casting
+# hamr 0.4.9.dev180 — Keep anonymous casting evidence on its source participant
+
+Casting evidence for an anonymous reporting label now follows the existing source identity anchors. Ordinary phrases such as “one by one” and “another day” no longer manufacture character mentions. The same guard applies before semantic source linking, so unrelated actions cannot gain a character link from these common words alone.
+
+New character-evidence requests use revision 71; earlier revision-70 requests remain readable without rewriting their saved evidence or choices. Exact owned speech, narrator reporting, other descriptive roles and accepted voices remain separate. Compatible creative invention is still welcome: this repair concerns whose literal source evidence is supplied to the creative stage. A new model interpretation and its actual voice still require their own qualification.
+
+## Previous update: witnessed title identity with retained casting
 
 An exact scene-local nickname proof can now resolve a quotation even when its generic role is present in a retained production roster. Other uses of the title, chosen voices and explicit source overrides remain separate. This repairs a difference between lean research inputs and complete production settings through the existing attribution path.
 
