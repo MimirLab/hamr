@@ -4,6 +4,8 @@ The December 9, 2026 consolidation brings the accumulated Full Cast work onto `m
 
 The subsequent performance work adds [reviewed prompt banks](PERFORMANCE_PROMPT_BANKS.md), source-span directions with an expected reader, and capture of more explicitly named vocal actions. Banks preserve seeded choices and separate actors, intended states, event kinds and backends. Nine normal-path native requests have device/request/PCM evidence; this is not a general acting-quality qualification. The combined source and performance regression cohort passed 2,265 checks. Existing selections and the installed books stay separate from research publication.
 
+Variants can now retain a reviewed native seed while occurrence seeds vary the chosen method. Explicit resampling remains possible and records that it left the reviewed seed. Exact reviewed vocal actions retain their captured physical qualifiers. These changes preserve existing requests for banks that do not select a reviewed seed; they do not establish quality for arbitrary words, seeds or characters.
+
 ## Included capabilities
 
 | Area | Available foundation | Qualification boundary |
@@ -24,6 +26,6 @@ Character understanding and the resulting audio remain the primary targets. Furt
 
 The Linux consolidation run passed 6,256 tests with one platform skip, followed by archive and installed-command checks. The outstanding Windows cases include CRLF/source-span handling in document readers, default text encoding, flat ODF intake and an unsafe-archive-path fixture. Preserve their failing evidence and repair them before claiming Windows qualification; these are deferred portability work, separate from vocal-performance research.
 
-The current pain, pleasure, alarm, laughter and crying comparisons are paused with their checkpoints preserved. Their inputs, unfinished recordings, private books and listener data are not shipped in this repository. No general CUDA vocal-event capability is enabled by this consolidation. A source verb, a marker spelling and a convincing acoustic performance remain separate pieces of evidence.
+Pain, pleasure, alarm, laughter and crying comparisons continue with retained checkpoints and individual listener verdicts. Some exact takes work while other seeds or characters produce a different affect; held-out speech and joined-scene review remain necessary. Private inputs, recordings, books and listener data are not shipped in this repository. No general CUDA vocal-event capability is enabled by this consolidation. A source verb, a marker spelling and a convincing acoustic performance remain separate pieces of evidence.
 
 Use the [casting quality target](CASTING_QUALITY.md), [operator guide](../src/audiobook/agent_guide.md) and [cast guide](CAST.md) for the maintained contracts. Keep improvements in the shared engine and qualify them across characters and books while continuing to deliver complete books for review.
