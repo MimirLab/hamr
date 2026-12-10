@@ -91,3 +91,22 @@ def test_context_and_tamper_cannot_reuse_a_local_goal_and_request_removal_restor
  assert [u.get('performance_candidate') for u in restored['utterances']]==[u.get('performance_candidate') for u in baseline['utterances']]
  next(iter(saved['speech_objectives'].values()))['reply']['instruction']='Changed after review.'
  with pytest.raises(Error):cast_scene.objectives_complete(full_cast.Analysis(doc,config),saved)
+
+
+def test_goal_without_old_texture_uses_existing_scene_scope_for_plain_native_instruction():
+ from audiobook import performance
+ from test_prompt_banks import cuda_recipe
+ doc,config=fixture();doc.blocks[1].source='“Stay here,” said Mira.'
+ # Rebuild the exact source request after the reporting-only fixture change.
+ target,=cast_listener.targets(full_cast.Analysis(doc,{}));config['speech_requests']=[target['parts'][0]]
+ after,_=apply(doc,config)
+ unit,=[u for u in after['utterances'] if u['cast']['kind']=='dialogue']
+ assert unit['performance_candidate']['recipe']=='cast_scene'
+ assert unit['performance_candidate']['scene_score']['role']==unit['cast']['speaker']
+ # Catalogue-derived software identity; real accepted-reference bindings are qualified separately.
+ backend=cuda_recipe()
+ voice={'reference_sha256':'e'*64,'transcript':'A software conditioning fixture.'}
+ performance.bind(after,backend,voice)
+ text,options=performance.request(unit)
+ assert text==unit['text'] and options['instruction']=='Keep the child close through a gently firm request.'
+ assert options.get('cfg_scale',1)==1

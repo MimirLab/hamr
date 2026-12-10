@@ -295,6 +295,11 @@ def _compose(plan, document, registry, disabled, *, field, base_key, recipe_name
             'neutral': unit['text'], 'cfg_scale': 1, 'contextual': True, 'evidence': [],
             'source': {'parts': cast['evidence'], 'reading_parts': cast['reading_parts']},
             'registry_sha256': key(registry), 'revision': registry['schema_version']}
+        if field=='speech_objective' and 'scene_score' not in candidate:
+            score={'role':effect['speaker'],'scene':effect['scene'],'turn':[effect['turn']],
+                   'action':'none','changes':{},'events':[effect['id']],'claims':[],
+                   'local_objective':effect['id']}
+            candidate['scene_score']={**score,'id':key(score)[:24]}
         candidate.update(instruction=instruction, **{field:effect,base_key:deepcopy(prior)},
             composition={**candidate.get('composition', {}), composition: True},
             evidence=[*candidate['evidence'], {'kind': composition, 'effect_id': effect['id'],
@@ -325,4 +330,4 @@ def compose(plan, document, registry, disabled):
     _compose(plan,document,registry,disabled,field='listener_effect',base_key='listener_base_candidate',
              recipe_name='cast_listener_effect',composition='cast_listener_effect',direction=lambda effect:DIRECTION)
     _compose(plan,document,registry,disabled,field='speech_objective',base_key='speech_objective_base_candidate',
-             recipe_name='cast_speech_objective',composition='cast_speech_objective',direction=lambda effect:effect['instruction'])
+             recipe_name='cast_scene',composition='cast_speech_objective',direction=lambda effect:effect['instruction'])

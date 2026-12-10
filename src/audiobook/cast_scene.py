@@ -981,7 +981,8 @@ def projected(analysis, utterances, ledger, biographies, *, source_reports=False
         if row:
             review['receipt_sha256']=row['sha256']
         if reply and reply['instruction'] is not None:
-            effect={'speaker':target['reader'],'turn':target['turn'],'parts':[target['source']],
+            effect={'speaker':target['reader'],'turn':target['turn'],'scene':analysis.discovery['block_scenes'][target['source']['block']],
+                    'parts':[target['source']],
                     'witnesses':[target['witnesses'][w] for w in reply['witnesses']],
                     'instruction':reply['instruction'],'judgment':reply['judgment'],
                     'receipt_sha256':row['sha256']}
