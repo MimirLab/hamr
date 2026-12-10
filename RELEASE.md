@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev177 — Preserve approved passages and adjacent voice evidence
+# hamr 0.4.9.dev178 — Keep source ownership through reporting beats
+
+Full Cast can recover a named speaker through bounded local reporting and self-correction beats, with independent participant and scene witnesses. The reporting prose stays with the narrator. These paths repair source-only planning gaps while preserving the checked saved-analysis readings.
+
+Standalone vocal actions can also inherit their performer from a completed, strongly attributed reporting clause in the same paragraph. Quoted vocal delivery, competing actors, negation and weak last-speaker guesses remain separate. Captured actions retain their witnesses and stay pending execution qualification; this update does not enable unreviewed vocal synthesis.
+
+The integrated changes passed 2,396 relevant software checks, four complete Book One/Book Two planning replays against the qualified production inputs, and preservation checks on nine earlier native bank requests. This qualifies source routing and request preservation, not acting quality or a finished audiobook. Existing casting choices, recordings and listening history remain available.
+
+## Previous update: approved passages and adjacent voice evidence
 
 Full Cast repair keeps an approved recording when a chapter selection changes only its positional utterance ID. It verifies the exact source occurrence, words, actor, reference, direction and seed, retaining the actual producer receipt. Changed inputs invalidate the choice; ambiguous source matches stop the repair.
 

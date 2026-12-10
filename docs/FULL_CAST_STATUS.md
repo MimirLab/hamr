@@ -10,6 +10,8 @@ Approved Full Cast recordings can survive chapter-selection renumbering when the
 
 ## Included capabilities
 
+The dev178 source update adds bounded named reporting-beat recovery and performer capture for standalone vocal actions after a completed report. Four complete planning replays match the independently qualified inputs; eleven Book One source-only speaker corrections preserve saved-analysis ownership and both Book Two modes. The integrated cohort passed 2,396 relevant software checks, and nine earlier native bank requests retain their inputs. Captured vocal actions still require an execution recipe and listening qualification.
+
 | Area | Available foundation | Qualification boundary |
 | --- | --- | --- |
 | Attribution | Source-bound quotations, narration, thoughts, interface displays, local identities and continuation rules; exact-range reports, shared claims and current-build rechecks | Reviewed source ranges and preservation controls pass. Additional source review continues to find cases; a completed ticket cohort does not prove an error-free book. |
