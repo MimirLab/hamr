@@ -182,8 +182,27 @@ def test_an_interposed_sob_only_directs_matching_verified_quotes(tmp_path,betwee
     doc,analysis,current,mira = setup_scene(tmp_path,story)
     legacy = plan(doc,{'full_cast':{}},rule_revision='faithful-357')
     assert current['full_cast']['quotation_fragments']==legacy['full_cast']['quotation_fragments']
-    assert [(u['text'],u['cast']['speaker']) for u in current['utterances']]==[
-        (u['text'],u['cast']['speaker']) for u in legacy['utterances']]
+    # Capturing a separate sob can split the narrator's report at the action.
+    # Guard every source word's owner rather than the old render boundaries.
+    blocks={block.id:block.source for block in doc.blocks}
+    def word_owners(value):
+        owners={}
+        for unit in value['utterances']:
+            for part in unit['cast']['reading_parts']:
+                for offset in range(part['start'],part['end']):
+                    if blocks[part['block']][offset].isalnum():
+                        address=part['block'],offset
+                        owner=unit['cast']['speaker']
+                        assert owners.get(address,owner)==owner
+                        owners[address]=owner
+        return owners
+    assert word_owners(current)==word_owners(legacy)
+    assert ''.join(''.join(u['text'].split()) for u in current['utterances'])==''.join(
+        ''.join(u['text'].split()) for u in legacy['utterances'])
+    if between=='She sobbed. Ben opened the door.':
+        action,=[a for u in current['utterances'] for a in u.get('reactions_after',())]
+        assert (action['speaker'],action['kind'])==(mira,'sob')
+        assert action['execution_state'] in ('awaiting_mapping','awaiting_qualification')
     assert all('scene_score' not in unit['cast'] for unit in legacy['utterances'])
     directed = [u for u in current['utterances'] if u['cast'].get('scene_score')]
     if not expect_directed:
