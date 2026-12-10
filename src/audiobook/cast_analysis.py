@@ -2442,6 +2442,23 @@ class Passages:
                                    'aliases':roster[role].get('aliases',[])}
                             for slot,role in roles.items()},
                    'fixed':fixed,'requested':list(requested),'source':''.join(pieces)}
+        reported_names = []
+        scenes = {row['scene'] for row in batch}
+        for observation in self.analysis.discovery.get('naming_observations',()):
+            if observation['owner'] not in slots or observation['scene'] not in scenes:
+                continue
+            witnesses = [observation[field] for field in ('statement','name','reporter')]
+            if not all(part['block'] in self.starts
+                       and start<=self.starts[part['block']]+part['start']
+                       <self.starts[part['block']]+part['end']<=end for part in witnesses):
+                continue
+            statement = observation['statement']
+            origin = self.starts[statement['block']]
+            reported_names.append({'speaker':slots[observation['owner']],'name':observation['alias'],
+                                   'status':observation['status'],'strength':observation['strength'],
+                                   'statement':self.text[origin+statement['start']:origin+statement['end']]})
+        if reported_names:
+            payload['reported_names'] = reported_names
         performed = ([slot for slot,row in requested.items() if 'spoken_form' in row]
                      if self.analysis.discovery['identity_revision']>=6 else [])
         if performed:
@@ -2457,6 +2474,9 @@ class Passages:
                        for slot,owners in addresses.items() if len(owners)>1 and owners.intersection(slots)}:
             payload['possible_addressees'] = ambiguous
         guidance = ATTRIBUTION_GUIDANCE if self.analysis.discovery['identity_revision']>=9 else ''
+        if reported_names:
+            guidance += (' Reported names are scoped source claims, not validated aliases. '
+                         'Different people can use the same name. Keep their roles and fixed speakers distinct.')
         if contrasts:
             guidance += CONTRAST_GUIDANCE
         if listeners:

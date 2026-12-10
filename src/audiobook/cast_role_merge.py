@@ -90,6 +90,12 @@ def apply(analysis, redirects, *, identity_links=None):
             rewrite(row)
     for mention in graph['mentions']:
         mention['entity'] = redirects.get(mention['entity'],mention['entity'])
+    for observation in graph.get('naming_observations',()):
+        for field in ('owner','claimant','subject'):
+            observation[field] = redirects.get(observation[field],observation[field])
+        observation['alias_roles'] = sorted({redirects.get(role,role) for role in observation['alias_roles']})
+        for statement in observation['independent_statements']:
+            statement['owners'] = sorted({redirects.get(role,role) for role in statement['owners']})
     for turn,speaker in graph['narrated_subjects'].items():
         graph['narrated_subjects'][turn] = redirects.get(speaker,speaker)
     for source in redirects:

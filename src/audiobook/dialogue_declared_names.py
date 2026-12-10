@@ -8,6 +8,104 @@ from .core import digest
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name, source_role_id
 
 
+REPORTED_NAME = re.compile(
+    rf"(?i:(?:my (?:friends|parents|family) call|(?:my )?(?:mother|father) calls|"
+    rf"it['’]s (?:mother|father) (?:as|who) calls) me) (?P<alias>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})"
+    r"(?:, (?i:sir|ma['’]am))?[,!.]?"
+)
+NARRATED_NAME = re.compile(
+    rf"(?P<subject>[^.?!“”\"\n]{{1,80}}?) (?:was|is) (?P<neg>not |never )?"
+    rf"(?:also )?known as (?P<alias>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})\."
+)
+
+
+def reported_names(analysis):
+    """Retain scoped naming claims without promoting aliases or changing a reader."""
+    from .dialogue_analysis import visible_source
+    from .dialogue_context import protected_ownership
+    from .dialogue_identity import in_scene, scene_scope
+
+    graph,roles = analysis.discovery,analysis.roles
+    blocks = analysis.blocks
+    quoted = {part['block'] for row in graph['quotation_fragments'] for part in row['parts']}
+    reviewed = {span.get('block') for span in analysis.config.get('spans',())}
+    names = defaultdict(list)
+    for owner,role in roles.items():
+        if owner!='narrator':
+            for form in (role['label'],*role.get('aliases',())):
+                names[normalize_name(form)].append((owner,scene_scope(role)))
+
+    def matching(label,scene):
+        return sorted({owner for owner,scope in names.get(normalize_name(label),()) if in_scene(scope,scene)})
+
+    def eligible(block):
+        return (block.role=='body' and not block.issue and block.id not in reviewed
+                and not analysis.manual.get(block.id) and not block.locator.get('inline_semantics')
+                and not protected_ownership(block,{'block':block.id,'start':0,'end':len(block.source)}))
+
+    def witness(block,start,end):
+        return {'block':block.id,'start':start,'end':end,
+                'visible_sha256':digest(visible_source(block)[start:end].encode())}
+
+    found,speakers = [],defaultdict(set)
+    for fragment in graph['quotation_fragments']:
+        owner = fragment['speaker']
+        if (owner not in roles or owner=='narrator' or fragment.get('basis')!='explicit_reporting_clause'
+                or len(fragment['parts'])!=1 or any(fragment.get(key) for key in
+                    ('continued','missing_opening','narrative_use','spoken_form','shared_dialogue','first_person_report'))):
+            continue
+        part, = fragment['parts']
+        block = blocks[part['block']]
+        mention = fragment.get('mention') or {}
+        if not eligible(block) or mention.get('block')!=block.id:
+            continue
+        text = visible_source(block)
+        start,end = part['start'],part['end']
+        if (matching(text[mention['start']:mention['end']],fragment['scene'])!=[owner]
+                or text[start:start+1] not in ('“','"','‘','«') or text[end-1:end] not in ('”','"','’','»')):
+            continue
+        match = REPORTED_NAME.fullmatch(text[start+1:end-1])
+        if not match or not (alias:=person_name(match['alias'])):
+            continue
+        first,last = match.span('alias')
+        speakers[fragment['scene'],normalize_name(alias)].add(owner)
+        found.append({'claim':'speaker_says_they_are_called','target':fragment['id'],
+                      'owner':owner,'claimant':owner,'subject':owner,'scene':fragment['scene'],'alias':alias,
+                      'edition':analysis.document.source_sha256,'statement':witness(block,start,end),
+                      'name':witness(block,start+1+first,start+1+last),
+                      'reporter':witness(block,mention['start'],mention['end'])})
+    if not found:
+        return []
+    independent = defaultdict(list)
+    for block in blocks.values():
+        if block.id in quoted or not eligible(block):
+            continue
+        match = NARRATED_NAME.fullmatch(visible_source(block))
+        scene = graph['block_scenes'].get(block.id)
+        if not match or scene is None or not person_name(match['alias']):
+            continue
+        owners = matching(match['subject'],scene)
+        if owners:
+            independent[scene,normalize_name(match['alias'])].append({
+                'owners':owners,'denied':bool(match['neg']),'statement':witness(block,0,len(block.source)),
+                'subject':witness(block,*match.span('subject')),'name':witness(block,*match.span('alias'))})
+    for claim in found:
+        owner,scene,alias = claim['owner'],claim['scene'],normalize_name(claim['alias'])
+        attestations = independent[scene,alias]
+        candidates = matching(alias,scene)
+        status = 'provisional'
+        if (len(speakers[scene,alias])!=1 or len(candidates)>1
+                or any(row['denied'] or row['owners']!=[owner] for row in attestations)):
+            status = 'conflict'
+        elif candidates==[owner]:
+            status = 'already_in_roster'
+        elif attestations:
+            status = 'candidate_to_link_roles' if candidates else 'candidate_to_add_scoped_alias'
+        claim.update(status=status,strength='narrator_corroborated' if attestations and status!='conflict' else 'reported',
+                     independent_statements=attestations,alias_roles=candidates)
+    return found
+
+
 SELF_NAME = re.compile(
     rf"(?:I am|My name is|The name(?: is|[’']s)) "
     rf"(?P<name>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})(?=[.,!])")

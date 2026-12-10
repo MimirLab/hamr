@@ -390,6 +390,7 @@ class Analysis:
             if isinstance(speaker,str) and speaker not in self.roles and (owner:=source_aliases.get(speaker)):
                 span = {**span,'speaker':owner}
             self.add_manual(span)
+        self.capture_reported_names()
         if not defer_role_merges:
             self.apply_role_merges()
         self.narrated_actions = {}
@@ -438,6 +439,15 @@ class Analysis:
         if self.role_redirects:
             self.source_roles = [dict(role) for role in self.roles.values()]
             apply(self,self.role_redirects)
+
+    def capture_reported_names(self):
+        if self.discovery['identity_revision']>=446:
+            from .dialogue_declared_names import reported_names
+
+            if observations:=reported_names(self):
+                self.discovery['naming_observations'] = observations
+            else:
+                self.discovery.pop('naming_observations',None)
 
     def checked_span(self, span):
         if not isinstance(span, dict):
@@ -1078,6 +1088,8 @@ class Analysis:
                 'context_revision':self.discovery['context_revision'],
                 'identity_revision':self.discovery['identity_revision'],
                 **({'identity_links':self.discovery['identity_links']} if self.discovery['identity_links'] else {}),
+                **({'naming_observations':self.discovery['naming_observations']}
+                   if self.discovery.get('naming_observations') else {}),
                 **({'analysis_fallback':self.config['analysis_fallback']} if 'analysis_fallback' in self.config else {}),
                 'viewpoints':self.discovery['viewpoints'],
                 'source_sha256':self.document.source_sha256,
