@@ -161,3 +161,21 @@ def test_source_vocal_bank_keeps_the_actor_separate_from_narration(tmp_path):
         u['text'] for u in baseline['utterances']]
     narrator=next(u for u in plan['utterances'] if u['text']=='Mira screamed.')
     assert narrator['cast']['speaker']=='narrator'
+
+
+def test_source_scoped_speech_bank_follows_the_selected_character():
+    from test_performance_scopes import direction, fixture, policy, readings
+
+    document=fixture('The hinge rattled. “I can continue,” Mira said. The steps creaked.')
+    baseline=planner.plan(document,{'full_cast':{}})
+    mira=next(r['id'] for r in baseline['full_cast']['roles'] if r['label']=='Mira')
+    entry={**direction(document,'I can continue',mira),'prompt_bank':'sustained_agony'}
+    selected=policy(document,entry)
+    selected['document']['performance']['prompt_banks']=[bank()]
+    plan=planner.plan(document,selected)
+    narrator={'reference_sha256':'f'*64,'transcript':'A separate narrator.'}
+    assert performance.bind(plan,backend(),narrator,voices={mira:VOICE})
+    assert readings(plan)==readings(baseline)
+    routed=[u for u in plan['utterances'] if u.get('performance',{}).get('prompt_bank_selection')]
+    assert len(routed)==1 and routed[0]['cast']['speaker']==mira
+    assert performance.request(routed[0])[0]=='“I can continue,”'
