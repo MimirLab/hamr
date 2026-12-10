@@ -1,4 +1,11 @@
-# hamr 0.4.9.dev184 — Carry local character objectives into speech
+# hamr 0.4.9.dev185 — Keep listener preferences across recasts
+
+A character recast now carries earlier saved biography, direction and voice comments into the existing creative casting stages. Reviews retain their character, original event and recording bindings. Compatible preferences survive a later rejection: replacing an old-fashioned accent does not discard a request for a softer, clearer voice. Newer explicit changes still take precedence, and a chosen audition does not imply approval of every quality.
+
+Previous recast requests remain in the next generation's history. A changed review invalidates an outdated recast preview; unrelated characters, literal source evidence, selected actors and earlier recordings remain separate. Imported review history uses the same bounded, role-scoped contract. These are input and recovery guarantees, not evidence that a new persona or voice sounds right; listening qualification remains required.
+
+## Previous update: local character objectives
+
 
 Explicit enhanced Full Cast preparation can interpret selected, already attributed quotations through the existing managed scene stage. Exact words, reader and nearby source witnesses stay fixed. A local acting objective joins the existing delivery texture: a hoarse voice can express recognition or reassurance instead of receiving hoarseness alone. Abstention preserves the prior delivery, and authored passage directions keep precedence.
 
