@@ -3676,7 +3676,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         if identifier==retired:
                             narrated_subjects[turn] = link['role']
         if identity_revision>=226:
-            from .cast_sequence import SourceSequence
+            from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
             from .character_review import merge_alias
             from .dialogue_continuity import visitors_traveling_to_same_place
 
@@ -4321,7 +4321,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             origin_evidence = origin.get('attribution_witness', {}).get('parts', ())
             if not speaker and identity_revision>=420 and playback['speaker'] is None:
                 if recording_source is None:
-                    from .cast_sequence import SourceSequence
+                    from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
 
                     recording_source = SourceSequence(document.blocks, block_order, block_scenes, roles,
                                                       list(turns.values()))
@@ -4424,7 +4424,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                                        block_order,block_scenes,identified_visitors))
         title_fragments = set()
         if identity_revision>=227:
-            from .cast_sequence import SourceSequence
+            from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
             from .dialogue_continuity import recognized_title_speakers
 
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()))
@@ -4453,101 +4453,32 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             parent_fragments.update(identifier for _,_,identifiers in parent_handoffs for identifier in identifiers)
             handoffs = chain(handoffs,parent_handoffs)
         if identity_revision>=233:
-            from .dialogue_reactions import source_reactions
-
-            handoffs = chain(handoffs,source_reactions(sequence,exact_named_reveals=identity_revision>=441))
-        if identity_revision>=234:
-            from .dialogue_witnessed_turns import witnessed_turns
-
-            handoffs = chain(handoffs,witnessed_turns(sequence,identity_revision=identity_revision))
-        if identity_revision>=235:
-            from .dialogue_identified_exchanges import identified_exchanges
-
-            handoffs = chain(handoffs,identified_exchanges(sequence))
-        if identity_revision>=271:
-            from .dialogue_identified_exchanges import companion_reaction_turns
-
-            handoffs = chain(handoffs,companion_reaction_turns(sequence))
-        if identity_revision>=273:
-            from .dialogue_reactions import named_reconsiderations
-
-            handoffs = chain(handoffs,named_reconsiderations(sequence))
-        if identity_revision>=277:
-            from .dialogue_addressed import addressed_conversation_turns
-
-            handoffs = chain(handoffs,addressed_conversation_turns(sequence))
-        if identity_revision>=284:
-            from .dialogue_explanations import witnessed_local_reporting_subjects
-
-            handoffs = chain(handoffs,witnessed_local_reporting_subjects(sequence,reports))
-        if identity_revision>=310:
-            from .dialogue_explanations import witnessed_vocal_actions
-
-            handoffs = chain(witnessed_vocal_actions(sequence,reports),handoffs)
-        if identity_revision>=314:
-            from .dialogue_explanations import witnessed_attached_pronoun_actions
-
-            handoffs = chain(witnessed_attached_pronoun_actions(sequence,reports),handoffs)
-        if identity_revision>=316:
-            from .dialogue_lessons import lessons
-
-            handoffs = chain(lessons(sequence),handoffs)
-        if identity_revision>=318:
-            from .dialogue_news import news_handoffs
-
-            handoffs = chain(news_handoffs(sequence),handoffs)
-        if identity_revision>=319:
-            from .dialogue_explanations import witnessed_acknowledged_warnings
-
-            handoffs = chain(witnessed_acknowledged_warnings(sequence,reports),handoffs)
-        if identity_revision>=322:
-            from .dialogue_identified_exchanges import paired_greeting_turns
-
-            handoffs = chain(paired_greeting_turns(sequence),handoffs)
-        if identity_revision>=323:
-            from .dialogue_addressed import repeated_address_interruptions
-
-            handoffs = chain(repeated_address_interruptions(sequence),handoffs)
-        if identity_revision>=325:
-            from .dialogue_bargaining import bargaining_turns
-
-            handoffs = chain(bargaining_turns(sequence),handoffs)
-        if identity_revision>=326:
-            from .dialogue_role_exchanges import witnessed_role_exchanges
-
-            handoffs = chain(witnessed_role_exchanges(sequence),handoffs)
-        if identity_revision>=330:
-            from .dialogue_role_exchanges import witnessed_situated_dialogue
-
-            handoffs = chain(witnessed_situated_dialogue(sequence),handoffs)
-        if identity_revision>=331:
-            from .dialogue_gifts import witnessed_gift_exchanges
-
-            handoffs = chain(witnessed_gift_exchanges(sequence),handoffs)
-        if identity_revision>=337:
-            from .dialogue_challenges import witnessed_challenges
-
-            handoffs = chain(witnessed_challenges(sequence),handoffs)
-        if identity_revision>=338:
-            from .dialogue_reassurance import witnessed_reassurances
-
-            handoffs = chain(witnessed_reassurances(sequence),handoffs)
-        if identity_revision>=340:
-            from .dialogue_acquaintances import witnessed_acquaintances
-
-            handoffs = chain(witnessed_acquaintances(sequence),handoffs)
-        if identity_revision>=341:
-            from .dialogue_lessons import study_conversations
-
-            handoffs = chain(study_conversations(sequence),handoffs)
-        if identity_revision>=342:
-            from .dialogue_demonstrations import witnessed_demonstrations
-
-            handoffs = chain(witnessed_demonstrations(sequence),handoffs)
-        if identity_revision>=333:
-            from .dialogue_commands import witnessed_commands
-
-            handoffs = chain(witnessed_commands(sequence),handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(233, ('dialogue_reactions.source_reactions',), append=True, flags=(('exact_named_reveals', 441),)),
+                SourceRoute(234, ('dialogue_witnessed_turns.witnessed_turns',), append=True, flags=(('identity_revision', None),)),
+                SourceRoute(235, ('dialogue_identified_exchanges.identified_exchanges',), append=True),
+                SourceRoute(271, ('dialogue_identified_exchanges.companion_reaction_turns',), append=True),
+                SourceRoute(273, ('dialogue_reactions.named_reconsiderations',), append=True),
+                SourceRoute(277, ('dialogue_addressed.addressed_conversation_turns',), append=True),
+                SourceRoute(284, ('dialogue_explanations.witnessed_local_reporting_subjects',), append=True, reports=True),
+                SourceRoute(310, ('dialogue_explanations.witnessed_vocal_actions',), reports=True),
+                SourceRoute(314, ('dialogue_explanations.witnessed_attached_pronoun_actions',), reports=True),
+                SourceRoute(316, ('dialogue_lessons.lessons',)),
+                SourceRoute(318, ('dialogue_news.news_handoffs',)),
+                SourceRoute(319, ('dialogue_explanations.witnessed_acknowledged_warnings',), reports=True),
+                SourceRoute(322, ('dialogue_identified_exchanges.paired_greeting_turns',)),
+                SourceRoute(323, ('dialogue_addressed.repeated_address_interruptions',)),
+                SourceRoute(325, ('dialogue_bargaining.bargaining_turns',)),
+                SourceRoute(326, ('dialogue_role_exchanges.witnessed_role_exchanges',)),
+                SourceRoute(330, ('dialogue_role_exchanges.witnessed_situated_dialogue',)),
+                SourceRoute(331, ('dialogue_gifts.witnessed_gift_exchanges',)),
+                SourceRoute(337, ('dialogue_challenges.witnessed_challenges',)),
+                SourceRoute(338, ('dialogue_reassurance.witnessed_reassurances',)),
+                SourceRoute(340, ('dialogue_acquaintances.witnessed_acquaintances',)),
+                SourceRoute(341, ('dialogue_lessons.study_conversations',)),
+                SourceRoute(342, ('dialogue_demonstrations.witnessed_demonstrations',)),
+                SourceRoute(333, ('dialogue_commands.witnessed_commands',)),
+            ))
         if identity_revision>=334:
             from .dialogue_interviews import witnessed_interviews
 
@@ -4555,13 +4486,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             indefinite_descriptions.update(identifier for _,_,ids in interviews for identifier in ids)
             handoffs = chain(interviews,handoffs)
         if identity_revision>=336:
-            from .dialogue_companion_turns import witnessed_companions
-
-            handoffs = chain(witnessed_companions(sequence),handoffs)
-        if identity_revision>=343:
-            from .dialogue_briefings import witnessed_briefings
-
-            handoffs = chain(witnessed_briefings(sequence),handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(336, ('dialogue_companion_turns.witnessed_companions',)),
+                SourceRoute(343, ('dialogue_briefings.witnessed_briefings',)),
+            ))
         if identity_revision>=344:
             from .dialogue_offers import witnessed_offers
 
@@ -4580,38 +4508,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                                             explains_preparation=identity_revision>=424)
             handoffs = chain(practice_dialogue,handoffs)
         if identity_revision>=347:
-            from .dialogue_duel_replies import witnessed_duelist_replies
-
-            handoffs = chain(witnessed_duelist_replies(sequence),handoffs)
-        if identity_revision>=348:
-            from .dialogue_interviews import witnessed_camera_handoffs
-
-            handoffs = chain(witnessed_camera_handoffs(sequence),handoffs)
-        if identity_revision>=349:
-            from .dialogue_scouting import witnessed_scouting
-
-            handoffs = chain(witnessed_scouting(sequence),handoffs)
-        if identity_revision>=350:
-            from .dialogue_interviews import witnessed_correspondents
-
-            handoffs = chain(witnessed_correspondents(sequence),handoffs)
-        if identity_revision>=351:
-            from .dialogue_companion_turns import witnessed_companion_explanations
-            from .dialogue_lessons import witnessed_safety_lessons
-
-            handoffs = chain(witnessed_companion_explanations(sequence),witnessed_safety_lessons(sequence),handoffs)
-        if identity_revision>=353:
-            from .dialogue_challenges import witnessed_spar_challenges
-
-            handoffs = chain(witnessed_spar_challenges(sequence),handoffs)
-        if identity_revision>=354:
-            from .dialogue_report_reading import witnessed_report_readings
-
-            handoffs = chain(witnessed_report_readings(sequence),handoffs)
-        if identity_revision>=355:
-            from .dialogue_challenges import witnessed_group_orders
-
-            handoffs = chain(witnessed_group_orders(sequence,include_opening=identity_revision>=430),handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(347, ('dialogue_duel_replies.witnessed_duelist_replies',)),
+                SourceRoute(348, ('dialogue_interviews.witnessed_camera_handoffs',)),
+                SourceRoute(349, ('dialogue_scouting.witnessed_scouting',)),
+                SourceRoute(350, ('dialogue_interviews.witnessed_correspondents',)),
+                SourceRoute(351, ('dialogue_companion_turns.witnessed_companion_explanations', 'dialogue_lessons.witnessed_safety_lessons')),
+                SourceRoute(353, ('dialogue_challenges.witnessed_spar_challenges',)),
+                SourceRoute(354, ('dialogue_report_reading.witnessed_report_readings',)),
+                SourceRoute(355, ('dialogue_challenges.witnessed_group_orders',), flags=(('include_opening', 430),)),
+            ))
         if identity_revision>=356:
             from .cast_sequence import witnessed_quiet_visit
 
@@ -4625,96 +4531,42 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         for handoff in witnessed_negotiation_questions(sequence,pos,group[0]['scene']))
             handoffs = chain(hearings,handoffs)
         if identity_revision>=358:
-            from .dialogue_contract_exchange import witnessed_contract_exchange
-
-            handoffs = chain(witnessed_contract_exchange(sequence),handoffs)
-        if identity_revision>=359:
-            from .dialogue_arrivals import witnessed_arrival_warning
-
-            handoffs = chain(witnessed_arrival_warning(sequence),handoffs)
-        if identity_revision>=360:
-            from .dialogue_confrontation import witnessed_confrontations
-
-            handoffs = chain(witnessed_confrontations(sequence),handoffs)
-        if identity_revision>=361:
-            from .dialogue_interviews import interviews_after_a_return
-
-            handoffs = chain(interviews_after_a_return(sequence),handoffs)
-        if identity_revision>=362:
-            from .dialogue_interviews import witnessed_field_reports
-
-            handoffs = chain(witnessed_field_reports(sequence),handoffs)
-        if identity_revision>=363:
-            from .dialogue_companion_turns import witnessed_reunions
-
-            handoffs = chain(witnessed_reunions(sequence),handoffs)
-        if identity_revision>=364:
-            from .dialogue_training import witnessed_training_before_battle
-
-            handoffs = chain(witnessed_training_before_battle(sequence),handoffs)
-        if identity_revision>=365:
-            from .dialogue_reunions import witnessed_healer_reunion
-
-            handoffs = chain(witnessed_healer_reunion(sequence),handoffs)
-        if identity_revision>=366:
-            from .dialogue_astral_duel import witnessed_astral_duel
-
-            handoffs = chain(witnessed_astral_duel(sequence),handoffs)
-        if identity_revision>=367:
-            from .dialogue_interviews import witnessed_broadcast_reactions
-
-            handoffs = chain(witnessed_broadcast_reactions(sequence),handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(358, ('dialogue_contract_exchange.witnessed_contract_exchange',)),
+                SourceRoute(359, ('dialogue_arrivals.witnessed_arrival_warning',)),
+                SourceRoute(360, ('dialogue_confrontation.witnessed_confrontations',)),
+                SourceRoute(361, ('dialogue_interviews.interviews_after_a_return',)),
+                SourceRoute(362, ('dialogue_interviews.witnessed_field_reports',)),
+                SourceRoute(363, ('dialogue_companion_turns.witnessed_reunions',)),
+                SourceRoute(364, ('dialogue_training.witnessed_training_before_battle',)),
+                SourceRoute(365, ('dialogue_reunions.witnessed_healer_reunion',)),
+                SourceRoute(366, ('dialogue_astral_duel.witnessed_astral_duel',)),
+                SourceRoute(367, ('dialogue_interviews.witnessed_broadcast_reactions',)),
+            ))
         if identity_revision>=368:
             from .dialogue_family import witnessed_family_dialogue
 
             family_replies = witnessed_family_dialogue(sequence, include_confirmed_leads=identity_revision>=373)
             handoffs = chain(family_replies,handoffs)
         if identity_revision>=369:
-            from .dialogue_arrivals import witnessed_introductions_and_intentions
-
-            handoffs = chain(witnessed_introductions_and_intentions(sequence),handoffs)
-        if identity_revision>=370:
-            from .dialogue_briefings import witnessed_briefing_handoffs
-
-            handoffs = chain(witnessed_briefing_handoffs(sequence),handoffs)
-        if identity_revision>=371:
-            from .dialogue_travel import witnessed_travelling_companions
-
-            handoffs = chain(witnessed_travelling_companions(sequence),handoffs)
-        if identity_revision>=372:
-            from .dialogue_commands import witnessed_field_orders
-
-            handoffs = chain(witnessed_field_orders(sequence),handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(369, ('dialogue_arrivals.witnessed_introductions_and_intentions',)),
+                SourceRoute(370, ('dialogue_briefings.witnessed_briefing_handoffs',)),
+                SourceRoute(371, ('dialogue_travel.witnessed_travelling_companions',)),
+                SourceRoute(372, ('dialogue_commands.witnessed_field_orders',)),
+            ))
         if identity_revision>=374:
             from .dialogue_ship import witnessed_trainee_and_ship_dialogue
 
             ship_replies = witnessed_trainee_and_ship_dialogue(sequence, witnessed_replies=identity_revision>=375)
             handoffs = chain(ship_replies,handoffs)
         if identity_revision>=376:
-            from .dialogue_arrivals import (
-                witnessed_assessment_exchanges, witnessed_fan_introductions, witnessed_timing_questions,
-            )
-            from .dialogue_news import witnessed_family_updates
-
-            handoffs = chain(witnessed_fan_introductions(sequence), witnessed_assessment_exchanges(sequence),
-                             witnessed_timing_questions(sequence), witnessed_family_updates(sequence), handoffs)
-        if identity_revision>=378:
-            from .dialogue_arrivals import witnessed_launch_and_visit
-            from .dialogue_commands import witnessed_nickname_exchanges
-            from .dialogue_report_reading import witnessed_claim_menu_speech
-
-            handoffs = chain(witnessed_launch_and_visit(sequence), witnessed_nickname_exchanges(sequence),
-                             witnessed_claim_menu_speech(sequence), handoffs)
-        if identity_revision>=379:
-            from .dialogue_auction import witnessed_auction_dialogue
-
-            handoffs = chain(witnessed_auction_dialogue(sequence), handoffs)
-        if identity_revision>=380:
-            from .dialogue_commands import witnessed_encouraged_commands
-            from .dialogue_reassurance import witnessed_reassurance_introductions
-
-            handoffs = chain(witnessed_encouraged_commands(sequence),
-                             witnessed_reassurance_introductions(sequence), handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(376, ('dialogue_arrivals.witnessed_fan_introductions', 'dialogue_arrivals.witnessed_assessment_exchanges', 'dialogue_arrivals.witnessed_timing_questions', 'dialogue_news.witnessed_family_updates')),
+                SourceRoute(378, ('dialogue_arrivals.witnessed_launch_and_visit', 'dialogue_commands.witnessed_nickname_exchanges', 'dialogue_report_reading.witnessed_claim_menu_speech')),
+                SourceRoute(379, ('dialogue_auction.witnessed_auction_dialogue',)),
+                SourceRoute(380, ('dialogue_commands.witnessed_encouraged_commands', 'dialogue_reassurance.witnessed_reassurance_introductions')),
+            ))
         if identity_revision>=381:
             from .dialogue_auction import witnessed_auction_catalogue
 
@@ -4740,30 +4592,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                            for identifier in identifiers)
             handoffs = chain(defense_captains, handoffs)
         if identity_revision>=385:
-            from .dialogue_companion_turns import witnessed_companion_reactions
-
-            handoffs = chain(witnessed_companion_reactions(sequence), handoffs)
-        if identity_revision>=386:
-            from .dialogue_arrivals import witnessed_departures_after_praise
-            from .dialogue_companion_turns import witnessed_learning_explanations
-            from .dialogue_reunions import witnessed_injured_escorts
-
-            handoffs = chain(witnessed_departures_after_praise(sequence), witnessed_learning_explanations(sequence),
-                             witnessed_injured_escorts(sequence), handoffs)
-        if identity_revision>=387:
-            from .dialogue_confrontation import witnessed_cult_warnings
-            from .dialogue_reassurance import witnessed_contract_and_healing_replies
-
-            handoffs = chain(witnessed_cult_warnings(sequence), witnessed_contract_and_healing_replies(sequence), handoffs)
-        if identity_revision>=388:
-            from .dialogue_duels import witnessed_arena_reactions
-
-            handoffs = chain(witnessed_arena_reactions(sequence),handoffs)
-        if identity_revision>=389:
-            from .dialogue_auction import witnessed_auction_briefings
-            from .dialogue_reunions import witnessed_duel_rescues
-
-            handoffs = chain(witnessed_auction_briefings(sequence), witnessed_duel_rescues(sequence), handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(385, ('dialogue_companion_turns.witnessed_companion_reactions',)),
+                SourceRoute(386, ('dialogue_arrivals.witnessed_departures_after_praise', 'dialogue_companion_turns.witnessed_learning_explanations', 'dialogue_reunions.witnessed_injured_escorts')),
+                SourceRoute(387, ('dialogue_confrontation.witnessed_cult_warnings', 'dialogue_reassurance.witnessed_contract_and_healing_replies')),
+                SourceRoute(388, ('dialogue_duels.witnessed_arena_reactions',)),
+                SourceRoute(389, ('dialogue_auction.witnessed_auction_briefings', 'dialogue_reunions.witnessed_duel_rescues')),
+            ))
         if identity_revision>=390:
             from .dialogue_duels import witnessed_duel_aftermath
             from .dialogue_interviews import witnessed_expedition_broadcasts
@@ -4781,133 +4616,28 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             handoffs = chain(reactions, witnessed_stronghold_guides(sequence), witnessed_named_field_reports(sequence),
                              witnessed_array_assessments(sequence), handoffs)
         if identity_revision>=393:
-            from .dialogue_auction import witnessed_anonymous_auction_bidders, witnessed_auction_partner_replies
-            from .dialogue_confrontation import witnessed_interrupted_demonstrations
-
-            handoffs = chain(witnessed_anonymous_auction_bidders(sequence), witnessed_auction_partner_replies(sequence),
-                             witnessed_interrupted_demonstrations(sequence), handoffs)
-        if identity_revision>=395:
-            from .dialogue_companion_turns import witnessed_battle_partners
-            from .dialogue_duels import witnessed_duel_challenges
-            from .dialogue_replay import witnessed_vision_speakers
-            from .dialogue_scouting import witnessed_expedition_scouts
-
-            handoffs = chain(witnessed_duel_challenges(sequence), witnessed_battle_partners(sequence),
-                             witnessed_expedition_scouts(sequence), witnessed_vision_speakers(sequence), handoffs)
-        if identity_revision>=398:
-            from .dialogue_commands import witnessed_protection_and_departure
-            from .dialogue_companion_turns import witnessed_gala_and_match_partners
-            from .dialogue_duels import accepts_a_speechless_opponents_challenge
-            from .dialogue_interviews import witnessed_commentator_nicknames
-            from .dialogue_reunions import witnessed_recovery_dialogue
-
-            handoffs = chain(witnessed_recovery_dialogue(sequence), witnessed_gala_and_match_partners(sequence),
-                             accepts_a_speechless_opponents_challenge(sequence),
-                             witnessed_protection_and_departure(sequence), witnessed_commentator_nicknames(sequence),
-                             handoffs)
-        if identity_revision>=399:
-            from .dialogue_bargaining import witnessed_refusals_and_counteroffers
-            from .dialogue_companion_turns import witnessed_gift_greetings
-            from .dialogue_reactions import witnessed_unanswered_greetings
-            from .dialogue_replay import witnessed_workshop_demonstrations
-
-            handoffs = chain(witnessed_workshop_demonstrations(sequence),
-                             witnessed_gift_greetings(sequence), witnessed_refusals_and_counteroffers(sequence),
-                             witnessed_unanswered_greetings(sequence), handoffs)
-        if identity_revision>=401:
-            from .dialogue_companion_turns import witnessed_training_feedback
-            from .dialogue_interviews import witnessed_studio_guest_dialogue
-            from .dialogue_reactions import witnessed_breakthrough_reactions
-
-            handoffs = chain(witnessed_breakthrough_reactions(sequence), witnessed_training_feedback(sequence),
-                             witnessed_studio_guest_dialogue(sequence), handoffs)
-        if identity_revision>=403:
-            from .dialogue_arrivals import witnessed_pursuit_and_apology
-            from .dialogue_duel_replies import witnessed_grief_outcries
-            from .dialogue_interviews import witnessed_anchorman_updates
-
-            handoffs = chain(witnessed_pursuit_and_apology(sequence), witnessed_grief_outcries(sequence),
-                             witnessed_anchorman_updates(sequence), handoffs)
-        if identity_revision>=404:
-            from .dialogue_gifts import witnessed_handmade_gifts
-
-            handoffs = chain(witnessed_handmade_gifts(sequence), handoffs)
-        if identity_revision>=405:
-            from .dialogue_reassurance import witnessed_defender_and_companion_reactions, witnessed_party_reassurance
-
-            handoffs = chain(witnessed_defender_and_companion_reactions(sequence),
-                             witnessed_party_reassurance(sequence), handoffs)
-        if identity_revision>=406:
-            from .dialogue_arrivals import witnessed_initiated_actions
-            from .dialogue_interviews import witnessed_array_announcements
-
-            handoffs = chain(witnessed_initiated_actions(sequence), witnessed_array_announcements(sequence), handoffs)
-        if identity_revision>=407:
-            from .dialogue_companion_turns import witnessed_companion_celebrations
-
-            handoffs = chain(witnessed_companion_celebrations(sequence), handoffs)
-        if identity_revision>=408:
-            from .dialogue_companion_turns import witnessed_companion_planning_and_care
-            from .dialogue_confrontation import witnessed_negotiation_confrontations
-
-            handoffs = chain(witnessed_companion_planning_and_care(sequence),
-                             witnessed_negotiation_confrontations(sequence), handoffs)
-        if identity_revision>=409:
-            from .dialogue_reactions import witnessed_dialogue_followthrough
-
-            handoffs = chain(witnessed_dialogue_followthrough(sequence), handoffs)
-        if identity_revision>=410:
-            from .dialogue_arrivals import witnessed_introduced_leader_greetings
-            from .dialogue_companion_turns import witnessed_shared_success_reactions
-            from .dialogue_continuity import witnessed_shortened_lesson_titles
-
-            handoffs = chain(witnessed_introduced_leader_greetings(sequence),
-                             witnessed_shared_success_reactions(sequence),
-                             witnessed_shortened_lesson_titles(sequence), handoffs)
-        if identity_revision>=411:
-            from .dialogue_interviews import witnessed_broadcast_remarks
-
-            handoffs = chain(witnessed_broadcast_remarks(sequence), handoffs)
-        if identity_revision>=412:
-            from .dialogue_companion_plans import witnessed_companion_conversations
-            from .dialogue_companion_turns import witnessed_companion_questions
-            from .dialogue_lessons import practical_lessons
-            from .dialogue_reassurance import witnessed_companion_and_crew_replies
-
-            handoffs = chain(witnessed_companion_conversations(sequence), practical_lessons(sequence),
-                             witnessed_companion_and_crew_replies(sequence),
-                             witnessed_companion_questions(sequence), handoffs)
-        if identity_revision>=413:
-            from .dialogue_confrontation import witnessed_continued_reported_turns
-            from .dialogue_identified_exchanges import witnessed_warehouse_dialogue
-
-            handoffs = chain(witnessed_continued_reported_turns(sequence),
-                             witnessed_warehouse_dialogue(sequence), handoffs)
-        if identity_revision>=415:
-            from .dialogue_confrontation import witnessed_encounter_dialogue
-
-            handoffs = chain(witnessed_encounter_dialogue(sequence), handoffs)
-        if identity_revision>=417:
-            from .dialogue_companion_turns import witnessed_cavern_and_training_dialogue, witnessed_companion_check_ins
-            from .dialogue_confrontation import witnessed_confrontation_with_onlookers, witnessed_threats_and_safety_appeals
-
-            handoffs = chain(witnessed_cavern_and_training_dialogue(sequence), witnessed_companion_check_ins(sequence),
-                             witnessed_confrontation_with_onlookers(sequence),
-                             witnessed_threats_and_safety_appeals(sequence), handoffs)
-        if identity_revision>=420:
-            from .dialogue_confrontation import witnessed_named_confrontation_continuations
-            from .dialogue_hospitality import witnessed_hospitality
-            from .dialogue_identified_exchanges import witnessed_survivor_and_winter_replies
-            from .dialogue_reassurance import witnessed_escape_plans, witnessed_rescuer_and_companion_replies
-
-            handoffs = chain(witnessed_named_confrontation_continuations(sequence),
-                             witnessed_hospitality(sequence), witnessed_survivor_and_winter_replies(sequence),
-                             witnessed_escape_plans(sequence), witnessed_rescuer_and_companion_replies(sequence),
-                             handoffs)
-        if identity_revision>=428:
-            from .dialogue_commands import witnessed_orders_to_followers
-
-            handoffs = chain(witnessed_orders_to_followers(sequence), handoffs)
+            handoffs = combine_handoffs(handoffs, sequence, reports, identity_revision, (
+                SourceRoute(393, ('dialogue_auction.witnessed_anonymous_auction_bidders', 'dialogue_auction.witnessed_auction_partner_replies', 'dialogue_confrontation.witnessed_interrupted_demonstrations')),
+                SourceRoute(395, ('dialogue_duels.witnessed_duel_challenges', 'dialogue_companion_turns.witnessed_battle_partners', 'dialogue_scouting.witnessed_expedition_scouts', 'dialogue_replay.witnessed_vision_speakers')),
+                SourceRoute(398, ('dialogue_reunions.witnessed_recovery_dialogue', 'dialogue_companion_turns.witnessed_gala_and_match_partners', 'dialogue_duels.accepts_a_speechless_opponents_challenge', 'dialogue_commands.witnessed_protection_and_departure', 'dialogue_interviews.witnessed_commentator_nicknames')),
+                SourceRoute(399, ('dialogue_replay.witnessed_workshop_demonstrations', 'dialogue_companion_turns.witnessed_gift_greetings', 'dialogue_bargaining.witnessed_refusals_and_counteroffers', 'dialogue_reactions.witnessed_unanswered_greetings')),
+                SourceRoute(401, ('dialogue_reactions.witnessed_breakthrough_reactions', 'dialogue_companion_turns.witnessed_training_feedback', 'dialogue_interviews.witnessed_studio_guest_dialogue')),
+                SourceRoute(403, ('dialogue_arrivals.witnessed_pursuit_and_apology', 'dialogue_duel_replies.witnessed_grief_outcries', 'dialogue_interviews.witnessed_anchorman_updates')),
+                SourceRoute(404, ('dialogue_gifts.witnessed_handmade_gifts',)),
+                SourceRoute(405, ('dialogue_reassurance.witnessed_defender_and_companion_reactions', 'dialogue_reassurance.witnessed_party_reassurance')),
+                SourceRoute(406, ('dialogue_arrivals.witnessed_initiated_actions', 'dialogue_interviews.witnessed_array_announcements')),
+                SourceRoute(407, ('dialogue_companion_turns.witnessed_companion_celebrations',)),
+                SourceRoute(408, ('dialogue_companion_turns.witnessed_companion_planning_and_care', 'dialogue_confrontation.witnessed_negotiation_confrontations')),
+                SourceRoute(409, ('dialogue_reactions.witnessed_dialogue_followthrough',)),
+                SourceRoute(410, ('dialogue_arrivals.witnessed_introduced_leader_greetings', 'dialogue_companion_turns.witnessed_shared_success_reactions', 'dialogue_continuity.witnessed_shortened_lesson_titles')),
+                SourceRoute(411, ('dialogue_interviews.witnessed_broadcast_remarks',)),
+                SourceRoute(412, ('dialogue_companion_plans.witnessed_companion_conversations', 'dialogue_lessons.practical_lessons', 'dialogue_reassurance.witnessed_companion_and_crew_replies', 'dialogue_companion_turns.witnessed_companion_questions')),
+                SourceRoute(413, ('dialogue_confrontation.witnessed_continued_reported_turns', 'dialogue_identified_exchanges.witnessed_warehouse_dialogue')),
+                SourceRoute(415, ('dialogue_confrontation.witnessed_encounter_dialogue',)),
+                SourceRoute(417, ('dialogue_companion_turns.witnessed_cavern_and_training_dialogue', 'dialogue_companion_turns.witnessed_companion_check_ins', 'dialogue_confrontation.witnessed_confrontation_with_onlookers', 'dialogue_confrontation.witnessed_threats_and_safety_appeals')),
+                SourceRoute(420, ('dialogue_confrontation.witnessed_named_confrontation_continuations', 'dialogue_hospitality.witnessed_hospitality', 'dialogue_identified_exchanges.witnessed_survivor_and_winter_replies', 'dialogue_reassurance.witnessed_escape_plans', 'dialogue_reassurance.witnessed_rescuer_and_companion_replies')),
+                SourceRoute(428, ('dialogue_commands.witnessed_orders_to_followers',)),
+            ))
         caption_owners = {}
         if identity_revision>=236:
             from .dialogue_identified_exchanges import screen_caption_handoffs

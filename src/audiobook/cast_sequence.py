@@ -1,5 +1,8 @@
 """Source witnesses for short replies and speakers who continue across narration."""
 from collections import defaultdict
+from dataclasses import dataclass
+from importlib import import_module
+from itertools import chain
 import re
 
 from .cast_conversation import NOTICES_CHANGE, _tag
@@ -120,6 +123,38 @@ CAUGHT_IN_A_LIE = re.compile(
     rf"\b(?:he|she) caught (?:him|her) sneaking in a lie\b[^“”\"\r\n]{{0,240}}"
     rf"\b(?P<name>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) was sent rolling around\b")
 
+
+
+@dataclass(frozen=True)
+class SourceRoute:
+    """One versioned registration in the existing ordered handoff pass."""
+    since: int
+    sources: tuple[str, ...]
+    append: bool = False
+    reports: bool = False
+    flags: tuple[tuple[str, int | None], ...] = ()
+
+
+def combine_handoffs(handoffs, sequence, reports, revision, routes):
+    """Construct lazy providers in registration order without consuming their proof.
+
+    A provider may inspect ownership changed by an earlier yielded handoff. Keep
+    construction order, prepend/append order and evidence barriers independent;
+    callers still collect special title/parent/descriptor evidence at each barrier.
+    """
+    for route in routes:
+        if revision < route.since:
+            continue
+        providers = []
+        for source in route.sources:
+            module, name = source.rsplit('.', 1)
+            providers.append(getattr(import_module('.'+module, __package__), name))
+        args = (sequence, reports) if route.reports else (sequence,)
+        flags = {name: revision if threshold is None else revision >= threshold
+                 for name, threshold in route.flags}
+        streams = [provider(*args, **flags) for provider in providers]
+        handoffs = chain(handoffs, *streams) if route.append else chain(*streams, handoffs)
+    return handoffs
 
 
 def named_participant(sequence, scene, match):
