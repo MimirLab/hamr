@@ -388,6 +388,28 @@ def test_marked_opening_hesitation_retains_the_sound_and_neighboring_words():
         assert c(compare(source,observed))!=c(source)
 
 
+def test_quoted_sentence_hesitation_retains_words_without_treating_duration_as_asr():
+    from audiobook.speech_compare import notation_observation as compare
+
+    # A real request shape: the pause starts a later sentence in the same quote.
+    source = '"…Right. Uhh, pretty good, actually. Pretty good,"'
+    observed = 'Right. Uh, pretty good actually. Pretty good.'
+    assert c(compare(source,observed))==c(source)
+    assert c(compare('“Really? Uhhh, let me check.”','Really? Uh, let me check.'))==c('“Really? Uhhh, let me check.”')
+    for expected,heard in (
+        (source,'Right. Um, pretty good actually. Pretty good.'),
+        (source,'Right. Pretty good actually. Pretty good.'),
+        (source,'Right. Uh, pretty bad actually. Pretty good.'),
+        ('Right. Uhh, pretty good.','Right. Uh, pretty good.'),
+        ('“Right, Uhh, pretty good.”','Right, Uh, pretty good.'),
+        ('“Right. Uhh, Pretty arrived.”','Right. Uh, Pretty arrived.'),
+        ('“Uhh—”','Uh'),
+        ('“Take me with you. I—ahh!”','Take me with you. I ah'),
+    ):
+        assert c(compare(expected,heard))!=c(expected)
+    assert compare(source,observed,name_roles={'Uhh':{'a-person'}})==observed
+
+
 def test_bare_volt_needs_measurement_context():
     from audiobook.speech_compare import mathematical_markers
 
