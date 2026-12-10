@@ -280,8 +280,73 @@ def tag_groups(actions, text):
                 action[GROUP] = identity
 
 
+def reported_action_owner(analysis, block, start, end, pronoun, fragments):
+    """Use a bounded reporting clause, never an arbitrary earlier speaker."""
+    from .cast_attribution import REPORTING_WITNESS
+    from .dialogue_context import compatible
+
+    prior = [(part,fragment) for fragment in fragments for part in fragment['parts']
+             if part['block']==block.id and part['end']<=start]
+    if not prior:
+        return None
+    part,fragment = max(prior,key=lambda row:row[0]['end'])
+    role = fragment.get('speaker')
+    if (role not in analysis.roles or role=='narrator' or len(fragment['parts'])!=1
+            or fragment.get('kind')!='dialogue' or fragment.get('narrative_use') or fragment.get('spoken_form')
+            or fragment.get('basis') not in ('explicit_reporting_clause','direct_attribution','verified_cast_report')
+            or not compatible(analysis.roles[role],pronoun.casefold())):
+        return None
+    text = block.source
+    tail = text[part['end']:start]
+    if len(tail)>140 or '\n\n' in tail:
+        return None
+    mention = fragment.get('mention')
+    # The quoted speaker's own vocal reporting tag is delivery of those words,
+    # not proof of a second sound. Require an earlier completed reporting clause.
+    if not mention or mention['block']!=block.id or mention['end']>start:
+        return None
+    verified = fragment['basis']=='verified_cast_report'
+    if verified and not any(p['block']==block.id and p['start']<=start<end<=p['end']
+                            for p in fragment.get('attribution_witness',{}).get('parts',())):
+        return None
+    punctuation = r'[\s.!?]*'
+    if mention and mention['block']==block.id:
+        label = text[mention['start']:mention['end']]
+        if label.casefold() in ('he','she'):
+            if not verified or label.casefold()!=pronoun.casefold():
+                return None
+        else:
+            forms = (analysis.roles[role]['label'],*analysis.roles[role].get('aliases',()))
+            if label.casefold() not in {value.casefold() for value in forms}:
+                return None
+        name = re.escape(label)
+        report = REPORTING_WITNESS.pattern
+        if mention['end']<=part['start']:
+            lead = text[mention['start']:part['start']]
+            if (not re.fullmatch(rf'{name}\s+{report}\s*[,;:]?\s*',lead,re.I)
+                    or not re.fullmatch(punctuation,tail)):
+                return None
+        else:
+            # Retain only a same-person self-directed gesture. An addressee,
+            # competing actor or a new sentence needs separate ownership proof.
+            possessive = {'he':'his','she':'her'}[pronoun.casefold()]
+            gesture = rf'(?:,\s*(?:wiping|rubbing|scratching) {possessive} (?:face|head|eyes|nose|hands))?'
+            if not re.fullmatch(rf'\s*{report}\s+{name}{gesture}\s*[.!]\s*',tail,re.I):
+                return None
+    witness_start = min(part['start'],mention['start']) if mention and mention['block']==block.id else part['start']
+    witnesses = [{'block':block.id,'start':witness_start,'end':start,
+                  'sha256':digest(text[witness_start:start].encode())}]
+    if verified:
+        for p in fragment['attribution_witness']['parts']:
+            raw = analysis.blocks[p['block']].source[p['start']:p['end']]
+            witness = {**p,'sha256':digest(raw.encode())}
+            if witness not in witnesses:
+                witnesses.append(witness)
+    return role,witnesses
+
+
 def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False,
-            described_actions=False, nominal_actions=False, retain_source_qualifiers=False):
+            described_actions=False, nominal_actions=False, retain_source_qualifiers=False, reported_actions=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -302,6 +367,7 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
     subject = rf'\s*(?P<actor>{labels}{"|I" if first_person else ""})\s+'
     cue = re.compile(subject+LAUGH_VERB,re.I)
     actor = re.compile(subject,re.I)
+    pronoun_actor = re.compile(r'\s*(?P<actor>He|She)\s+',re.I)
     verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items())
     choices = f'{LAUGH_VERB}|{verbs}\\b'
     described = NOMINAL_VOCAL if nominal_actions else LET_OUT
@@ -317,9 +383,11 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
         beat_pattern = rf'(?:{beat_pattern}|opened (?:her|his|their) mouth)'
     beat = re.compile(beat_pattern+JOIN.pattern,re.I)
     quoted = defaultdict(list)
+    fragments = defaultdict(list)
     for turn in analysis.discovery['quotation_fragments']:
         for part in turn['parts']:
             quoted[part['block']].append((part['start'],part['end']))
+            fragments[part['block']].append(turn)
     reviewed = reviewed_reactions(analysis,document_policy.get('performance',{}),disabled,quoted) if vocal_actions else {}
     approved = {}
     for block in analysis.document.blocks:
@@ -335,9 +403,16 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
             together = [(*row,'laugh') for row in joint_laugh(candidate,joint)] if joint else []
             matches = together or (named_laughs(candidate,actor,beat,vocal) if expanded else (
                 (*row,'laugh') for row in original_laugh(candidate,cue)))
+            reported = None
+            if (reported_actions and vocal_actions and (subject:=pronoun_actor.match(candidate))
+                    and text==block.source and not any(first<b and a<stop for a,b in quoted.get(block.id,()))):
+                reported = reported_action_owner(analysis,block,first,stop,subject['actor'],fragments[block.id])
+                if reported and (reaction:=next(named_laughs(candidate,pronoun_actor,beat,vocal),None)):
+                    matches = (reaction,)
             actions = []
             for label,relative_start,relative_end,manner,kind in matches:
-                owner = (viewpoint['speaker'] if viewpoint else None) if label.casefold()=='i' else subjects.get(label.casefold())
+                owner = (reported[0] if reported and label.casefold() in ('he','she') else
+                         (viewpoint['speaker'] if viewpoint else None) if label.casefold()=='i' else subjects.get(label.casefold()))
                 if owner is None:
                     continue
                 start,end = first+relative_start,first+relative_end
@@ -381,6 +456,7 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
                     'kind':kind,'manner':manner,'speaker':owner,
                     'source':source,'sentence_end':first+len(candidate),
                     'instruction':instruction,
+                    **({'witnesses':reported[1],'source_ownership':'bounded_prior_reporting'} if reported else {}),
                     **({'source_qualifiers':qualifiers} if qualifiers else {}),
                     **({**event_details(kind),'context':{
                         'block':block.id,'start':first,'end':context_end,
