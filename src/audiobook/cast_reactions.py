@@ -281,7 +281,7 @@ def tag_groups(actions, text):
 
 
 def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False,
-            described_actions=False, nominal_actions=False):
+            described_actions=False, nominal_actions=False, retain_source_qualifiers=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -395,6 +395,12 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
         # Reviewed source actions replace overlapping inferred actions for that
         # performer, without changing the owner of any narrated word.
         inferred = approved.get(block_id,[])
+        if retain_source_qualifiers:
+            prior = {(row['speaker'],row['kind'],key(row['source'])):row for row in inferred}
+            for action in actions:
+                original = prior.get((action['speaker'],action['kind'],key(action['source'])),{})
+                if qualifiers:=original.get('source_qualifiers'):
+                    action['source_qualifiers'] = list(qualifiers)
         approved[block_id] = sorted([
             row for row in inferred if not any(row['speaker']==action['speaker']
                 and row['source']['start']<action['source']['end']
