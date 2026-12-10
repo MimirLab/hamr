@@ -1,4 +1,5 @@
 """Keep DjVu page inventory and use the shared OCR observer for raster pages."""
+from . import scratch as runtime_scratch
 from pathlib import Path
 import platform
 import sys
@@ -24,7 +25,7 @@ def djvu(path,source,sha,cache,title):
         raise Error('asset_integrity','The shipped DjVu reader has changed.')
     blocks,inventory = [],[]
     observer = Observer(cache/'scan-observations' if cache else None)
-    with tempfile.TemporaryDirectory(prefix='hamr-djvu-',dir=cache) as folder:
+    with tempfile.TemporaryDirectory(prefix='hamr-djvu-',dir=runtime_scratch.directory(cache)) as folder:
         work = Path(folder)
         result = work/'page-record'
 

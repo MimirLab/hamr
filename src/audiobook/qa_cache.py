@@ -4,6 +4,7 @@ Store them beside the pinned clip so normal clip GC also removes its observation
 Never cache expected text, review decisions or a speech-quality pass.
 """
 from __future__ import annotations
+from . import scratch as runtime_scratch
 import contextlib,json,math,shutil,subprocess,sys,time
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -37,12 +38,12 @@ print(json.dumps({'python':sys.version,'machine':platform.machine(),'packages':v
     if not ffmpeg:
         raise Error('missing_dependency','FFmpeg is needed to check saved speech.','Install FFmpeg and repeat the command.')
     try:
-        environment=json.loads(subprocess.check_output([str(python),'-c',probe],stderr=subprocess.PIPE,timeout=60))
+        environment=json.loads(subprocess.check_output([str(python),'-c',probe],stderr=subprocess.PIPE,timeout=60, env=runtime_scratch.environment()))
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         raise Error('asr_environment',f'Could not run the speech checker with Python at {python}.',
                     'Use a Python environment with faster-whisper installed, or run hamr setup --checks-only to repair the default checker.') from e
     try:
-        ffmpeg_version=subprocess.check_output([ffmpeg,'-version'],stderr=subprocess.PIPE,timeout=10).decode()
+        ffmpeg_version=subprocess.check_output([ffmpeg,'-version'],stderr=subprocess.PIPE,timeout=10, env=runtime_scratch.environment()).decode()
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         raise Error('asr_environment',f'Could not run FFmpeg at {ffmpeg}.','Check the FFmpeg installation and repeat the command.') from e
     return {'schema_version':1,'worker_sha256':filehash(worker),'model_files':files,
@@ -244,7 +245,7 @@ def recognize(python, model, clips, *, worker=None):
     request={'model':str(Path(model).absolute()),'clips':clips}
     try:
         result=subprocess.run([str(python),str(worker)],input=json.dumps(request).encode(),
-                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=timeout)
+                              stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=timeout, env=runtime_scratch.environment())
         observed=json.loads(result.stdout)
     except (OSError,ValueError,subprocess.SubprocessError) as e:
         raise Error('asr_failed','Isolated CPU ASR failed; completed observation checkpoints are retained.',

@@ -1,6 +1,7 @@
 """Discover and freeze source bytes independently of their narration."""
 from __future__ import annotations
 
+from . import scratch as runtime_scratch
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, replace
 import hashlib
@@ -989,11 +990,11 @@ def capture(path,target_dir,**options):
 def preview(path,cache,**options):
     source = describe(path,**options)
     if source.kind in ('directory','manifest'):
-        with tempfile.TemporaryDirectory(prefix='source-preview-',dir=cache) as directory:
+        with tempfile.TemporaryDirectory(prefix='source-preview-',dir=runtime_scratch.directory(cache)) as directory:
             yield capture(path,Path(directory),**options)
     elif source.kind=='file' and source.route in DEPENDENCY_SOURCES:
         local = _local_source(path,options,source)
-        with tempfile.TemporaryDirectory(prefix='source-preview-',dir=cache) as directory:
+        with tempfile.TemporaryDirectory(prefix='source-preview-',dir=runtime_scratch.directory(cache)) as directory:
             yield capture_dependencies(local,Path(directory),source,root=path if path.is_dir() else None) or (local,source)
     else:
         yield _local_source(path,options,source),source

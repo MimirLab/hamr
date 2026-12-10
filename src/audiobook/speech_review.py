@@ -1,4 +1,5 @@
 """Local review of uncertain speech evidence and exact recordings."""
+from . import scratch as runtime_scratch
 from collections import defaultdict
 from io import BytesIO
 from pathlib import Path
@@ -42,7 +43,8 @@ def category(flags, findings, edits, intended, row, ending=()):
         first, end = edits[-1]['expected_token_range']
         earlier_edits = sum(max(len(edit['expected']), len(edit['observed'])) for edit in edits[:-1])
         if (end == length and end-first >= 3 and first >= 3 and len(edits[-1]['observed']) <= 1
-                and earlier_edits <= min(2, first//5)):
+                and (earlier_edits <= min(2, first//5)
+                     or end-first>=max(8,length//2) and earlier_edits<=max(3,first))):
             return 'cutoff'
     if any(term in flags for term in ('internal source phrase','opening verb','opening words')):
         return 'omission'
@@ -120,6 +122,7 @@ def snapshot(store, job):
                 by_take[clip, pcm].append(row)
 
     groups = defaultdict(list)
+    repeated = defaultdict(list)
     name_patterns = {}
     for pending in job.get('audio_review', []):
         uid = pending['utterance']
@@ -202,12 +205,34 @@ def snapshot(store, job):
             'flags': pending['flags'], 'warnings': warnings,
             'export': export, 'repair': repair,
         })
+        # Only a single short substitution is eligible for sampled bulk review.
+        # Missing clauses, values and human findings keep their own decisions.
+        if (reason in ('words','name') and len(edits)==1
+                and edits[0]['operation']=='replace' and edits[0]['expected'] and edits[0]['observed']
+                and len(edits[0]['expected'])+len(edits[0]['observed'])<=4
+                and not any(finding['status']=='open' for finding in findings)):
+            edit=edits[0]
+            signature=(reason,tuple(edit['expected']),tuple(edit['observed']))
+            repeated[signature].append({'utterance':uid,'clip_key':clip,'pcm_sha256':pcm,
+                                        'reading_sha256':reading})
 
     ordered = [{'reason': reason, 'label': label, 'count': len(groups[reason]), 'passages': groups[reason]}
                for reason, (_, label) in sorted(REASONS.items(), key=lambda pair: pair[1][0]) if groups[reason]]
+    word_groups=[]
+    for (reason,expected,observed),members in repeated.items():
+        if len(members)<2:
+            continue
+        identity={'job':jid,'revision':rev,'plan':job['plan']['plan_sha256'],
+                  'reason':reason,'expected':expected,'observed':observed,'members':members}
+        group={'id':key(identity),'reason':reason,'expected':list(expected),'observed':list(observed),
+               'label':' '.join(expected)+f' ×{len(members)}','count':len(members),'members':members}
+        group['accept']=command(store.root,'review',jid,'--accept-group',group['id'],
+                                '--expect-revision',str(rev),'--reason','Describe the sampled recordings you checked')
+        word_groups.append(group)
     return {
         'schema_version': 1, 'job': jid, 'revision': rev, 'title': job['document']['title'],
         'status': job['status'], 'count': sum(group['count'] for group in ordered), 'groups': ordered,
+        'word_groups':word_groups,
         'history': sorted(history, key=lambda row: row['at'], reverse=True),
         'report': str(report_path) if reports else None, 'planned_output': str(final_path(job) / 'book.m4b'),
         'source_review_count': len(job['plan']['issues']),
@@ -229,6 +254,8 @@ def print_summary(data):
     for group in data['groups']:
         first = group['passages'][0]['utterance']
         print(f'  {group["count"]:>4}  {group["label"]} · first {first}')
+    for group in data.get('word_groups',[]):
+        print(f'  {group["label"]} · sample recordings, then accept the exact group:\n{group["accept"]}')
     commands = data['commands']
     if data['count']:
         first = data['groups'][0]['passages'][0]
@@ -247,6 +274,11 @@ def markdown(data):
              f'Job {data["job"]} · revision {data["revision"]} · {data["count"]} pending passages', '',
              'Verifier transcripts are uncertain. Listen to the recording before deciding.',
              'A decision applies to the recording identified by its PCM checksum.', '']
+    for group in data.get('word_groups',[]):
+        lines.extend([f'## {group["label"]}', '',
+                      'Observed: '+ ' '.join(group['observed']),
+                      'Listen to several recordings before accepting every member of this exact group.',
+                      '', '```sh', group['accept'], '```', ''])
     if data['report']:
         lines.extend((f'Verifier report: {data["report"]}', ''))
     for group in data['groups']:
@@ -297,11 +329,11 @@ def play(store, job, uid):
         raise Error('review_missing_clip', 'This passage has no verified recording.')
     pcm = (row or {}).get('pcm_sha256', receipt['sha256'])
     audio = read_audio(store, clip, pcm)
-    with tempfile.TemporaryDirectory(prefix='hamr-review-') as scratch:
+    with tempfile.TemporaryDirectory(prefix='hamr-review-', dir=runtime_scratch.directory()) as scratch:
         path = Path(scratch) / 'audio.wav'
         path.write_bytes(audio)
         try:
-            subprocess.run(['mpv', '--no-video', '--really-quiet', str(path)], check=True)
+            subprocess.run(['mpv', '--no-video', '--really-quiet', str(path)], check=True, env=runtime_scratch.environment())
         except (OSError, subprocess.SubprocessError) as exc:
             export = command(store.root, 'excerpt', job['id'], '--start', uid, '--count', '1',
                              '--output', f'hamr-review-{job["id"]}-{uid}-r{job["revision"]}')

@@ -42,6 +42,85 @@ def qa(case,**kwargs):
     return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,**kwargs)
 
 
+@pytest.mark.parametrize(('stale','transport'), [(None,'api'),(None,'cli'),(None,'http'),
+                                                ('recording','api'),('membership','api')])
+def test_repeated_word_review_is_exact_and_bulk_accept_is_atomic(case, stale, transport):
+    from audiobook import qa as decisions
+    from audiobook.speech_review import snapshot
+    store,jid,observer,_,_,clips = case
+    job = store.get(jid)
+    template = job['plan']['utterances'][0]
+    pairs = [('The Caerphilly cheese was ready for the table.',
+              'The Care Philly cheese was ready for the table.'),
+             ('We brought Caerphilly cheese home for our supper.',
+              'We brought Care Philly cheese home for our supper.'),
+             ('We brought Caerphilly cheese home after the milk had cooled.',
+              'We brought Care Philly cheese home.')]
+    job['plan']['utterances'] = [{**template,'id':f'u{i:05d}','text':text}
+                                for i,(text,_) in enumerate(pairs,1)]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job);clips()
+    for unit,(_,heard) in zip(job['plan']['utterances'],pairs,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),observer,
+                                {'text':heard,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    qa(case,require_review=True)
+    job = store.get(jid)
+    data = snapshot(store,job)
+    [group] = data['word_groups']
+    assert group['count'] == 2
+    assert group['label'] == 'caerphilly ×2'
+    assert {member['utterance'] for member in group['members']} == {'u00001','u00002'}
+    before = store.get(jid)
+    if stale == 'recording':
+        unit = job['plan']['utterances'][1]
+        clip = clip_key(unit,job)
+        path = store.root/'clips'/clip
+        pcm = (np.sin(np.arange(RATE*3)*2*np.pi*300/RATE)*10000).astype('<i2').tobytes()
+        _,receipt = validate_pcm(pcm);receipt['key'] = clip
+        atomic(path/'audio.pcm',pcm);writejson(path/'receipt.json',receipt)
+    elif stale == 'membership':
+        report_path = store.path(job)/'qa-r1.json'
+        report = loadjson(report_path)
+        report['rows'][1]['residual_word_edits'][0]['observed'] = ['different']
+        writejson(report_path,report)
+    if stale:
+        with pytest.raises(Error) as error:
+            decisions.accept_group(store,jid,group['id'],'Sampled the pronunciation.',expect_revision=job['revision'])
+        assert error.value.code == 'review_changed'
+        assert store.get(jid) == before
+    else:
+        note='Sampled both recordings; the name is correct.'
+        if transport=='cli':
+            from audiobook.cli import main
+            assert main(['--home',str(store.root),'review',jid,'--accept-group',group['id'],
+                         '--reason',note,'--expect-revision',str(job['revision']),'--json'])==0
+        elif transport=='http':
+            from audiobook.speech_review_server import server
+            from http.client import HTTPConnection
+            from threading import Thread
+            from urllib.parse import urlsplit
+            httpd,url=server(store,jid)
+            thread=Thread(target=httpd.serve_forever);thread.start()
+            address=urlsplit(url)
+            connection=HTTPConnection(address.hostname,address.port,timeout=5)
+            try:
+                connection.request('POST',address.path+'decision',
+                    json.dumps({'action':'accept_group','group':group['id'],'reason':note,'revision':job['revision']}),
+                    {'Content-Type':'application/json','Origin':'http://'+address.netloc})
+                response=connection.getresponse()
+                assert response.status==200, response.read()
+                assert json.loads(response.read())['count']==1
+            finally:
+                connection.close();httpd.shutdown();thread.join();httpd.server_close()
+        else:
+            decisions.accept_group(store,jid,group['id'],note,expect_revision=job['revision'])
+        result = store.get(jid)
+        assert [row['utterance'] for row in result['audio_acceptances']] == ['u00001','u00002']
+        assert [row['utterance'] for row in result['audio_review']] == ['u00003']
+        assert not snapshot(store,result)['word_groups']
+
+
 def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, monkeypatch):
     s, jid, primary, _, _, clips = case
     job = s.get(jid)

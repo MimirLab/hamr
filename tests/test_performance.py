@@ -1366,10 +1366,13 @@ def test_saved_041_plan_binds_its_original_directions_after_setup(tmp_path,monke
 
 
 def test_native_transport_forwards_clone_instruction_and_hashes_exact_fields(tmp_path):
+    import wave
     received=[]
     reference=tmp_path/'voice.wav'
-    original=b'fixture waveform identity'
-    reference.write_bytes(original)
+    with wave.open(str(reference),'wb') as output:
+        output.setparams((1,2,RATE,0,'NONE','not compressed'))
+        output.writeframes(TONE)
+    original=reference.read_bytes()
     voice={'reference':str(reference),'reference_sha256':digest(original),'transcript':'Fixture.'}
 
     class Client:

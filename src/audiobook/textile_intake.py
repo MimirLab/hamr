@@ -76,7 +76,11 @@ def rails_guide(text):
 
 
 def render(raw,encoding=None):
-    from textile.core import Textile
+    try:
+        from textile.core import Textile
+    except ModuleNotFoundError as exc:
+        raise Error('missing_dependency','The Textile reader needs the textile package.',
+                    'From this checkout run uv sync --extra test, or reinstall the current Hamr wheel.') from exc
 
     class Reader(Textile):
         def fImage(self,match):

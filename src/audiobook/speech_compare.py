@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-composed-scale-typed-v141'
+POLICY='bounded-english-spelling-compounds-v142'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -50,7 +50,7 @@ WORLD_RANK = r'\b(?i:(?:world|global|regional)[ \t]+rank)[ \t]+'
 RANK_CARDINAL = re.compile(WORLD_RANK+r'(?P<value>[1-9][0-9]?)(?![\w/]|[.,][0-9])')
 TRANSCRIBED_RANK = re.compile(WORLD_RANK+ROMAN_PART+r"(?![\w/'’])")
 PRINTED_SAINT_PLACE = re.compile(
-    r"\b(?:Cape|Fort|Lake|Mount|River)[ \t]+(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
+    r"\b(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
 OBSERVED_SAINT = re.compile(r"\bSt\.?(?=[ \t]+[^\W\d_])",re.I)
 MASKED_YEAR_DECADES={'oh':0,'ten':1,**{word:value//10 for word,value in TENS_VALUES.items()}}
 MASKED_YEAR_WORDS=re.compile(r'\b[a-z]+(?:-[a-z]+)+-something\b',re.I)
@@ -145,6 +145,14 @@ PAST_PERFECT_CONTRACTION = re.compile(
     r"(?=[ \t]+(?:(?:already|just|never)[ \t]+)?"
     r"(?:been|done|gone|had|helped|known|seen|taken|won|written)(?![\w/'’\-‐‑]|\.\w))",re.I)
 SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored','harbouring':'harboring',
+                   'flavour':'flavor','flavours':'flavors','flavoured':'flavored','flavouring':'flavoring',
+                   'centre':'center','centres':'centers','centred':'centered','centring':'centering',
+                   'labour':'labor','labours':'labors','laboured':'labored','labouring':'laboring',
+                   'labourer':'laborer','labourers':'laborers',
+                   'pasteurise':'pasteurize','pasteurises':'pasteurizes','pasteurised':'pasteurized',
+                   'pasteurising':'pasteurizing','pasteurisation':'pasteurization',
+                   'organise':'organize','organises':'organizes','organised':'organized',
+                   'organising':'organizing','organisation':'organization','organisations':'organizations',
                    'café':'cafe','cafés':'cafes','cádiz':'cadiz','señor':'senor',
                    'fulfilment':'fulfillment','fulfilments':'fulfillments',
                    'colour':'color','colours':'colors','coloured':'colored','colouring':'coloring',
@@ -166,6 +174,10 @@ SPELLING_VARIANTS={'harbour':'harbor','harbours':'harbors','harboured':'harbored
                    # CMUdict gives both surname spellings the phones R IY1 D.
                    'reid':'reed'}
 COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':('dt','book'),
+                    'cheesemaking':('cheese','making'),'cheesemaker':('cheese','maker'),
+                    'cheesemakers':('cheese','makers'),'cheeseboard':('cheese','board'),
+                    'cheeseboards':('cheese','boards'),'cheesemonger':('cheese','monger'),
+                    'cheesemongers':('cheese','mongers'),
                     'textbox':('text','box'),'textboxes':('text','boxes'),
                     'shortname':('short','name'),'shortnames':('short','names'),
                     'reflog':('ref','log'),'reflogs':('ref','logs'),
@@ -1282,7 +1294,7 @@ def extra_final_words(reference, observed):
 
 
 def comparison_tokens(text):
-    from .abbreviations import expand
+    from .abbreviations import ADDRESS, OBSERVED_TITLES, PROTECTED, expand
     from .linguistic import comparison_text
     def amendment(match):
         value = roman(match[2])
@@ -1294,6 +1306,14 @@ def comparison_tokens(text):
     text=EBOOK.sub('ebook',text)
     text=comparison_text(LITERAL_DIGIT_RUN.sub(literal_digit_run,isbn_notation(text)))
     text,_,_=expand(text)
+    # Recognizers often omit punctuation and capitalization from honorifics.
+    # Keep address Dr. distinct from Doctor; St. remains context-dependent.
+    protected=[match.span() for match in PROTECTED.finditer(text)]
+    def title_reading(match):
+        if any(first<=match.start()<last for first,last in protected):return match[0]
+        return ('drive' if match[1].casefold()=='dr' and ADDRESS.search(text[:match.start()])
+                else OBSERVED_TITLES[match[1].casefold()])+' '
+    text=re.sub(r'(?<![\w.@/\-])([Mm]r|[Mm]rs|[Dd]r)\.?\s+(?=[^\W\d_])',title_reading,text)
     text=SECONDS_MERIDIEM.sub(lambda match:match[1]+match[2]+'M',text)
     text=SHA_LABEL.sub(lambda match:'sha'+match[1].replace('-','_').replace('/','_')+match[2],text)
     text=SPOKEN_PERCENT.sub('percent',PRINTED_PERCENT.sub(' percent',text))

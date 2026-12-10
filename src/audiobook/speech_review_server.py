@@ -44,6 +44,14 @@ def server(store, jid):
                 if self.route() != 'decision':
                     raise Error('review_origin', 'Submit decisions from this job’s review page.')
                 data = self.read_json()
+                if data.get('action')=='accept_group':
+                    if (not isinstance(data.get('group'),str) or not isinstance(data.get('reason'),str)
+                            or type(data.get('revision')) is not int):
+                        raise ValueError
+                    qa.accept_group(self.store,jid,data['group'],data['reason'],
+                                    expect_revision=data['revision'],include_summary=False)
+                    self.json(200,speech_review.snapshot(self.store,self.store.get(jid)))
+                    return
                 fields = ('action', 'utterance', 'reason', 'clip_key', 'pcm_sha256')
                 if any(not isinstance(data.get(field), str) for field in fields) or type(data.get('revision')) is not int:
                     raise ValueError

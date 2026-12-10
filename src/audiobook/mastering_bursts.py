@@ -1,5 +1,6 @@
 """Reduce isolated high-frequency overload in accepted speech during export."""
 
+from . import scratch as runtime_scratch
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -166,7 +167,7 @@ def check(store, job, takes, receipts, treatments, cache, *, checkpoint=None):
     scratch = store.path(job) / 'scratch'
     for start in range(0, len(pending), width):
         batch = pending[start:start + width]
-        with TemporaryDirectory(prefix='burst-check-', dir=scratch if scratch.is_dir() else None) as directory:
+        with TemporaryDirectory(prefix='burst-check-', dir=runtime_scratch.directory(scratch if scratch.is_dir() else None)) as directory:
             requests, prior = [], {}
             for uid, _, _, path, receipt in batch:
                 saved = qa_cache.read_observation(store, path.parent.name, receipt, identity)

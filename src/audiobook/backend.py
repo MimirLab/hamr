@@ -1,6 +1,7 @@
 from __future__ import annotations
 import contextlib,hashlib,http.client,json,os,platform,re,shutil,socket,stat,subprocess,sys,tempfile,threading,time,urllib.request,uuid,wave
 from pathlib import Path
+from io import BytesIO
 import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
 from . import cuda_speech
@@ -350,7 +351,7 @@ def validate_request(text,voice=None,instruction=None):
             raise Error('speech_input_limit','Speech exceeds the bounded one-pass input guard.','Use a source-supported boundary and retain each complete sentence.')
     fields={'reference transcript':voice.get('transcript','') if voice else '', 'instruction':instruction or ''}
     for field,value in fields.items():
-        if len(value.encode('utf-8'))>CONDITIONING_BYTES:raise Error('speech_input_limit',f'{field.capitalize()} exceeds the conservative{CONDITIONING_BYTES}-byte one-pass input guard.','Use a scoped shorter spoken reading or source-supported boundaries; no input is truncated.')
+        if len(value.encode('utf-8'))>CONDITIONING_BYTES:raise Error('speech_input_limit',f'{field.capitalize()} exceeds the conservative {CONDITIONING_BYTES}-byte one-pass input guard.','Use a scoped shorter spoken reading or source-supported boundaries; no input is truncated.')
 
 
 def guided_pcm(data, scopes):
@@ -610,9 +611,20 @@ class Engine:
                 raise Error('voice_missing', f'Saved voice reference is missing at {ref}.',
                             'Restore the saved reference or choose a replacement voice.') from exc
             reference_sha256 = digest(reference)
-            if len(reference) > MAX_AUDIO_BYTES or reference_sha256 != voice['reference_sha256']:
+            if len(reference)>MAX_AUDIO_BYTES:
+                raise Error('voice_reference_size','The saved clone exceeds the bounded reference-audio input guard.',
+                            'Recreate the clone from 2–30 seconds of clean speech with its matching transcript. No reference is silently trimmed.')
+            if reference_sha256 != voice['reference_sha256']:
                 raise Error('voice_changed', f'Saved voice reference changed at {ref}.',
                             'Restore the saved reference or choose a replacement voice.')
+            try:
+                with wave.open(BytesIO(reference),'rb') as header:
+                    if header.getnframes()/header.getframerate()>30:
+                        raise Error('reference_duration','The saved reference exceeds the 30-second preparation limit.',
+                                    'Recreate the clone from 2–30 seconds of clean speech with its matching transcript. No reference is silently trimmed.')
+            except (EOFError,wave.Error,ZeroDivisionError) as exc:
+                raise Error('voice_reference_format','The saved clone reference is not a readable WAV.',
+                            'Recreate the clone from 2–30 seconds of clean speech with its matching transcript.') from exc
             files = {'ref_audio': ('reference.wav', reference, 'audio/wav')}
             fields['ref_text'] = voice['transcript']
             if instruction:fields['instruction']=instruction

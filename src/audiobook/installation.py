@@ -1,4 +1,5 @@
 """Describe this CLI and the user's installed command."""
+from . import scratch as runtime_scratch
 import os
 from pathlib import Path
 import shlex
@@ -52,7 +53,7 @@ def inspect():
     if installed.is_file() and os.access(installed, os.X_OK):
         try:
             result = subprocess.run([installed, '--version'], capture_output=True, text=True,
-                                    check=True, timeout=8)
+                                    check=True, timeout=8, env=runtime_scratch.environment())
             version = result.stdout.strip()
         except (OSError, subprocess.SubprocessError):
             issues.append({'code': 'installed_command_failed', 'action':
@@ -70,7 +71,7 @@ def inspect():
     manual = None
     if shutil.which('man'):
         try:
-            result = subprocess.run(['man', '-w', '1', 'hamr'], capture_output=True, text=True, timeout=5)
+            result = subprocess.run(['man', '-w', '1', 'hamr'], capture_output=True, text=True, timeout=5, env=runtime_scratch.environment())
             manual = result.stdout.strip() if result.returncode == 0 else None
         except (OSError, subprocess.SubprocessError):
             pass

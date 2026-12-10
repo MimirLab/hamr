@@ -1,4 +1,5 @@
 """Read back audiobook presentation and metadata independently of encode exit."""
+from . import scratch as runtime_scratch
 import io
 import json
 import subprocess
@@ -129,8 +130,8 @@ def verify_audio_decode(path, expected_samples, *, probe=None):
     command=['ffmpeg','-v','error','-xerror','-nostdin','-i',str(path),'-map','0:a:0',
              '-c:a','pcm_s16le','-f','s16le','pipe:1']
     try:
-        with tempfile.TemporaryFile() as log, subprocess.Popen(command,stdin=subprocess.DEVNULL,
-                stdout=subprocess.PIPE,stderr=log) as decoder:
+        with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as log, subprocess.Popen(command,stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,stderr=log, env=runtime_scratch.environment()) as decoder:
             total=0
             try:
                 while pcm:=decoder.stdout.read(256*1024):

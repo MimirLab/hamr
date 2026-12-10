@@ -1,4 +1,5 @@
 """Measure word boundaries in the isolated CPU speech-checking environment."""
+import os
 import json
 import subprocess
 import sys
@@ -13,7 +14,7 @@ def transcribe(model, item):
     pcm = subprocess.run(
         ['ffmpeg','-v','error','-f','s16le','-ar','24000','-ac','1','-i',item['path'],
          '-ar','16000','-ac','1','-f','f32le','pipe:1'],
-        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True).stdout
+        stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True, env=dict(os.environ)).stdout
     audio = np.frombuffer(pcm,dtype='<f4')
     segments, _ = model.transcribe(audio,language='en',beam_size=5,condition_on_previous_text=False,
                                    initial_prompt=None,vad_filter=False,word_timestamps=True)

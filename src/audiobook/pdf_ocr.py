@@ -1,6 +1,7 @@
 """Checkpoint raw visual OCR independently of PDF structure and listening policy."""
 from __future__ import annotations
 
+from . import scratch as runtime_scratch
 import json
 import os
 from pathlib import Path
@@ -60,7 +61,7 @@ def system_libraries(binary,env):
     if not sys.platform.startswith('linux') or not shutil.which('ldd'):
         return {}
     try:
-        output = subprocess.check_output(['ldd',str(binary)],env=env,stderr=subprocess.DEVNULL,timeout=5,text=True)
+        output = subprocess.check_output(['ldd',str(binary)],env=runtime_scratch.environment(env),stderr=subprocess.DEVNULL,timeout=5,text=True)
         if 'not found' in output:
             return {}
         paths = {Path(word) for word in output.split() if word.startswith('/')}

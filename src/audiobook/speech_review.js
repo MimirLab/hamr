@@ -69,8 +69,8 @@ async function decision(row, action, input, controls) {
   try {
     const {utterance, clip_key, pcm_sha256} = row;
     review = await request('decision', {method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({action, reason: input.value, utterance, clip_key, pcm_sha256, revision: review.revision})});
-    get('message').textContent = `Saved your decision for ${utterance}.`;
+      body: JSON.stringify({action, group: row.group, reason: input.value, utterance, clip_key, pcm_sha256, revision: review.revision})});
+    get('message').textContent = row.group ? 'Accepted the sampled mismatch group.' : `Saved your decision for ${utterance}.`;
     display();
   } catch (error) {
     get('message').textContent = error.message;
@@ -139,7 +139,18 @@ function renderFlags() {
   get('counts').textContent = `${rows.length} matching passages, ${patterns.size} patterns` + (sampled ? ' · one passage per pattern' : '');
   get('sample').textContent = sampled ? 'Show all matching passages' : 'Sample each current pattern';
   get('sample').disabled = !displayed.length && !sampled;
-  get('passages').replaceChildren(...displayed.slice(page * pageSize, (page + 1) * pageSize).map(passage));
+  const current = displayed.slice(page * pageSize, (page + 1) * pageSize);
+  const repeated = (review.word_groups || []).filter(group => group.members.some(member => current.some(row => row.utterance === member.utterance)));
+  const panels = repeated.map(group => {
+    const panel = element('article');
+    panel.append(element('h3', group.label), element('p', `Repeated mismatch: ${group.expected.join(' ')} → ${group.observed.join(' ')}. Listen to samples before accepting all ${group.count} recordings across this book. Other disagreements stay pending.`));
+    for (const member of group.members.slice(0, 3)) {
+      panel.append(element('p', member.utterance), audio(member));
+    }
+    panel.append(notes({group: group.id}, [[`Accept all ${group.count} in this group`, 'accept_group']]));
+    return panel;
+  });
+  get('passages').replaceChildren(...panels, ...current.map(passage));
   get('page').textContent = `${page + 1} / ${total}`;
   get('previous').disabled = page === 0;
   get('next').disabled = page + 1 >= total;

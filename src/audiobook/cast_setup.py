@@ -1,4 +1,5 @@
 """Install and activate the optional native Full Cast analysis runtime."""
+from . import scratch as runtime_scratch
 import os
 from pathlib import Path
 import re
@@ -202,7 +203,7 @@ def device_name(row,executable):
     try:
         listing = subprocess.run([str(executable),'--list-devices'],stdin=subprocess.DEVNULL,
                                  capture_output=True,text=True,timeout=12,check=True,
-                                 env=native_environment(executable),cwd=executable.parent)
+                                 env=runtime_scratch.environment(native_environment(executable)),cwd=executable.parent)
     except (OSError,subprocess.SubprocessError) as error:
         raise Error('cast_device','The pinned analysis runtime could not list usable devices.') from error
     lines = listing.stdout+'\n'+listing.stderr

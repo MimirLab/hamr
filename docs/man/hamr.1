@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-11-25" "hamr 0.4.9.dev90" "User Commands"
+.TH HAMR 1 "2026-12-10" "hamr 0.4.9.dev186" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -9,6 +9,11 @@ hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 reads a document, renders narration using Breeze TTS2, checks the speech
 locally, and assembles a mastered, chaptered M4B with a source companion.
 An unresolved source or speech finding holds publication for review.
+EPUB listening retains copyright, contents, bibliography and credit sections in
+the companion. Narrative introductions stay spoken. Placeholder image labels
+are decorative; section ornaments preserve pauses. Meaningful descriptions
+remain in the plan's image review groups. A source-bound document policy can
+silence individual resources with document.silenced_images.
 The packaged speech engine targets Linux x86-64 with AVX2.
 Windows x64 CPU Q8 has passed checked publication and interruption
 recovery. Windows Vulkan is a preview.
@@ -191,6 +196,11 @@ verifier transcripts, and recordings.
 writes the full report. Use a .json extension for structured output.
 .B "hamr review JOB --play PASSAGE"
 plays a committed take.
+.B "hamr review JOB --accept-group GROUP --expect-revision N --reason NOTE"
+accepts the exact recordings in a repeated short-word mismatch group after
+listening to samples. The browser offers the same bulk action. Changed
+recordings or group membership require a new review; cutoffs and changed
+values remain separate findings.
 .B "hamr qa JOB --recheck"
 uses saved transcripts to apply the current comparison rules without
 rerunning recognition or rendering.
@@ -424,6 +434,11 @@ takes priority.
 Default state, including models, snapshots and verified takes.
 Existing owned legacy installations can use
 .IR ~/.local/share/audiobook .
+.TP
+.I STATE/runtime/scratch
+Owned command and job scratch, also supplied to child processes through
+TMPDIR, TEMP and TMP. Normal exits remove it; startup sweeps dead owners.
+Finished takes, job records and reusable assets are kept separately.
 .TP
 .I ~/Audiobooks/JOB-rREV/book.m4b
 Default published audiobook path. The folder also contains

@@ -1,12 +1,27 @@
 """Group review leads without extending a correction or accepting any take."""
 import re
-from .core import digest,key
+from .core import Block,digest,key
 
 
 def source_groups(document,plan):
     unresolved={issue['block'] for issue in plan['issues']};groups={}
     decisions={row['block']:row for row in plan['decisions']}
+    silenced=set(plan.get('policy',{}).get('document',{}).get('silenced_images',()))
     for block in document['blocks']:
+        if decisions.get(block['id'],{}).get('action')=='speak':
+            from .epub_semantics import image_descriptions
+
+            for image in image_descriptions(Block(**block)):
+                resource=image['image_resource'];reading=image.get('reading','').strip()
+                if not reading or image.get('decorative') or image.get('cover') or resource in silenced:
+                    continue
+                identity={'kind':'image_alt','image_resource':resource,'reading':reading}
+                identifier='g'+key(identity)[:16]
+                group=groups.setdefault(identifier,{'id':identifier,**identity,'occurrences':[]})
+                if not any(row['block']==block['id'] for row in group['occurrences']):
+                    group['occurrences'].append({'block':block['id'],'source_sha256':digest(block['source'].encode()),
+                        'context':block['source'],'location':{k:v for k,v in block['locator'].items()
+                                                            if k not in ('exact','rows','inline_semantics')}})
         if block['id'] not in unresolved:continue
         candidates=[];locator=block['locator'];source=block['source']
         for span in locator.get('inline_semantics',[]):

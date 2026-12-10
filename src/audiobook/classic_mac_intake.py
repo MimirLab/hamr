@@ -1,4 +1,5 @@
 """Preserve classic Mac fork pairs and read them through the shared ODF visitor."""
+from . import scratch as runtime_scratch
 from collections import defaultdict
 import base64
 import binascii
@@ -201,12 +202,12 @@ def read_classic_mac(path,source,sha,cache,title):
         if not binhex:
             return read_legacy_odf(path,builder,cache,kind='classic-mac')
         data = verified_binhex(bounded_read(path))
-        with tempfile.TemporaryDirectory(prefix='hamr-mac-binhex-',dir=cache) as work:
+        with tempfile.TemporaryDirectory(prefix='hamr-mac-binhex-',dir=runtime_scratch.directory(cache)) as work:
             transport = Path(work)/'document.hqx'
             transport.write_bytes(data)
             return read_legacy_odf(transport,builder,cache,kind='classic-mac')
     with containers(path,source.kind) as archive, tempfile.TemporaryDirectory(
-            prefix='hamr-mac-forks-',dir=cache) as work:
+            prefix='hamr-mac-forks-',dir=runtime_scratch.directory(cache)) as work:
         members = list(archive.members())
         part = next((member for member in members if member.index==source.entry),None)
         if part is None:

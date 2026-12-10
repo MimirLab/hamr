@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=571
+RULE_NUMBER=572
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -335,6 +335,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if 'pdf_glyph_aliases' in document_policy:
         from .pdf_table_readings import apply_glyph_aliases
         doc=apply_glyph_aliases(doc,document_policy['pdf_glyph_aliases'])
+    from .epub_semantics import silenced_image_resources, with_silenced_images
+
+    silenced_images=silenced_image_resources(doc,document_policy)
     reactions = {}
     if casting and automatic_prose and rule_revision in ('faithful-38','faithful-39','faithful-40','faithful-41','faithful-42','faithful-43','faithful-44','faithful-45','faithful-46','faithful-47','faithful-48','faithful-49','faithful-50','faithful-51',*SHARED_SPEECH_RULES):
         from .cast_reactions import collect
@@ -563,8 +566,17 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             flush()
             for caption,bid in captions:buffer.append(CAPTION_ANNOUNCEMENT+caption);source_ids.append(bid)
             flush();captions=[]
+    def narrative_pause(block, *, include_source=True):
+        flush()
+        if utterances and utterances[-1]['chapter']==chapter and utterances[-1].get('chapter_id')==chapter_id:
+            utterances[-1]['pause_samples']=max(12000,utterances[-1]['pause_samples'])
+            if casting:
+                utterances[-1]['authored_pause_samples']=12000
+            if include_source:
+                utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[block.id]))
     formula_blocks = set() if projected_source else None
     for b in doc.blocks:
+        b=with_silenced_images(b,silenced_images)
         block_chapter,block_chapter_id=chapter_at(b,source_positions[b.id],source_chapters,
                                                    by_source=by_source,unified=unified_source)
         if rule_revision in SOURCE_STRUCTURE and b.locator.get('auxiliary'):
@@ -653,7 +665,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         task=b.locator.get('checklist')
         if task and text.startswith(task['marker']):
             text=('Checked. ' if task['checked'] else 'Unchecked. ')+text[len(task['marker']):]
-        optional_reference=rule_revision in ('faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) and b.role=='reference' and effective['references']=='companion'
+        reference_section=b.role=='reference' or b.locator.get('reference_classification',{}).get('kind')=='epub_reference_section'
+        optional_reference=rule_revision in ('faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) and reference_section and effective['references']=='companion'
         if optional_reference: action='companion';reason='Positively identified optional reference material retained in the companion by the selected policy.';text=''
         elif b.role=='furniture' and 'publisher_section' in b.locator:
             action='companion'; reason=b.evidence[-1]; text=''
@@ -839,6 +852,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             flush();flush_captions()
             if continuous and utterances:utterances[-1]['pause_samples']=36000
             chapter=block_chapter;chapter_id=block_chapter_id
+        if (action=='speak' and b.locator.get('decorative_divider_before')
+                and not b.locator.get('decorative_divider_offsets') and b.id not in overrides):
+            narrative_pause(b,include_source=False)
         verse = (preserve_lines and b.role=='body' and action=='speak' and bool(spoken)
                  and not overrides.get(b.id,{}).get('placement') and not b.locator.get('standalone_passage') and not signoff_spans
                  and (b.id in verse_links or b.id==verse_next))
@@ -873,12 +889,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if continuous and placement=='standalone':flush();flush_captions()
         if heading:flush()
         if pause_marker:
-            flush()
-            if utterances and utterances[-1]['chapter']==chapter and utterances[-1].get('chapter_id')==chapter_id:
-                utterances[-1]['pause_samples']=max(12000,utterances[-1]['pause_samples'])
-                if casting:
-                    utterances[-1]['authored_pause_samples']=12000
-                utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[b.id]))
+            narrative_pause(b)
         if verse:
             if b.id!=verse_next:
                 flush()
@@ -901,6 +912,19 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     for decision in decisions:
                         if decision['block'] in (previous.id,b.id):decision.update(action='unreadable',reason=reason)
                     buffer.pop();source_ids.pop();flush(hold_tail=rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE));flush_captions();after_source_gap=rule_revision in ('faithful-10','faithful-11',*SOURCE_STRUCTURE);continue
+            if b.locator.get('decorative_divider_offsets') and b.id not in overrides:
+                from .source_projection import SpanProjection
+                projection=SpanProjection(b.source,spoken)
+                cuts=sorted({at for offset in b.locator['decorative_divider_offsets']
+                             if (at:=projection.boundary(offset)) is not None})
+                start=0
+                for end in cuts:
+                    if part:=spoken[start:end].strip():
+                        buffer.append(part);source_ids.append(b.id)
+                    narrative_pause(b,include_source=False)
+                    start=end
+                spoken=spoken[start:].strip()
+                if not spoken:continue
             buffer.append(spoken); source_ids.append(b.id)
             if preserve_lines:flush();continue
             if table_passage or numbered_body:

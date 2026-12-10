@@ -19,6 +19,12 @@ def prepare_navigation(document):
 
     labels = {}
     for block in document.blocks:
+        if block.role=='heading' and re.fullmatch(
+                r'(?:chapter|part|section)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|'
+                r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[a-z]',
+                block.source.strip(),re.I):
+            warning=f'Possible single-character typo in heading {block.source!r}; the printed reading is unchanged.'
+            if warning not in document.warnings: document.warnings.append(warning)
         if block.chapter not in labels:
             label = chapter_label(block.chapter)
             identity = 'heading:'+key(block.chapter)[:20] if label!=block.chapter else None

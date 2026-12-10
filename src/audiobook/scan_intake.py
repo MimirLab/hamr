@@ -1,4 +1,5 @@
 """Read page sets directly and keep the source position of every observation."""
+from . import scratch as runtime_scratch
 from contextlib import ExitStack, contextmanager, nullcontext
 from functools import partial
 import shutil
@@ -157,7 +158,11 @@ def check_image_size(size):
 
 
 def read_heif(stream,page):
-    from pillow_heif import open_heif
+    try:
+        from pillow_heif import open_heif
+    except ModuleNotFoundError as exc:
+        raise Error('missing_dependency','The HEIF reader needs the pillow_heif package.',
+                    'From this checkout run uv sync --extra test, or reinstall the current Hamr wheel.') from exc
 
     try:
         source = open_heif(bounded(stream,MAX_HEIF_MEMBER))
@@ -251,8 +256,8 @@ def scan(path,source,sha,cache=None,title=None):
                 with ExitStack() as opened_files:
                     opened = opened_files.enter_context(open_member(page))
                     if not opened.seekable():
-                        spool = opened_files.enter_context(tempfile.TemporaryFile(dir=cache.parent if cache else None))
-                        budget = shutil.disk_usage(cache.parent if cache else tempfile.gettempdir()).free
+                        spool = opened_files.enter_context(tempfile.TemporaryFile(dir=runtime_scratch.directory(cache.parent if cache else None)))
+                        budget = shutil.disk_usage(cache.parent if cache else runtime_scratch.directory()).free
                         left = min(MAX_MEMBER_SPOOL,budget)
                         while chunk := opened.read(CHUNK):
                             left -= len(chunk)

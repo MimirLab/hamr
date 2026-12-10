@@ -1,4 +1,5 @@
 """Check detached bursts in short cast takes before removing them."""
+from . import scratch as runtime_scratch
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
@@ -110,7 +111,7 @@ def prepare(store, job, takes, receipts, cache, *, checkpoint=None):
 
     def verify(batch, pair):
         python, models, fingerprints = pair
-        with TemporaryDirectory(prefix='tail-check-', dir=scratch if scratch.is_dir() else None) as folder:
+        with TemporaryDirectory(prefix='tail-check-', dir=runtime_scratch.directory(scratch if scratch.is_dir() else None)) as folder:
             requests = []
             for index, (uid, _, path, _, proof) in enumerate(batch):
                 prefix = Path(folder) / f'{index}.pcm'

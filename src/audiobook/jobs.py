@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .scratch import job_scope
 import ctypes,errno,html,json,math,os,re,shutil,signal,subprocess,time,uuid
 from concurrent.futures import ThreadPoolExecutor,wait,FIRST_COMPLETED
 from contextlib import closing,nullcontext
@@ -34,6 +35,7 @@ def rename_new(src,dst):
 def document(j):
     d=j['document']; return Document(d['title'],d['format'],d['source_sha256'],[Block(**b) for b in d['blocks']],d['language'],d['inventory'],d['warnings'],d.get('metadata',{}))
 
+@job_scope
 def create(store,source,voice=None,policy=None,output=None,aliases=None,label=None,parallel=1,*,
            context_reviewer=None,mastering_mode=mastering.DEFAULT,source_options=None,announce=False,
            preview_sha=None,cast_analysis=None):
@@ -943,6 +945,7 @@ def _render_rate_history(progress,binding,remaining):
     return retained,seconds*(retained/count)
 
 
+@job_scope
 def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_session=None,
            *, record_run_metrics=None):
     from .cast_reference import require_current_actors
@@ -1531,6 +1534,7 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
+@job_scope
 def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None):
     with store.lock():
         from .core import check_revision
@@ -2030,6 +2034,7 @@ def cleanup(store,purge_job=None,apply=False):
         return {'schema_version':1,'applied':apply,'candidates':paths,'skipped_unowned_or_symlink':skipped,'preserved':'Sources/voices/pinned clips and published output are retained except the explicitly purged job data.'}
 
 
+@job_scope
 def excerpt(store,jid,start,count,output):
     """Export consecutive committed takes without occupying the generation writer."""
     import tempfile,wave

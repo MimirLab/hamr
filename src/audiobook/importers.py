@@ -347,13 +347,19 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
             soups[path].__dict__['_audiobook_lexicons']=entries
             soups[path].__dict__['_audiobook_lexicon_problems']=problems
         return soups[path]
-    chapter_labels={};navigation=[]
+    chapter_labels={};navigation=[];landmarks=[]
     for item in opf.xpath('//*[local-name()="manifest"]/*'):
         path=manifest.get(item.get('id'))
         if not path:continue
         if 'nav' in item.get('properties','').split():
             nav=soup(path)
             navs=nav.find_all('nav');tocs=[n for n in navs if 'toc' in str(n.get('epub:type','')) or n.get('role')=='doc-toc']
+            for landmark in (n for n in navs if 'landmarks' in str(n.get('epub:type','')).split()):
+                for anchor in landmark.find_all('a',href=True):
+                    try:
+                        target,fragment=document_reference(path,anchor['href'])
+                        landmarks.append({'path':target,'anchor':fragment,'type':str(anchor.get('epub:type',''))})
+                    except Error:pass
             chosen=tocs or navs[:1] or [nav]
             for a in [a for node in chosen for a in node.find_all('a',href=True)]:
                 try:
@@ -367,9 +373,16 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 if src and label:
                     target,anchor=archive_path(posixpath.dirname(path),src[0]); chapter_labels[(target,anchor)]=label[0]
                     navigation.append({'path':target,'anchor':anchor,'label':label[0],'origin':path})
+    for reference in opf.xpath('//*[local-name()="guide"]/*[local-name()="reference" and @href]'):
+        try:
+            target,anchor=archive_path(base,reference.get('href'))
+            landmarks.append({'path':target,'anchor':anchor,'type':reference.get('type','')})
+        except Error:pass
     from .epub_semantics import AUDIT_SPANS,EMBEDDED,HEADING_ORDINAL,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
+    from .epub_navigation import reference_regions, reference_section
     from .epub_notes import EpubNotes
     from .epub_semantics import noteref
+    from .epub_semantics import IMAGE_BREAKS, image_placeholder, repeated_image_dividers
     from .source_numbering import bind_ordered, html_ordered_items
     notes=EpubNotes(soup,document_reference,lambda path,href:archive_path(posixpath.dirname(path),href)[0],
                     cover_assets,lang[0] if lang else 'en')
@@ -388,6 +401,7 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
         chapter=chapter_labels.get((path,''),chapter)
         found=0; start=len(out); positions={}; covered=set(); initial_chapter=chapter
         ranks={id(node):rank for rank,node in enumerate(body.descendants)}
+        regions=reference_regions(body,ranks,[entry for entry in landmarks if entry['path']==path])
         grouped = heading_groups(body,ranks)
         identifiers=Counter(tag.get('id') for tag in s.find_all(id=True))
         for idx,node in enumerate(body.find_all(['h1','h2','h3','h4','p','pre','table','figcaption','math','img','image','svg'])):
@@ -415,8 +429,9 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 text=accessible_label(node); issue=None if text else 'Image has no authored description; verify whether it carries essential content.'
                 if image_resource in cover_assets:
                     role='cover'; text=text or 'Cover image'; issue=None
-                elif decorative_image(node) and not text:
-                    role='hidden';text='Decorative image';issue=None
+                elif decorative_image(node):
+                    role='scene_break' if image_placeholder(text) in IMAGE_BREAKS else 'hidden'
+                    text=text or 'Decorative image';issue=None
                 # The direct image source is its literal authored label, not
                 # a zero-width position inside its containing paragraph.
                 semantics=[s for s in semantics if s['kind']!='object_label']
@@ -430,7 +445,11 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
             elif any(a.name=='nav' for a in [node,*node.parents]):role='navigation'
             elif note_container(node):role='note'
 
-            if not text and not issue and not any(s['kind']=='object_label' and (s.get('reading') or s.get('cover')) for s in semantics): continue
+            objects=[span for span in semantics if span['kind']=='object_label']
+            if role=='body' and not text and objects and all(span.get('decorative') for span in objects):
+                role='scene_break' if any(image_placeholder(span.get('reading','')) in IMAGE_BREAKS for span in objects) else 'hidden'
+                if len(objects)==1:image_resource=objects[0].get('image_resource')
+            if not text and not issue and not any(s['kind']=='object_label' and (s.get('reading') or s.get('cover') or s.get('decorative')) for s in semantics): continue
             if role=='heading': chapter=text
             links=notes.links_for(path,semantics)
             for a in node.find_all('a',href=True):
@@ -475,6 +494,16 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 if not text and not issue and not any(cell['spans'] for cell in cells):
                     continue
             loc={'format':'epub','occurrence':occurrence,'path':path,'anchor':node.get('id'),'element':idx,'dom_rank':ranks[id(node)],'base_text_length':len(base_text)}
+            if role in ('body','heading','caption','figure') and (section:=reference_section(node,ranks[id(node)],regions)):
+                loc['reference_classification']=section
+            if objects and text and any(span.get('decorative') and span['source_start']==0
+                    and image_placeholder(span.get('reading','')) in IMAGE_BREAKS for span in objects):
+                loc['decorative_divider_before']=True
+            breaks=sorted({span['source_start'] for span in objects if span.get('decorative')
+                           and image_placeholder(span.get('reading','')) in IMAGE_BREAKS})
+            if breaks and text:loc['decorative_divider_offsets']=breaks
+            if (objects or image_resource) and any(hidden(a) for a in [node,*node.parents]):
+                loc['image_hidden']=True
             identity_spans=[{k:v for k,v in s.items() if s['kind']!='ruby' or k not in ('base','pronunciation')}
                             for s in semantics if s['kind'] not in AUDIT_SPANS]
             if identity_spans:
@@ -560,6 +589,8 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 elif text=='[Illustration]': role='placeholder'
                 anchor=next((a.get('id') for a in ancestors if hasattr(a,'get') and a.get('id')),None)
                 loc={'format':'epub','occurrence':occurrence,'path':path,'anchor':anchor,'text_node_rank':first_rank,'exact':raw}
+                if role=='body' and (section:=reference_section(container,first_rank,regions)):
+                    loc['reference_classification']=section
                 b=block(text,loc,role,initial_chapter,['Independent DOM text-occurrence coverage audit','Recovered inline leaves with original whitespace'])
                 if role=='body' and id(container) in grouped:
                     loc['heading_group'] = grouped[id(container)]
@@ -680,9 +711,11 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 if len(main)==1:link['destination']=main[0]
                 else:link.pop('destination',None)
     out.extend(auxiliary)
+    repeated_image_dividers(out)
     for path,parsed in soups.items():
         warnings.extend(path+': '+warning for warning in vars(parsed).get('_audiobook_css_warnings',[]))
     if nav_records:inventory.append({'kind':'navigation','entries':nav_records,'purpose':'Chapter view only; primary source order remains the spine occurrence order.'})
+    if landmarks:inventory.append({'kind':'landmarks','entries':landmarks,'purpose':'Authored optional-reference section boundaries; original content remains in the companion.'})
     if fonts:inventory.append({'kind':'font_obfuscation','resources':sorted(fonts),'disposition':'Font bytes retained in the original EPUB; narration uses the text resources.'})
     if any(b.role=='placeholder' for b in out):warnings.append('This source edition contains illustration placeholders; no visual relationship is inferred from them.')
     return Document(title[0] if title else 'Book','epub',digest(data) if isinstance(data,bytes) else filehash(data),out,lang[0] if lang else 'en',inventory=inventory,warnings=warnings,metadata=metadata)
@@ -985,7 +1018,7 @@ def inspect(path:Path)->Document:
     return inspect_source(path)
 
 
-IMPORT_REVISION='import-64'
+IMPORT_REVISION='import-65'
 def cached_inspect(path:Path,cache:Path)->Document:
     from .intake import inspect_source
 

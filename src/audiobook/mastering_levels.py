@@ -1,4 +1,5 @@
 """Calibrate voices, then regulate source-owned delivery in measured loudness."""
+from . import scratch as runtime_scratch
 from collections import defaultdict
 from pathlib import Path
 from statistics import median
@@ -446,9 +447,9 @@ def verify_decoded(book, segments, edits, programme_gain):
 
     records = []
     shared_mix = []
-    with tempfile.TemporaryFile() as log, subprocess.Popen(
+    with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as log, subprocess.Popen(
             ['ffmpeg','-nostdin','-hide_banner','-v','error','-i',str(book),'-map','0:a:0',
-             '-ar',str(RATE),'-ac','1','-f','s16le','pipe:1'],stdout=subprocess.PIPE,stderr=log) as decoder:
+             '-ar',str(RATE),'-ac','1','-f','s16le','pipe:1'],stdout=subprocess.PIPE,stderr=log, env=runtime_scratch.environment()) as decoder:
         position = 0
         def transfer(count,destination=None):
             nonlocal position
@@ -470,7 +471,7 @@ def verify_decoded(book, segments, edits, programme_gain):
                 edit = edits.get(uid,{})
                 transfer(segment['start_sample']-position)
                 samples = segment['end_sample']-segment['start_sample']
-                with tempfile.TemporaryFile() as speech:
+                with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as speech:
                     transfer(samples,speech)
                     if 'input_speech_lufs' not in edit:
                         continue

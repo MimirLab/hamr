@@ -170,7 +170,11 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
     spellings = title_spellings({'document':asdict(document)})
     competing = [title_spellings({'document':asdict(fixture(extra))})
                  for extra in ('<p>Dusk-Mantle Warden.</p>','<p>He saw the Dusk Mantle.</p>')]
-    for mode in ({}, {'full_cast':True}):
+    # Study includes the contents-page copy so both spelling sites are tested;
+    # listen mode retains only the narrative chapter title.
+    assert len([unit for unit in plan(document)['utterances']
+                if 'Duskmantle Warden, part six' in unit['text']])==1
+    for mode in ({'mode':'study'}, {'mode':'study','full_cast':True}):
         units = plan(document,mode)['utterances']
         titles = [unit for unit in units if unit['text'] in (
             'Duskmantle Warden, part six','Chapter nine. Duskmantle Warden, part six')]

@@ -1,4 +1,5 @@
 """Run under the existing local faster-whisper environment."""
+import os
 import json
 import subprocess
 import sys
@@ -12,7 +13,7 @@ def main():
     pcm = subprocess.run([
         'ffmpeg','-v','error','-f','s16le','-ar','24000','-ac','1','-i',request['pcm'],
         '-ar','16000','-ac','1','-f','f32le','pipe:1',
-    ], stdin=subprocess.DEVNULL, capture_output=True, check=True).stdout
+    ], stdin=subprocess.DEVNULL, capture_output=True, check=True, env=dict(os.environ)).stdout
     audio = np.frombuffer(pcm,dtype='<f4')
     model = WhisperModel(request['model'],device='cpu',compute_type='int8',cpu_threads=3,local_files_only=True)
     segments, _ = model.transcribe(audio,language='en',beam_size=5,initial_prompt=None,

@@ -1,4 +1,5 @@
 """Isolated structural conversion for formats with a qualified native helper."""
+from . import scratch as runtime_scratch
 from contextlib import contextmanager
 from functools import lru_cache
 import os
@@ -42,7 +43,7 @@ def sandbox_prefix(binary):
 @lru_cache(maxsize=8)
 def probe_sandbox(binary, stamp):
     try:
-        result = subprocess.run([*sandbox_prefix(binary),'--','/usr/bin/true'],env=SANDBOX_ENV,
+        result = subprocess.run([*sandbox_prefix(binary),'--','/usr/bin/true'],env=runtime_scratch.environment(SANDBOX_ENV),
                                 stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE,
                                 timeout=5)
     except (OSError,subprocess.TimeoutExpired) as error:
@@ -87,6 +88,7 @@ def converter_argv(path, work, binary, arguments, runtime=None):
     argv = [*sandbox_prefix(sandbox),'--dir','/input',
             '--ro-bind',str(path),'/input/'+path.name,'--bind',str(work),'/work',
             '--setenv','HOME','/work','--setenv','XDG_CONFIG_HOME','/work/config',
+            '--setenv','TMPDIR','/work','--setenv','TEMP','/work','--setenv','TMP','/work',
             '--setenv','XDG_CACHE_HOME','/work/cache','--setenv','QT_QPA_PLATFORM','offscreen',
             '--setenv','CALIBRE_CONFIG_DIRECTORY','/work/calibre','--chdir','/work']
     if runtime is not None:
@@ -101,7 +103,7 @@ def convert(path,work,binary,arguments,output,*,runtime=None,exit_errors=None):
     from .platform_support import spawn_owned,close_windows_job
 
     argv = converter_argv(path,work,binary,arguments,runtime)
-    with tempfile.TemporaryFile(dir=work) as log:
+    with tempfile.TemporaryFile(dir=runtime_scratch.directory(work)) as log:
         process,job = spawn_owned(argv,parent_death=True,env=SANDBOX_ENV,stdin=subprocess.DEVNULL,
                                   stdout=log,stderr=subprocess.STDOUT)
         try:
@@ -134,7 +136,7 @@ def legacy_document(path,source,builder,cache):
     binary = Path(tool).resolve()
     if not binary.is_relative_to('/usr'):
         raise Error('source_helper_unavailable','The detected LibreOffice is outside the supported system runtime.')
-    with tempfile.TemporaryDirectory(prefix='hamr-office-',dir=cache) as temporary:
+    with tempfile.TemporaryDirectory(prefix='hamr-office-',dir=runtime_scratch.directory(cache)) as temporary:
         work = Path(temporary)
         output = work/(path.stem+'.odt')
         args = ['-env:UserInstallation=file:///work/profile','--headless','--convert-to','odt:writer8',
@@ -167,7 +169,7 @@ def calibre_helper(cache, offline):
     if tool and Path(tool).resolve().is_relative_to('/usr'):
         candidate = Path(tool).resolve()
         try:
-            version = subprocess.check_output([str(candidate),'--version'],text=True,timeout=10)
+            version = subprocess.check_output([str(candidate),'--version'],text=True,timeout=10, env=runtime_scratch.environment())
         except (OSError,subprocess.SubprocessError):
             version = ''
         if re.search(r'\b'+re.escape(CALIBRE_VERSION)+r'\b',version):
@@ -239,7 +241,7 @@ def legacy_ebook(path,source,sha,cache):
     from .importers import epub
 
     binary, runtime = calibre_helper(cache,source.offline)
-    with tempfile.TemporaryDirectory(prefix='hamr-ebook-',dir=cache) as temporary:
+    with tempfile.TemporaryDirectory(prefix='hamr-ebook-',dir=runtime_scratch.directory(cache)) as temporary:
         work = Path(temporary)
         output = work/'book.epub'
         convert(path,work,binary,['/input/'+path.name,'/work/book.epub'],output,runtime=runtime)
@@ -279,7 +281,7 @@ def print_replica(stream,first_record,records,sha,cache):
     offset,length = int.from_bytes(header[12:16],'big'),int.from_bytes(header[16:20],'big')
     if text_size!=ends[-1]-start or offset<20 or length<8 or offset+length>text_size:
         raise Error('unreadable_replica','The embedded PDF range exceeds the Print Replica records.')
-    with tempfile.TemporaryDirectory(prefix='hamr-replica-',dir=cache) as folder:
+    with tempfile.TemporaryDirectory(prefix='hamr-replica-',dir=runtime_scratch.directory(cache)) as folder:
         extracted = Path(folder)/'edition.pdf'
         if length>shutil.disk_usage(folder).free:
             raise Error('disk_space','There is insufficient working space for the embedded PDF.')
@@ -364,7 +366,7 @@ def resident_mobi(path,source,sha,cache):
         tool = Path(installed)
     if tool.parent.name=='intake_resident' and filehash(tool)!=sha256:
         raise Error('asset_integrity','The shipped Kindle reader has changed.')
-    with tempfile.TemporaryDirectory(prefix='hamr-mobi-',dir=cache) as temporary:
+    with tempfile.TemporaryDirectory(prefix='hamr-mobi-',dir=runtime_scratch.directory(cache)) as temporary:
         work = Path(temporary)
         output = work/(path.stem+'.epub')
         if sys.platform=='linux' and shutil.which('bwrap'):
@@ -374,7 +376,7 @@ def resident_mobi(path,source,sha,cache):
         else:
             try:
                 process = subprocess.run([str(tool),'-e','-o',str(work),str(path)],timeout=120,
-                                         check=True,capture_output=True)
+                                         check=True,capture_output=True, env=runtime_scratch.environment())
             except (OSError,subprocess.SubprocessError) as exc:
                 raise Error('unreadable_mobi','The compact Kindle reader could not decode this variant.') from exc
             if not output.is_file():

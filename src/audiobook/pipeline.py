@@ -87,12 +87,15 @@ def corroborated(expected,first,second,protected=None,reference=None):
         sites['internal_gap']={tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,first)} & {
             tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,second)}
     if 'tail' in shared:
-        sites['tail'] = shared_cutoff(ref,a,b)
+        sites['tail'] = shared_cutoff(ref,a,b,source=expected)
     return {kind for kind in shared if sites.get(kind)}
 
 
-def shared_cutoff(expected,first,second):
+def shared_cutoff(expected,first,second,*,source=None):
     left,right = (qa.final_word_cut(expected,heard) for heard in (first,second))
+    if source is not None:
+        if left is None:left=qa.opening_boundary_cut(source,first)
+        if right is None:right=qa.opening_boundary_cut(source,second)
     if left is not None and right is not None and abs(left-right)<=2:
         return max(left,right),len(expected),()
     return None
@@ -438,7 +441,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                         ref = comparison_tokens(u['text'])
                         first_tokens,second_tokens = (
                             comparison_tokens(notation_observation(u['text'],text)) for text in (first,second))
-                        if cutoff:=shared_cutoff(ref,first_tokens,second_tokens):
+                        if cutoff:=shared_cutoff(ref,first_tokens,second_tokens,source=u['text']):
                             sites.add(cutoff)
                     if 'opening_loss' in shared:
                         if (not final or qa.OPENING_REVIEW not in row.get('flags',()) or row.get('observation_warnings')

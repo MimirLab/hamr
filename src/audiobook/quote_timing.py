@@ -1,4 +1,5 @@
 """Measure and verify direction within a single continuous speech take."""
+from . import scratch as runtime_scratch
 from dataclasses import asdict, dataclass
 from functools import lru_cache
 import json
@@ -589,7 +590,7 @@ def observe(recipe, path, receipt):
             pass
         request = {'pcm':str(path/'audio.pcm'),'model':model['path']}
         output = subprocess.check_output([recipe['python'],str(WORKER)],input=json.dumps(request).encode(),
-                                         stderr=subprocess.PIPE,timeout=180)
+                                         stderr=subprocess.PIPE,timeout=180, env=runtime_scratch.environment())
         found = []
         for row in json.loads(output):
             start, end = row['start'],row['end']

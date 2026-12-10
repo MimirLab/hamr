@@ -1,4 +1,5 @@
 """Choose shared-reply timing using the combined speech from the actual takes."""
+from . import scratch as runtime_scratch
 from functools import partial
 from pathlib import Path
 import subprocess
@@ -82,7 +83,7 @@ def prepare(store, job, takes, receipts, edits, edges, cache, *, rejected=None, 
         width = max(1,qa_cache.BATCH_SIZE//max(len(pending_group[-1]) for pending_group in pending))
         for first in range(0,len(pending),width):
             batch = pending[first:first+width]
-            with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:
+            with TemporaryDirectory(dir=runtime_scratch.directory(scratch if scratch.is_dir() else None)) as folder:
                 requests, subjects = [], []
                 for group,identity,expected,options in batch:
                     for offset in options:
@@ -130,7 +131,7 @@ def capture_decoded(book, ranges):
     end = ranges[-1][1]
     command = ['ffmpeg','-v','error','-nostdin','-i',str(book),'-map','0:a:0',
                '-af',f'atrim=end_sample={end}','-ar',str(RATE),'-ac','1','-f','s16le','pipe:1']
-    with TemporaryFile() as log, subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log) as decoder:
+    with TemporaryFile(dir=runtime_scratch.directory()) as log, subprocess.Popen(command,stdout=subprocess.PIPE,stderr=log, env=runtime_scratch.environment()) as decoder:
         position = 0
         try:
             for first,last,path in ranges:
@@ -162,7 +163,7 @@ def verify_decoded(store, job, book, rows, checks):
     groups = [group for group in cast_mix.groups(rows) if group[0].get(cast_mix.GROUP) in selected]
     scratch = store.path(job)/'scratch'
     rejected = {}
-    with TemporaryDirectory(dir=scratch if scratch.is_dir() else None) as folder:
+    with TemporaryDirectory(dir=runtime_scratch.directory(scratch if scratch.is_dir() else None)) as folder:
         ranges = [(min(unit['start_sample'] for unit in group), max(unit['end_sample'] for unit in group),
                    Path(folder)/f'{index}.pcm') for index,group in enumerate(groups)]
         try:

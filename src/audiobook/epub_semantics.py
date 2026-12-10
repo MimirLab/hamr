@@ -7,6 +7,11 @@ from .source_math import MATH_SPANS, mathml, speak as speak_math
 EMBEDDED = ('audio', 'canvas', 'embed', 'iframe', 'object', 'video')
 NON_TEXT = (Comment, Declaration, Doctype, ProcessingInstruction)
 HEADING_TAGS=('h1','h2','h3','h4','h5','h6')
+IMAGE_PLACEHOLDERS = {'image','images','picture','pictures','photo','photos','photograph','photographs',
+                      'figure','figures','ornament','decoration','decorative image','divider','separator',
+                      'page break','section break','scene break','chapter break','line break','spacer','blank'}
+IMAGE_BREAKS = {'page break','section break','scene break','chapter break','line break',
+                'ornament','divider','separator'}
 HEADING_ORDINAL='heading_ordinal'
 LETTER_SIGNOFF='letter_signoff'
 AUDIT_SPANS={'hyperlink','title_style','emphasis','display_case','font_style','math_script','math_vector',
@@ -190,23 +195,101 @@ def accessible_label(node):
     if node.get('aria-labelledby'):
         labels=[root.find(id=identifier) for identifier in node['aria-labelledby'].split()]
         if all(n is not None for n in labels):return ' '.join(n.get_text(' ',strip=True) for n in labels)
-    if node.get('alt'):return node['alt'].strip()
+    if node.get('alt'):
+        if (node.name in ('img','image') and image_placeholder(node['alt']) in IMAGE_PLACEHOLDERS
+                and node.get('title')):return node['title'].strip()
+        return node['alt'].strip()
     if node.name=='svg':
         title=node.find('title',recursive=False)
         if title:return title.get_text(' ',strip=True)
     return ''
 
 
+def image_placeholder(label):
+    return re.sub(r'[\s_-]+',' ',label.casefold()).strip(' .:')
+
+
 def decorative_image(node):
-    """Identify an explicit null text alternative on an otherwise unnamed image."""
-    if node.name not in ('img','image') or node.get('alt')!='':
+    """Discard null and publisher-placeholder alternatives, not descriptions."""
+    alt = node.get('alt')
+    if node.name not in ('img','image') or alt is None or (alt.strip() and image_placeholder(alt) not in IMAGE_PLACEHOLDERS):
         return False
+    if alt.strip():
+        return image_placeholder(accessible_label(node)) in IMAGE_PLACEHOLDERS
     if node.get('role') not in (None,'','none','presentation'):
         return False
     if any(node.get(attr) for attr in ('title','aria-label','aria-labelledby','aria-describedby','aria-details','longdesc')):
         return False
     link=node.find_parent(['a','button'])
     return link is None or bool(link.get_text(' ',strip=True) or accessible_label(link))
+
+
+def image_descriptions(block):
+    descriptions = [span for span in block.locator.get('inline_semantics',())
+                    if span['kind']=='object_label' and isinstance(span.get('image_resource'),str)]
+    resource = block.locator.get('image_resource')
+    if isinstance(resource,str) and not any(s['image_resource']==resource for s in descriptions):
+        descriptions.append({'image_resource':resource,'reading':block.source,
+                             'decorative':block.role in ('hidden','cover','scene_break')})
+    return descriptions
+
+
+def repeated_image_dividers(blocks):
+    """Use repeated standalone unnamed assets between prose, never repeated maps."""
+    from collections import defaultdict
+
+    candidates = defaultdict(list)
+    for index,block in enumerate(blocks[1:-1],1):
+        if block.role not in ('figure','hidden','body','scene_break') or block.locator.get('image_hidden'):
+            continue
+        images = image_descriptions(block)
+        resources = {image['image_resource'] for image in images}
+        if len(resources)!=1 or (block.role=='body' and block.source.strip()):
+            continue
+        if any(label and image_placeholder(label) not in IMAGE_PLACEHOLDERS
+               for image in images if (label:=image.get('reading','')).strip()):
+            continue
+        if not all(neighbor.role=='body' and neighbor.source.strip()
+                   for neighbor in (blocks[index-1],blocks[index+1])):
+            continue
+        candidates[next(iter(resources))].append(block)
+    for resource,occurrences in candidates.items():
+        if len(occurrences)<3:
+            continue
+        for block in occurrences:
+            block.role='scene_break';block.issue=None
+            block.locator['repeated_image_divider']=resource
+            for span in block.locator.get('inline_semantics',()):
+                if span['kind']=='object_label' and span.get('image_resource')==resource:
+                    span.update(decorative=True,issue=None)
+            block.evidence.append('Repeated unnamed image resource between prose paragraphs')
+
+
+def silenced_image_resources(document, policy):
+    from .core import Error
+
+    resources=policy.get('silenced_images',[])
+    known={image['image_resource'] for block in document.blocks for image in image_descriptions(block)}
+    if (not isinstance(resources,list) or any(not isinstance(value,str) for value in resources)
+            or len(resources)!=len(set(resources)) or set(resources)-known):
+        raise Error('document_policy_images','Silenced images must name distinct image resources from this source.')
+    return set(resources)
+
+
+def with_silenced_images(block, resources):
+    from dataclasses import replace
+
+    if not resources or not any(image['image_resource'] in resources for image in image_descriptions(block)):
+        return block
+    spans=[{**span,'decorative':True,'issue':None}
+           if span['kind']=='object_label' and span.get('image_resource') in resources else span
+           for span in block.locator.get('inline_semantics',())]
+    issue=block.issue
+    if issue in ('Image has no authored description; verify whether it carries essential content.',
+                 'Image or SVG has no authored accessible description; verify its essential content.'):
+        issue=uncertainty(spans)
+    role='hidden' if block.role=='figure' and block.locator.get('image_resource') in resources else block.role
+    return replace(block,role=role,issue=issue,locator={**block.locator,'inline_semantics':spans})
 
 
 def table_headers(rows, identifiers):
@@ -411,7 +494,7 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         label=accessible_label(n);href=n.get('src') or n.get('xlink:href') or n.get('href')
         asset=resolve_asset(href) if href and resolve_asset else None
         cover=asset in cover_assets if asset else False
-        decorative=decorative_image(n) and not label
+        decorative=decorative_image(n)
         # A wrapper around an image delegates to that image if no label exists.
         if n.name=='svg' and not label and n.find(['img','image']):return
         spans.append({'source_start':start,'source_end':position,'kind':'object_label','source':'',

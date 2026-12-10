@@ -1,6 +1,7 @@
 """Isolated full-take Fluid CPU worker. No prompt, VAD or clean-mode graph."""
 import hashlib
 from importlib.metadata import version
+import os
 import json
 from pathlib import Path
 import subprocess
@@ -19,7 +20,7 @@ def read_take(request, ffmpeg, model):
         raise ValueError('PCM did not match the supplied take')
     raw = subprocess.run([ffmpeg,'-v','error','-f','s16le','-ar','24000','-ac','1','-i','pipe:0',
                           '-ar','16000','-f','f32le','pipe:1'],input=pcm,stdout=subprocess.PIPE,
-                         stderr=subprocess.PIPE,check=True,timeout=30).stdout
+                         stderr=subprocess.PIPE,check=True,timeout=30, env=dict(os.environ)).stdout
     audio = np.frombuffer(raw,dtype='<f4')
     if abs(len(audio)-round(request['samples']*2/3))>1:
         raise ValueError('Resampled audio length differs from the requested take')

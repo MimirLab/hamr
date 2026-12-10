@@ -101,6 +101,8 @@ def detached_flags():
 
 def spawn_owned(args, *, parent_death=False, **kwargs):
     """Start a worker and return its Windows containment handle, if applicable."""
+    from .scratch import environment
+    kwargs['env']=environment(kwargs.get('env'))
     if os.name == 'nt':
         process = subprocess.Popen(args, creationflags=subprocess.CREATE_NO_WINDOW, **kwargs)
         try:

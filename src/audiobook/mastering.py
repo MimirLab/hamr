@@ -1,4 +1,5 @@
 """Streaming programme gain and performance-aware take diagnostics."""
+from . import scratch as runtime_scratch
 from collections import defaultdict
 import json
 import math
@@ -45,9 +46,9 @@ def rendered_pcm(takes):
 
 def run_audio(args, chunks=None, *, error_code, message, action=""):
     """Spool diagnostics to disk so FFmpeg can consume a large pipe without deadlock."""
-    with tempfile.TemporaryFile() as log:
+    with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as log:
         with subprocess.Popen(args, stdin=subprocess.PIPE if chunks is not None else subprocess.DEVNULL,
-                              stdout=subprocess.DEVNULL, stderr=log) as process:
+                              stdout=subprocess.DEVNULL, stderr=log, env=runtime_scratch.environment()) as process:
             try:
                 if chunks is not None:
                     try:

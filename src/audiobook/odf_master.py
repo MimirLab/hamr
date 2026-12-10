@@ -1,5 +1,6 @@
 """Read and preserve the ordered local sections of a Writer master document."""
 
+from . import scratch as runtime_scratch
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import replace
@@ -116,10 +117,10 @@ class ArchivedDocuments:
             if source.seekable():
                 yield source,member
                 return
-            remaining = shutil.disk_usage(tempfile.gettempdir()).free
+            remaining = shutil.disk_usage(runtime_scratch.directory()).free
             if member.size is not None and member.size>remaining:
                 raise Error('disk_space',f'Cannot open the Writer member {name!r} in temporary storage.')
-            with tempfile.TemporaryFile() as staged:
+            with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as staged:
                 while chunk:=source.read(CHUNK):
                     remaining -= len(chunk)
                     if remaining<0:

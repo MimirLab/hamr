@@ -1,4 +1,5 @@
 from __future__ import annotations
+from .scratch import job_scope
 import re,time,unicodedata
 from difflib import SequenceMatcher
 from .core import Error,loadjson,writejson,key,check_revision
@@ -46,11 +47,27 @@ def missing_final_clause(expected,observed):
 def missing_final_words(expected,observed):
     """Locate a close source prefix cut inside a sentence, not only at clauses.
 
-    At least four final words must be absent after twelve recovered words.
+    A short exact prefix or an authored opening boundary can identify a cutoff;
+    noisy prefix alignments still require twelve recovered words.
     A recovered authored ending or repeated ending abstains. Like other ASR
     findings this is a review lead; bounded retakes require a second observer.
     """
-    return final_word_cut(comparison_tokens(expected), comparison_tokens(observed)) is not None
+    heard=comparison_tokens(observed)
+    return (final_word_cut(comparison_tokens(expected),heard) is not None
+            or opening_boundary_cut(expected,heard) is not None)
+
+
+def opening_boundary_cut(expected, heard):
+    """Bind a short exact prefix to a printed opening quote or bracket."""
+    reference=comparison_tokens(expected)
+    if len(heard)<4 or len(heard)>=len(reference) or reference[:len(heard)]!=heard:
+        return None
+    closing={'“':'”','‘':'’','"':'"',"'":"'",'(':')','[':']'}
+    for match in re.finditer(r'''(?<!\w)[“‘"'(\[]''',expected):
+        start=len(comparison_tokens(expected[:match.start()]))
+        if start<=len(heard)<=start+2 and closing[match[0]] in expected[match.end():]:
+            return len(heard)
+    return None
 
 
 def missing_short_final_word(expected, observed):
@@ -63,9 +80,13 @@ def missing_short_final_word(expected, observed):
 
 def final_word_cut(reference, heard):
     """Locate a recovered prefix even with up to two stray words at the cutoff."""
-    if len(heard)<12 or len(reference)-len(heard)<4:
+    if len(heard)<6 or len(reference)-len(heard)<4:
         return None
     if distance(reference[-6:], heard[-6:])<5:
+        return None
+    if reference[:len(heard)]==heard:
+        return len(heard)
+    if len(heard)<12:
         return None
     matches = []
     for noise in range(min(2,len(heard)-12)+1):
@@ -102,6 +123,18 @@ def content_gaps(expected,observed):
         if (left[0]==right[0]=='equal' and left[2]-left[1]>=INTERNAL_GAP_ANCHOR
                 and right[2]-right[1]>=INTERNAL_GAP_ANCHOR):
             gaps.append({'expected_token_range':[a,b],'observed_token_range':[c,d]})
+    # Printed parentheses supply additional boundary evidence for a short
+    # internal omission; both surrounding source phrases must survive exactly.
+    for match in re.finditer(r'\([^()]*\)|\[[^\[\]]*\]',expected):
+        start=len(comparison_tokens(expected[:match.start()]))
+        end=start+len(comparison_tokens(match[0]))
+        exact=hyp==ref[:start]+ref[end:]
+        short_subject=(start==2 and len(ref)-end>=8 and len(hyp)==len(ref)-(end-start)
+                       and distance(ref[:start],hyp[:start])<=1 and hyp[start:]==ref[end:])
+        if (start>=2 and len(ref)-end>=3 and 2<=end-start<=12
+                and (exact or short_subject)
+                and not any(gap['expected_token_range']==[start,end] for gap in gaps)):
+            gaps.append({'expected_token_range':[start,end],'observed_token_range':[start,start]})
     return gaps
 
 
@@ -290,6 +323,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
     return identity
 
 
+@job_scope
 def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
@@ -618,46 +652,67 @@ def exact_take(identity,k,receipt):
         raise Error('review_changed','This recording changed since you opened the review. Reload and listen to the current take.')
 
 
+def _accept_review(store,j,utterance,reason,expected_take=None):
+    jid=j['id']
+    if j.get('audio_gate_checked_plan')!=j['plan']['plan_sha256']: raise Error('review_changed','The plan changed since the last complete required QA pass.',command(store.root,'qa',jid,'--all','--require-review'))
+    if j.get('speech_contract',1)>=2 and j.get('audio_gate_checked_comparison_policy')!=POLICY:raise Error('review_changed','The speech comparison policy changed since required QA.',command(store.root,'qa',jid,'--recheck'))
+    if expected_take is None and j.get('audio_gate_checked_takes')!=take_signature(store,j):
+        raise Error('review_changed','The physical takes changed since required QA.',
+                    command(store.root,'qa',jid,'--all','--require-review'))
+    u=next((u for u in j['plan']['utterances'] if u['id']==utterance),None)
+    review=next((r for r in j.get('audio_review',[]) if r['utterance']==utterance),None)
+    if not u or not review: raise Error('unknown_review','No pending speech review for that utterance.')
+    k=clip_key(u,j)
+    receipt=valid_take(store,j,u,k)
+    if k!=review['clip_key'] or not receipt or review.get('pcm_sha256')!=receipt['sha256']: raise Error('review_changed','The reviewed take changed; run QA on the current plan before accepting it.')
+    exact_take(expected_take,k,receipt)
+    take=(k,receipt['sha256'])
+    reading=reading_identity(j,u)
+    remaining=[r for r in j['audio_review'] if (r['clip_key'],r.get('pcm_sha256'))!=take
+               or r.get('reading_sha256',reading)!=reading]
+    # Browser decisions validate their one recording. Recheck the full set
+    # before the last decision opens the publication gate.
+    if not j.get('audio_gate_checked_takes') or (expected_take is not None and not remaining
+            and j['audio_gate_checked_takes']!=take_signature(store,j)):
+        raise Error('review_changed','The physical takes changed since required QA.',
+                    command(store.root,'qa',jid,'--all','--require-review'))
+    j.setdefault('audio_acceptances',[]).append({'utterance':utterance,'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'reason':reason,'at':time.time()})
+    for finding in j.get('listening_findings',[]):
+        if finding['status']!='open':
+            continue
+        scope=finding.get('reading_sha256')
+        if (scope==reading if scope else (finding['clip_key'],finding['pcm_sha256'])==take):
+            finding.update(status='accepted',resolution=reason,resolved_at=time.time())
+    j['audio_review']=remaining
+    if not j['audio_review']:
+        j['audio_gate_approved_plan']=j['plan']['plan_sha256']; j['error']=None
+        j['audio_gate_approved_takes']=j['audio_gate_checked_takes']
+        j['audio_gate_approved_comparison_policy']=POLICY
+        j['status']='needs_review' if j['plan']['issues'] else ('ready' if verify_publication(final_path(j),j) else 'queued')
+
+
 def accept(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,include_summary=True):
     if not reason.strip(): raise Error('review_reason','Record what you checked before accepting a speech reading.')
     with store.lock():
         j=store.get(jid)
         check_revision(j,expect_revision)
-        if j.get('audio_gate_checked_plan')!=j['plan']['plan_sha256']: raise Error('review_changed','The plan changed since the last complete required QA pass.',command(store.root,'qa',jid,'--all','--require-review'))
-        if j.get('speech_contract',1)>=2 and j.get('audio_gate_checked_comparison_policy')!=POLICY:raise Error('review_changed','The speech comparison policy changed since required QA.',command(store.root,'qa',jid,'--recheck'))
-        if expected_take is None and j.get('audio_gate_checked_takes')!=take_signature(store,j):
-            raise Error('review_changed','The physical takes changed since required QA.',
-                        command(store.root,'qa',jid,'--all','--require-review'))
-        u=next((u for u in j['plan']['utterances'] if u['id']==utterance),None)
-        review=next((r for r in j.get('audio_review',[]) if r['utterance']==utterance),None)
-        if not u or not review: raise Error('unknown_review','No pending speech review for that utterance.')
-        k=clip_key(u,j)
-        receipt=valid_take(store,j,u,k)
-        if k!=review['clip_key'] or not receipt or review.get('pcm_sha256')!=receipt['sha256']: raise Error('review_changed','The reviewed take changed; run QA on the current plan before accepting it.')
-        exact_take(expected_take,k,receipt)
-        take=(k,receipt['sha256'])
-        reading=reading_identity(j,u)
-        remaining=[r for r in j['audio_review'] if (r['clip_key'],r.get('pcm_sha256'))!=take
-                   or r.get('reading_sha256',reading)!=reading]
-        # Browser decisions validate their one recording. Recheck the full set
-        # before the last decision opens the publication gate.
-        if not j.get('audio_gate_checked_takes') or (expected_take is not None and not remaining
-                and j['audio_gate_checked_takes']!=take_signature(store,j)):
-            raise Error('review_changed','The physical takes changed since required QA.',
-                        command(store.root,'qa',jid,'--all','--require-review'))
-        j.setdefault('audio_acceptances',[]).append({'utterance':utterance,'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'reason':reason,'at':time.time()})
-        for finding in j.get('listening_findings',[]):
-            if finding['status']!='open':
-                continue
-            scope=finding.get('reading_sha256')
-            if (scope==reading if scope else (finding['clip_key'],finding['pcm_sha256'])==take):
-                finding.update(status='accepted',resolution=reason,resolved_at=time.time())
-        j['audio_review']=remaining
-        if not j['audio_review']:
-            j['audio_gate_approved_plan']=j['plan']['plan_sha256']; j['error']=None
-            j['audio_gate_approved_takes']=j['audio_gate_checked_takes']
-            j['audio_gate_approved_comparison_policy']=POLICY
-            j['status']='needs_review' if j['plan']['issues'] else ('ready' if verify_publication(final_path(j),j) else 'queued')
+        _accept_review(store,j,utterance,reason,expected_take)
+        store.save(j)
+        return summary(store,j) if include_summary else None
+
+
+def accept_group(store,jid,group,reason,*,expect_revision=None,include_summary=True):
+    """Accept a sampled exact mismatch group as one atomic review transaction."""
+    from .speech_review import snapshot
+    if not reason.strip(): raise Error('review_reason','Record which samples you listened to and checked.')
+    if expect_revision is None: raise Error('review_changed','Give the revision from the current grouped review.')
+    with store.lock():
+        j=store.get(jid)
+        check_revision(j,expect_revision)
+        selected=next((row for row in snapshot(store,j)['word_groups'] if row['id']==group),None)
+        if selected is None: raise Error('review_changed','This mismatch group changed. Reload the review and check its current recordings.')
+        for member in selected['members']:
+            _accept_review(store,j,member['utterance'],reason,(member['clip_key'],member['pcm_sha256']))
         store.save(j)
         return summary(store,j) if include_summary else None
 

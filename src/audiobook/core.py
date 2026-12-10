@@ -1,4 +1,5 @@
 from __future__ import annotations
+from . import scratch as runtime_scratch
 import contextlib,hashlib,json,os,sqlite3,stat,subprocess,tempfile,time
 from dataclasses import dataclass,asdict,field
 from pathlib import Path
@@ -61,14 +62,17 @@ def require_matching_cli(cli:Path):
     """Qualification scripts must check the installed app before opening state."""
     from . import __version__
     try:
-        result=subprocess.run([str(cli),'--version'],capture_output=True,text=True,timeout=20)
+        result=subprocess.run([str(cli),'--version'],capture_output=True,text=True,timeout=20, env=runtime_scratch.environment())
     except (OSError,subprocess.SubprocessError) as exc:
         raise Error('application_version','Could not verify the installed hamr version before opening state.') from exc
     if result.returncode or result.stdout.strip()!=__version__:
         raise Error('application_version',f'Qualification code requires hamr {__version__}; install the matching wheel before opening state.')
     return __version__
 
+@runtime_scratch.command
 def run(args,**kwargs):
+    from .scratch import environment
+    kwargs['env']=environment(kwargs.get('env'))
     try: return subprocess.run([str(x) for x in args],check=True,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,**kwargs)
     except FileNotFoundError as e: raise Error('missing_dependency',f'Missing executable: {args[0]}',f'Install {args[0]} in user space, then run hamr doctor.') from e
     except subprocess.CalledProcessError as e: raise Error('subprocess_failed',f'{Path(str(args[0])).name} exited {e.returncode}', 'Check dependency/device availability and resume the job.') from e
@@ -132,6 +136,9 @@ class Store:
             p=self.root/part
             if p.is_symlink() or p.is_junction(): raise Error('unsafe_path','App directory cannot be a symlink or junction.')
             p.mkdir(exist_ok=True,mode=0o700)
+        from .scratch import sweep,use_state
+        sweep(self.root)
+        use_state(self.root)
         self.db=sqlite3.connect(self.root/'state.sqlite',timeout=10)
         version=self.db.execute('PRAGMA user_version').fetchone()[0]
         if version>SCHEMA:

@@ -41,3 +41,34 @@ def test_adapter_rejects_unbounded_parallel_before_startup(parallel):
 def test_adapter_rejects_concurrent_cpu_text_encoder():
     engine=Engine.__new__(Engine);engine.identity={'settings':{'parallel':3,'text_encoder':'cpu'}}
     with pytest.raises(Error,match='not qualified'):engine.__enter__()
+
+
+def test_legacy_113_second_clone_gets_an_actionable_reference_limit(tmp_path):
+    import wave
+    reference=tmp_path/'legacy-reference.wav'
+    with wave.open(str(reference),'wb') as output:
+        output.setparams((1,2,24000,0,'NONE','not compressed'))
+        output.writeframes(bytes(113*24000*2))
+    engine=Engine.__new__(Engine)
+    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),
+           'transcript':'A legacy imported reference.'}
+    with pytest.raises(Error) as error:
+        engine.speech('The keeper said: “I can continue.”',voice)
+    assert error.value.code=='voice_reference_size'
+    assert '2–30 seconds' in error.value.action
+
+
+@pytest.mark.parametrize('seconds',[31,60,113])
+def test_low_rate_legacy_reference_cannot_evade_the_duration_limit(tmp_path,seconds):
+    import wave
+    reference=tmp_path/'low-rate-reference.wav'
+    with wave.open(str(reference),'wb') as output:
+        output.setparams((1,2,8000,0,'NONE','not compressed'))
+        output.writeframes(bytes(seconds*8000*2))
+    engine=Engine.__new__(Engine)
+    voice={'reference':str(reference),'reference_sha256':digest(reference.read_bytes()),
+           'transcript':'A legacy imported reference.'}
+    with pytest.raises(Error) as error:
+        engine.speech('The keeper said: “I can continue.”',voice)
+    assert error.value.code=='reference_duration'
+    assert '2–30 seconds' in error.value.action

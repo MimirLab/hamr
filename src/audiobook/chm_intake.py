@@ -1,5 +1,6 @@
 """Read a compiled HTML Help publication in its authored contents order."""
 
+from . import scratch as runtime_scratch
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
@@ -268,7 +269,7 @@ def chm(path,source,sha,cache,title):
         raise Error('asset_integrity','The shipped compiled-help reader has changed.')
     builder = DocumentBuilder('chm',title,sha)
     builder.doc.metadata['decoder'] = {'engine':'CHMLib 0.40a','binary_sha256':READER_SHA256}
-    with tempfile.TemporaryDirectory(prefix='hamr-chm-',dir=cache) as directory:
+    with tempfile.TemporaryDirectory(prefix='hamr-chm-',dir=runtime_scratch.directory(cache)) as directory:
         try:
             reader = Reader(path,Path(directory),binary,source.encoding)
             ordered_document(reader,builder,source.encoding)

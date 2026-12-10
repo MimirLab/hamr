@@ -1,4 +1,5 @@
 """Acquire the isolated, pinned official CUDA runtime without activating speech."""
+from . import scratch as runtime_scratch
 import json
 import os
 from pathlib import Path
@@ -45,7 +46,7 @@ def execute(command, log, environment, *, timeout):
     try:
         with log.open('a') as output:
             subprocess.run([str(a) for a in command], check=True, stdin=subprocess.DEVNULL,
-                           stdout=output, stderr=subprocess.STDOUT, env=environment, timeout=timeout)
+                           stdout=output, stderr=subprocess.STDOUT, env=runtime_scratch.environment(environment), timeout=timeout)
     except subprocess.TimeoutExpired as error:
         raise Error('cuda_setup_timeout', 'A CUDA installation step exceeded its time budget.',
                     f'Repeat setup to reuse verified assets. Details: {log}') from error
@@ -61,8 +62,8 @@ def source_checkout(target, runtime, cache, log, environment):
         cached = Path(cache)/'official-source' if cache else None
         if cached and (cached/'.git').is_dir():
             revision = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=cached,
-                                               text=True, timeout=30).strip()
-            changes = subprocess.check_output(['git', 'status', '--porcelain'], cwd=cached, timeout=30)
+                                               text=True, timeout=30, env=runtime_scratch.environment()).strip()
+            changes = subprocess.check_output(['git', 'status', '--porcelain'], cwd=cached, timeout=30, env=runtime_scratch.environment())
             if revision!=runtime['revision'] or changes:
                 raise Error('asset_integrity', 'Cached CUDA source differs from its pin.')
             execute(['git', 'clone', '--no-checkout', '--no-hardlinks', cached, target],
@@ -72,9 +73,9 @@ def source_checkout(target, runtime, cache, log, environment):
         else:
             execute(['git', 'init', target], log, environment, timeout=30)
     result = subprocess.run(['git', 'rev-parse', '--verify', 'HEAD'], cwd=target,
-                            capture_output=True, text=True, timeout=30)
+                            capture_output=True, text=True, timeout=30, env=runtime_scratch.environment())
     if not result.returncode:
-        changes = subprocess.check_output(['git', 'status', '--porcelain'], cwd=target, timeout=30)
+        changes = subprocess.check_output(['git', 'status', '--porcelain'], cwd=target, timeout=30, env=runtime_scratch.environment())
         if result.stdout.strip()!=runtime['revision'] or changes:
             raise Error('backend_changed', 'The pinned CUDA source checkout has changed.')
         return

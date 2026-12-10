@@ -1,4 +1,5 @@
 """The same intake path for plans, saved jobs, repairs and portable sources."""
+from . import scratch as runtime_scratch
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 import os
@@ -21,7 +22,7 @@ def materialized_member(path,kind,index,work):
     from .archive_intake import containers
     from .source_bundle import source_suffix
 
-    with containers(path,kind) as archive, tempfile.TemporaryDirectory(prefix='intake-member-',dir=work) as temp:
+    with containers(path,kind) as archive, tempfile.TemporaryDirectory(prefix='intake-member-',dir=runtime_scratch.directory(work)) as temp:
         entry = next((member for member in archive.members() if member.index==index),None)
         if entry is None:
             raise Error('source_member_missing', f'Archive member {index} is unavailable.')
@@ -273,6 +274,7 @@ def inspect_saved(path,source,cache=None,*,title=None):
     return doc
 
 
+@runtime_scratch.command
 def inspect_source(path,cache=None,**options):
     path = Path(path).absolute()
     if cache is None:
@@ -280,7 +282,7 @@ def inspect_source(path,cache=None,**options):
         if source.kind not in ('manifest','directory') and not (source.kind=='file' and source.route in DEPENDENCY_SOURCES):
             from .source_bundle import _local_source
             return inspect_saved(_local_source(path,options,source),source,title=path.stem)
-        with tempfile.TemporaryDirectory(prefix='hamr-source-') as temp:
+        with tempfile.TemporaryDirectory(prefix='hamr-source-', dir=runtime_scratch.directory()) as temp:
             return inspect_source(path,Path(temp),**options)
     cache.mkdir(exist_ok=True,parents=True)
     with preview(path,cache,**options) as (snapshot,source):

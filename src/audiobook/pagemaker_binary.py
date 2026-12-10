@@ -34,7 +34,11 @@ def read_stream(raw):
         raise Error('source_structure_size','The PageMaker publication exceeds the structured reader memory budget.',EXPORT)
     if not raw.startswith(COMPOUND):
         return raw
-    import olefile
+    try:
+        import olefile
+    except ModuleNotFoundError as exc:
+        raise Error('missing_dependency','The compound PageMaker reader needs the olefile package.',
+                    'From this checkout run uv sync --extra test, or reinstall the current Hamr wheel.') from exc
 
     try:
         with olefile.OleFileIO(BytesIO(raw),raise_defects=olefile.DEFECT_INCORRECT) as compound:

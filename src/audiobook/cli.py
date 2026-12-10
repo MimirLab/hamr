@@ -1,4 +1,5 @@
 from __future__ import annotations
+from . import scratch as runtime_scratch
 import argparse,json,os,signal,subprocess,sys,tempfile,time,wave
 from pathlib import Path
 from . import __version__
@@ -388,6 +389,7 @@ def parser():
     action.add_argument('--play',dest='play_utterance',metavar='PASSAGE',help='Play one committed recording with mpv')
     action.add_argument('--report',type=Path,help='Write the grouped report as Markdown, or JSON with a .json extension')
     action.add_argument('--accept',dest='accept_utterance');action.add_argument('--flag',dest='flag_utterance')
+    action.add_argument('--accept-group',metavar='GROUP',help='Accept every exact recording in a sampled repeated-word group')
     q.add_argument('--reason',help='Record what you checked or heard')
     q.add_argument('--kind',choices=('recording','planned_reading'),help='Type of finding with --flag')
     q.add_argument('--expect-pcm',metavar='SHA256',help='Save a decision only for the specified PCM checksum')
@@ -549,7 +551,9 @@ def main(argv=None):
             if hasattr(stream,'reconfigure'):
                 stream.reconfigure(encoding='utf-8')
     try:
-        return dispatch(argv)
+        from .scratch import command_scope
+        with command_scope():
+            return dispatch(argv)
     except BrokenPipeError:
         discard_closed_output()
         return 0
@@ -1032,8 +1036,9 @@ def dispatch(argv=None):
             if a.detach:
                 args=[sys.executable,'-m','hamr','--home',str(s.root),'worker']+(['--once'] if a.once else [])
                 from .platform_support import detached_flags
-                with (s.root/'runtime'/'worker.log').open('ab') as log:
-                    child=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,stderr=log,**detached_flags())
+                with runtime_scratch.detached_environment(s.root) as (env,workspace), (s.root/'runtime'/'worker.log').open('ab') as log:
+                    child=subprocess.Popen(args,stdin=subprocess.DEVNULL,stdout=log,stderr=log,**detached_flags(),env=env)
+                    runtime_scratch.handoff(workspace,child.pid)
                 emit({'schema_version':1,'pid':child.pid,'log':str(s.root/'runtime'/'worker.log'),'restart':f'hamr --home {s.root} worker --detach'},True)
             else:
                 with s.lock('queue-worker'):
@@ -1061,22 +1066,26 @@ def dispatch(argv=None):
                         time.sleep(2)
         elif a.command=='review':
             from . import qa, speech_review
-            if a.flag_utterance or a.accept_utterance:
+            if a.flag_utterance or a.accept_utterance or a.accept_group:
                 if not a.reason or a.kind and not a.flag_utterance:
                     raise Error('review_reason','Give a --reason for the decision. Use --kind with --flag.')
                 options={'expect_revision':a.expect_revision}
+                if a.accept_group and a.expect_pcm:
+                    raise Error('review_pcm','A group is bound to all its recording checksums; use its current group ID and --expect-revision.')
                 if a.expect_pcm:
                     import re
                     if not re.fullmatch('[a-f0-9]{64}',a.expect_pcm):
                         raise Error('review_pcm','Use the 64-character PCM checksum from the review or excerpt.')
                     options['expected_take']=(None,a.expect_pcm)
-                if a.flag_utterance:
+                if a.accept_group:
+                    result=qa.accept_group(s,a.job,a.accept_group,a.reason,**options)
+                elif a.flag_utterance:
                     result=qa.flag(s,a.job,a.flag_utterance,a.reason,kind=a.kind or 'recording',**options)
                 else:
                     result=qa.accept(s,a.job,a.accept_utterance,a.reason,**options)
                 emit(result,True)
             elif a.reason is not None or a.kind or a.expect_revision is not None or a.expect_pcm is not None:
-                raise Error('review_action','Use decision options with --accept or --flag.')
+                raise Error('review_action','Use decision options with --accept, --accept-group or --flag.')
             elif a.play_utterance:
                 result=speech_review.play(s,s.get(a.job),a.play_utterance)
                 if jm:
@@ -1183,10 +1192,10 @@ def dispatch(argv=None):
                     print(comparison['manifest'])
                 if a.play:
                     sys.stdout.flush()
-                    subprocess.run(['mpv','--no-video','--really-quiet',*[take['audio'] for take in comparison['takes']]],check=True)
+                    subprocess.run(['mpv','--no-video','--really-quiet',*[take['audio'] for take in comparison['takes']]],check=True, env=runtime_scratch.environment())
             elif a.play:
                 sys.stdout.flush()
-                subprocess.run(['mpv','--no-video',str(dest)],check=True)
+                subprocess.run(['mpv','--no-video',str(dest)],check=True, env=runtime_scratch.environment())
         elif a.command=='play':
             j=s.get(a.job); result=summary(s,j)
             if result['status']!='ready': raise Error('not_ready','Only a verified ready output can be played.','Resume or repair the job first.')

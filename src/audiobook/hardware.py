@@ -1,6 +1,7 @@
 """Read-only host observations and advisory backend choices; never activate a model."""
 from __future__ import annotations
 
+from . import scratch as runtime_scratch
 import csv
 import ctypes.util
 import io
@@ -34,7 +35,7 @@ BUDGETS = {
 
 def _command(args):
     try:
-        p = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False)
+        p = subprocess.run(args, capture_output=True, text=True, timeout=5, check=False, env=runtime_scratch.environment())
         return p.returncode, p.stdout, p.stderr
     except (OSError, subprocess.SubprocessError) as exc:
         return None, '', type(exc).__name__

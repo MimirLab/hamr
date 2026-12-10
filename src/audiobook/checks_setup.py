@@ -1,4 +1,5 @@
 """Install and select the offline speech checker independently of narration."""
+from . import scratch as runtime_scratch
 import os
 from pathlib import Path
 import platform
@@ -167,10 +168,10 @@ def provision(store, progress, cache=None, *, activate=True, asr_profile='auto')
             with log.open('w') as output:
                 version = sys.executable if sys.version_info[:2] == (3, 12) else '3.12'
                 subprocess.run(['uv', 'venv', '--allow-existing', '--python', version, env_dir],
-                               stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=600)
+                               stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT, check=True, timeout=600, env=runtime_scratch.environment())
                 subprocess.run(['uv', '--no-config', 'pip', 'sync', '--python', python, '--require-hashes',
                                 '--only-binary', ':all:', lock], stdin=subprocess.DEVNULL,
-                               stdout=output, stderr=subprocess.STDOUT, check=True, timeout=1200)
+                               stdout=output, stderr=subprocess.STDOUT, check=True, timeout=1200, env=runtime_scratch.environment())
         models = []
         for name, model in loadjson(ASSETS).items():
             target = root / f'{name}-{model["revision"][:12]}'
@@ -195,7 +196,7 @@ def provision(store, progress, cache=None, *, activate=True, asr_profile='auto')
         progress.stage('Checking that both speech recognition models load on CPU')
         with log.open('a') as output:
             subprocess.run([python, '-I', '-c', PROBE, *models], stdin=subprocess.DEVNULL,
-                           stdout=output, stderr=subprocess.STDOUT, check=True, timeout=120)
+                           stdout=output, stderr=subprocess.STDOUT, check=True, timeout=120, env=runtime_scratch.environment())
     except (OSError, subprocess.SubprocessError) as exc:
         raise Error('speech_checks_setup', 'Speech-check setup could not finish.',
                     f'Check the setup log at {log}, then repeat your original setup command.') from exc

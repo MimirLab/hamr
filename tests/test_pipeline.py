@@ -691,7 +691,9 @@ def test_bounded_pipeline_resumes_cached_work_and_observations_without_resetting
     assert len(state['runs'])==2 and state['remaining_unique_takes']==0
 
 
-@pytest.mark.parametrize(('reason','partial'),[('tail',False),('tail',True),('quantity',False),('negation',False)])
+@pytest.mark.parametrize(('reason','partial'),[
+    ('tail',False),('tail',True),('quantity',False),('negation',False),
+    ('quote_tail',False),('bracket_tail',False),('parenthetical',False)])
 def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path,monkeypatch,reason,partial):
     from audiobook import cast_reference, qa_cache
     from audiobook.core import key
@@ -703,6 +705,15 @@ def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path
         complete,heard = ('She counted eight birds near the bridge.','She counted nine birds near the bridge.')
     elif reason=='negation':
         complete,heard = ('She did not cross the narrow bridge.','She did cross the narrow bridge.')
+    elif reason=='quote_tail':
+        complete,heard=('He turned to the waiting porter and said: ‘Bring the basket back before the market closes.’',
+                        'He turned to the waiting porter and said')
+    elif reason=='bracket_tail':
+        complete,heard=('We slept in the room (our bedroom).','We slept in the room our')
+    elif reason=='parenthetical':
+        complete,heard=('They called him (a French Tommy) around the village.',
+                        'They called him around the village.')
+    expected_reason={'quote_tail':'tail','bracket_tail':'tail','parenthetical':'internal_gap'}.get(reason,reason)
     source = tmp_path/'book.md'
     source.write_text(complete+'\n\nThe pilot waited beside the stone steps.')
     store,job = prepared(tmp_path,source)
@@ -737,7 +748,7 @@ def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path
     result = pipeline.run(store,job['id'],Path('/unused'),primary,secondary,max_retakes=2,max_new_takes=0,resident=True)
     staged = store.get(job['id'])
     [repair] = staged['automatic_retakes']
-    assert repair['utterance']==passage['id'] and reason in repair['reasons']
+    assert repair['utterance']==passage['id'] and expected_reason in repair['reasons']
     assert repair['previous_clip']==clip and repair['previous_pcm_sha256']==original
     evidence = repair['word_disagreement']
     assert evidence['pcm_sha256']==original

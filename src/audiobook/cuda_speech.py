@@ -1,5 +1,6 @@
 """Pin the locally qualified official CUDA speech recipe and verify its receipts."""
 
+from . import scratch as runtime_scratch
 from pathlib import Path
 import platform
 import subprocess
@@ -70,7 +71,7 @@ def worker_environment(source, cache, environment):
 
 def environment_digest(python):
     packages = subprocess.check_output([str(python), '-Im', 'pip', 'freeze'], text=True,
-                                       timeout=ENVIRONMENT_CHECK_SECONDS)
+                                       timeout=ENVIRONMENT_CHECK_SECONDS, env=runtime_scratch.environment())
     return key(packages.splitlines())
 
 
@@ -100,12 +101,12 @@ def local_identity(directory):
     model = directory/'official-weights'
     python = directory/'python/bin/python'
     try:
-        revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=source, text=True, timeout=10).strip()
-        changes = subprocess.check_output(['git','status','--porcelain'], cwd=source, timeout=10)
+        revision = subprocess.check_output(['git','rev-parse','HEAD'], cwd=source, text=True, timeout=10, env=runtime_scratch.environment()).strip()
+        changes = subprocess.check_output(['git','status','--porcelain'], cwd=source, timeout=10, env=runtime_scratch.environment())
         if revision != runtime['revision'] or changes or loadjson(directory/'official-weights-verified.json') != package:
             raise ValueError('The local checkout or checkpoint is not the catalog pin.')
         subprocess.run([str(python),'-Im','pip','check'], check=True, capture_output=True,
-                       timeout=ENVIRONMENT_CHECK_SECONDS)
+                       timeout=ENVIRONMENT_CHECK_SECONDS, env=runtime_scratch.environment())
         result = {'adapter': ADAPTER, 'profile': PROFILE, 'runtime_revision': revision,
                   'binary': str(python), 'binary_sha256': filehash(python),
                   'model': str(model), 'model_sha256': key(package),

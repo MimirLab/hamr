@@ -2,6 +2,7 @@
 
 Broken/auxiliary targets remain inspectable. Prefix content and repeated source
 occurrences stay in the primary reading flow even if navigation omits them.
+Landmarks additionally identify optional reference sections, not spine order.
 """
 import copy
 import re
@@ -13,6 +14,83 @@ from .typed_readings import decimal
 
 CHAPTER_PART = re.compile(r'[ \t]+\(([IVXLCDM]+)\)[ \t]*$')
 CHAPTER_NUMBER = re.compile(r'([1-9][0-9]{0,2})\.(?=[^\S\n]+[^\W\d_])')
+NARRATIVE_SECTIONS={'foreword','preface','introduction','prologue','epilogue','afterword'}
+REFERENCE_SECTIONS={'copyright-page','copyright','toc','bibliography','index','colophon','imprint',
+                    'credits','acknowledgments','acknowledgements','backmatter','loi','lot'}
+REFERENCE_HEADINGS={
+    'copyright':'copyright-page','copyright page':'copyright-page','copyright notice':'copyright-page',
+    'contents':'toc','table of contents':'toc','bibliography':'bibliography','references':'bibliography',
+    'works cited':'bibliography','sources':'bibliography','sources and further reading':'bibliography',
+    'further reading':'bibliography','photo credits':'credits','photographic credits':'credits',
+    'photography credits':'credits','picture credits':'credits','image credits':'credits','credits':'credits',
+    'join our mailing list':'advertisement','sign up to our mailing list':'advertisement',
+    'sign up for our newsletter':'advertisement','newsletter':'advertisement',
+    'stay in touch':'advertisement','keep in touch':'advertisement',
+}
+
+
+def section_type(value):
+    values={token.removeprefix('doc-').removeprefix('z3998:') for token in value.split()}
+    for kind in (*sorted(NARRATIVE_SECTIONS),*sorted(REFERENCE_SECTIONS),'bodymatter'):
+        if kind in values:return kind
+    return None
+
+
+def reference_regions(body,ranks,landmarks):
+    """Bound explicit landmarks and conventional headings within this resource."""
+    from .epub_semantics import HEADING_TAGS
+
+    headings=body.find_all(HEADING_TAGS)
+    last=max(ranks.values(),default=-1)+1
+    regions=[]
+    def boundary(node):
+        start=ranks.get(id(node),-1)
+        if node.name in HEADING_TAGS:
+            end=next((ranks[id(h)] for h in headings if ranks[id(h)]>start and h.name<=node.name),last)
+        elif node is not body and node.name in ('section','article','aside','nav','div'):
+            end=max((ranks.get(id(n),start) for n in node.descendants),default=start)+1
+        else:end=last
+        return start,end
+    for heading in headings:
+        title=re.sub(r'[^a-z0-9]+',' ',heading.get_text(' ',strip=True).casefold().replace('&',' and ')).strip()
+        kind=REFERENCE_HEADINGS.get(title)
+        if not kind and (match:=re.match(r'^(foreword|preface|introduction|prologue|epilogue|afterword)\b',title)):
+            kind=match[1]
+        if kind:
+            start,end=boundary(heading)
+            regions.append({'start':start,'end':end,'section':kind,'basis':'Conventional EPUB section heading',
+                            'ancestors':{id(n) for n in [heading,*heading.parents]}})
+    for entry in landmarks:
+        kind=section_type(entry['type'])
+        target=body.find(id=entry['anchor']) if entry['anchor'] else body
+        if not kind or target is None:continue
+        start,end=boundary(target)
+        regions.append({'start':start,'end':end,'section':kind,'basis':'Authored EPUB landmark or package guide',
+                        'ancestors':{id(n) for n in [target,*target.parents]}})
+    return regions
+
+
+def reference_section(node,rank,regions):
+    """Keep explicit narrative sections while classifying optional lookup matter."""
+    typed=None
+    for ancestor in [node,*node.parents]:
+        if hasattr(ancestor,'get'):
+            typed=section_type(str(ancestor.get('epub:type',''))+' '+str(ancestor.get('role','')))
+            if typed:break
+    if typed in NARRATIVE_SECTIONS:return None
+    if typed and typed not in ('backmatter','bodymatter'):
+        return {'kind':'epub_reference_section','section':typed,'basis':'Explicit EPUB structural section type'}
+    candidates=[region for region in regions if region['start']<=rank<region['end']]
+    if candidates:
+        closest=min(candidates,key=lambda region:(region['end']-region['start'],-region['start']))
+        if (typed=='backmatter' and closest['section'] in NARRATIVE_SECTIONS
+                and id(ancestor) not in closest['ancestors']):
+            return {'kind':'epub_reference_section','section':typed,'basis':'Explicit EPUB back-matter type'}
+        if closest['section'] in NARRATIVE_SECTIONS or closest['section']=='bodymatter':return None
+        return {'kind':'epub_reference_section','section':closest['section'],'basis':closest['basis']}
+    if typed=='backmatter':
+        return {'kind':'epub_reference_section','section':typed,'basis':'Explicit EPUB back-matter type'}
+    return None
 
 
 def chapter_title_occurrences(document, eligible=None):

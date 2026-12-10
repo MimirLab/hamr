@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev185 — Keep listener preferences across recasts
+# hamr 0.4.9.dev186 — EPUB and speech-review reliability
+
+EPUB placeholders and repeated ornaments no longer become spoken image labels. Section breaks preserve pauses, meaningful descriptions remain reviewable, and a source-bound book policy can silence an individual image resource. EPUB landmarks, section types and conventional reference headings now feed the same companion policy as PDF references; narrative introductions remain spoken.
+
+The existing retry path recognizes shorter cutoffs at opening quotes or brackets and bounded missing parenthetical phrases. Speech comparison covers additional British/American spellings, compound splits and honorifics. Repeated short word disagreements have sampled bulk acceptance in browser review and the CLI, with atomic checks of the exact current recordings. Missing clauses, changed numbers and negation remain distinct. Existing audio needs `hamr qa JOB --recheck` to use the updated comparison policy.
+
+Commands, jobs and subprocesses use owned scratch storage and remove it on exit; startup sweeps dead-owner scratch. Stale format dependencies now name the missing package and the dependency-sync command. A suspicious one-character chapter-number suffix produces a hint without rewriting the source. Saved clone requests now check the WAV duration against the existing 30-second preparation limit, including low-rate files that could evade a byte guard. These repairs do not establish the cause of an unavailable user's original audio failures.
+
+## Previous update: keep listener preferences across recasts
 
 A character recast now carries earlier saved biography, direction and voice comments into the existing creative casting stages. Reviews retain their character, original event and recording bindings. Compatible preferences survive a later rejection: replacing an old-fashioned accent does not discard a request for a softer, clearer voice. Newer explicit changes still take precedence, and a chosen audition does not imply approval of every quality.
 

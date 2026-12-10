@@ -1,4 +1,5 @@
 """The installed CLI's checked path from a saved job to a playable book."""
+from . import scratch as runtime_scratch
 from pathlib import Path
 import shutil
 import subprocess
@@ -109,7 +110,7 @@ def play_output(result, start=0, *, quiet=False):
         if quiet:
             run(command)
         else:
-            subprocess.run(command, check=True)
+            subprocess.run(command, check=True, env=runtime_scratch.environment())
     except (Error, OSError, subprocess.SubprocessError) as exc:
         raise Error('playback_failed', f'mpv could not play the finished book at {path}.',
                     f'Check mpv and your audio device, then retry with hamr play {result["job"]}.') from exc

@@ -91,6 +91,8 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 
 ## What hamr can do
 
+EPUB listening skips publisher reference matter into the companion, preserves narrative introductions, and turns decorative image placeholders into silence or a section pause. Meaningful image descriptions remain readable and reviewable. Speech checks distinguish likely cutoffs from spelling differences and let you sample repeated word disagreements before accepting a whole group. [Reading and reviewing an EPUB](docs/USAGE.md#epub-listening-and-image-descriptions)
+
 ### A voice for each character
 
 Use `--full-cast` to give speaking roles individual voices while keeping a narrator for the prose. Hamr follows authored speaker labels and nearby cues, from “came the voice of Mira” to an action that connects two of her lines. Character dossiers show representative lines and voice descriptions. Open `hamr cast review JOB --serve` to listen to saved takes, change an actor or reassign an exact line, and see which recordings the edit will affect. [Cast a book](docs/CAST.md#a-cast-inside-one-book)

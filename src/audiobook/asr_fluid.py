@@ -1,4 +1,5 @@
 """Pinned Fluid CPU recognizer used for book verification and diagnostics."""
+from . import scratch as runtime_scratch
 from dataclasses import dataclass, field
 import json
 import math
@@ -132,7 +133,7 @@ def observe_many(recipe, clips, *, timestamps=False):
         request['timestamps'] = True
     try:
         result = subprocess.run([recipe.python,'-I',str(WORKER)],input=json.dumps(request).encode(),
-                                stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=max(180,30*len(clips)))
+                                stdout=subprocess.PIPE,stderr=subprocess.PIPE,check=True,timeout=max(180,30*len(clips)), env=runtime_scratch.environment())
         output = json.loads(result.stdout)
     except (OSError,subprocess.SubprocessError,ValueError) as exc:
         raise Error('asr_diagnostic_failed','Fluid could not decode the complete take on CPU.',
@@ -284,10 +285,10 @@ def provision(store, progress, cache=None, *, activate=True):
         with log.open('w') as output:
             version = sys.executable if sys.version_info[:2]==(3,12) else '3.12'
             subprocess.run(['uv','venv','--allow-existing','--python',version,runtime],stdin=subprocess.DEVNULL,
-                           stdout=output,stderr=subprocess.STDOUT,check=True,timeout=600)
+                           stdout=output,stderr=subprocess.STDOUT,check=True,timeout=600, env=runtime_scratch.environment())
             subprocess.run(['uv','--no-config','pip','sync','--python',python,'--require-hashes',
                             '--only-binary',':all:',LOCK],stdin=subprocess.DEVNULL,
-                           stdout=output,stderr=subprocess.STDOUT,check=True,timeout=1200)
+                           stdout=output,stderr=subprocess.STDOUT,check=True,timeout=1200, env=runtime_scratch.environment())
         for item in catalog['files']:
             filename = item['path']
             target = model/filename
@@ -305,11 +306,11 @@ def provision(store, progress, cache=None, *, activate=True):
             acquire(url,target,item['sha256'],item['bytes'],progress=progress,label=f'{PROFILE}/{filename}')
         progress.stage('Checking Fluid on a local speech sample')
         reference = ASSETS.parent/'cast_assets'/'nigel-thornberry'/'reference.wav'
-        with TemporaryDirectory(prefix='hamr-fluid-smoke-') as scratch:
+        with TemporaryDirectory(prefix='hamr-fluid-smoke-', dir=runtime_scratch.directory()) as scratch:
             pcm = Path(scratch)/'sample.pcm'
             subprocess.run(['ffmpeg','-v','error','-nostdin','-i',str(reference),'-t','4','-ac','1','-ar','24000',
                             '-f','s16le',str(pcm)],stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,
-                           stderr=subprocess.PIPE,check=True,timeout=30)
+                           stderr=subprocess.PIPE,check=True,timeout=30, env=runtime_scratch.environment())
             report = observe(setup,pcm,{'sha256':filehash(pcm),'samples':pcm.stat().st_size//2})
             if 'smashing' not in report['text'].casefold():
                 raise Error('asr_diagnostic_smoke','Fluid did not recognize the known speech in the local sample.')

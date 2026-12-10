@@ -37,6 +37,8 @@ Backend profiles choose model precision and execution hardware. A saved listenin
 
 Fresh installs use `~/.local/share/hamr` for jobs, models and cache. Prepend `--home PATH` before the command or set `HAMR_HOME` to use an isolated state directory on a local filesystem. Upgrades retain owned legacy state and pinned paths. Keep the installed environment fixed during rendering and upgrade at a stopped checkpoint.
 
+Commands and jobs use owned scratch storage under the selected state's `runtime/scratch/`, including child-process temporary files. Scratch is removed on success or failure; startup removes marked scratch whose owner has exited. Finished takes, job records and reusable assets are separate. A small or unwritable system `/tmp` does not choose Hamr's working storage. Disk budgets apply to the filesystem holding the relevant file.
+
 To upgrade an existing checkout, run the following from that checkout.
 
 ```sh
@@ -48,6 +50,32 @@ hamr setup --checks-only
 ```
 
 If you use the checkout directly, `git pull --ff-only` followed by `uv run hamr setup --checks-only` updates the checkout and installs its speech checker. Repeat your original book command afterward. Keep the same `--home` before the subcommand if you use custom state. The recovery command Hamr prints includes the exact state directory and keeps checkout commands in their checkout.
+
+## EPUB listening and image descriptions
+
+Listen mode sends EPUB copyright pages, contents, bibliographies, credits and publisher signup pages to the existing companion. It uses authored section types, navigation landmarks and conventional headings. Forewords, introductions, prologues and other narrative sections remain spoken. Use study mode when you want reference sections included.
+
+For an older saved book, use `hamr repair JOB --reimport --upgrade-rules`, inspect the revised plan, then resume. Existing recordings whose requests remain identical can be reused; changed readings need replacement audio.
+
+Generic image labels such as “page break”, “Images”, “photo” and “divider” are decorative. Section-break images create a pause, including repeated unnamed ornaments between paragraphs. Meaningful descriptions such as “Map of Somerset cheese dairies” remain spoken. The JSON plan's `review_groups` lists speakable image descriptions with their source resource and occurrences.
+
+To silence one resource for a particular book, use its exact `image_resource` from the plan in a source-bound document policy:
+
+```json
+{"document":{"source_sha256":"SOURCE_SHA256","silenced_images":["Images/map.jpg"]}}
+```
+
+Pass that file to `hamr plan BOOK --document-policy POLICY.json`, or to `hamr repair JOB --document-policy POLICY.json` before resuming. This affects only that resource's description; neighboring prose and other images remain intact.
+
+Speech comparison normalizes supported British/American spellings, conventional compound splits and spoken honorifics on both sides. Ambiguous abbreviations still need context. Missing clauses, negation and changed values remain separate findings. Likely early stops, including short prefixes at opening quotes or brackets, enter the existing bounded retake process when independently corroborated.
+
+In `hamr review JOB --serve`, repeated short substitutions have a group card with sample playback and **Accept all**. Sample the pronunciation before accepting the group. The JSON/Markdown review includes the same exact group ID and CLI command:
+
+```sh
+hamr review JOB --accept-group GROUP --expect-revision REVISION --reason 'Listened to samples; the name was pronounced correctly'
+```
+
+Acceptance is bound to every current recording in that group. A changed member, recording or revision requires a fresh review. Truncations, changed numbers and other disagreements stay pending. To apply updated comparison rules to existing recordings, run `hamr qa JOB --recheck`; this does not synthesize speech.
 
 ## Everyday commands
 
@@ -413,6 +441,8 @@ hamr queue 'My book.epub' --voice cast:nigel-thornberry --output ~/Audiobooks
 ### Prepare a voice reference
 
 Choose 2–30 seconds of one speaker with whole words at both ends. Write the exact transcript, including repetitions and intended sounds as appropriate to the recording. Hamr saves the original bytes and the final 24 kHz mono reference once. Subsequent books reuse the reference.
+
+The speech request also checks the saved WAV's actual duration. A long low-rate recording cannot bypass the limit by having a small file size. An older overlong reference needs a new short recording and matching transcript; Hamr does not silently trim it.
 
 ```sh
 hamr setup --wash-only

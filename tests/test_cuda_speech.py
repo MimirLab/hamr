@@ -1,5 +1,6 @@
 from contextlib import closing
 import json
+from pathlib import Path
 import subprocess
 from types import SimpleNamespace
 
@@ -135,9 +136,11 @@ def test_cuda_launch_distinguishes_a_validation_timeout_from_changed_assets(tmp_
 def test_cuda_environment_inventory_preserves_the_exact_package_digest(monkeypatch,tmp_path):
     python = tmp_path/'python'
 
-    def freeze(command, *, text, timeout):
+    def freeze(command, *, text, timeout, env):
         assert command==[str(python),'-Im','pip','freeze']
         assert text and timeout==120
+        assert env['TMPDIR']==env['TEMP']==env['TMP']
+        assert Path(env['TMPDIR']).parent.name=='scratch'
         return 'torch==1\ntransformers==2\n'
 
     monkeypatch.setattr(cuda_speech.subprocess,'check_output',freeze)

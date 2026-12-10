@@ -1,4 +1,5 @@
 """Convert legacy office documents through the shared OpenDocument visitor."""
+from . import scratch as runtime_scratch
 from pathlib import Path
 import platform
 import signal
@@ -60,7 +61,7 @@ def read_legacy_odf(path,builder,cache,*,kind='wordperfect',input_limit=MAX_STRU
     if path.stat().st_size>input_limit:
         raise Error('source_structure_size',f'The {label} source exceeds the local reader size bound.',
                     'Divide the document at a chapter boundary or use a readable local export.')
-    with tempfile.TemporaryDirectory(prefix='hamr-legacy-office-',dir=cache) as temporary:
+    with tempfile.TemporaryDirectory(prefix='hamr-legacy-office-',dir=runtime_scratch.directory(cache)) as temporary:
         work = Path(temporary)
         output = work/'converted.fodt'
         convert(path,work,binary,[*mode,'/input/'+path.name,'/work/'+output.name],output,

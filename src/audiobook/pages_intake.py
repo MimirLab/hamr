@@ -1,5 +1,6 @@
 """Discover Pages publications and preserve their original package members."""
 
+from . import scratch as runtime_scratch
 from collections import defaultdict
 from gzip import GzipFile
 from pathlib import Path, PurePosixPath
@@ -177,7 +178,7 @@ def read_pages(path,source,sha,title,cache):
         with containers(path,source.kind) as archive:
             prefix,part,descriptor,selected = members_for(archive,source.entry)
             builder = DocumentBuilder('pages',PurePosixPath(prefix).stem if prefix else title,sha)
-            with tempfile.TemporaryDirectory(prefix='hamr-pages-',dir=cache) as temporary:
+            with tempfile.TemporaryDirectory(prefix='hamr-pages-',dir=runtime_scratch.directory(cache)) as temporary:
                 root = Path(temporary)
                 document = root/'publication.pages'
                 projected_package(archive,selected,document,root/'Index.zip')

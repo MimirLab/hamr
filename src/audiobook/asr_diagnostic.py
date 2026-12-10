@@ -1,4 +1,5 @@
 """Compare local, unprompted transcripts without changing a take or a job."""
+from . import scratch as runtime_scratch
 from difflib import SequenceMatcher
 from pathlib import Path
 from shutil import copyfile
@@ -35,7 +36,7 @@ def audio_file(source, path):
         subprocess.run(['ffmpeg','-v','error','-nostdin','-protocol_whitelist','file,pipe',
                         '-i',str(source),'-map','0:a:0','-ac','1','-ar',str(RATE),'-t','126',
                         '-f','s16le',str(path)],stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,
-                        stderr=subprocess.PIPE,check=True,timeout=60)
+                        stderr=subprocess.PIPE,check=True,timeout=60, env=runtime_scratch.environment())
     except (OSError,subprocess.SubprocessError) as exc:
         raise Error('asr_audio_decode','Could not decode this local audio file.',
                     'Use a short WAV or an excerpt from the book.') from exc
@@ -87,7 +88,7 @@ def additional_observation(store, path, receipt, unit, baseline):
 def transcribe(store, source, *, utterance=None, python=None, model=None, second=None):
     python, model, second = observer(store,python,model,second)
     worker = Path(qa_cache.__file__).with_name('qa_worker.py')
-    with TemporaryDirectory(prefix='hamr-transcribe-') as scratch:
+    with TemporaryDirectory(prefix='hamr-transcribe-', dir=runtime_scratch.directory()) as scratch:
         path = Path(scratch)/'audio.pcm'
         unit = clip = None
         target = {'file':str(Path(source).expanduser().absolute())}

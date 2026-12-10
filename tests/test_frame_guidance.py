@@ -1,4 +1,5 @@
 import httpx
+import wave
 import numpy as np
 import pytest
 
@@ -17,7 +18,9 @@ NARRATION_PROFILE = {**PROFILE,'narration_conditioning':performance.NARRATION_CO
 @pytest.fixture
 def voice(tmp_path):
     reference = tmp_path / 'reference.wav'
-    reference.write_bytes(b'fixture reference bytes')
+    with wave.open(str(reference),'wb') as output:
+        output.setparams((1,2,24000,0,'NONE','not compressed'))
+        output.writeframes(bytes(24000*2))
     return {'reference':str(reference), 'reference_sha256':filehash(reference),
             'transcript':'Reference words.'}
 

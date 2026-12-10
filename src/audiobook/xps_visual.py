@@ -1,5 +1,6 @@
 """Render a local XPS page and observe it through the shared OCR reader."""
 
+from . import scratch as runtime_scratch
 from contextlib import ExitStack
 import math
 from pathlib import Path
@@ -112,7 +113,7 @@ class VisualPages:
     def stage(self):
         if any(len(group)>1 for group in self.parts.index.values()):
             raise Error('source_opc_relationships','The XPS renderer cannot choose between equivalent package part names.')
-        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix='hamr-xps-',dir=self.cache)))
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory(prefix='hamr-xps-',dir=runtime_scratch.directory(self.cache))))
         runtime = root/'runtime'
         runtime.mkdir()
         unpack(runtime)
