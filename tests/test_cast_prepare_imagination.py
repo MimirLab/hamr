@@ -367,7 +367,10 @@ def test_current_recast_recipe_takes_precedence_over_an_older_completed_checkpoi
         assert result['full_cast']['analysis']['dossier']==previous['full_cast']['analysis']['dossier']
         assert actors['creative_personas']['mira']['previous_generations']==[
             previous['full_cast']['analysis']['actors']['creative_personas']['mira']]
-    feedback=cast_feedback.rejected_actor(expected['mira']['feedback'])
+    history=expected['mira']['feedback_history']
+    assert any(row['comment']=='Rejected: UK pronunciation and room echo.' for row in history)
+    feedback=cast_feedback.rejected_actor(expected['mira']['feedback'],history=history)
+    assert feedback['comment']=='The replacement sounds distant and still has an echo.'
     assert len([e for e in events if isinstance(e,dict) and e.get('casting_feedback')==feedback])>=7
     prepared=plan(doc,result)
     assert prepared['full_cast']['dossiers']['mira']['actor_proposal']['reference_seed_offset']==expected['mira']['reference_seed_offset']

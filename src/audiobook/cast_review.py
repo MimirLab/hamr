@@ -351,7 +351,9 @@ def edited_recipe(job, operation, *, store=None):
     elif action=='recast':
         from .cast_recast import edit
 
-        recipe = edit(job,recipe,operation)
+        feedback = ([row for row in role_comments(store,job) if row.get('role')==role]
+                    if store is not None else ())
+        recipe = edit(job,recipe,operation,feedback=feedback)
     elif action=='series':
         from .cast_series import pin
 

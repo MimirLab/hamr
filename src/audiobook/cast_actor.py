@@ -1739,7 +1739,7 @@ def creative_roles(ledger):
     roles = ledger.get('creative_casting_roles',{})
     if (not isinstance(roles,dict) or any(
             not isinstance(role,str) or not role or role=='narrator' or not isinstance(row,dict)
-            or row.keys()-{'generation','reference_seed_offset','request_sha256','feedback','feedback_decision'}
+            or row.keys()-{'generation','reference_seed_offset','request_sha256','feedback','feedback_decision','feedback_history'}
             or not {'generation','reference_seed_offset','request_sha256','feedback'}<=row.keys()
             or 'feedback_decision' in row and row['feedback_decision']!='rejected'
             or any(type(row[field]) is not int or row[field]<1 for field in ('generation','reference_seed_offset'))
@@ -1748,6 +1748,15 @@ def creative_roles(ledger):
             or not isinstance(row['feedback'],str) or not 1<=len(row['feedback'].strip())<=1800
             for role,row in roles.items())):
         raise Error('cast_analysis_receipt','A saved character recasting request is invalid.')
+    from .cast_feedback import review_history
+
+    for role,row in roles.items():
+        if 'feedback_history' in row:
+            try:
+                if row.get('feedback_decision')!='rejected' or review_history(role,row['feedback_history'])!=row['feedback_history']:
+                    raise ValueError
+            except (Error,ValueError) as exc:
+                raise Error('cast_analysis_receipt','A saved character recasting request is invalid.') from exc
     return roles
 
 
@@ -1780,7 +1789,8 @@ def creative_projection(role,biography,projection,ledger,acquire=None,checkpoint
         from .cast_feedback import rejected_actor
 
         feedback = ({'about':'previous_actor','comment':recast['feedback']}
-                    if 'feedback_decision' not in recast else rejected_actor(recast['feedback']))
+                    if 'feedback_decision' not in recast else rejected_actor(
+                        recast['feedback'],history=recast.get('feedback_history',())))
         projection = {**projection,'casting_feedback':feedback}
     prior=ledger.get('creative_personas',{}).get(role['id'],{})
     # Inspection without a document can read the bound saved context. A normal

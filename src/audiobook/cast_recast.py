@@ -5,11 +5,11 @@ from . import cast_actor
 from .core import Error,key
 
 
-def edit(job,recipe,operation):
+def edit(job,recipe,operation, *, feedback=()):
     role = operation.get('role')
     reason = operation.get('reason')
     speaking = {unit['cast']['speaker'] for unit in job['plan']['utterances'] if 'cast' in unit}
-    if (operation.keys()-{'action','role','reason','brief'} or not isinstance(role,str)
+    if (operation.keys()-{'action','role','reason','brief','feedback_history'} or not isinstance(role,str)
             or role=='narrator' or role not in speaking or role not in recipe['roles']
             or 'displayed_spans' in recipe['roles'][role]
             or not isinstance(reason,str) or not 1<=len(reason.strip())<=1800
@@ -26,6 +26,13 @@ def edit(job,recipe,operation):
     receipt = recipe['analysis'];actors = receipt['actors']
     scopes = cast_actor.creative_roles(actors)
     previous = scopes.get(role,{})
+    from .cast_feedback import review_history
+
+    prior_request = ([{'id':'recast:'+previous['request_sha256'],'role':role,'area':'voice',
+                       'comment':previous['feedback'],'origin':'previous_recast_request'}]
+                     if previous.get('feedback') else [])
+    history = review_history(role,previous.get('feedback_history',()),prior_request,feedback,
+                             operation.get('feedback_history',()))
     from .cast_reference import SEEDS
 
     used = set(SEEDS)
@@ -40,7 +47,9 @@ def edit(job,recipe,operation):
     used.update(seed for record in records if type(seed:=(record.get('take') or {}).get('seed')) is int)
     actors['creative_casting_roles'] = {**scopes,role:{
         'generation':previous.get('generation',0)+1,'reference_seed_offset':max(used)-min(SEEDS)+1,
-        'request_sha256':key(operation),'feedback':reason,'feedback_decision':'rejected'}}
+        'request_sha256':key({'operation':operation,'feedback_history':history}) if history else key(operation),
+        'feedback':reason,'feedback_decision':'rejected',
+        **({'feedback_history':history} if history else {})}}
     actors['complete'] = False
     cast_actor.refresh_contrasts(actors,{role})
     receipt['sha256'] = key({name:value for name,value in receipt.items() if name!='sha256'})

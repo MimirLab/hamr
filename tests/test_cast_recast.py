@@ -33,6 +33,82 @@ def recast(role='mira',**fields):
     return {'action':'recast','role':role,'reason':'The old voice misses the character.',**fields}
 
 
+def test_recast_carries_saved_preferences_through_the_normal_creative_worker(recorded_legacy,tmp_path):
+    store,before,_,events,_,_=recorded_legacy
+    preference=cast_review.comment(store,before['id'],before['revision'],'mira','voice',
+                                  'Higher and softer, but clear; neither breathy nor sensual.')
+    temperament=cast_review.comment(store,before['id'],before['revision'],'mira','direction',
+                                   'Keep her silly, aloof and playful.')
+    cast_review.comment(store,before['id'],before['revision'],'jon','voice','A low, rough voice.')
+    operation=recast(reason='The old-fashioned accent is wrong. Preserve the eccentricity.')
+    preview=cast_review.preview(store,before['id'],before['revision'],operation)
+    assert store.get(before['id'])==before and not events
+    scope=preview['cast_file']['analysis']['actors']['creative_casting_roles']['mira']
+    history=scope['feedback_history']
+    assert [r['id'] for r in history]==[preference['id'],temperament['id']]
+    assert [r['comment'] for r in history]==[preference['comment'],temperament['comment']]
+    assert all(r['role']=='mira' and r['reference_sha256']==preference['reference_sha256'] for r in history)
+    assert history[0]['source_binding']==key(preference)
+    cast_review.apply(store,before['id'],before['revision'],operation,preview['preview_sha256'])
+    changed=store.get(before['id']);recipe=changed['plan']['policy']['full_cast']
+    refreshed=cast_dossier_repair.refresh(store,jobs.document(changed),recipe,RULES,
+                                         tmp_path/'review-history-worker.json',actor_roles=['mira'])
+    expected=cast_feedback.rejected_actor(operation['reason'],history=history)
+    requests=[r for r in events if isinstance(r,dict) and r.get('casting_feedback')==expected]
+    assert any('character_material' in r for r in requests)
+    assert any('proposed_casting' in r for r in requests)
+    assert any(r.get('pronunciation_fixed') for r in requests)
+    assert refreshed['analysis']['dossier']==recipe['analysis']['dossier']
+    assert cast_dossier_repair.reading_layout(changed['plan'])==cast_dossier_repair.reading_layout(before['plan'])
+    assert changed['cast_voices']['jon']==before['cast_voices']['jon']
+
+
+def test_new_same_role_feedback_invalidates_a_recast_preview(recorded_legacy):
+    store,before,_,_,_,_=recorded_legacy
+    cast_review.comment(store,before['id'],before['revision'],'mira','voice','Keep the clear tone.')
+    operation=recast(reason='Use a contemporary accent.')
+    preview=cast_review.preview(store,before['id'],before['revision'],operation)
+    cast_review.comment(store,before['id'],before['revision'],'mira','voice','Keep the softer voice too.')
+    with pytest.raises(Error,match='changed after this preview'):
+        cast_review.apply(store,before['id'],before['revision'],operation,preview['preview_sha256'])
+    assert store.get(before['id'])==before
+
+
+def test_imported_review_history_is_bound_and_survives_another_recast(recorded_legacy):
+    store,before,_,_,_,_=recorded_legacy
+    record={'id':'external:earlier-choice','role':'mira','area':'voice','choice':'B',
+            'comment':'A higher, softer clear voice.','origin':'audition_review',
+            'source_binding':key('exact archived review and samples')}
+    operation=recast(reason='Replace the antique accent.',feedback_history=[record])
+    recipe=cast_review.edited_recipe(before,operation,store=store)
+    original_recipe=deepcopy(recipe)
+    first=recipe['analysis']['actors']['creative_casting_roles']['mira']
+    assert first['feedback_history'][0]['source_binding']==record['source_binding']
+    clone=deepcopy(before);clone['plan']['policy']['full_cast']=recipe
+    second=cast_review.edited_recipe(clone,recast(reason='Keep those qualities; try another realization.'),store=store)
+    history=second['analysis']['actors']['creative_casting_roles']['mira']['feedback_history']
+    assert history[0]==first['feedback_history'][0]
+    assert any(r['origin']=='previous_recast_request' and r['comment']==operation['reason'] for r in history)
+    assert recipe==original_recipe
+    for invalid in [{**record,'role':'jon'},{**record,'comment':'','choice':None},{**record,'source_binding':'not a hash'}]:
+        with pytest.raises(Error):
+            cast_review.edited_recipe(before,recast(feedback_history=[invalid]),store=store)
+
+
+def test_feedback_history_keeps_origins_and_legacy_prompt_binding():
+    assert 'history' not in cast_feedback.rejected_actor('UK')
+    row={'id':'old','role':'mira','area':'direction','comment':'Playful, soft and clear.','choice':'A'}
+    history=cast_feedback.review_history('mira',[row])
+    assert cast_feedback.review_history('mira',history,[row])==history
+    newer={**row,'comment':'Still playful; use a brighter tone.'}
+    changed=cast_feedback.review_history('mira',history,[newer])
+    assert len(changed)==1 and changed[0]['source_binding']==key(newer)
+    choice=cast_feedback.review_history('mira',[{**row,'id':'choice-only','comment':'','choice':'A'}])
+    assert choice[0]['comment']=='' and choice[0]['choice']=='A'
+    payload=cast_feedback.rejected_actor('The recording sounds antique.',history=history)
+    assert cast_feedback.HISTORY in cast_feedback.guidance('Original.',{'casting_feedback':payload})
+
+
 @pytest.mark.parametrize('reason',['UK','Too old; make her a lively young adult.'])
 def test_recast_previews_then_replaces_one_legacy_actor_through_normal_resume(recorded_legacy,tmp_path,reason):
     store,before,legacy,events,audio,transport=recorded_legacy
