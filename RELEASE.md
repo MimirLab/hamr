@@ -4,6 +4,8 @@ Reviewed prompt banks can opt into a verified recipe scope for the pinned Linux 
 
 The bank retains the original reviewed backend hash; actual generation retains its own backend and PCM receipt. Legacy banks still require their exact backend identity, and existing selections and audio keys remain unchanged. This carries an existing review within the same execution recipe; it does not establish acting quality for another voice, intended state, seed or passage.
 
+Full Cast also captures explicit named vocal actions after an owned thought boundary or a bounded physical-response clause. Standalone intransitive choking now has a semantic action record. Existing scene and source-participant guards apply, and the reporting words remain narration. Newly captured actions stay pending an execution mapping or performance qualification; a source verb alone does not enable a sound.
+
 ## Previous update: source-marked name spellings
 
 Speech review can reconcile a joined spelling inside a complete, italic-marked named utterance when an independent recognizer recovers the exact reading from the same recording. The check requires the owned raw source range and hash, an unchanged neighboring word, and timing from at least one observer. Context-only source blocks do not replace the spoken range. Changed letters, missing words, stale source witnesses, unmarked phrases and two-word utterances remain outside this route.

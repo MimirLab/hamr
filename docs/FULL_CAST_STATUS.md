@@ -14,6 +14,8 @@ Scene-local nickname attribution can use its existing exact source proof with a 
 
 Current character-evidence requests bind indefinite reporting labels to their existing source participants. Common phrases such as “one by one” cannot make an anonymous speaker the subject of someone else’s actions. This also guards semantic source linking. Earlier evidence requests remain readable; corrected evidence still needs model interpretation and audible casting review. The change adds no restriction on compatible creative invention.
 
+Local vocal-action capture can follow an owned thought seam or an explicit named act inside a bounded physical-response clause, and can record standalone choking. Four complete book planning comparisons preserve the words, readers, roles and prior delivery candidates. These capture records retain their performer and source witnesses while waiting for qualified execution; their reporting prose stays with the narrator.
+
 ## Included capabilities
 
 The dev178 source update adds bounded named reporting-beat recovery and performer capture for standalone vocal actions after a completed report. Four complete planning replays match the independently qualified inputs; eleven Book One source-only speaker corrections preserve saved-analysis ownership and both Book Two modes. The integrated cohort passed 2,396 relevant software checks, and nine earlier native bank requests retain their inputs. Captured vocal actions still require an execution recipe and listening qualification.
