@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev175 — Reviewed performance variation
+# hamr 0.4.9.dev176 — Retain reviewed performance seeds
+
+Prompt-bank variants can retain a reviewed native seed while the occurrence seed varies the choice among acting methods. This keeps the tested instruction, guidance and seed together when other seeds produce a different emotion. Saved choices resume unchanged; explicit retakes can still resample, and their request identity records when the reviewed seed was changed. Existing banks without variant seeds retain their earlier requests. A matching seed does not establish acting quality on new words or in a new scene.
+
+Refining an exact reviewed vocal action also retains independently captured source qualities such as a long, slow sigh or a strangled gasp. The merge requires the same actor, action kind and exact source span. It changes neither spoken words nor narrator ownership and does not enable unqualified vocal execution.
+
+## Previous update: reviewed performance variation
 
 Reviewed prompt banks select among several acting methods within the existing performance path. A saved seed varies the method across occurrences while preserving the choice during resume. Banks match the actor's exact conditioning, backend, intended state and vocal-action kind. A spoken method preserves the source words; a separate vocal method retains its performer and narrator reporting. Later rejections can retire methods without rewriting earlier takes. See [the prompt-bank contract](docs/PERFORMANCE_PROMPT_BANKS.md).
 

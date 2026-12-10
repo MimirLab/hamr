@@ -1824,9 +1824,13 @@ def request_identity(unit, *, candidate=False):
             text,_ = reaction_request(reaction,candidate=candidate)
             return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
                     'variant':'synthetic_nonlinguistic_candidate','synthesis':text,'qualification':'unqualified'}
-        return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
-                **({'marker':reaction['marker']} if 'marker' in reaction else {}),
-                **({'prompt_bank_selection':reaction['prompt_bank_selection']} if 'prompt_bank_selection' in reaction else {})}
+        identity = {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
+                    **({'marker':reaction['marker']} if 'marker' in reaction else {})}
+        if selected:=reaction.get('prompt_bank_selection'):
+            from .prompt_banks import selection_identity
+
+            identity.update(selection_identity(unit,selected))
+        return identity
     if candidate:
         raise Error('performance_reaction_candidate','Candidate previews apply only to separate vocal actions.')
     active = unit.get('performance')
@@ -1835,7 +1839,10 @@ def request_identity(unit, *, candidate=False):
         if tuning:=active.get('tuning'):identity['tuning']=tuning
         if schedule:=active.get('frame_guidance'):identity['frame_guidance']=schedule
         if narration:=active.get('narration_instruction'):identity['narration_instruction']=narration
-        if selected:=active.get('prompt_bank_selection'):identity['prompt_bank_selection']=selected
+        if selected:=active.get('prompt_bank_selection'):
+            from .prompt_banks import selection_identity
+
+            identity.update(selection_identity(unit,selected))
         return identity
     return None
 

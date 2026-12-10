@@ -22,6 +22,8 @@ This is selection within the existing performance binding and request path, not 
 
 Every variant has `id`, `instruction` and `approval`. Optional `cfg_scale` defaults to1. A vocal variant also has `synthesis`, containing the reviewed synthetic sound. A spoken variant cannot replace the source words. An inactive variant stays in history with `active:false`, while new bindings choose from the remaining active variants.
 
+When a method is only qualified at a particular native seed, set its optional `seed` to that reviewed integer (0 through 4294967295). Occurrence seeds still vary the choice among methods; synthesis starts with the chosen method's reviewed seed. Without this field, the existing occurrence-derived native seed remains in use. Resuming preserves the saved choice and seed. An explicit retake can request another seed; its request identity records that the reviewed seed was not retained. That new output needs its own listening verdict.
+
 Select the bank's `intent` with `prompt_bank` on an existing reviewed `vocal_reactions` entry or `passage_instructions` entry. The action retains its source span, actor, context and witnesses. A vocal reaction uses a bank for the same event kind; a groan is not silently substituted for a source scream. Spoken banks use one plain direction request with the original words. They do not combine with frame schedules, narration conditioning or separate tuning overrides.
 
 An explicitly requested bank must match the voice, backend, mode and intended state. Otherwise binding reports that no reviewed bank matches. It does not borrow another character's method. New synthetic candidates remain opt-in and unqualified; selecting a reviewed bank is separate from previewing an unqualified candidate.
@@ -31,5 +33,7 @@ An explicitly requested bank must match the voice, backend, mode and intended st
 Assess each different intended state independently. A single winner is useful when several methods aim for the same performance; it cannot represent whether agony, pleasure and alarm each succeed. Keep the actual listener's verdicts beside the exact request and reference. A matching transcript establishes words, not convincing acting.
 
 The initial local comparisons demonstrate the need for this scope: three identical-vowel directions conveyed their intended states with one accepted voice, while all three failed with another. Both voices had a convincing longer agony cry, and an abbreviated agony direction could sound like pleasure. These observations do not qualify every character or every seed.
+
+Further seed comparisons kept one character, instruction and vocal input fixed, yet produced injury, fear and sobbing at different seeds. Keep the exact reviewed instruction, guidance and seed together when that is the extent of the evidence. Neither a saved seed nor a convincing original sentence guarantees delivery on different words or in a joined scene. Review each generated take against its intended state; a combined sequence needs individual verdicts when only some clips succeed.
 
 The routing contract has software tests for stable selection, variation, resuming, withdrawn variants, unchanged speech and actor/backend/state separation. Native listening remains the quality check for the bank's methods and their transfer to a book.

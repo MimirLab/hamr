@@ -47,7 +47,7 @@ def definitions(config):
         for variant in entry['variants']:
             required = {'id','instruction','approval'} | ({'synthesis'} if entry['mode']=='vocal' else set())
             if (not isinstance(variant,dict) or required-variant.keys()
-                    or variant.keys()-required-{'cfg_scale','active'}
+                    or variant.keys()-required-{'cfg_scale','active','seed'}
                     or not all(isinstance(variant[k],str) and variant[k].strip() for k in required)
                     or type(variant.get('active',True)) is not bool):
                 raise Error('performance_prompt_bank','A variant needs an ID, acting instruction and review approval; only vocal actions supply synthetic text.')
@@ -57,6 +57,8 @@ def definitions(config):
             names.add(variant['id'])
             validate_request(variant.get('synthesis','A spoken passage.'),instruction=variant['instruction'])
             validate_guidance(variant.get('cfg_scale',1))
+            if 'seed' in variant and (type(variant['seed']) is not int or not 0<=variant['seed']<2**32):
+                raise Error('performance_prompt_bank','A reviewed variant seed must be an integer from 0 through 4294967295.')
             variants.append({**variant,'cfg_scale':variant.get('cfg_scale',1),'active':variant.get('active',True)})
         result.append({**entry,'variants':variants})
     return result
@@ -118,13 +120,16 @@ def bind(plan, backend, narrator, voices):
                   'backend_sha256':bank['backend_sha256'],'reference_identity':bank['reference_identity'],
                   'instruction':variant['instruction'],'cfg_scale':variant['cfg_scale'],
                   'selection_seed':selection_seed}
+        if 'seed' in variant:
+            choice['reviewed_seed'] = variant['seed']
         if mode=='vocal':
             choice['synthesis'] = variant['synthesis']
             active['execution_state'] = 'reviewed_prompt_bank'
         active['prompt_bank_selection'] = choice
-        # The ordinary saved seed remains the synthesis seed. Existing retake
-        # commands can resample the chosen method without losing their seed.
-        unit['seed'] = int(draw[16:24],16)
+        # Route among methods using the occurrence seed. A seed-qualified
+        # method starts at its reviewed native seed rather than a fresh draw.
+        # Explicit retakes may still resample it; retain both facts in identity.
+        unit['seed'] = variant.get('seed',int(draw[16:24],16))
         previous[bank_key] = variant['id']
         selected += 1
     if requested:
@@ -133,3 +138,12 @@ def bind(plan, backend, narrator, voices):
 
 def request_options(selection):
     return {field:selection[field] for field in ('instruction','cfg_scale')}
+
+
+def selection_identity(unit, selection):
+    result = {'prompt_bank_selection':selection}
+    if 'reviewed_seed' in selection:
+        seed = unit.get('seed',42)
+        result['prompt_bank_sampling'] = {'reviewed_seed':selection['reviewed_seed'],
+            'requested_seed':seed,'reviewed_seed_retained':seed==selection['reviewed_seed']}
+    return result
