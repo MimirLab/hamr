@@ -2,6 +2,8 @@
 
 The December 9, 2026 consolidation brings the accumulated Full Cast work onto `main` as a basis for continued development. It is not a declaration of finished automatic casting or error-free books. Start new work from `main`; earlier `dev/full-cast-*` branches retain historical snapshots and experimental work.
 
+The subsequent performance work adds [reviewed prompt banks](PERFORMANCE_PROMPT_BANKS.md), source-span directions with an expected reader, and capture of more explicitly named vocal actions. Banks preserve seeded choices and separate actors, intended states, event kinds and backends. Nine normal-path native requests have device/request/PCM evidence; this is not a general acting-quality qualification. The combined source and performance regression cohort passed 2,265 checks. Existing selections and the installed books stay separate from research publication.
+
 ## Included capabilities
 
 | Area | Available foundation | Qualification boundary |

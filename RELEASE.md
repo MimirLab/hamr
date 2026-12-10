@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev174 — Full Cast development foundation
+# hamr 0.4.9.dev175 — Reviewed performance variation
+
+Reviewed prompt banks select among several acting methods within the existing performance path. A saved seed varies the method across occurrences while preserving the choice during resume. Banks match the actor's exact conditioning, backend, intended state and vocal-action kind. A spoken method preserves the source words; a separate vocal method retains its performer and narrator reporting. Later rejections can retire methods without rewriting earlier takes. See [the prompt-bank contract](docs/PERFORMANCE_PROMPT_BANKS.md).
+
+Exact source-span directions now carry their expected narrator or character through passage splitting, including adjacent quotation punctuation. Named vocal-action capture recognizes qualified “let out” and “gave a” forms while retaining literal physical qualities and source affect. These captures remain pending execution qualification. A corroborated same-paragraph speech continuation can follow its named speaker's coordinated step without taking the reporting action from the narrator.
+
+The combined performance/source changes passed 2,265 relevant software checks. Nine native requests through the reviewed bank entry path have verified device, request and PCM identities; their new artistic quality still requires listening. No installed book, selected actor or unreviewed source opportunity is automatically replaced by this feature.
+
+## Prior Full Cast development foundation
 
 Full Cast progress is consolidated on `main` for continued development. This snapshot includes source attribution and shared ticket claims, character evidence and creative casting, dedicated cast review, series continuity, targeted repair, mastering and managed NVIDIA CUDA. It preserves the earlier main-branch export, decimal-reading and cold-start fixes. See [current scope and remaining work](docs/FULL_CAST_STATUS.md).
 
@@ -7,7 +15,7 @@ Linux qualification passed 6,256 tests with one platform skip. Windows preview i
 - Source vocal actions retain their performer separately from narrator reporting, exact witnesses and semantic kinds. New non-laugh actions remain pending execution qualification even when a marker exists. Explicit synthetic previews preserve the book words and never bind automatically; existing laughs and saved takes remain compatible.
 - Source-backed repeated interruptions follow the witnessed blocker. A clothing reveal prefers its explicitly printed full name over an unrelated person sharing the first name, while preserving the short-role fallback.
 - Normal automatic RTX 5090 CUDA activation and three subsequent accepted-reference requests passed native device, request and PCM checks. Host and device budgets, model settings and existing routes are unchanged. Listening quality remains separate.
-- Failed experimental casting reviewers and unfinished acoustic recipes are not promoted. Full Cast still needs character-fidelity, emotional-performance and complete-book listening work. The performance experiments are paused with private checkpoints preserved.
+- Failed experimental casting reviewers and unfinished acoustic recipes are not promoted. Full Cast still needs character-fidelity, emotional-performance and complete-book listening work. Research retains its private checkpoints and listening feedback separately from adopted book performances.
 
 ## Accumulated development changes
 
