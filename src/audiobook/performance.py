@@ -924,8 +924,11 @@ def eligible(block, decision, disabled, role='body', modes=('listen',), *, all_f
 
 def performance_preferences(document_policy, known):
     config = document_policy.get('performance', {})
-    if not isinstance(config, dict) or set(config)-{'disabled_blocks','contextual_dialogue','tuning','attribution_cues','passage_instructions','vocal_reactions'}:
-        raise Error('performance_policy', 'Performance policy supports disabled_blocks, contextual_dialogue, tuning, attribution_cues, passage_instructions and vocal_reactions.')
+    if not isinstance(config, dict) or set(config)-{'disabled_blocks','contextual_dialogue','tuning','attribution_cues','passage_instructions','vocal_reactions','prompt_banks'}:
+        raise Error('performance_policy', 'Performance policy supports disabled_blocks, contextual_dialogue, tuning, attribution_cues, passage_instructions, vocal_reactions and prompt_banks.')
+    from .prompt_banks import definitions
+
+    definitions(config)
     blocks = config.get('disabled_blocks', [])
     if not isinstance(blocks,list) or any(not isinstance(block,str) or block not in known for block in blocks):
         raise Error('performance_policy', 'Performance policy names unknown source blocks.')
@@ -955,10 +958,17 @@ def passage_instructions(config, blocks):
     checked = {}
     for block_id, entry in entries.items():
         if (block_id not in blocks or not isinstance(entry, dict)
-                or entry.keys()-required-{'tuning','frame_guidance','narration_instruction'}
+                or entry.keys()-required-{'tuning','frame_guidance','narration_instruction','prompt_bank'}
                 or not all(isinstance(entry.get(key), str) and entry[key].strip() for key in required)):
             raise Error('performance_policy', f'Passage instruction for {block_id} needs a known source block, exact text, and a nonempty instruction.')
         checked[block_id] = dict(entry)
+        if 'prompt_bank' in entry:
+            from .prompt_banks import definitions, intent
+
+            if any(field in entry for field in ('tuning','frame_guidance','narration_instruction')):
+                raise Error('performance_prompt_bank','Use one plain direction when selecting a spoken prompt bank.')
+            checked[block_id]['prompt_bank'] = {'intent':intent(entry['prompt_bank']),
+                                                'registry_sha256':key(definitions(config))}
         if 'tuning' in entry:
             checked[block_id]['tuning'] = validated_tuning(entry['tuning'])
         if 'frame_guidance' in entry:
@@ -1003,6 +1013,8 @@ def apply_passage_instructions(units, entries, blocks, document_digest, registry
         candidate.pop('voice_suffixes', None)
         candidate['passage_instruction'] = entry['instruction']
         candidate['instruction'] = entry['instruction']
+        if 'prompt_bank' in entry:
+            candidate['prompt_bank'] = entry['prompt_bank']
         if tuning:=entry.get('tuning'):
             candidate['tuning'] = {**candidate.get('tuning',{}),**tuning}
             candidate['cfg_scale'] = tuning.get('cfg_scale',candidate['cfg_scale'])
@@ -1498,6 +1510,8 @@ def candidate_id(source_digest, candidate):
     if tuning:=candidate.get('tuning'):identity.append(tuning)
     if 'passage_instruction' in candidate:
         identity.append(('passage_instruction', candidate['passage_instruction']))
+    if bank:=candidate.get('prompt_bank'):
+        identity.append(('prompt_bank',bank))
     if schedule:=candidate.get('frame_guidance'):
         identity.append(('frame_guidance', schedule))
     if narration:=candidate.get('narration_instruction'):
@@ -1660,6 +1674,8 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
                 # retains the words; synthesis may also contain vocal markers.
                 unit['text'] = active['speech'] if 'speech' in active else old['text']
                 unit['performance'] = {**active,**{field:candidate[field] for field in ('anchor','evidence','source','id') if field in candidate}}
+                if active.get('prompt_bank_selection') and 'seed' in old and 'seed' not in unit:
+                    unit['seed'] = old['seed']
                 if cid in instructions_only or legacy_id in instructions_only:
                     use_instruction_only(unit)
                 active_ids.add(cid)
@@ -1714,6 +1730,9 @@ def bind(plan, backend, voice, *, fallbacks=(), previous=None, voices=None):
     from .cast_reactions import bind as bind_reactions
 
     bind_reactions(plan,backend,voices or {})
+    from .prompt_banks import bind as bind_prompt_banks
+
+    bind_prompt_banks(plan,backend,voice,voices or {})
     summary['active'] = sum('performance' in unit for unit in plan['utterances'])
     if summary.get('instruction_state') == 'planned':
         count = sum('passage_instruction' in unit.get('performance', {}) for unit in plan['utterances'])
@@ -1744,6 +1763,10 @@ def request(unit, *, candidate=False):
             options['narration_instruction']=narration
         if samples:={k:v for k,v in performance.get('tuning',{}).items() if k!='cfg_scale'}:
             options['sampling']=samples
+        if selected:=performance.get('prompt_bank_selection'):
+            from .prompt_banks import request_options
+
+            options.update(request_options(selected))
     if unit.get('fragment_echo'):
         from .fragments import synthesis_text
         text = synthesis_text(unit,text)
@@ -1766,7 +1789,8 @@ def request_identity(unit, *, candidate=False):
             return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
                     'variant':'synthetic_nonlinguistic_candidate','synthesis':text,'qualification':'unqualified'}
         return {'reaction':reaction['kind'],'instruction':reaction['instruction'],'revision':reaction['revision'],
-                **({'marker':reaction['marker']} if 'marker' in reaction else {})}
+                **({'marker':reaction['marker']} if 'marker' in reaction else {}),
+                **({'prompt_bank_selection':reaction['prompt_bank_selection']} if 'prompt_bank_selection' in reaction else {})}
     if candidate:
         raise Error('performance_reaction_candidate','Candidate previews apply only to separate vocal actions.')
     active = unit.get('performance')
@@ -1775,6 +1799,7 @@ def request_identity(unit, *, candidate=False):
         if tuning:=active.get('tuning'):identity['tuning']=tuning
         if schedule:=active.get('frame_guidance'):identity['frame_guidance']=schedule
         if narration:=active.get('narration_instruction'):identity['narration_instruction']=narration
+        if selected:=active.get('prompt_bank_selection'):identity['prompt_bank_selection']=selected
         return identity
     return None
 

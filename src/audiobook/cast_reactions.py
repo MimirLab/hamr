@@ -100,6 +100,10 @@ def synthesis_candidate(value, instruction):
 def request(reaction, *, candidate=False):
     """An explicit preview can carry an unqualified nonlinguistic hypothesis."""
     proposed = reaction.get('candidate_synthesis')
+    if not candidate and proposed is None and (selected:=reaction.get('prompt_bank_selection')):
+        from .prompt_banks import request_options
+
+        return selected['synthesis'], request_options(selected)
     if candidate:
         if proposed is None:
             raise Error('performance_reaction_candidate','This vocal action has no synthetic candidate.')
@@ -121,7 +125,7 @@ def reviewed_reactions(analysis, config, disabled, quoted):
         raise Error('performance_policy', 'vocal_reactions must be a list of source-bound actions.')
     checked = defaultdict(list)
     for entry in entries:
-        if (not isinstance(entry, dict) or entry.keys()-{'source','speaker','kind','instruction','witnesses','candidate_synthesis'}
+        if (not isinstance(entry, dict) or entry.keys()-{'source','speaker','kind','instruction','witnesses','candidate_synthesis','prompt_bank'}
                 or not isinstance(entry.get('source'), dict)
                 or entry['source'].keys()!={'block','start','end','sha256'}
                 or not isinstance(entry['source']['block'],str)
@@ -160,6 +164,12 @@ def reviewed_reactions(analysis, config, disabled, quoted):
 
         validate_request(marker or kind, instruction=instruction)
         candidate = {}
+        if 'prompt_bank' in entry:
+            from .prompt_banks import intent
+
+            intent(entry['prompt_bank'])
+            if 'candidate_synthesis' in entry:
+                raise Error('performance_prompt_bank','Choose a reviewed bank or an unqualified synthetic candidate for one vocal action.')
         if 'candidate_synthesis' in entry:
             if 'instruction' not in entry:
                 raise Error('performance_policy','A synthetic vocalization candidate needs an explicit performance instruction.')
@@ -357,28 +367,40 @@ def verify_reviewed_scope(plan, collected):
 
 def bind(plan, backend, voices):
     from .performance import supports_prose_direction
+    from . import cuda_speech
+    from .prompt_banks import definitions, matching
 
     units = plan['utterances']
     if not any(unit.get('reactions_after') for unit in units):
         return
     capable = supports_prose_direction(backend)
+    bank_capable = capable or cuda_speech.matches_pinned_recipe(backend)
+    banks = definitions(plan.get('policy',{}).get('document',{}).get('performance',{}))
     next_id = max(int(unit['id'][1:]) for unit in units)+1
     labels = {role['id']:role['label'] for role in plan['full_cast']['roles']}
     expanded = []
     for unit in units:
         expanded.append(unit)
-        if not capable:
+        if not bank_capable:
+            if any(action.get('prompt_bank') for action in unit.get('reactions_after',())):
+                raise Error('performance_prompt_bank','This backend cannot bind the requested vocal prompt bank.')
             continue
         for planned in unit.get('reactions_after',()):
             if 'candidate_synthesis' in planned:
                 continue
+            actor = planned['speaker']
+            bank = matching(banks,planned['prompt_bank'],backend,voices.get(actor),'vocal',planned['kind']) if (
+                planned.get('prompt_bank')) else None
+            if planned.get('prompt_bank') and bank is None:
+                raise Error('performance_prompt_bank','No reviewed bank matches this voice, backend and vocal action.')
+            if not capable and bank is None:
+                continue
             # Preserve the existing laugh route. A catalogue spelling does not
             # qualify execution of newly captured semantic actions.
-            if planned.get('revision',1)>=2 and planned['kind']!='laugh':
+            if planned.get('revision',1)>=2 and planned['kind']!='laugh' and bank is None:
                 continue
-            if planned.get('revision',1)>=2 and not planned.get('marker'):
+            if planned.get('revision',1)>=2 and not planned.get('marker') and bank is None:
                 continue
-            actor = planned['speaker']
             if not voices.get(actor) or unit.get('performance',{}).get('event',{}).get('kind')==planned['kind']:
                 continue
             reaction = {**planned,'after':unit['id']}
