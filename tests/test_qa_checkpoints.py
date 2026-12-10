@@ -1051,6 +1051,67 @@ def test_joined_chapter_title_qa_requires_a_complete_same_pcm_reading(
         assert 'joined_title_spelling_resolution' not in row
 
 
+@pytest.mark.parametrize(('readback','same_pcm','timed','stale_source','clears'), [
+    ('Bright Amber Thorn!',True,True,False,True),
+    ('Bright Amberthorn!',True,True,False,False),
+    ('Bright Amber Throne!',True,True,False,False),
+    ('Bright Amber Thorn now!',True,True,False,False),
+    ('Bright Amber Thorn!',False,True,False,False),
+    ('Bright Amber Thorn!',True,False,False,False),
+    ('Bright Amber Thorn!',True,True,True,False),
+])
+def test_joined_marked_utterance_qa_keeps_exact_pcm_source_and_second_reading_gates(
+        case,monkeypatch,readback,same_pcm,timed,stale_source,clears):
+    from audiobook.core import digest
+
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    unit = job['plan']['utterances'][0]
+    unit['text'] = 'Bright Amber Thorn!'
+    unit['protected_counts'] = []
+    block_id = unit['sources'][0]
+    part = {'block':block_id,'start':0,'end':len(unit['text'])}
+    unit['cast'] = {'speaker':'character:actor','kind':'dialogue','reading_parts':[part],
+                    'evidence':[{**part,'sha256':'0'*64 if stale_source else digest(unit['text'].encode())}]}
+    block = next(b for b in job['document']['blocks'] if b['id']==block_id)
+    block.update(source=unit['text'],role='body',locator={'inline_semantics':[
+        {'kind':'font_style','style':'italic','source_start':0,'source_end':len(unit['text'])}]})
+    job['plan']['utterances'] = [unit]
+    job['cast_voices'] = {'character:actor':{'reference_sha256':'software control reference',
+                                            'transcript':'Synthetic reference for software checks.'}}
+    store.save(job)
+    clips()
+    take = clip_key(unit,job)
+    receipt = valid_clip(store,take)
+    secondary = {'model_files':{'model.bin':'independent marked-name observer'}}
+    joined = 'Bright Amberthorn!'
+
+    def observation(text,with_timing=False):
+        if with_timing:
+            return {'text':text,'segments':[{'start':0,'end':2.8,'text':text,'avg_logprob':-.1}],'seconds':.1}
+        return {'text':text,'segments':[],'seconds':.1,'timing_kind':'unavailable'}
+
+    cache.write_observation(store,take,receipt,primary,observation(joined))
+    stamp = receipt if same_pcm else {**receipt,'sha256':'d'*64}
+    cache.write_observation(store,take,stamp,secondary,observation(readback,timed))
+    monkeypatch.setattr(cache,'observer_identity',lambda _,model,worker:
+                        secondary if model==Path('/marked-second') else primary)
+    monkeypatch.setattr(cache,'recognize',lambda *_args,**_kwargs:[observation(joined,timed)])
+    result = qa(case,require_review=True,second_model=Path('/marked-second'))
+    row = loadjson(Path(result['report']))['rows'][0]
+    assert row['text']==joined
+    assert result['flagged_passages']==int(not clears)
+    if clears:
+        proof = row['joined_marked_name_spelling_resolution']
+        assert proof['marked_source_range']==[0,len(unit['text'])]
+        assert proof['marked_source_sha256']==digest(unit['text'].encode())
+        assert proof['independent_readback']['observation']['text']==readback
+        assert row['comparison_text']==unit['text']
+    else:
+        assert 'joined_marked_name_spelling_resolution' not in row
+    assert not store.get(jid).get('audio_acceptances')
+
+
 def test_disputed_word_witnesses_require_local_anchors_and_keep_cast_names():
     from audiobook.qa_word_corroboration import local_word_evidence
 

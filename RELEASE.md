@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev180 — Keep anonymous casting evidence on its source participant
+# hamr 0.4.9.dev181 — Recheck source-marked name spellings on the same recording
+
+Speech review can reconcile a joined spelling inside a complete, italic-marked named utterance when an independent recognizer recovers the exact reading from the same recording. The check requires the owned raw source range and hash, an unchanged neighboring word, and timing from at least one observer. Context-only source blocks do not replace the spoken range. Changed letters, missing words, stale source witnesses, unmarked phrases and two-word utterances remain outside this route.
+
+This extends the existing compound-spelling review without changing the source, synthesis request, recording, actor or acting decision. Earlier transcripts remain in the report. Recheck saved recordings to apply the new comparison; a word-check pass does not establish good performance.
+
+## Previous update: anonymous source participants
 
 Casting evidence for an anonymous reporting label now follows the existing source identity anchors. Ordinary phrases such as “one by one” and “another day” no longer manufacture character mentions. The same guard applies before semantic source linking, so unrelated actions cannot gain a character link from these common words alone.
 

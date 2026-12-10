@@ -462,7 +462,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         ) if require_review else None
         for _, row in disputes:
             if any(field in row for field in ('display_status_resolution','body_spelling_resolution',
-                                              'joined_title_spelling_resolution')):
+                                              'joined_title_spelling_resolution','joined_marked_name_spelling_resolution')):
                 errors -= row['word_errors']
                 row.update(flags=[], word_errors=0, wer=0)
                 row.pop('residual_word_edits', None)

@@ -234,6 +234,69 @@ def test_joined_title_spelling_is_anchored_to_epub_title_with_following_prose():
     assert joined_title_observation(composite,elsewhere,spellings)==(elsewhere,None)
 
 
+def test_joined_marked_name_requires_the_complete_owned_raw_source_phrase():
+    from copy import deepcopy
+    from dataclasses import asdict
+    from audiobook.chapter_spelling import joined_marked_name_observation
+    from audiobook.core import digest
+
+    for phrase,heard in (('Bright Amber Thorn!','Bright Amberthorn!'),
+                         ('Silver Copper Wing Talon!','Silver Copper Wingtalon!')):
+        document = epub(book({'c':f'<p>She turned. <span style="font-style:italic">{phrase}</span> The gate opened.</p>'},['c']))
+        block = next(b for b in asdict(document)['blocks'] if phrase in b['source'])
+        start = block['source'].index(phrase)
+        end = start+len(phrase)
+        unit = {'text':phrase,'sources':[block['id']],
+                'cast':{'kind':'dialogue','speaker':'character:actor',
+                        'reading_parts':[{'block':block['id'],'start':start,'end':end}],
+                        'evidence':[{'block':block['id'],'start':start,'end':end,
+                                     'sha256':digest(phrase.encode())}]}}
+        frozen = deepcopy(unit),deepcopy(block)
+        compared,proof = joined_marked_name_observation(unit,heard,{block['id']:block})
+        assert compared==phrase
+        assert proof['original_comparison_text']==heard
+        assert proof['marked_source_range']==[start,end]
+        assert proof['marked_source_sha256']==digest(phrase.encode())
+        assert proof['speaker']=='character:actor'
+        assert 'chapter_title_block' not in proof
+        assert (unit,block)==frozen
+        contextual = {**deepcopy(unit),'sources':['context-only',block['id']]}
+        assert joined_marked_name_observation(contextual,heard,{block['id']:block})[0]==phrase
+        for changed in (heard+' No.',heard.replace('thorn','thorny').replace('talon','talons'),
+                        'Bright Amber Throne!','Silver Copper Talon!'):
+            assert joined_marked_name_observation(unit,changed,{block['id']:block})==(changed,None)
+        for field,value in (('kind','narration'),('speaker','narrator'),('evidence',[]),
+                            ('reading_parts',[])):
+            invalid = deepcopy(unit)
+            invalid['cast'][field] = value
+            assert joined_marked_name_observation(invalid,heard,{block['id']:block})==(heard,None)
+        for field,value in (('start',start+1),('end',end-1),('sha256','0'*64)):
+            invalid = deepcopy(unit)
+            invalid['cast']['evidence'][0][field] = value
+            assert joined_marked_name_observation(invalid,heard,{block['id']:block})==(heard,None)
+        invalid = deepcopy(block)
+        invalid['locator']['inline_semantics'] = []
+        assert joined_marked_name_observation(unit,heard,{block['id']:invalid})==(heard,None)
+        invalid = deepcopy(unit)
+        invalid['text'] = phrase+' Again!'
+        assert joined_marked_name_observation(invalid,heard,{block['id']:block})==(heard,None)
+
+
+def test_joined_marked_name_does_not_clear_article_phrases_or_unowned_emphasis():
+    from audiobook.chapter_spelling import joined_marked_name_observation
+    from audiobook.core import digest
+
+    for phrase,heard in (('The Rapist!','Therapist!'),('Now Here!','Nowhere!'),
+                         ('amber thorn!','Amberthorn!'),('Amber Thorn!','Amberthorn!')):
+        block = {'id':'body','role':'body','source':phrase,
+                 'locator':{'inline_semantics':[{'kind':'font_style','style':'italic',
+                     'source_start':0,'source_end':len(phrase)}]}}
+        part = {'block':'body','start':0,'end':len(phrase)}
+        unit = {'text':phrase,'sources':['body'],'cast':{'kind':'dialogue','speaker':'character:actor',
+                'reading_parts':[part],'evidence':[{**part,'sha256':digest(phrase.encode())}]}}
+        assert joined_marked_name_observation(unit,heard,{'body':block})==(heard,None)
+
+
 def test_chapter_attested_compound_in_body_needs_a_unique_printed_site():
     from dataclasses import asdict
 

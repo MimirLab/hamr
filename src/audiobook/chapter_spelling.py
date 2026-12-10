@@ -3,6 +3,7 @@ from collections import defaultdict
 import re
 
 from .dialogue_identity import NON_NAMES
+from .core import digest
 from .epub_navigation import chapter_title_occurrences
 from .jobs import document
 from .speech_compare import comparison_tokens, residual_edits, word_context
@@ -182,6 +183,52 @@ def joined_title_observation(unit, observed, spellings):
     return observed,None
 
 
+def joined_marked_name_observation(unit, observed, blocks):
+    """Reuse title joining with a source-bound name and an unchanged context word."""
+    cast = unit.get('cast') or {}
+    parts = cast.get('reading_parts', [])
+    if (cast.get('kind')!='dialogue' or not cast.get('speaker','').startswith('character:')
+            or len(parts)!=1 or parts[0].get('block') not in unit.get('sources',[])):
+        return observed,None
+    part = parts[0]
+    block = blocks.get(part['block'])
+    if not block or block.get('role')!='body':
+        return observed,None
+    source = block['source']
+    for mark in block.get('locator',{}).get('inline_semantics',[]):
+        if mark.get('kind')!='font_style' or mark.get('style')!='italic':
+            continue
+        start,end = mark['source_start'],mark['source_end']
+        if not 0<=start<end<=len(source):
+            continue
+        raw = source[start:end]
+        start += len(raw)-len(raw.lstrip())
+        end -= len(raw)-len(raw.rstrip())
+        text = source[start:end]
+        words = list(WORD.finditer(text))
+        if (part['start']!=start or part['end']!=end or not 3<=len(words)<=5
+                or any(not m[0].istitle() or m[0].casefold() in NON_NAMES for m in words)
+                or comparison_tokens(unit['text'])!=comparison_tokens(text)):
+            continue
+        sha = digest(text.encode())
+        if not any(e.get('block')==part['block'] and e.get('start')==start and e.get('end')==end
+                   and e.get('sha256')==sha for e in cast.get('evidence',[])):
+            continue
+        pairs = defaultdict(list)
+        for left,right in zip(words,words[1:]):
+            if text[left.end():right.start()].isspace():
+                pair = left[0].casefold(),right[0].casefold()
+                pairs[pair].append((text[left.start():right.end()],(start+left.start(),start+right.end())))
+        spelling = {part['block']:(part['block'],{tuple(comparison_tokens(text))},pairs)}
+        # sources may include neighboring context; reading_parts owns the words.
+        compared,proof = joined_title_observation({**unit,'sources':[part['block']]},observed,spelling)
+        if proof:
+            proof.pop('chapter_title_block')
+            return compared,{**proof,'marked_source_range':[start,end],'marked_source_sha256':sha,
+                             'speaker':cast['speaker'],'source_kind':'italic_named_utterance'}
+    return observed,None
+
+
 def body_spellings(job, spellings):
     """Index the book's named chapter words and printed rivals in surrounding text."""
     titles,alternates = spellings
@@ -297,6 +344,8 @@ def check_spelling_variants(store,job,disputes,spellings,title_joins,roles,prima
     targets = []
     primary_reads = {}
     joins = {}
+    marked_joins = set()
+    blocks = {b['id']:b for b in job['document']['blocks']}
     boundaries = retaken_boundary_checks(job)
     for unit,row in disputes:
         if (row['observation_warnings'] or unit.get('performance')
@@ -306,6 +355,10 @@ def check_spelling_variants(store,job,disputes,spellings,title_joins,roles,prima
         if not first['timing_valid']:
             continue
         joined = joined_title_observation(unit,first['text'],title_joins)
+        if not joined[1]:
+            joined = joined_marked_name_observation(unit,first['text'],blocks)
+            if joined[1]:
+                marked_joins.add(unit['id'])
         if joined[1]:
             joins[unit['id']] = joined
         if joined[1] or body_compound_observation(unit,first['text'],spellings,corroborated=True)[1]:
@@ -313,7 +366,7 @@ def check_spelling_variants(store,job,disputes,spellings,title_joins,roles,prima
             primary_reads[unit['id']] = first
     observer,observations = observe_subset(
         store,job,targets,python,model,{model_fingerprint(primary)},saved=saved,recheck=recheck,
-        label='Speech QA chapter-attested compounds',stage='body_spelling')
+        label='Speech QA source-attested compounds',stage='body_spelling')
     for unit,row in targets:
         raw = observations.get(unit['id'])
         if raw is None:
@@ -324,7 +377,8 @@ def check_spelling_variants(store,job,disputes,spellings,title_joins,roles,prima
             if not exact_corroboration(unit,first,second):
                 continue
             normalized,proof = joined
-            field = 'joined_title_spelling_resolution'
+            field = ('joined_marked_name_spelling_resolution' if unit['id'] in marked_joins
+                     else 'joined_title_spelling_resolution')
         else:
             normalized,proof = corroborated_reading(unit,first,second,spellings)
             field = 'body_spelling_resolution'
