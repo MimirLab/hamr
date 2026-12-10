@@ -268,6 +268,8 @@ REPORTING_BREATH_OR_GAZE = re.compile(
 REPORTING_EYE_REACTION = re.compile(
     r'[ \t]+(?P<owner>his|her) eyes (?:fluttered|(?:started|began) (?:misting|watering)'
     r'(?: a little)?)\.[ \t]*',re.I)
+REPORTING_COORDINATED_STEP = re.compile(
+    r'[ \t]+and (?P<actor>he|she|they) stepped (?:forward|back|aside)\.[ \t]*',re.I)
 CONTINUING_ACTION = re.compile(
     r'\s*(?:beginning|starting)\s+to\s+(?:burrow|pace|nod|shrug|smile|walk|yawn)\.\s*')
 ATTACHED_REPORT_ACTION = re.compile(
@@ -2169,7 +2171,8 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                            resumed_asides=False, action_continuations=False, participial_continuations=False,
                            parenthetical_roles=None, mixed_closing=False, split_report=None,
                            effortful_completion=False,witnessed_restarts=False,named_report_beats=False,
-                           scene_cutoffs=False,completed_delivery_beats=False,witnessed_delivery_cutoffs=False):
+                           scene_cutoffs=False,completed_delivery_beats=False,witnessed_delivery_cutoffs=False,
+                           coordinated_report_beats=False):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SHORT_REPLY, compatible,
                                    continues_native_paragraph, protected_ownership)
@@ -2254,8 +2257,16 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     and after_quote.split('\n\n',1)[0].strip() in ('','.','!','?')):
                 eye = REPORTING_EYE_REACTION.fullmatch(gap) if punctuation in '.;' else None
                 role = (parenthetical_roles or {}).get(first['speaker'])
+                step = REPORTING_COORDINATED_STEP.fullmatch(gap) if coordinated_report_beats and punctuation==',' else None
+                # A repeated first-person opening corroborates continuity across
+                # the named speaker's coordinated movement, not a new turn.
+                opening = re.match(r'I [A-Za-z]+\b',text[left['start']+1:left['end']-1]) if step else None
+                stepped = (step and role and compatible(role,step['actor'].casefold()) and opening
+                           and words.startswith(opening[0])
+                           and (len(words)==len(opening[0]) or not words[len(opening[0])].isalpha()))
                 if (punctuation==',' and REPORTING_BREATH_OR_GAZE.fullmatch(gap)
-                        or eye and role and compatible(role,'he' if eye['owner'].casefold()=='his' else 'she')):
+                        or eye and role and compatible(role,'he' if eye['owner'].casefold()=='his' else 'she')
+                        or stepped):
                     if not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
                         exact = source_parts(text,locations,(left['start'],right['end']))
                         proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']}
@@ -3872,6 +3883,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             witnessed_restarts=identity_revision>=283,named_report_beats=identity_revision>=302,
             scene_cutoffs=identity_revision>=306,completed_delivery_beats=identity_revision>=324,
             witnessed_delivery_cutoffs=identity_revision>=335,
+            coordinated_report_beats=identity_revision>=442,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
