@@ -53,9 +53,11 @@ EVENT_VERBS = {
 }
 DESCRIBED_KINDS = 'sigh|groan|gasp|scream|roar|shriek|whimper|howl|grunt|growl|screech'
 VOCAL_QUALITIES = 'brief|short|long|slow|deep|heavy|soft|quiet|low|drawn-out|choked|strangled|shuddering'
-LET_OUT = re.compile(
-    rf'let out (?:a|another) (?P<qualities>(?:(?:{VOCAL_QUALITIES})(?:,?\s+)){{0,3}})'
-    rf'(?P<described_kind>{DESCRIBED_KINDS})\b',re.I)
+DESCRIBED_VOCAL = (
+    rf'(?:a|another) (?P<qualities>(?:(?:{VOCAL_QUALITIES})(?:,?\s+)){{0,3}})'
+    rf'(?P<described_kind>{DESCRIBED_KINDS})\b')
+LET_OUT = re.compile(r'let out '+DESCRIBED_VOCAL,re.I)
+NOMINAL_VOCAL = re.compile(r'(?:let out|gave) '+DESCRIBED_VOCAL,re.I)
 EXPLICIT_AFFECTS = 'pain|agony|triumph|joy|pleasure|fear|alarm|terror|anger|rage|frustration|grief|relief|delight|despair'
 DESCRIBED_AFFECT = re.compile(
     rf'\s*A (?P<kind>{DESCRIBED_KINDS}) of (?P<affect>(?:{EXPLICIT_AFFECTS})'
@@ -279,7 +281,7 @@ def tag_groups(actions, text):
 
 
 def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False,
-            described_actions=False):
+            described_actions=False, nominal_actions=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -302,8 +304,9 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
     actor = re.compile(subject,re.I)
     verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items())
     choices = f'{LAUGH_VERB}|{verbs}\\b'
+    described = NOMINAL_VOCAL if nominal_actions else LET_OUT
     if described_actions:
-        choices = f'{LAUGH_VERB}|(?:{verbs})\\b|{LET_OUT.pattern}'
+        choices = f'{LAUGH_VERB}|(?:{verbs})\\b|{described.pattern}'
     vocal = re.compile(f'(?:{choices})' if vocal_actions else LAUGH_VERB,re.I)
     joint = re.compile(rf'\s*(?P<actors>(?:{labels})(?:\s+and\s+(?:{labels}))+)'
                        r'\s+(?:both\s+)?'+LAUGH_VERB,re.I) if simultaneous else None
@@ -353,7 +356,7 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
                 instruction = LAUGH_DIRECTIONS.get(manner,LAUGH) if kind=='laugh' else event_instruction(kind)
                 context_end = first+len(candidate)
                 qualifiers = []
-                if described_actions and kind!='laugh' and (description:=LET_OUT.search(text,start,end)):
+                if described_actions and kind!='laugh' and (description:=described.search(text,start,end)):
                     quality = description['qualities'].strip()
                     if quality:
                         left = description.start('qualities')

@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=563
+RULE_NUMBER=564
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -337,7 +337,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         reactions = collect(casting,policy,document_policy,expanded=rule_revision!='faithful-38',
                             simultaneous=rule_revision in ('faithful-51',*SHARED_SPEECH_RULES),
                             vocal_actions=rule_revision in rules_since(558),
-                            described_actions=rule_revision in rules_since(561))
+                            described_actions=rule_revision in rules_since(561),
+                            nominal_actions=rule_revision in rules_since(564))
     reaction_config = document_policy.get('performance',{})
     from .performance import passage_instructions
     source_instructions = {block:[entry for entry in entries if 'source' in entry]
