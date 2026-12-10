@@ -2,7 +2,9 @@
 
 import re
 
+from .cast_sequence import first_reported_speaker as reported_owner
 from .cast_sequence import assignments, bare
+from .dialogue_actions import NAMED_NOD as GUEST_ACKNOWLEDGES
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
 from .dialogue_continuity import verified_parts
@@ -42,17 +44,11 @@ WELCOMING_GREETER = re.compile(
 TURNS_TO_GUEST = re.compile(
     rf"(?P<subject>He|She) turned to (?P<name>{REPORT_NAME})(?:, [a-z ]{{4,35}})?\.[ \t]*")
 THANKS_GUEST = re.compile(r"\b(?:must|want to|would like to) thank you[.!]",re.I)
-GUEST_ACKNOWLEDGES = re.compile(rf"(?P<name>{REPORT_NAME}) nodded\.")
 NOTICE_OF_RECRUITMENT = re.compile(r"\b(?:it[’\x27]s|it is) time for (?:[a-z ]{2,22} )?recruitment\b",re.I)
 EXPLAINS_REPORT = re.compile(r"\bthat was (?:a|the) (?:scouting|field|survey) report\.",re.I)
 SPEAKS_SUDDENLY = re.compile(r"[ \t]*(?P<subject>he|she) said (?:out of the blue|suddenly)\.[ \t]*")
 SPEAKS_QUIETLY = re.compile(r"[ \t]*(?P<subject>he|she) (?:murmured|said quietly)\.[ \t]*")
 REFERS_TO_REPORT_TIMELINE = re.compile(r"\bthis isn[’\x27]t the first time\b",re.I)
-
-
-def reported_owner(row):
-    if row and row.quotes[0].get('basis')=='explicit_reporting_clause':
-        return row.quotes[0]['speaker']
 
 
 def checks_a_distressed_companion(sequence, pos, scene, question):

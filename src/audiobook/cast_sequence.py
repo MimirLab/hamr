@@ -3,7 +3,7 @@ from collections import defaultdict
 import re
 
 from .cast_conversation import NOTICES_CHANGE, _tag
-from .dialogue_context import compatible, named_roles, narration_index, vocative
+from .dialogue_context import compatible, named_roles, narration_index, unique_named_role, vocative
 from .dialogue_identity import PERSON_TOKEN
 from .dialogue_exchange import NEW_PARTICIPANT, SECOND_PERSON
 from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph, _uninterrupted_proof
@@ -122,6 +122,18 @@ CAUGHT_IN_A_LIE = re.compile(
 
 
 
+def named_participant(sequence, scene, match):
+    """Resolve a matched name only when it identifies one role in this scene."""
+    if match:
+        return unique_named_role(match['name'], sequence.names(scene))
+
+
+def first_reported_speaker(row):
+    """Return the opening quotation's speaker when the text explicitly reports it."""
+    if row and row.quotes[0].get('basis') == 'explicit_reporting_clause':
+        return row.quotes[0]['speaker']
+
+
 class SourceSequence:
     """Keep the exact paragraphs, scene boundaries, and source protections for an exchange."""
 
@@ -150,6 +162,17 @@ class SourceSequence:
         group = self.turns.get(index,())
         if len(group)==count:
             return _source_paragraph(tuple(group),scene,self.blocks,self.order,self.manual)
+
+    def match_rows(self, handlers_by_count):
+        """Run the ordered rules for this paragraph's exact quotation count."""
+        for pos, group in self.turns.items():
+            count = len(group)
+            handlers = handlers_by_count.get(count)
+            if handlers:
+                scene = group[0]['scene']
+                if row := self.row(pos, scene, count):
+                    for handler in handlers:
+                        yield from handler(self, pos, scene, row)
 
     def owner(self, row):
         if row:

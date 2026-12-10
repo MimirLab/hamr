@@ -5,8 +5,10 @@ import re
 
 from .cast_sequence import REPORT, assignments, bare
 from .core import digest
+from .dialogue_actions import INVERTED_SAID_NAME as CHALLENGER_SAYS
+from .dialogue_actions import NAMED_NOD as NODS_TO_CONFIRM
 from .dialogue_actions import NAMED_VOICE, REPORT_NAME
-from .dialogue_context import addressed_owners, compatible, protected_ownership
+from .dialogue_context import addressed_owners, compatible, protected_ownership, unique_named_role
 from .dialogue_continuity import verified_parts
 from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_identity import PERSON_TOKEN, normalize_name
@@ -47,9 +49,7 @@ IMAGINES_LAST_LAUGH = re.compile(
 
 def unique_owner(beat, names):
     if beat:
-        owners = addressed_owners(beat['actor'],names)
-        if len(owners)==1:
-            return next(iter(owners))
+        return unique_named_role(beat['actor'], names)
 
 
 def challenges_a_visitors_motive(sequence, pos, scene, doubt):
@@ -362,7 +362,6 @@ def witnessed_stronghold_guides(sequence):
 
 CHALLENGER_CHECKS_NAILS = re.compile(rf'(?P<name>{REPORT_NAME}) checked (?:his|her) nails, smiling\.[ \t]*')
 CHALLENGER_PLEASED = re.compile(r'(?:ah+[.…, ]+)?much better[.!]', re.I)
-CHALLENGER_SAYS = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 CHALLENGER_FROWNS = re.compile(
     rf'(?P<name>{REPORT_NAME}) frowned at (?:him|her)\.[ \t]+Then snorted\.[ \t]*')
 CHALLENGER_DIRECTS_COMPANION = re.compile(
@@ -497,12 +496,10 @@ def threatens_after_containing_fury(sequence, pos, scene, row):
 
 
 def witnessed_negotiation_confrontations(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from rejects_a_former_attacker(sequence, pos, scene, row)
-            yield from challenges_a_visitor_leaving(sequence, pos, scene, row)
-            yield from threatens_after_containing_fury(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (rejects_a_former_attacker, challenges_a_visitor_leaving,
+            threatens_after_containing_fury),
+    })
 
 
 ASKS_TO_GET_TO_THE_FIGHT = re.compile(r'Are we just going to talk\?', re.I)
@@ -592,12 +589,10 @@ def restates_the_terms_of_passage(sequence, pos, scene, row):
 
 
 def witnessed_continued_reported_turns(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 2):
-            yield from challenges_an_opponent_to_stop_talking(sequence, pos, scene, row)
-            yield from warns_after_disarming_an_opponent(sequence, pos, scene, row)
-            yield from restates_the_terms_of_passage(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        2: (challenges_an_opponent_to_stop_talking, warns_after_disarming_an_opponent,
+            restates_the_terms_of_passage),
+    })
 
 
 ASKS_WHAT_HAPPENED_HESITANTLY = re.compile(r'(?:…|\.{3})[ \t]*What\?', re.I)
@@ -711,14 +706,11 @@ def congratulates_after_clapping_someones_back(sequence, position, scene, row):
 
 
 def witnessed_encounter_dialogue(sequence):
-    for position, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(position, scene, 1):
-            yield from replies_when_the_other_person_excuses_herself(sequence, position, scene, row)
-            yield from bids_farewell_after_the_other_person_runs_off(sequence, position, scene, row)
-        elif row := sequence.row(position, scene, 2):
-            yield from asks_the_other_fighter_about_the_boss(sequence, position, scene, row)
-            yield from congratulates_after_clapping_someones_back(sequence, position, scene, row)
+    yield from sequence.match_rows({
+        1: (replies_when_the_other_person_excuses_herself,
+            bids_farewell_after_the_other_person_runs_off),
+        2: (asks_the_other_fighter_about_the_boss, congratulates_after_clapping_someones_back),
+    })
 
 
 
@@ -817,13 +809,10 @@ def declines_leading_the_crowd(sequence, pos, scene, row):
 
 
 def witnessed_confrontation_with_onlookers(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 2):
-            yield from replies_to_being_accused(sequence, pos, scene, row)
-            yield from declines_leading_the_crowd(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 1):
-            yield from specifies_where_the_companion_should_go(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        2: (replies_to_being_accused, declines_leading_the_crowd),
+        1: (specifies_where_the_companion_should_go,),
+    })
 
 
 
@@ -855,7 +844,6 @@ BRIEF_AGREEMENT = re.compile(r'Fine[,.!]', re.I)
 
 COMMENTS_ON_ISOLATION = re.compile(r"And you[’\x27]re alone\.[ \t]+All alone!", re.I)
 ACKNOWLEDGES_OUTLOUD = re.compile(r"That[’\x27]s right[,.!]", re.I)
-NODS_TO_CONFIRM = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 LAUGHING_AT_ISOLATION = re.compile(
     rf'Then (?P<name>(?:the )?{REPORT_NAME}) started to giggle,[^.!?]+\.[ \t]+'
     r'Giggles turned to laughter,[^.!?]+\.[ \t]*')
@@ -935,14 +923,10 @@ def laughs_at_the_lone_challenger(sequence, pos, scene, row):
 
 
 def witnessed_threats_and_safety_appeals(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 2):
-            yield from declines_an_offer_of_company(sequence, pos, scene, row)
-            yield from worried_companion_continues_the_appeal(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 1):
-            yield from reiterates_a_threat_after_sarcastic_thanks(sequence, pos, scene, row)
-            yield from laughs_at_the_lone_challenger(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        2: (declines_an_offer_of_company, worried_companion_continues_the_appeal),
+        1: (reiterates_a_threat_after_sarcastic_thanks, laughs_at_the_lone_challenger),
+    })
 
 
 
@@ -992,11 +976,9 @@ def answers_the_host_after_an_accusation(sequence, pos, scene, row):
 
 
 def witnessed_named_confrontation_continuations(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from finishes_warning_the_faction_leader(sequence, pos, scene, row)
-            yield from answers_the_host_after_an_accusation(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (finishes_warning_the_faction_leader, answers_the_host_after_an_accusation),
+    })
 
 
 INTERRUPTED_DENIAL = re.compile(

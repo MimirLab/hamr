@@ -3,6 +3,8 @@
 import re
 
 from .cast_sequence import assignments, bare
+from .dialogue_actions import INVERTED_SAID_NAME as SAID_BY_NAME
+from .dialogue_actions import INVERTED_SAID_NAME as PARTNER_REPORT
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
 from .dialogue_explanations import _uninterrupted_proof
@@ -252,7 +254,6 @@ ADVANCES_ON_SUBORDINATE = re.compile(
 COMPLIES_IMMEDIATELY = re.compile(r"\bimmediately, sir\b",re.I)
 ASKS_PLAN = re.compile(r"what[’\x27]s the plan\?",re.I)
 REPORTS_LEVEL = re.compile(r"it[’\x27]s only level \d+[,.!]",re.I)
-SAID_BY_NAME = re.compile(rf"[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*")
 WHATS_THE_POINT = re.compile(r"yeah, and\?",re.I)
 ASKS_TO_TRY_ALONE = re.compile(r"let me try it on my own\.[ \t]+don[’\x27]t interfere[.!]",re.I)
 INSULTED_LOOK = re.compile(r"She looked at him like he was stupid\.[ \t]*")
@@ -462,7 +463,6 @@ COMMAND_READY = re.compile(r'(?:all right|alright)[,.!]', re.I)
 PATIENT_SAYS = re.compile(r'[ \t]*(?:he|she) said\.[ \t]*')
 ADVISES_STAYING_BEHIND = re.compile(r'\bstay behind me\b', re.I)
 PARTNER_UNDERSTANDS = re.compile(r'got it[,.!]', re.I)
-PARTNER_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 COMMANDER_PREVIOUS_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})(?: casually)?[,.][ \t]*')
 COMMANDER_REFUSES_TO_JUSTIFY = re.compile(r'\b(?:last|final) time I justify myself\b', re.I)
 COMMANDER_SUGGESTS_JOINING = re.compile(r"\bwe[’\x27]re going\b.+\bto meet up with the others\b", re.I)

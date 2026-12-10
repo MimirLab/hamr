@@ -2,6 +2,7 @@
 
 import re
 
+from .cast_sequence import named_participant as person
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners
@@ -55,13 +56,6 @@ PAUSE = re.compile(r'A (?:[a-z]+,? ){0,3}(?:silence|pause)\.',re.I)
 ABSORBS_ANSWER = re.compile(
     rf'(?:Then )?(?P<name>{REPORT_NAME}) (?:got a (?:very )?familiar feeling|looked (?:dazed|stunned))\.')
 QUIET_ACK = re.compile(r'[.… ]*(?:ah|oh|I see)[.!]',re.I)
-
-
-def person(sequence, scene, match):
-    if match:
-        owners = addressed_owners(match['name'],sequence.names(scene))
-        if len(owners)==1:
-            return next(iter(owners))
 
 
 def attendant_greeting(sequence,pos,scene,row):

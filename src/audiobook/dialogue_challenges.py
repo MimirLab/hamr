@@ -3,6 +3,7 @@
 import re
 
 from .cast_sequence import assignments, bare
+from .dialogue_actions import NAMED_NOD as CHALLENGER_NODS
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
 from .dialogue_continuity import verified_parts
@@ -461,7 +462,6 @@ DECLARES_NEXT = re.compile(r"I(?:['’]m| am) next[.!]", re.I)
 
 ARENA_SECTION = re.compile(r'[0-9]+\.[ \t]+[A-Z][^.!?\r\n]{3,90}')
 RECOGNIZES_CHALLENGER = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.')
-CHALLENGER_NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 
 
 def arena_surname_confirmation(sequence, pos, full_name, challenger, opponent):

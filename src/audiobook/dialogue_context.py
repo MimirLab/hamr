@@ -221,8 +221,7 @@ def addressed_role(line, names, *, greeting=False, leading_greeting=False):
     """Resolve a printed form when the complete or titled name has one owner."""
     if not (named:=address(line,greeting=greeting,leading_greeting=leading_greeting)):
         return None
-    owners = addressed_owners(named[0],names)
-    return next(iter(owners)) if len(owners)==1 else None
+    return unique_named_role(named[0],names)
 
 
 def addressed_owners(name, names):
@@ -234,6 +233,13 @@ def addressed_owners(name, names):
         if form==spoken or (' ' not in spoken and title in TITLES and surname==spoken):
             owners.add(role)
     return owners
+
+
+def unique_named_role(name, names):
+    """Return the role only when this printed form has a single match."""
+    owners = addressed_owners(name, names)
+    if len(owners) == 1:
+        return next(iter(owners))
 
 
 def acknowledged_replies(text, quotes, locations, roles, reports, block_order):

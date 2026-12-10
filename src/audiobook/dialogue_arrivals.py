@@ -4,6 +4,7 @@ import re
 
 from .cast_sequence import REPORT, assignments, bare
 from .core import digest
+from .dialogue_actions import INVERTED_SAID_NAME as FIRST_REPLY_TO_REPORT
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, addressed_role, compatible
 from .dialogue_identity import PERSON_TOKEN, address, normalize_name
@@ -623,7 +624,6 @@ ENTHUSIASTIC_FAREWELL = re.compile(
     r"\b(?:it was an honou?r meeting you|what an honou?r to meet you)\b",re.I)
 STARTS_LEAVING = re.compile(
     r"\bI(?:[’\x27]m| am) (?:going to go|going to leave|leaving) now[.!]", re.I)
-FIRST_REPLY_TO_REPORT = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 
 
 def praised_visitor_questions_and_leaves(sequence, pos, scene, question):

@@ -4,7 +4,8 @@ import re
 
 from .core import digest
 from .dialogue_analysis import visible_source
-from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
+from .dialogue_context import (addressed_owners, compatible, named_roles, narration_index,
+                               protected_ownership, unique_named_role)
 from .dialogue_exchange import VISIT_BREAK
 from .dialogue_explanations import Paragraph, _body_source, _paragraph_proof, _uninterrupted_proof
 from .dialogue_identity import heading, person_name
@@ -121,9 +122,7 @@ SOURCE_QUOTES = re.compile(r'["“”]')
 
 def skill_dialogue_actor(text,names):
     if match := CONFIRMED_TURN.search(text):
-        owners = addressed_owners(match['name'] or match['speaker'],names)
-        if len(owners)==1:
-            return next(iter(owners))
+        return unique_named_role(match['name'] or match['speaker'], names)
 
 
 def applied_skill_cue(blocks,index,span,scene,scenes,names,roles,occupied,skill_notices):
@@ -190,9 +189,7 @@ def applied_skill_cue(blocks,index,span,scene,scenes,names,roles,occupied,skill_
 
 def role(sequence,match):
     if match:
-        owners = addressed_owners(match['name'],sequence)
-        if len(owners)==1:
-            return next(iter(owners))
+        return unique_named_role(match['name'], sequence)
 
 
 def marked_parts(block,text):

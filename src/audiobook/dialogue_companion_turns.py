@@ -8,6 +8,7 @@ from .cast_sequence import (ACKNOWLEDGMENT, AWAKE_ACKNOWLEDGMENT, DIRECTIVE, EME
                             MOVES_TO_ACT, REACTS_TO_PERSON, REPORT, RISING_QUESTION, WAKING_QUESTION,
                             assignments, bare, tagged, warning_sequence)
 from .core import digest
+from .dialogue_actions import NAMED_NOD as NAMED_COMPANION_NODS
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible, vocative
 from .dialogue_explanations import FIRST_PERSON, _source_paragraph
@@ -678,7 +679,6 @@ SITS_SILENT_BEFORE_MATCH = re.compile(rf'\b(?P<name>{REPORT_NAME}) sat there sil
 GIVES_COMPANION_CONFIDENCE = re.compile(r'just be you[,.!]', re.I)
 CONFIRMS_COMPANION_CONFIDENCE = re.compile(r"you[’\x27]ve got this(?:, okay)?[?.!]", re.I)
 HOLDS_HAND_DURING_ASSURANCE = re.compile(r'[ \t]*(?P<actor>he|she) said, holding (?P<other>his|her) hand\.[ \t]*')
-NAMED_COMPANION_NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 
 
 def declines_the_named_galas_invitation(sequence, pos, scene, question):
@@ -894,12 +894,10 @@ def accepts_the_challenge_at_an_address(sequence, pos, scene, response):
 
 
 def witnessed_companion_celebrations(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 1)):
-            yield from companion_reacts_to_the_test_run(sequence, pos, scene, row)
-            yield from companions_celebrate_together(sequence, pos, scene, row)
-            yield from accepts_the_challenge_at_an_address(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (companion_reacts_to_the_test_run, companions_celebrate_together,
+            accepts_the_challenge_at_an_address),
+    })
 
 
 SKETCHES_A_PLAN = re.compile(
@@ -1135,14 +1133,11 @@ def repeats_the_shirt_tug(sequence, pos, scene, row):
 
 
 def witnessed_companion_questions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from describes_the_pretty_sky(sequence, pos, scene, row)
-            yield from asks_why_the_skill_was_shouted(sequence, pos, scene, row)
-            yield from offers_supplies_to_a_companion(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 2):
-            yield from repeats_the_shirt_tug(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (describes_the_pretty_sky, asks_why_the_skill_was_shouted,
+            offers_supplies_to_a_companion),
+        2: (repeats_the_shirt_tug,),
+    })
 
 
 ASKS_WHAT_TO_DO_NOW = re.compile(r"What am I supposed to do\?$", re.I)
@@ -1218,13 +1213,10 @@ def responds_to_the_companions_demonstration(sequence, pos, scene, row):
 
 
 def witnessed_cavern_and_training_dialogue(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from decides_to_wait_by_napping(sequence, pos, scene, row)
-            yield from responds_to_the_companions_demonstration(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 2):
-            yield from explains_the_scorched_hoodie(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (decides_to_wait_by_napping, responds_to_the_companions_demonstration),
+        2: (explains_the_scorched_hoodie,),
+    })
 
 
 
@@ -1332,11 +1324,8 @@ def coaches_a_companion_before_a_reception(sequence, pos, scene, row):
 
 
 def witnessed_companion_check_ins(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from checks_a_companion_after_both_are_hurt(sequence, pos, scene, row)
-            yield from accepts_a_companions_reassuring_nod(sequence, pos, scene, row)
-            yield from coaches_a_companion_before_a_reception(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 2):
-            yield from wakes_to_a_watching_companion(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (checks_a_companion_after_both_are_hurt, accepts_a_companions_reassuring_nod,
+            coaches_a_companion_before_a_reception),
+        2: (wakes_to_a_watching_companion,),
+    })

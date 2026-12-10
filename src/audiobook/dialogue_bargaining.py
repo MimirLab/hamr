@@ -2,9 +2,11 @@
 
 import re
 
+from .cast_sequence import named_participant as participant
 from .cast_sequence import assignments, bare
+from .dialogue_actions import NAMED_NOD as NODS
 from .dialogue_actions import REPORT_NAME
-from .dialogue_context import addressed_owners, compatible
+from .dialogue_context import compatible
 from .dialogue_explanations import _uninterrupted_proof
 from .dialogue_reactions import gap
 
@@ -65,7 +67,6 @@ PROTEST = re.compile(r'(?:oh,?[ \t]+)?come on[!?.]',re.I)
 PROTEST_BEAT = re.compile(
     rf'[ \t]+(?P<name>{REPORT_NAME}) (?:let out|uttered) (?:a string of (?:colorful )?curses|a curse)\.')
 ACKNOWLEDGES_WARNING = re.compile(r'I (?:know|understand)[.!]',re.I)
-NODS = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 WARNING = re.compile(
     r"\bif you [^.!?;]{3,85},?[ \t]+you(?:[’\x27]ll| will| might| may) [^.!?;]{0,55}(?:recover|regret|lose)\b",re.I)
 PERSPECTIVE = re.compile(rf"(?P<name>{REPORT_NAME}) (?:didn[’\x27]t care|understood|knew what that meant)\.")
@@ -83,13 +84,6 @@ SIGNING_CONDITION = re.compile(
     r"\bI(?:[’\x27]ll| will) only sign (?:if|once|after)\b|\bbefore I sign\b",re.I)
 FINAL_ACK = re.compile(r'(?:yes|yeah|all right|right)(?:, (?:yes|yeah|right))?,',re.I)
 ACK_BEAT = re.compile(rf'[ \t]+(?P<name>{REPORT_NAME}) waved (?:a|his|her) hand\b')
-
-
-def participant(sequence, scene, match):
-    if match:
-        owners = addressed_owners(match['name'],sequence.names(scene))
-        if len(owners)==1:
-            return next(iter(owners))
 
 
 def opens_bargain(sequence,pos,scene,row):

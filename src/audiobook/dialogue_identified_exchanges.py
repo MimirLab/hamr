@@ -494,13 +494,10 @@ def makes_a_plan_after_regrouping(sequence, pos, scene, row):
 
 
 def witnessed_warehouse_dialogue(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from identified_speaker_of_first_rebuke(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 2):
-            yield from aggrieved_speaker_protests(sequence, pos, scene, row)
-            yield from makes_a_plan_after_regrouping(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (identified_speaker_of_first_rebuke,),
+        2: (aggrieved_speaker_protests, makes_a_plan_after_regrouping),
+    })
 
 
 
@@ -644,11 +641,8 @@ def completes_the_dungeon_advice(sequence, pos, scene, row):
 
 
 def witnessed_survivor_and_winter_replies(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from named_survivor_warns_against_the_guns(sequence, pos, scene, row)
-            yield from excused_boy_apologizes_after_being_named(sequence, pos, scene, row)
-            yield from doubts_the_claim_about_escape_portals(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 3):
-            yield from completes_the_dungeon_advice(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (named_survivor_warns_against_the_guns, excused_boy_apologizes_after_being_named,
+            doubts_the_claim_about_escape_portals),
+        3: (completes_the_dungeon_advice,),
+    })

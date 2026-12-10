@@ -2,6 +2,7 @@
 
 import re
 
+from .cast_sequence import first_reported_speaker as reported_owner
 from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import compatible
@@ -41,11 +42,6 @@ ADDS_AN_ACHIEVEMENT = re.compile(r"And now you[’\x27]ve (?:cleared|driven|put|
 CONFIRMS_ACHIEVEMENT = re.compile(r"That[’\x27]s right\.",re.I)
 OWES_THANKS = re.compile(r"\b(?:we|I) owe you (?:a lot|so much|our thanks)\b",re.I)
 ASKS_DIRECTIONS = re.compile(r"\bI need directions to\b",re.I)
-
-
-def reported_owner(row):
-    if row and row.quotes[0].get('basis')=='explicit_reporting_clause':
-        return row.quotes[0]['speaker']
 
 
 def adviser_replies_in_recollection(sequence,pos,scene,row):

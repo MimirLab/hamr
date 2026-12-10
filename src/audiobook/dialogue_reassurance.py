@@ -7,6 +7,7 @@ from .cast_sequence import (
     BUYS_TIME, HESITATION, NEGATIVE_OUTLOOK, REASSURANCE, REFINES, REPORT,
     TIME_LIMIT, TRUST_REPLY, TRUST_REQUEST, assignments, bare, tagged,
 )
+from .dialogue_actions import NAMED_NOD as NODS_AT_SUGGESTION
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_identity import SELF_NAME
@@ -343,12 +344,10 @@ def doubts_before_repeating_the_plan(sequence, pos, scene, first):
 
 
 def witnessed_defender_and_companion_reactions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 2)):
-            yield from defender_calls_for_aid(sequence, pos, scene, row)
-        elif (row := sequence.row(pos, scene, 1)):
-            yield from doubts_before_repeating_the_plan(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        2: (defender_calls_for_aid,),
+        1: (doubts_before_repeating_the_plan,),
+    })
 
 
 CHECKS_THE_GROUP = re.compile(r'Are (?:all of you|you all|you lot|everyone) (?:all right|alright|okay)\?', re.I)
@@ -422,12 +421,10 @@ def leader_reassures_the_group(sequence, pos, scene, response):
 
 
 def witnessed_party_reassurance(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 1)):
-            yield from checks_after_taking_the_blast(sequence, pos, scene, row)
-        elif (row := sequence.row(pos, scene, 2)):
-            yield from leader_reassures_the_group(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (checks_after_taking_the_blast,),
+        2: (leader_reassures_the_group,),
+    })
 
 
 REMAIN_TWO = re.compile(r'Which left just the two of them standing there\.')
@@ -460,7 +457,6 @@ ASSURES_OF_WELLBEING = re.compile(r'Fine[,.!]', re.I)
 YAWNS_AND_STRETCHES = re.compile(
     r'(?P<actor>He|She) yawned, did a full-body stretch like a cat, smiled at (?:him|her)\.[ \t]*')
 SUGGESTS_BREAKFAST = re.compile(r'We should get breakfast[.!]', re.I)
-NODS_AT_SUGGESTION = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 SINGLE_FIGHTER_REMAINS = re.compile(rf'Then it was just (?P<name>{REPORT_NAME}) there, panting\b')
 CLIMBS_ABOARD = re.compile(
     r'(?:He|She) swam back to the ship, leaped up, and landed in a crouch on the deck still dripping wet\.')
@@ -563,15 +559,11 @@ def gives_the_crew_the_order_to_depart(sequence, pos, scene, row):
 
 
 def witnessed_companion_and_crew_replies(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from acknowledges_a_companion_alone(sequence, pos, scene, row)
-            yield from reports_a_family_members_veto(sequence, pos, scene, row)
-            yield from starts_greeting_the_surprise_visitor(sequence, pos, scene, row)
-            yield from approves_of_a_training_partner(sequence, pos, scene, row)
-            yield from suggests_breakfast_after_waking(sequence, pos, scene, row)
-            yield from gives_the_crew_the_order_to_depart(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (acknowledges_a_companion_alone, reports_a_family_members_veto,
+            starts_greeting_the_surprise_visitor, approves_of_a_training_partner,
+            suggests_breakfast_after_waking, gives_the_crew_the_order_to_depart),
+    })
 
 
 FALTERS = re.compile(
@@ -803,13 +795,9 @@ def hesitates_before_inviting_the_companion(sequence, pos, scene, row):
 
 
 def witnessed_rescuer_and_companion_replies(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(pos, scene, 1):
-            yield from asserts_preference_for_working_alone(sequence, pos, scene, row)
-            yield from notices_the_companions_disappointment(sequence, pos, scene, row)
-            yield from asks_about_the_proposed_challenge(sequence, pos, scene, row)
-            yield from assures_the_people_that_the_attack_is_over(sequence, pos, scene, row)
-            yield from hesitates_before_inviting_the_companion(sequence, pos, scene, row)
-        elif row := sequence.row(pos, scene, 3):
-            yield from adds_directions_for_survivors(sequence, pos, scene, row)
+    yield from sequence.match_rows({
+        1: (asserts_preference_for_working_alone, notices_the_companions_disappointment,
+            asks_about_the_proposed_challenge, assures_the_people_that_the_attack_is_over,
+            hesitates_before_inviting_the_companion),
+        3: (adds_directions_for_survivors,),
+    })

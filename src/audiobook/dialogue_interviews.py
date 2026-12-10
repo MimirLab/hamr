@@ -4,6 +4,8 @@ import re
 
 from .cast_sequence import REPORT, assignments, bare
 from .core import digest
+from .dialogue_actions import INVERTED_SAID_NAME as NAMED_QUESTION
+from .dialogue_actions import INVERTED_SAID_NAME as COMMENTATOR_IS_NAMED
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import addressed_owners, compatible
 from .dialogue_exchange import NEW_PARTICIPANT
@@ -600,7 +602,6 @@ PROTECTS_THE_FIGHTER = re.compile(
     rf'\b[Ww]here it protected, (?P<name>{REPORT_NAME}) was only (?:smashed|bruised|hurt)\.')
 PLANNED_DETAIL = re.compile(r'he planned that too[!?]+', re.I)
 YANKS_HAIR = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) looked ready to yank out his hair\.')
-NAMED_QUESTION = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 
 def cheers_during_broadcast(sequence, pos, scene, row):
     speaker = person(sequence, scene, CROWD_GASPS.fullmatch(sequence.text(pos - 1) or ''))
@@ -809,7 +810,6 @@ COMMENTATOR_HAS_NO_HAIR = re.compile(
     r'[ \t]*went the other reporter, a (?:short )?bald (?:guy|man)\.[ \t]*')
 COMMENTATOR_COMPARES_TIMES = re.compile(r'\bmuch faster than\b.+\bpace last time\b', re.I)
 COMMENTATOR_CALLS_THE_BOSS = re.compile(r'\bhere comes the boss[.!]', re.I)
-COMMENTATOR_IS_NAMED = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 COMMENTATOR_ANNOUNCES_DURATION = re.compile(r'\b(?:layers|rounds|laps) in [\w -]+ minutes[!.]', re.I)
 COMMENTATOR_ROARS = re.compile(rf'[ \t]*roared (?P<name>{REPORT_NAME}), voice strangled\.')
 
@@ -1185,10 +1185,7 @@ def reporter_picks_up_unfolding_fight(sequence, position, scene, row):
 
 
 def witnessed_broadcast_remarks(sequence):
-    for position, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(position, scene, 1):
-            yield from reporter_signs_off_before_guest(sequence, position, scene, row)
-            yield from guest_responds_then_concludes(sequence, position, scene, row)
-            yield from cohosts_exchange_caution_and_reassurance(sequence, position, scene, row)
-            yield from reporter_picks_up_unfolding_fight(sequence, position, scene, row)
+    yield from sequence.match_rows({
+        1: (reporter_signs_off_before_guest, guest_responds_then_concludes,
+            cohosts_exchange_caution_and_reassurance, reporter_picks_up_unfolding_fight),
+    })

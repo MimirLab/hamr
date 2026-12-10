@@ -108,6 +108,8 @@ DURATION_PICKUP = re.compile(r'(?:for\s+)?(?:about\s+|nearly\s+|almost\s+)?'
 
 REPORT_TITLE = r'(?:[A-Z]\.|(?:'+'|'.join(sorted(title.capitalize() for title in TITLES))+r')\.?)\s+'
 REPORT_NAME = rf'(?:{REPORT_TITLE})?{PERSON_TOKEN}(?:\s+{PERSON_TOKEN}){{0,2}}'
+INVERTED_SAID_NAME = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
+NAMED_NOD = re.compile(rf'(?P<name>{REPORT_NAME}) nodded\.')
 DEMONSTRATION_REPORT = re.compile(
     rf'[ \t]+(?P<actor>[Hh]e|[Ss]he|[Tt]hey|{REPORT_NAME})[ \t]+'
     r'(?:said|explained|answered|added|continued|went on|replied|muttered),[ \t]+')

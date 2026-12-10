@@ -2,6 +2,7 @@
 
 import re
 
+from .cast_sequence import first_reported_speaker as explicit_owner
 from .cast_sequence import ACKNOWLEDGMENT, assignments, bare, tagged
 from .dialogue_context import compatible
 from .dialogue_identity import PERSON_TOKEN
@@ -124,12 +125,6 @@ SUSPECTS = re.compile(r'I suspect[,!.]',re.I)
 WARNS_COMPLACENCY = re.compile(r"don[’\x27]t (?:get|be) complacent\b",re.I)
 PROMISES = re.compile(r"don[’\x27]t worry[.!][ \t]+I won[’\x27]t be[.!]",re.I)
 DEPARTS = re.compile(rf'(?:Then )?(?P<name>{NAME}) left, and (?P<listener>{NAME}) sat there\.')
-
-
-def explicit_owner(row):
-    if row and row.quotes[0].get('basis')=='explicit_reporting_clause':
-        return row.quotes[0]['speaker']
-    return None
 
 
 def closes_quiz_reason(text,start,end):

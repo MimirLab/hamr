@@ -4,6 +4,7 @@ import re
 
 from .cast_sequence import assignments, bare
 from .character_review import witness
+from .dialogue_actions import INVERTED_SAID_NAME as SCOUT_REPEATS_ROUTE
 from .dialogue_actions import REPORT_NAME
 from .dialogue_context import protected_ownership
 from .dialogue_explanations import _uninterrupted_proof
@@ -191,7 +192,6 @@ SCOUT_SPEAKS_AFTER_PAUSE = re.compile(r'[ \t]*(?:she|he) said a second later\.[ 
 SCOUT_STAYS_AT_EDGE = re.compile(r'\b(?:stay around|go around|keep to) the (?:edge|rim)\b', re.I)
 SCOUT_MOVES_TO_EDGE = re.compile(r'(?:He|She) started (?:swimming|walking|moving) for the (?:edge|rim)\.')
 SCOUT_PROPOSES_ROUTE = re.compile(r"\bhere[’\x27]s what I[’\x27]m thinking\b", re.I)
-SCOUT_REPEATS_ROUTE = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})\.[ \t]*')
 SCOUT_IDENTIFIED_IN_ALARM = re.compile(
     rf'It was (?P<name>{REPORT_NAME}); (?P<actor>she|he) gasped\.[ \t]+Then[—–]')
 SCOUT_CALLS_WARNING = re.compile(r'watch out[.!]', re.I)
