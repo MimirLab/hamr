@@ -8,6 +8,35 @@ LABEL = re.compile(r'[a-z][a-z0-9_-]{0,63}')
 SHA = re.compile(r'[0-9a-f]{64}')
 
 
+def backend_recipe_sha256(backend):
+    """Identify the pinned CUDA recipe independently of installation paths.
+
+    This does not qualify assets: normal backend admission still verifies them.
+    Unknown execution fields retain the legacy exact-identity requirement.
+    """
+    from . import cuda_speech
+
+    required = {'adapter','profile','runtime_revision','binary','binary_sha256',
+                'model','model_sha256','settings','cuda'}
+    annotations = {'runtime_platform','adapter_capabilities','qualification','sample_rate'}
+    cuda = backend.get('cuda')
+    if (required-backend.keys() or backend.keys()-required-annotations
+            or not cuda_speech.matches_pinned_recipe(backend) or not isinstance(cuda,dict)
+            or set(cuda)!={'source','source_sha256','worker_sha256','environment_sha256','cache'}
+            or backend.get('runtime_platform') not in (None,'linux','linux_x86_64')
+            or backend.get('qualification') not in (None,'experimental')
+            or backend.get('sample_rate',24000)!=24000
+            or backend.get('adapter_capabilities') not in (None,{
+                'languages':['en'],'voice_modes':['design','clone'],'direction':'instruction'})):
+        return None
+    hashes = {name:backend[name] for name in ('binary_sha256','model_sha256')}
+    hashes.update({name:cuda[name] for name in ('source_sha256','worker_sha256','environment_sha256')})
+    if not all(isinstance(value,str) and SHA.fullmatch(value) for value in hashes.values()):
+        return None
+    return key({'schema_version':1,'adapter':backend['adapter'],'profile':backend['profile'],
+                'runtime_revision':backend['runtime_revision'],'settings':backend['settings'],**hashes})
+
+
 def intent(value):
     if not isinstance(value,str) or not LABEL.fullmatch(value):
         raise Error('performance_prompt_bank','Use a lowercase performance intent for prompt_bank.')
@@ -25,20 +54,24 @@ def definitions(config):
     scopes = set()
     for entry in entries:
         required = {'id','revision','intent','mode','backend_sha256','reference_identity','variants'}
-        if (not isinstance(entry,dict) or required-entry.keys() or entry.keys()-required-{'event_kind'}
+        if (not isinstance(entry,dict) or required-entry.keys() or entry.keys()-required-{'event_kind','backend_recipe_sha256'}
                 or type(entry['revision']) is not int or entry['revision']<1
                 or entry['mode'] not in ('speech','vocal')
                 or not all(isinstance(entry[k],str) and SHA.fullmatch(entry[k])
                            for k in ('backend_sha256','reference_identity'))
                 or not isinstance(entry['variants'],list) or not entry['variants']):
             raise Error('performance_prompt_bank','A bank needs its intent, mode, revision, exact backend/reference identities and reviewed variants.')
+        if 'backend_recipe_sha256' in entry and not (
+                isinstance(entry['backend_recipe_sha256'],str) and SHA.fullmatch(entry['backend_recipe_sha256'])):
+            raise Error('performance_prompt_bank','A portable bank needs a verified backend recipe SHA256.')
         intent(entry['id'])
         intent(entry['intent'])
         if entry['mode']=='vocal':
             intent(entry.get('event_kind'))
         elif 'event_kind' in entry:
             raise Error('performance_prompt_bank','Only a separate vocal-action bank has an event_kind.')
-        scope = tuple(entry.get(k) for k in ('intent','mode','event_kind','backend_sha256','reference_identity'))
+        backend_scope = ('recipe',entry['backend_recipe_sha256']) if 'backend_recipe_sha256' in entry else ('backend',entry['backend_sha256'])
+        scope = (*[entry.get(k) for k in ('intent','mode','event_kind','reference_identity')],backend_scope)
         if scope in scopes:
             raise Error('performance_prompt_bank','More than one bank matches the same voice, backend and intended performance.')
         scopes.add(scope)
@@ -69,10 +102,17 @@ def matching(banks, requested, backend, voice, mode, event_kind=None):
     reference = voice_identity(voice) if voice else None
     if reference is None:
         return None
-    return next((bank for bank in banks if bank['intent']==requested and bank['mode']==mode
-                 and bank.get('event_kind')==event_kind and bank['backend_sha256']==key(backend)
+    exact = key(backend)
+    recipe = backend_recipe_sha256(backend)
+    matches = [bank for bank in banks if bank['intent']==requested and bank['mode']==mode
+                 and bank.get('event_kind')==event_kind
+                 and (bank['backend_recipe_sha256']==recipe if 'backend_recipe_sha256' in bank
+                      else bank['backend_sha256']==exact)
                  and bank['reference_identity']==key(reference)
-                 and any(v['active'] for v in bank['variants'])),None)
+                 and any(v['active'] for v in bank['variants'])]
+    if len(matches)>1:
+        raise Error('performance_prompt_bank','More than one reviewed bank matches this voice, backend and intended performance.')
+    return matches[0] if matches else None
 
 
 def bind(plan, backend, narrator, voices):
@@ -120,6 +160,8 @@ def bind(plan, backend, narrator, voices):
                   'backend_sha256':bank['backend_sha256'],'reference_identity':bank['reference_identity'],
                   'instruction':variant['instruction'],'cfg_scale':variant['cfg_scale'],
                   'selection_seed':selection_seed}
+        if 'backend_recipe_sha256' in bank:
+            choice.update(backend_recipe_sha256=bank['backend_recipe_sha256'],backend_scope='verified_recipe')
         if 'seed' in variant:
             choice['reviewed_seed'] = variant['seed']
         if mode=='vocal':

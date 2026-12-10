@@ -20,6 +20,124 @@ def backend():
             'settings':{'device':'cpu'}}
 
 
+def cuda_recipe():
+    from audiobook import cuda_speech
+
+    runtime,package=cuda_speech.official_package()
+    return {'adapter':cuda_speech.ADAPTER,'profile':cuda_speech.PROFILE,
+            'runtime_revision':runtime['revision'],'model_sha256':key(package),
+            'binary':'/old/python','binary_sha256':'1'*64,'model':'/old/model',
+            'settings':{'device':'cuda','parallel':1},
+            'cuda':{'source':'/old/source','cache':'/old/cache','source_sha256':'2'*64,
+                    'worker_sha256':'3'*64,'environment_sha256':'4'*64}}
+
+
+def moved_cuda_recipe():
+    moved=cuda_recipe()
+    moved.update(binary='/new/python',model='/new/model',runtime_platform='linux_x86_64',
+                 sample_rate=24000,qualification='experimental',
+                 adapter_capabilities={'languages':['en'],'voice_modes':['design','clone'],'direction':'instruction'})
+    moved['cuda'].update(source='/new/source',cache='/new/cache')
+    return moved
+
+
+def test_portable_recipe_preserves_seeded_methods_and_original_review_backend():
+    from audiobook import jobs
+
+    reviewed,moved=cuda_recipe(),moved_cuda_recipe()
+    recipe=prompt_banks.backend_recipe_sha256(reviewed)
+    assert recipe and recipe==prompt_banks.backend_recipe_sha256(moved)
+    methods=bank(backend_sha256=key(reviewed),backend_recipe_sha256=recipe)
+    for variant,seed in zip(methods['variants'],(42,44,46),strict=True):variant['seed']=seed
+    original=speech_plan(count=6,selected=methods)
+    prompt_banks.bind(original,reviewed,VOICE,{'actor':VOICE})
+    expected=[performance.request(u) for u in original['utterances']]
+    identities=[performance.request_identity(u) for u in original['utterances']]
+    resumed=json.loads(json.dumps(original))
+    prompt_banks.bind(resumed,moved,VOICE,{'actor':VOICE})
+    assert [performance.request(u) for u in resumed['utterances']]==expected
+    assert [performance.request_identity(u) for u in resumed['utterances']]==identities
+    for unit in resumed['utterances']:
+        selected=unit['performance']['prompt_bank_selection']
+        assert selected['backend_sha256']==key(reviewed)
+        assert selected['backend_recipe_sha256']==recipe and selected['backend_scope']=='verified_recipe'
+    first=original['utterances'][0];first['language']='en'
+    job={'plan':original,'backend':reviewed,'voice':VOICE,'cast_voices':{'actor':VOICE}}
+    old_key=jobs.clip_key(first,job)
+    assert old_key!=jobs.clip_key(first,{**job,'backend':moved})
+    # Method portability does not relabel or silently share recorded audio.
+
+
+@pytest.mark.parametrize('change',[
+    'binary_sha256','model_sha256','runtime_revision','source_sha256','worker_sha256',
+    'environment_sha256','device','parallel','unknown_setting','unknown_backend_field',
+    'unknown_cuda_field','sample_rate','capabilities','platform','voice','transcript','intent'])
+def test_portable_recipe_holds_changed_execution_voice_and_intent(change):
+    reviewed=cuda_recipe();current=moved_cuda_recipe();voices={'actor':dict(VOICE)}
+    methods=bank(backend_sha256=key(reviewed),
+                 backend_recipe_sha256=prompt_banks.backend_recipe_sha256(reviewed))
+    plan=speech_plan(count=1,selected=methods)
+    if change in ('binary_sha256','model_sha256','runtime_revision'):current[change]='5'*64
+    elif change in ('source_sha256','worker_sha256','environment_sha256'):current['cuda'][change]='5'*64
+    elif change in ('device','parallel','unknown_setting'):current['settings'][change]={'device':'cpu','parallel':2,'unknown_setting':True}[change]
+    elif change=='unknown_backend_field':current['new_execution_option']=True
+    elif change=='unknown_cuda_field':current['cuda']['new_execution_option']=True
+    elif change=='sample_rate':current['sample_rate']=48000
+    elif change=='capabilities':current['adapter_capabilities']['direction']='none'
+    elif change=='platform':current['runtime_platform']='win32'
+    elif change=='voice':voices['actor']['reference_sha256']='5'*64
+    elif change=='transcript':voices['actor']['transcript']='Changed conditioning words.'
+    else:plan['utterances'][0]['performance']['prompt_bank']='intense_pleasure'
+    with pytest.raises(Error,match='No reviewed bank matches'):
+        prompt_banks.bind(plan,current,VOICE,voices)
+
+
+def test_legacy_bank_stays_exact_and_portable_scope_cannot_overlap_it():
+    reviewed=cuda_recipe();moved=moved_cuda_recipe()
+    legacy=bank(backend_sha256=key(reviewed))
+    plan=speech_plan(count=1,selected=legacy)
+    with pytest.raises(Error,match='No reviewed bank matches'):
+        prompt_banks.bind(plan,moved,VOICE,{'actor':VOICE})
+    portable={**legacy,'id':'portable-enduring-pain',
+              'backend_recipe_sha256':prompt_banks.backend_recipe_sha256(reviewed)}
+    entries=prompt_banks.definitions({'prompt_banks':[legacy,portable]})
+    with pytest.raises(Error,match='More than one reviewed bank matches'):
+        prompt_banks.matching(entries,'sustained_agony',reviewed,VOICE,'speech')
+    duplicate={**portable,'id':'another-portable','backend_sha256':key(moved)}
+    with pytest.raises(Error,match='More than one bank matches'):
+        prompt_banks.definitions({'prompt_banks':[portable,duplicate]})
+
+
+def test_explicit_portable_scope_is_checked_even_on_the_original_backend():
+    current=cuda_recipe()
+    selected=bank(backend_sha256=key(current),backend_recipe_sha256='f'*64)
+    with pytest.raises(Error,match='No reviewed bank matches'):
+        prompt_banks.bind(speech_plan(count=1,selected=selected),current,VOICE,{'actor':VOICE})
+    selected['backend_recipe_sha256']='invalid'
+    with pytest.raises(Error,match='verified backend recipe SHA256'):
+        prompt_banks.definitions({'prompt_banks':[selected]})
+
+
+def test_portable_source_vocal_bank_keeps_the_reporter_and_actor(tmp_path):
+    source=tmp_path/'book.txt'
+    source.write_text('“Stay here,” Mira said.\n\nMira screamed.',encoding='utf-8')
+    document=inspect(source);baseline=planner.plan(document,{'full_cast':{}})
+    role=next(r['id'] for r in baseline['full_cast']['roles'] if r['label']=='Mira')
+    block=next(b for b in document.blocks if b.source=='Mira screamed.')
+    reviewed=cuda_recipe();methods=bank('vocal',backend_sha256=key(reviewed),
+        backend_recipe_sha256=prompt_banks.backend_recipe_sha256(reviewed))
+    for variant in methods['variants']:variant['seed']=42
+    config={'prompt_banks':[methods],'vocal_reactions':[{
+        'source':{'block':block.id,'start':0,'end':len(block.source),'sha256':digest(block.source.encode())},
+        'speaker':role,'kind':'scream','instruction':'A source-owned scream.','prompt_bank':'sustained_agony'}]}
+    plan=planner.plan(document,{'full_cast':{},'document':{'source_sha256':document.source_sha256,'performance':config}})
+    assert performance.bind(plan,moved_cuda_recipe(),VOICE,voices={role:VOICE})
+    action,=[u for u in plan['utterances'] if u.get('reaction')]
+    assert action['cast']['speaker']==role and performance.request(action)[1]['seed']==42
+    assert next(u for u in plan['utterances'] if u['text']=='Mira screamed.')['cast']['speaker']=='narrator'
+    assert [u['text'] for u in plan['utterances'] if not u.get('reaction')]==[u['text'] for u in baseline['utterances']]
+
+
 def bank(mode='speech', **changes):
     return {'id':'enduring-pain','revision':1,'intent':'sustained_agony','mode':mode,
             'backend_sha256':key(backend()),'reference_identity':key(voice_identity(VOICE)),

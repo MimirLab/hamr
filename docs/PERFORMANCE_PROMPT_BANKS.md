@@ -16,7 +16,8 @@ This is selection within the existing performance binding and request path, not 
 | `intent` | One intended performance, such as `sustained_agony`. |
 | `mode` | `speech` for source words or `vocal` for a separate vocal action. |
 | `event_kind` | Required for a vocal bank; matches the captured action, such as `scream`. |
-| `backend_sha256` | Hash of the pinned backend identity. |
+| `backend_sha256` | Hash of the original reviewed backend identity, retained as review provenance. |
+| `backend_recipe_sha256` | Optional verified recipe scope for the pinned Linux CUDA adapter; permits installation-path and known setup-annotation changes. |
 | `reference_identity` | Hash of `full_cast.voice_identity(voice)`, including reference audio and its transcript. |
 | `variants` | Acting directions with unique IDs and recorded review approvals. |
 
@@ -27,6 +28,10 @@ When a method is only qualified at a particular native seed, set its optional `s
 Select the bank's `intent` with `prompt_bank` on an existing reviewed `vocal_reactions` entry or `passage_instructions` entry. The action retains its source span, actor, context and witnesses. A vocal reaction uses a bank for the same event kind; a groan is not silently substituted for a source scream. Spoken banks use one plain direction request with the original words. They do not combine with frame schedules, narration conditioning or separate tuning overrides.
 
 An explicitly requested bank must match the voice, backend, mode and intended state. Otherwise binding reports that no reviewed bank matches. It does not borrow another character's method. New synthetic candidates remain opt-in and unqualified; selecting a reviewed bank is separate from previewing an unqualified candidate.
+
+Without `backend_recipe_sha256`, the original exact backend hash remains required. To make a reviewed bank portable between installations of the same pinned Linux CUDA recipe, obtain this optional value from `prompt_banks.backend_recipe_sha256(reviewed_backend)`. The helper identifies the model, runtime revision, Python binary, inference source, worker, environment fingerprint and execution settings. Normal backend admission still verifies the installed assets. Unknown execution options, changed fingerprints, other platforms or other recipes cannot use this portable scope. Each effective voice/state/mode scope must have only one active bank; an overlapping legacy bank must be replaced rather than left alongside its portable equivalent.
+
+Portable selections retain the original review backend hash and record `backend_scope:verified_recipe` with the recipe hash. Actual generation keeps its own backend and PCM receipt. Existing audio keys are not normalized or relabelled, and legacy bank selections remain unchanged. This is reuse of the same reviewed execution recipe, not an acoustic qualification for another voice or performance.
 
 ## Review and qualification
 
