@@ -1651,6 +1651,70 @@ def test_preview_comparison_preserves_book_and_records_each_effective_request(tm
             assert audio.readframes(audio.getnframes()) == TONE
 
 
+def test_approved_passage_survives_excluding_an_unrelated_earlier_chapter(tmp_path,monkeypatch):
+    from copy import deepcopy
+    from audiobook import passage_audition, preview_compare
+    from audiobook.core import Error
+
+    source=tmp_path/'book.md'
+    source.write_text('# Earlier\n\nThe light faded.\n\n# Retained\n\nThe lantern lit the stairs.',encoding='utf-8')
+    store=Store(tmp_path/'state')
+    output=tmp_path/'books';output.mkdir()
+    created=jobs.create(store,source,policy={'performance':'experimental','full_cast':{}},output=output)
+    job=store.get(created['job'])
+    job['voice']={**VOICE,'reference_sha256':'b'*64,'transcript':'An explicitly synthetic transport fixture.'}
+    job['backend']=IDENTITY
+    store.save(job)
+    unit=next(u for u in job['plan']['utterances'] if u['text']=='The lantern lit the stairs.')
+
+    class AuditionEngine(FakeEngine):
+        def speech(self,text,voice,**options):
+            pcm,receipt=backend.validate_pcm(TONE+TONE)
+            request={'transport':'fixture','fields':{'text':text},'reference_audio_sha256':voice['reference_sha256']}
+            return pcm,{**receipt,'actual_device':'CPU','request':request,'request_sha256':key(request)}
+
+    monkeypatch.setattr(preview_compare,'Engine',AuditionEngine)
+    manifest=Path(preview_compare.audition(store,job,unit,{'Chosen':{'seed':43}})['manifest'])
+    passage_audition.adopt(store,job['id'],manifest,'Chosen',expect_revision=job['revision'])
+    approved=store.get(job['id'])
+    selected=passage_audition.selected(approved,unit)
+    assert selected is not None
+    jobs.repair(store,job['id'],chapters='2',expect_revision=approved['revision'])
+    changed=store.get(job['id'])
+    retained=next(u for u in changed['plan']['utterances'] if u['text']==unit['text'])
+    assert retained['id']!=unit['id'], 'The real chapter selection must move this passage.'
+    assert retained['cast']['reading_parts']==unit['cast']['reading_parts']
+    current=passage_audition.selected(changed,retained)
+    assert current is not None, 'An unchanged approved source passage was discarded when its positional ID moved.'
+    assert current['key']==selected['key'] and current['receipt']==selected['receipt']
+    assert jobs.clip_key(retained,changed)==selected['key']
+    assert jobs.valid_take(store,changed,retained,selected['key'])==selected['receipt']
+
+    for alteration in ('words','reference','seed','source','direction','pending_actor'):
+        invalid=deepcopy(changed)
+        target=next(u for u in invalid['plan']['utterances'] if u['id']==retained['id'])
+        if alteration=='words':target['text']='The lantern did not light the stairs.'
+        elif alteration=='reference':invalid['voice']['reference_sha256']='c'*64
+        elif alteration=='seed':target['seed']=99
+        elif alteration=='source':target['cast']['reading_parts'][0]['start']+=1
+        elif alteration=='direction':target['performance']={'recipe':'authored','synthesis':target['text'],
+            'instruction':'Read with urgent concern.','cfg_scale':3,'revision':1}
+        else:target['cast']['speaker']='character:replacement-pending'
+        passage_audition.prune(invalid)
+        assert not invalid['audition_selections'], alteration
+
+    duplicate=deepcopy(changed)
+    duplicate['audition_selections']=deepcopy(approved['audition_selections'])
+    second=deepcopy(retained);second['id']='u99999'
+    duplicate['plan']['utterances'].append(second)
+    with pytest.raises(Error) as ambiguity:
+        passage_audition.prune(duplicate)
+    assert ambiguity.value.code=='audition_scope_ambiguous'
+
+    jobs.repair(store,changed['id'],retake=retained['id'],expect_revision=changed['revision'])
+    assert not store.get(changed['id'])['audition_selections']
+
+
 def test_adopt_audition_keeps_the_exact_cross_backend_take_through_qa(tmp_path,monkeypatch,capsys):
     from audiobook import cast_dossier_repair, passage_audition, preview_compare
 

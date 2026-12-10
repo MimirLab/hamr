@@ -256,7 +256,7 @@ hamr repair JOB --adopt-audition MANIFEST.json --take 'Another seed' --expect-re
 hamr resume JOB
 ```
 
-The source passage, intended words, speaker and voice must match. The audition can come from another local state or synthesis profile. The published report identifies the recording's actual producer. Hamr keeps an owned copy of the approved audio for resume and protects it from automatic retakes. When the book already has all its recordings, this repair uses the pinned plan and cast for the next assembly. Choose `hamr repair JOB --retake UTTERANCE` if you want a different recording for that passage.
+The source passage, intended words, speaker and voice must match. The audition can come from another local state or synthesis profile. The published report identifies the recording's actual producer. Hamr keeps an owned copy of the approved audio for resume and protects it from automatic retakes. An unchanged Full Cast passage retains its approved recording when an earlier chapter selection moves its utterance ID; the exact source occurrence, voice, direction and seed must still match. Ambiguous source matches stop the repair. When the book already has all its recordings, this repair uses the pinned plan and cast for the next assembly. Choose `hamr repair JOB --retake UTTERANCE` if you want a different recording for that passage.
 
 To keep an auditioned instruction on one saved passage, copy the source block ID and expected spoken text from `hamr show JOB --content`. Add the chosen instruction to the source-bound policy.
 

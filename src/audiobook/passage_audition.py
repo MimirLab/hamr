@@ -38,9 +38,40 @@ def selected(job, unit):
 
 
 def prune(job):
-    if job.get('audition_selections'):
-        job['audition_selections'] = {u['id']:record for u in job['plan']['utterances']
-                                      if (record:=selected(job,u)) is not None}
+    saved = job.get('audition_selections')
+    if not saved:
+        return
+    current, matches = {}, {}
+    for unit in job['plan']['utterances']:
+        try:
+            target = scope(job,unit)
+        except Error as exc:
+            if exc.code!='cast_voice_missing':
+                raise
+            continue  # A pending replacement actor cannot inherit its old take.
+        current[unit['id']] = unit,target
+        identity = key([unit.get('seed',42),{k:v for k,v in target.items() if k!='utterance'}])
+        matches.setdefault(identity,[]).append((unit,target))
+    retained = {uid:record for uid,record in saved.items() if uid in current
+                and record['seed']==current[uid][0].get('seed',42) and record['scope']==current[uid][1]}
+    for uid,record in saved.items():
+        if uid in retained or not record['scope'].get('reading_parts'):
+            continue
+        identity = key([record['seed'],{k:v for k,v in record['scope'].items() if k!='utterance'}])
+        candidates = matches.get(identity,())
+        if len(candidates)>1:
+            raise Error('audition_scope_ambiguous','The approved recording matches more than one current source occurrence.',
+                        'Resolve the duplicate source assignments before moving this recording.')
+        if not candidates:
+            continue
+        unit,target = candidates[0]
+        if unit['id'] in retained:
+            raise Error('audition_scope_ambiguous','Different approved recordings would occupy the same source passage.')
+        # The native/processed producer key and PCM receipt remain unchanged.
+        # Only the current positional address moves; retain its original scope.
+        retained[unit['id']] = {**record,'scope':target,
+                               'origin_scope':record.get('origin_scope',record['scope'])}
+    job['audition_selections'] = retained
 
 
 def preserves_plan(job):

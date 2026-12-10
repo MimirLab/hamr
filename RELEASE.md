@@ -25,6 +25,8 @@ Linux qualification passed 6,256 tests with one platform skip. Windows preview i
 
 ## Accumulated development changes
 
+- Full Cast repair retains an explicitly selected recording when chapter selection changes only its positional utterance ID. It requires one exact source occurrence with unchanged words, actor, reference, direction and seed, preserves the recording's original producer receipt, and rejects ambiguous matches. Explicit retakes and changed performance inputs still release the choice.
+
 - Rebinding an earlier approved delivery can recover its words from the saved passage when the delivery record omits its redundant speech field. The original words, request and approval history remain intact, including directions whose synthesis text contains vocal markers.
 
 - Suggested and automatic setup can choose the locally tested native BF16 CUDA engine on a single Linux RTX 5090 when its device and system-memory budgets fit. Previously the recommendation loop considered only CPU and Vulkan despite the working CUDA installer. Unknown fit, device masking, multiple GPUs and memory pressure retain the existing choices. Setup still verifies native speech before activation. Guided setup describes the full BF16 model correctly; other GPU models retain their existing routes.
