@@ -8,7 +8,7 @@ import re
 from .boundaries import DAYS
 from .core import digest, key
 from .dialogue_anonymous import ANONYMOUS_REPLY
-from .dialogue_identity import PERSON_TOKEN, TITLES, normalize_name, person_name
+from .dialogue_identity import PERSON_TOKEN, TITLES, VOCAL_TAG_VERBS_445, bare_reporting_name, normalize_name, person_name
 from .dialogue_live_speech import AUCTION_BID_CONTINUATION, INVERTED_WEAPON_REPORT, closes_postposed_delivery
 
 
@@ -138,6 +138,17 @@ DELIBERATIVE_QUESTION = re.compile(
 NAMED_DELIVERY_REPORT = re.compile(
     rf'[ \t]+(?P<verb>laughed|gushed)[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\b'
     r'(?=[ \t]*\.)')
+# A free-standing named vocal tag is sufficient on its own. More elaborate
+# report-plus-action constructions continue through their existing evidence paths.
+SIMPLE_VOCAL_SUBJECT = rf'(?P<actor>{PERSON_TOKEN})'
+SIMPLE_VOCAL_VERB = rf'(?P<verb>{VOCAL_TAG_VERBS_445})'
+SIMPLE_VOCAL_GAP = r'(?:[ \t]*\n[ \t]*|[ \t]+)'
+SIMPLE_VOCAL_BEFORE = re.compile(rf'[ \t]*{SIMPLE_VOCAL_SUBJECT}{SIMPLE_VOCAL_GAP}{SIMPLE_VOCAL_VERB},[ \t]*')
+SIMPLE_VOCAL_AFTER = tuple(
+    re.compile(rf'{SIMPLE_VOCAL_GAP}{tag}\.[ \t]*')
+    for tag in (rf'{SIMPLE_VOCAL_SUBJECT}{SIMPLE_VOCAL_GAP}{SIMPLE_VOCAL_VERB}',
+                rf'{SIMPLE_VOCAL_VERB}{SIMPLE_VOCAL_GAP}{SIMPLE_VOCAL_SUBJECT}')
+)
 CONFIRMING_REPLY_REPORT = re.compile(
     rf'[ \t]+(?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}}) (?P<verb>confirmed)\.')
 NAMED_BREATHLESS_DELIVERY = re.compile(
@@ -1170,6 +1181,23 @@ def vocal_inversion(actor):
     })
 
 
+def isolated_vocal_tag(prefix, suffix):
+    """Return an explicit, one-name reporting clause on exactly one side."""
+    after = bool(suffix.strip())
+    if after and prefix.strip():
+        return None,None
+    if after:
+        match = next((found for pattern in SIMPLE_VOCAL_AFTER if (found:=pattern.fullmatch(suffix))),None)
+    else:
+        match = SIMPLE_VOCAL_BEFORE.fullmatch(prefix)
+    if not match:
+        return None,None
+    actor = match['actor']
+    if not bare_reporting_name(actor):
+        return None,None
+    return (None,match) if after else (match,None)
+
+
 def reporting_actor(match):
     if not match:
         return None
@@ -1520,7 +1548,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
                     named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
                     direct_vocal_witnesses=False, final_adjunct_reports=False, prepared_self_introductions=False,
-                    passive_speaker_introductions=False):
+                    passive_speaker_introductions=False, isolated_vocal_tags=None):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
@@ -1981,6 +2009,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 prefix_match = adjunct_report
         # Postposed reporting owns the preceding quote. A new preposed clause
         # immediately before the next quote supplies that next turn's anchor.
+        if (isolated_vocal_tags is not None and prefix_match is None and suffix_match is None
+                and not quote.missing_opening and not quote.continued_at and not quote.mixed_delimiters
+                and (not index or '\n\n' in intervening)
+                and (following==len(text) or seam<following)
+                and text[quote.end-2:quote.end-1] in (',','.','!','?')):
+            prefix_match,suffix_match = isolated_vocal_tag(prefix,suffix)
         match = suffix_match or prefix_match
         if match is None and narrated_vocal_leads and (delivery:=continued_vocal_delivery(
                 text,quote,prefix,outer,index,found)):
@@ -2098,10 +2132,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and (subject:=introduced_subject(text,quote.start,previous,actor.casefold(),
                                                 passive_subjects=passive_speaker_introductions))):
             introduced = {'introduced_subject':subject}
-        found.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
+        isolated = match.re is SIMPLE_VOCAL_BEFORE or match.re in SIMPLE_VOCAL_AFTER
+        destination = isolated_vocal_tags if isolated else found
+        destination.append({'quote':quote, 'actor':actor, 'verb':' '.join(match['verb'].split()),
                       'mention_start':offset+first, 'mention_end':offset+last,
                       'reporting_start':offset+report_first,'reporting_end':offset+report_last,
                       **introduced,
+                      **({'isolated_vocal_tag':'inverted' if match.start('verb')<match.start('actor') else 'subject_first'}
+                         if isolated else {}),
                       'basis':'performed_text' if speaking_form else 'explicit_reporting_clause',
                       **({'completed_delivery':True} if match.re in (
                           CONFIRMING_REPLY_REPORT,NAMED_BREATHLESS_DELIVERY,SPOKEN_INTO_RECEIVER) else {}),
@@ -2513,6 +2551,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             source_role_id(document.source_sha256,label,scope) in initial_roles for scope in (scene,None))
 
     observations = []
+    vocal_tags = []
     portrayal_witnesses = []
     interruption_links = []
     local_families = {}
@@ -2690,6 +2729,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                   if source_positions[right.id]==source_positions[left.id]+1
                                   and wrapped_report_label(left,right)}
+        scene_vocal_tags = []
         direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
                                  quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
                                  spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
@@ -2746,7 +2786,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                  direct_vocal_witnesses=identity_revision>=339,
                                  final_adjunct_reports=identity_revision>=408,
                                  prepared_self_introductions=identity_revision>=416,
-                                 passive_speaker_introductions=identity_revision>=437)
+                                 passive_speaker_introductions=identity_revision>=437,
+                                 isolated_vocal_tags=scene_vocal_tags if identity_revision>=445 else None)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
@@ -2861,6 +2902,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             embedded.add((first,last))
             if embedded:
                 direct = [row for row in direct if (row['quote'].start,row['quote'].end) not in embedded]
+        for row in scene_vocal_tags:
+            quote = row['quote']
+            witness = source_parts(row['mention_start'],row['mention_end'])
+            report = source_parts(row['reporting_start'],row['reporting_end'])
+            parts = source_parts(quote.start,quote.end)
+            if len(parts)!=1 or len(witness)!=1 or len(report)!=1:
+                continue
+            mention, = witness
+            if mention['block']==parts[0]['block']==report[0]['block']:
+                vocal_tags.append({**row,'turn':turn_ids[quote.start,quote.end],'scene':scene,'parts':parts,
+                                   'block':mention['block'],'mention_start':mention['start'],'mention_end':mention['end'],
+                                   'reporting_parts':report})
         for observed in direct:
             if intro:=observed.pop('introduced_subject',None):
                 label,mention_start,mention_end,start = intro
@@ -4998,6 +5051,36 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         if recovered:
             turns = dict(sorted(turns.items(),key=lambda item:(
                 block_order[item[1]['parts'][0]['block']], item[1]['parts'][0]['start'])))
+    if vocal_tags:
+        from .dialogue_identity import bare_name_candidates
+
+        # All legacy proofs and role merges have finished. Resolve only open occurrences.
+        # The post-verbal name has independent capitalization and can introduce a role.
+        for observed in sorted(vocal_tags,key=lambda row:row['isolated_vocal_tag']!='inverted'):
+            fragment = turns[observed['turn']]
+            if (fragment['speaker'] is not None or fragment.get('narrative_use') or fragment.get('spoken_form')
+                    or fragment.get('shared_dialogue') or fragment.get('ambiguous_name')):
+                continue
+            actor = observed['actor']
+            candidates = bare_name_candidates(actor,roles,observed['scene'])
+            if len(candidates)==1 and all(candidates.values()):
+                owner, = candidates
+            elif not candidates and observed['isolated_vocal_tag']=='inverted':
+                form = (actor.casefold(),None)
+                bound,_ = bind_names({form:actor},roles,document.source_sha256,replay_scoped=True)
+                owner = bound.get(form)
+            else:
+                owner = None
+            if owner:
+                attribute(fragment,owner,observed['basis'],observed)
+                continue
+            mention = {'block':observed['block'],'start':observed['mention_start'],'end':observed['mention_end']}
+            fragment.update(surface_label=actor,mention=mention,reporting_parts=observed['reporting_parts'])
+            if candidates:
+                fragment['ambiguous_name'] = sorted({normalize_name(roles[role]['label']) for role in candidates})
+            unresolved.extend({**part,'reason':'unresolved_reporting_mention','mention':actor,
+                               'candidate_roles':sorted(candidates)} for part in fragment['parts'])
+
     for viewpoint in viewpoint_roles.values():
         mentions.extend({**row['source'],'entity':viewpoint['speaker']}
                         for row in viewpoint['evidence'])

@@ -286,6 +286,7 @@ RULE_REVISIONS['faithful-570'] = RULE_REVISIONS['faithful-569']
 RULE_REVISIONS['faithful-571'] = RULE_REVISIONS['faithful-570']
 RULE_REVISIONS['faithful-572'] = RULE_REVISIONS['faithful-571']
 RULE_REVISIONS['faithful-573'] = RULE_REVISIONS['faithful-572']
+RULE_REVISIONS['faithful-574'] = 445
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
@@ -311,6 +312,12 @@ def in_scene(scope, scene):
     return scope is None or scope==scene
 
 
+# The duel recognizer replays this vocabulary in older revisions.
+VOCAL_TAG_VERBS_445 = r'(?:blustered|stammered)'
+# Complements the shared pronoun and indefinite-reference vocabulary for bare subjects.
+OTHER_DETERMINERS = re.compile(r'(?i:(?:some|any|every|no)(?:thing|body|one)|no-one|'
+                               r'all|any|enough|few|fewer|least|less|little|many|more|most|much|neither|'
+                               r'none|several|some|such|these|those|this|that|ours|theirs|mine|yours|hers)')
 TITLES = frozenset(('mr','mrs','ms','miss','dr','prof','rev','capt','sgt','col','sir','lady'))
 NON_NAMES = frozenset(('a','an','the','my','his','her','we','i','you','he','she','they',
                        'no','yes','oh','then','now','what','when','why','how'))
@@ -381,6 +388,37 @@ def person_name(label):
             or len(words)==1 and normalize_name(label) in TITLES):
         return None
     return ' '.join(words)
+
+
+def bare_reporting_name(label):
+    from .boundaries import DAYS
+    from .cast_dossier import SUBJECT_PRONOUNS
+    from .cast_evidence import INDEFINITE_REFERENCE
+
+    return (person_name(label) and label not in DAYS and label.casefold() not in SUBJECT_PRONOUNS
+            and not INDEFINITE_REFERENCE.fullmatch(label) and not OTHER_DETERMINERS.fullmatch(label))
+
+
+def bare_name_candidates(name, roles, scene):
+    """Keep every plausible scoped owner, including colliding exact labels and surnames."""
+    target = normalize_name(name)
+    matches = {}
+    for owner,role in roles.items():
+        if owner=='narrator' or not in_scene(scene_scope(role),scene):
+            continue
+        for printed in (role['label'],*role.get('aliases',())):
+            form = normalize_name(printed)
+            if form==target:
+                matches[owner] = True
+            else:
+                tokens = printed.split()
+                if tokens and normalize_name(tokens[0]).rstrip('.') in TITLES:
+                    tokens = tokens[1:]
+                if (tokens and person_name(tokens[0]) and person_name(tokens[-1])
+                        and not any(word.casefold() in ('and','&') for word in tokens)
+                        and target in (normalize_name(tokens[0]),normalize_name(tokens[-1]))):
+                    matches.setdefault(owner,False)
+    return matches
 
 
 def nominal_reference(label):

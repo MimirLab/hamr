@@ -6,7 +6,7 @@ from .cast_sequence import assignments, bare
 from .dialogue_actions import REPORT_NAME
 from .dialogue_bargaining import participant
 from .dialogue_explanations import _uninterrupted_proof
-from .dialogue_identity import normalize_name
+from .dialogue_identity import VOCAL_TAG_VERBS_445, normalize_name
 from .dialogue_reactions import gap
 
 
@@ -384,7 +384,7 @@ DUELIST_QUESTIONS_BOAST = re.compile(r'\byou said you could (?:beat|defeat)\b[^.
 FEELS_HOPE_FROM_DUELIST = re.compile(
     rf'[ \t]*(?:He|She) sounded (?:strangely |oddly )?hopeful\.[ \t]+'
     rf'(?P<name>{REPORT_NAME}) (?:even )?felt\b')
-DUELIST_BLUFFS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) (?:blustered|stammered)\.[ \t]*')
+DUELIST_BLUFFS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) {VOCAL_TAG_VERBS_445}\.[ \t]*')
 EXTENDS_HAND_BEFORE_DUEL = re.compile(r'(?:He|She) held out a hand\.[ \t]*')
 SUGGESTS_STARTING_DUEL = re.compile(r'(?:shall we|should we) (?:begin|start)\?', re.I)
 DUELISTS_SHAKE_HANDS = re.compile(
