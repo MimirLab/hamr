@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev178 — Keep source ownership through reporting beats
+# hamr 0.4.9.dev179 — Preserve witnessed title identity with retained casting
+
+An exact scene-local nickname proof can now resolve a quotation even when its generic role is present in a retained production roster. Other uses of the title, chosen voices and explicit source overrides remain separate. This repairs a difference between lean research inputs and complete production settings through the existing attribution path.
+
+Scene-direction regression checks also retain exact source-word ownership when capturing a separate vocal action splits a narrator passage. The captured action stays pending execution qualification, and an intervening actor still prevents an unsupported delivery direction from reaching the next quotation.
+
+## Previous update: source ownership through reporting beats
 
 Full Cast can recover a named speaker through bounded local reporting and self-correction beats, with independent participant and scene witnesses. The reporting prose stays with the narrator. These paths repair source-only planning gaps while preserving the checked saved-analysis readings.
 

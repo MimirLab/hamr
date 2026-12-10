@@ -8,6 +8,8 @@ Variants can now retain a reviewed native seed while occurrence seeds vary the c
 
 Approved Full Cast recordings can survive chapter-selection renumbering when their exact source occurrence and performance inputs remain unchanged. Adjacent narrated voice observations can also reach the existing character-evidence path with an independently established speaker. A bounded native model check passed extraction and review for a real observation and a temporary-voice control; full creative casting and audible realization of that cue still need qualification. Neither change installs a new book or replaces an accepted voice.
 
+Scene-local nickname attribution can use its existing exact source proof with a retained generic production role. The role's other scenes and chosen voice remain available; an explicit source override still takes precedence. This addresses an actual difference between reduced research settings and a complete production roster.
+
 ## Included capabilities
 
 The dev178 source update adds bounded named reporting-beat recovery and performer capture for standalone vocal actions after a completed report. Four complete planning replays match the independently qualified inputs; eleven Book One source-only speaker corrections preserve saved-analysis ownership and both Book Two modes. The integrated cohort passed 2,396 relevant software checks, and nine earlier native bank requests retain their inputs. Captured vocal actions still require an execution recipe and listening qualification.
