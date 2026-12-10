@@ -252,16 +252,19 @@ def project(analysis, utterances, ledger):
             'unresolved': unresolved, 'complete': bool(ledger.get('complete'))}
 
 
-def compose(plan, document, registry, disabled):
+def _compose(plan, document, registry, disabled, *, field, base_key, recipe_name, composition, direction):
     from .performance import candidate_id
 
     summary = plan['performance']
     redirects = {}
     for unit in plan['utterances']:
         cast = unit['cast']
-        effect = cast.get('listener_effect')
+        effect = cast.get(field)
         prior = unit.get('performance_candidate')
-        cast.pop('listener_effect_hold', None)
+        cast.pop(field+'_hold', None)
+        if field=='listener_effect' and cast.get('speech_objective'):
+            effect=None
+            cast['listener_effect_hold']={'reason':'scoped_speech_objective'}
         if (effect and (cast['speaker'] != effect['speaker'] or cast['kind'] != 'dialogue'
                        or cast.get('source_turns') != [effect['turn']]
                        or not covered(cast['reading_parts'], effect['parts'])
@@ -269,10 +272,10 @@ def compose(plan, document, registry, disabled):
             effect = None
         if prior and 'passage_instruction' in prior:
             continue
-        if prior and prior.get('listener_effect') and prior['listener_effect'] != effect:
-            if 'listener_base_candidate' not in prior:
+        if prior and prior.get(field) and prior[field] != effect:
+            if base_key not in prior:
                 raise Error('cast_listener_receipt', 'Rebuild the base plan before changing an older listener effect.')
-            base = deepcopy(prior['listener_base_candidate'])
+            base = deepcopy(prior[base_key])
             redirects[prior['id']] = base['id'] if base else None
             if base:
                 unit['performance_candidate'] = base
@@ -281,21 +284,20 @@ def compose(plan, document, registry, disabled):
                 summary['candidates'] -= 1
             summary['bound'] = False
             prior = base
-        if not effect or prior and prior.get('listener_effect') == effect:
+        if not effect or prior and prior.get(field) == effect:
             continue
-        instruction = ' '.join(filter(None, ((prior or {}).get('instruction'), DIRECTION)))
+        instruction = ' '.join(filter(None, ((prior or {}).get('instruction'), direction(effect))))
         if len(instruction.encode()) > 1024:
-            cast['listener_effect_hold'] = {'reason':'instruction_budget'}
+            cast[field+'_hold'] = {'reason':'instruction_budget'}
             continue
         candidate = dict(prior) if prior else {
-            'recipe': 'cast_listener_effect', 'speech': unit['text'], 'synthesis': unit['text'],
+            'recipe': recipe_name, 'speech': unit['text'], 'synthesis': unit['text'],
             'neutral': unit['text'], 'cfg_scale': 1, 'contextual': True, 'evidence': [],
             'source': {'parts': cast['evidence'], 'reading_parts': cast['reading_parts']},
             'registry_sha256': key(registry), 'revision': registry['schema_version']}
-        candidate.update(instruction=instruction, listener_effect=effect,
-            listener_base_candidate=deepcopy(prior),
-            composition={**candidate.get('composition', {}), 'cast_listener_effect': True},
-            evidence=[*candidate['evidence'], {'kind': 'cast_listener_effect', 'effect_id': effect['id'],
+        candidate.update(instruction=instruction, **{field:effect,base_key:deepcopy(prior)},
+            composition={**candidate.get('composition', {}), composition: True},
+            evidence=[*candidate['evidence'], {'kind': composition, 'effect_id': effect['id'],
                                              'source_witnesses': effect['witnesses']}])
         candidate['id'] = candidate_id(document.source_sha256, candidate)
         unit['performance_candidate'] = candidate
@@ -316,3 +318,11 @@ def compose(plan, document, registry, disabled):
                                           for u in plan['utterances'])
         report['held'] = [{'utterance':u['id'], **u['cast']['listener_effect_hold']}
                           for u in plan['utterances'] if u['cast'].get('listener_effect_hold')]
+
+
+def compose(plan, document, registry, disabled):
+    # The selected local objective supersedes the generic enthusiasm layer, not physical texture.
+    _compose(plan,document,registry,disabled,field='listener_effect',base_key='listener_base_candidate',
+             recipe_name='cast_listener_effect',composition='cast_listener_effect',direction=lambda effect:DIRECTION)
+    _compose(plan,document,registry,disabled,field='speech_objective',base_key='speech_objective_base_candidate',
+             recipe_name='cast_speech_objective',composition='cast_speech_objective',direction=lambda effect:effect['instruction'])

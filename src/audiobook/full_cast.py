@@ -997,7 +997,7 @@ class Analysis:
             if cast_listener.enabled(effects):
                 listener_direction = cast_listener.project(self,utterances,effects)
         source_reports = self.discovery['identity_revision']>=12
-        scenes = receipt.get('scenes') if biographies or self.config.get('narration_requests') else None
+        scenes = receipt.get('scenes') if biographies or self.config.get('narration_requests') or self.config.get('speech_requests') else None
         if scenes or source_reports:
             from . import cast_scene
 
@@ -1006,7 +1006,7 @@ class Analysis:
                                                    source_explanations=receipt.get('role_evidence_revision',0)>=37,
                                                    source_warnings=self.discovery['identity_revision']>=237,
                                                    breeze_actions=breeze_actions)
-            if not scenes and not scene_direction['events'] and not scene_direction.get('narration_reviews'):
+            if not scenes and not scene_direction['events'] and not scene_direction.get('narration_reviews') and not scene_direction.get('speech_reviews'):
                 scene_direction = None
         if self.source_voice_fit>=3:
             from .cast_actor import source_proposal
@@ -1179,7 +1179,8 @@ def annotate_performance(plan, document, *, owned_focus=False, context_version=1
         summary['candidates'] += 1
         summary['bound'] = False
 
-    has_listener_effects = any(unit['cast'].get('listener_effect')
+    has_listener_effects = any(unit['cast'].get('speech_objective') or unit.get('performance_candidate',{}).get('speech_objective')
+                               or unit['cast'].get('listener_effect')
                                or unit.get('performance_candidate',{}).get('listener_effect')
                                for unit in plan['utterances'])
     if summary is None and has_listener_effects:
