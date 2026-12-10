@@ -107,7 +107,13 @@ def test_single_huge_token_is_rejected_before_transport(value):
 @pytest.mark.parametrize('cuda',[False,True])
 def test_startup_health_body_has_its_own_total_budget(tmp_path,monkeypatch,cuda):
     script=Path(__file__).with_name('owned_stream_server.py');binary=tmp_path/'fake-backend';model=tmp_path/'model';model.write_text('CPU-only fault control')
-    binary.write_text('#!'+sys.executable+'\nimport os,sys\nos.execv(sys.executable,[sys.executable,'+repr(str(script))+','+repr(str(tmp_path/'port'))+',"body","normal",*sys.argv[1:]])\n');binary.chmod(0o755)
+    binary.write_text('Owned startup health-body fault control')
+    from audiobook import backend
+    spawn=backend.spawn_owned
+    def owned_fixture(args,**options):
+        assert args[0]==str(binary)
+        return spawn([sys.executable,str(script),str(tmp_path/'port'),'body','normal',*args[1:]],**options)
+    monkeypatch.setattr(backend,'spawn_owned',owned_fixture)
     identity={'binary':str(binary),'binary_sha256':filehash(binary),'model':str(model),'model_sha256':filehash(model),'settings':{}}
     monkeypatch.setattr(Engine,'STARTUP_SECONDS',.1 if cuda else .35)
     monkeypatch.setattr(Engine,'TERMINATE_SECONDS',.05)

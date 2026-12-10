@@ -31,6 +31,7 @@ def installation(tmp_path, monkeypatch):
     monkeypatch.setattr(cuda_setup.platform,'system',lambda:'Linux')
     monkeypatch.setattr(cuda_setup.platform,'machine',lambda:'x86_64')
     monkeypatch.setattr(cuda_setup.shutil,'which',lambda name:'/fixture/'+name)
+    monkeypatch.setattr(cuda_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=1024**4))
     monkeypatch.setattr(cuda_speech,'official_package',lambda:(
         {'revision':'a'*40,'repo':'https://example.invalid/source'},{'files':[model]}))
     calls = []
@@ -76,6 +77,17 @@ def test_asset_staging_preserves_active_engine_and_reuses_pins(installation):
     assert not any(c[0]=='command' and 'venv' in c[1] for c in calls)
     assert len([c for c in calls if c[0]=='command'])==2
     assert (store.root/'settings.json').read_bytes()==original
+
+
+def test_new_installation_checks_disk_budget_before_mutating_assets(installation,monkeypatch):
+    store,original,calls=installation
+    monkeypatch.setattr(cuda_setup.shutil,'disk_usage',lambda _:SimpleNamespace(free=2*1024**3))
+    with pytest.raises(Error) as error:
+        cuda_setup.provision(store)
+    assert error.value.code=='disk_space'
+    assert not calls
+    assert (store.root/'settings.json').read_bytes()==original
+    assert not list((store.root/'assets').rglob('cuda-assets-ready.json'))
 
 
 def test_failed_dependency_probe_never_marks_assets_ready_or_changes_engine(installation,monkeypatch):
