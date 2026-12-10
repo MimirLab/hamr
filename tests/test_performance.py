@@ -1998,8 +1998,10 @@ pipeline.qa_cache.observer_identity=lambda *args:{'model_files':{}}
 pipeline.run(Store(Path(sys.argv[1])),sys.argv[2],Path('/fixture'),Path('/fixture'))
 '''
     tests=str(Path(__file__).parent)
+    source=str(Path(jobs.__file__).resolve().parents[1])
     child=subprocess.run([sys.executable,'-c',code,str(store.root),job['id']],
-                         env={**os.environ,'PYTHONPATH':tests,'AUDIOBOOK_FAULT':'after_clip_rename'},
+                         env={**os.environ,'PYTHONPATH':os.pathsep.join((source,tests)),
+                              'AUDIOBOOK_FAULT':'after_clip_rename'},
                          capture_output=True,timeout=30)
     assert child.returncode==86,child.stderr.decode()
     directed=store.get(job['id'])

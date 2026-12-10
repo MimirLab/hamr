@@ -47,7 +47,7 @@ def test_invalid_saved_evidence_window_is_not_silently_reinterpreted(value):
 @pytest.fixture
 def portrayal(monkeypatch):
     roles={role:{'id':role,'label':role.title()} for role in ('mira','jon')}
-    analysis=SimpleNamespace(roles=roles,source_voice_fit=27,source_presentations={},source_registers={},
+    analysis=SimpleNamespace(config={},roles=roles,source_voice_fit=27,source_presentations={},source_registers={},
         source_voice_introductions={},source_pronunciation={},reviewed_source_pronunciation={},
         series_portrayal={},series_embodiment={},block_order={},blocks={},
         discovery={'identity_revision':431,'block_scenes':{},'identity_links':[],
