@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev181 — Recheck source-marked name spellings on the same recording
+# hamr 0.4.9.dev182 — Keep reviewed performance methods across equivalent installations
+
+Reviewed prompt banks can opt into a verified recipe scope for the pinned Linux CUDA adapter. The same reviewed methods can then follow verified assets to another installation folder. Model, runtime, Python binary, inference source, worker, environment fingerprint, execution settings and exact voice conditioning remain part of the scope. Unknown execution options or changed fingerprints do not match. Normal runtime asset and device admission still applies.
+
+The bank retains the original reviewed backend hash; actual generation retains its own backend and PCM receipt. Legacy banks still require their exact backend identity, and existing selections and audio keys remain unchanged. This carries an existing review within the same execution recipe; it does not establish acting quality for another voice, intended state, seed or passage.
+
+## Previous update: source-marked name spellings
 
 Speech review can reconcile a joined spelling inside a complete, italic-marked named utterance when an independent recognizer recovers the exact reading from the same recording. The check requires the owned raw source range and hash, an unchanged neighboring word, and timing from at least one observer. Context-only source blocks do not replace the spoken range. Changed letters, missing words, stale source witnesses, unmarked phrases and two-word utterances remain outside this route.
 
