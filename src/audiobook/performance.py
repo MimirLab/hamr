@@ -1153,12 +1153,13 @@ def candidate_summary(mode, candidates, registry_sha, *, context_version, automa
     return summary
 
 
-def annotate(plan, document, *, automatic_prose=True, context_version=None, passages=None, formula_blocks=None):
+def annotate(plan, document, *, automatic_prose=True, context_version=None, passages=None, formula_blocks=None,
+             document_policy=None):
     """Recognize cues only when the compiled request has one demonstrable owner."""
     mode = plan['policy'].get('performance', 'auto')
     if mode not in MODES:
         raise Error('performance_policy', 'Choose auto, off, or experimental performance.')
-    document_policy=plan['policy'].get('document', {})
+    document_policy=plan['policy'].get('document', {}) if document_policy is None else document_policy
     disabled, preference = performance_preferences(document_policy, {b.id for b in document.blocks})
     registry = loadjson(RULES_FILE)
     version = context_version or (CONTEXT_VERSION if automatic_prose else 1)

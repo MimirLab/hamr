@@ -2645,7 +2645,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     config.pop('analysis_fallback',None)
     identity_revision = IDENTITY_REVISION if identity_revision is None else identity_revision
     embedding = embedding_setup.active(store)
-    binding = key([REVISION,identity_revision,doc.json(),config,*(
+    identity_config={k:v for k,v in config.items() if k!='narration_requests'}
+    binding = key([REVISION,identity_revision,doc.json(),identity_config,*(
         [cast_embeddings.REVISION,embedding['identity']] if embedding else []),
         *(['shared_dialogue'] if shared_speech else [])])
     saved = {}
@@ -2717,6 +2718,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 and cast_actor.phrasing_current(prior_actors)
                 and cast_actor.creative_current(prior_actors)
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
+    if finished and config.get('narration_requests'):
+        projection=Analysis(doc,{**config,'analysis':saved['receipt']},shared_speech=shared_speech,
+                            identity_revision=identity_revision,source_voice_fit=source_voice_fit)
+        finished=cast_scene.narration_complete(projection,prior_scenes)
     if finished and saved.get('source_voice_fit',0)!=source_voice_fit:
         previous = saved['receipt']
         approved = {**config,'analysis':{**previous,'sha256':saved['sha256']}}
@@ -2948,6 +2953,7 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                         save('after_cast_source_identification')
 
             if (not actors.get('complete') or not scenes.get('complete')
+                    or not cast_scene.narration_complete(analysis,receipt['scenes'])
                     or effect_enabled and not cast_listener.is_complete(receipt.get('listener_effects',{}),analysis)):
                 apply(analysis,{**receipt,'sha256':key(receipt)})
                 analysis.apply_role_merges()

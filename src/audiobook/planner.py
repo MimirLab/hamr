@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=569
+RULE_NUMBER=570
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -310,6 +310,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if selected.get('notes','after_paragraph') not in ('after_paragraph','inline','companion'):raise Error('note_policy','Notes must be after_paragraph, inline or companion.')
     policy={'mode':mode,'tables':'speak','code':'speak' if mode=='procedure' else 'companion','references':'speak' if mode=='study' else 'companion',**selected}
     document_policy=policy.get('document',{})
+    if casting and rule_revision in rules_since(570):
+        from .cast_scene import narration_policy
+
+        document_policy=narration_policy(casting,document_policy)
     if not isinstance(document_policy,dict): raise Error('document_policy_format','Document policy must be a JSON object.')
     overrides=document_policy.get('blocks',{})
     if document_policy:
@@ -985,7 +989,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if rule_revision in PERFORMANCE_RULES:
         from .performance import annotate
         annotate(result,doc,automatic_prose=automatic_prose,context_version=performance_context,
-                 passages=source_passages,formula_blocks=formula_blocks)
+                 passages=source_passages,formula_blocks=formula_blocks,
+                 **({'document_policy':document_policy} if document_policy!=policy.get('document',{}) else {}))
     if casting:
         from .full_cast import annotate_performance
         from .cadence import annotate as annotate_cadence

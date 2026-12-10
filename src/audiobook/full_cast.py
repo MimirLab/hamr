@@ -997,7 +997,7 @@ class Analysis:
             if cast_listener.enabled(effects):
                 listener_direction = cast_listener.project(self,utterances,effects)
         source_reports = self.discovery['identity_revision']>=12
-        scenes = receipt.get('scenes') if biographies else None
+        scenes = receipt.get('scenes') if biographies or self.config.get('narration_requests') else None
         if scenes or source_reports:
             from . import cast_scene
 
@@ -1006,7 +1006,7 @@ class Analysis:
                                                    source_explanations=receipt.get('role_evidence_revision',0)>=37,
                                                    source_warnings=self.discovery['identity_revision']>=237,
                                                    breeze_actions=breeze_actions)
-            if not scenes and not scene_direction['events']:
+            if not scenes and not scene_direction['events'] and not scene_direction.get('narration_reviews'):
                 scene_direction = None
         if self.source_voice_fit>=3:
             from .cast_actor import source_proposal
