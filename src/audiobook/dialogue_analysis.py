@@ -4339,6 +4339,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
         indefinite_descriptions = {identifier for _,_,ids in companion_outcries for identifier in ids}
         parent_fragments = set()
+        # Exact local title evidence also applies to retained production roles.
+        recognized_title_fragments = set()
 
         def supports_handoff(fragment, speaker, replaceable):
             current = fragment['speaker']
@@ -4351,7 +4353,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 return True
             role = roles[current]
             prefixes = ('the ','a ','an ') if fragment['id'] in indefinite_descriptions else ('the ',)
-            return (fragment['id'] in replaceable and current not in initial_roles
+            return (fragment['id'] in replaceable
+                    and (current not in initial_roles or identity_revision>=444
+                         and fragment['id'] in recognized_title_fragments)
                     and (fragment['id'] in parent_fragments or (
                         role.get('scope_scene')==fragment['scene'] and role['label'].casefold().startswith(prefixes))))
 
@@ -4372,7 +4376,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
 
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()))
             title_handoffs = list(recognized_title_speakers(sequence))
-            title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
+            recognized_title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
+            title_fragments.update(recognized_title_fragments)
             handoffs = chain(handoffs,title_handoffs,companion_outcries)
         if identity_revision>=299:
             from .dialogue_continuity import credited_speaker_handoffs
