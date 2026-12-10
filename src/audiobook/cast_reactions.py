@@ -50,7 +50,11 @@ EVENT_VERBS = {
     'retch':r'retched', 'hum':r'hummed', 'whistle':r'whistled',
     'bellow':r'bellowed', 'howl':r'howled', 'grunt':r'grunted',
     'growl':r'growled', 'screech':r'screeched',
+    'choke':r'choked(?=\s*[.!?](?:\s|$))',
 }
+PHYSICAL_RESPONSE = re.compile(
+    r'(?:jerked|flinched|recoiled|stumbled|stepped|reeled|ducked)'
+    r'(?:\s+(?:back|away|aside))?\s+as\s+',re.I)
 DESCRIBED_KINDS = 'sigh|groan|gasp|scream|roar|shriek|whimper|howl|grunt|growl|screech'
 VOCAL_QUALITIES = 'brief|short|long|slow|deep|heavy|soft|quiet|low|drawn-out|choked|strangled|shuddering'
 DESCRIBED_VOCAL = (
@@ -345,8 +349,42 @@ def reported_action_owner(analysis, block, start, end, pronoun, fragments):
     return role,witnesses
 
 
+def local_action_start(text, first, stop, owned, actor):
+    """Respect an already owned thought seam and an explicit concurrent named act."""
+    for part in owned:
+        if (part['start']==first and first<part['end']<stop
+                and not text[first:part['end']].lstrip().startswith(('"','“','«'))
+                and text[first:part['end']].rstrip().endswith(('…','...'))):
+            first=part['end']
+            break
+    # A completed physical response can introduce another named actor's act.
+    # Do not search arbitrary embedded clauses, reports, memories or conditionals.
+    if subject:=actor.match(text,first,stop):
+        if response:=PHYSICAL_RESPONSE.match(text,subject.end(),stop):
+            if actor.match(text,response.end(),stop):
+                first=response.end()
+    return first
+
+
+def local_action_owner(analysis, block, label, start, owner):
+    from .cast_evidence import INDEFINITE_REFERENCE
+    from .dialogue_identity import in_scene, nominal_reference, scene_scope
+
+    if not in_scene(scene_scope(analysis.roles[owner]),analysis.discovery['block_scenes'][block.id]):
+        return False
+    role=analysis.roles[owner]
+    forms=(role['label'],*role.get('aliases',()))
+    if any(form.casefold()==label.casefold() and nominal_reference(form)
+           and INDEFINITE_REFERENCE.match(form) for form in forms):
+        return any(row['entity']==owner and row['block']==block.id
+                   and row['start']==start and row['end']==start+len(label)
+                   for row in analysis.discovery['mentions'])
+    return True
+
+
 def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, vocal_actions=False,
-            described_actions=False, nominal_actions=False, retain_source_qualifiers=False, reported_actions=False):
+            described_actions=False, nominal_actions=False, retain_source_qualifiers=False, reported_actions=False,
+            local_actions=False):
     from .full_cast import NARRATOR
     from .performance import performance_preferences
 
@@ -368,7 +406,8 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
     cue = re.compile(subject+LAUGH_VERB,re.I)
     actor = re.compile(subject,re.I)
     pronoun_actor = re.compile(r'\s*(?P<actor>He|She)\s+',re.I)
-    verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items())
+    verbs = '|'.join(f'(?P<{kind}>{verb})' for kind,verb in EVENT_VERBS.items()
+                     if kind!='choke' or local_actions)
     choices = f'{LAUGH_VERB}|{verbs}\\b'
     described = NOMINAL_VOCAL if nominal_actions else LET_OUT
     if described_actions:
@@ -395,8 +434,15 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
             continue
         text = visible_source(block)
         viewpoint = analysis.viewpoint_at(block.id) if first_person else None
+        owned = ([part for fragment in fragments[block.id]
+                  if not fragment.get('quoted',True) and len(fragment['parts'])==1
+                  and fragment.get('speaker') in analysis.roles and fragment['speaker']!=NARRATOR
+                  for part in fragment['parts']]
+                 +[part for part in analysis.manual.get(block.id,()) if part['speaker']!=NARRATOR]) if local_actions else []
         for sentence in sentence_spans(text):
             first, stop = sentence['start'], sentence['end']
+            if local_actions and vocal_actions:
+                first=local_action_start(text,first,stop,owned,actor)
             candidate = text[first:stop].rstrip()
             if not candidate.endswith(('.', '!')):
                 continue
@@ -416,6 +462,9 @@ def collect(analysis, policy, document_policy, *, expanded, simultaneous=False, 
                 if owner is None:
                     continue
                 start,end = first+relative_start,first+relative_end
+                if (local_actions and (kind=='choke' or first!=sentence['start'])
+                        and not local_action_owner(analysis,block,label,start,owner)):
+                    continue
                 if kind=='scream' and SELF_ADDRESS.match(text[end:stop]):
                     continue
                 if any(start<b and a<end for a,b in quoted.get(block.id,())):
