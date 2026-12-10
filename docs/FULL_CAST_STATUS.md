@@ -18,6 +18,8 @@ Local vocal-action capture can follow an owned thought seam or an explicit named
 
 ## Included capabilities
 
+Selected character quotations can receive local acting objectives during explicit enhanced preparation through the existing managed scene stage. Exact source ownership and words stay fixed; an objective augments compatible physical delivery rather than erasing it. A missing or uncertain objective preserves the baseline. A bounded three-case model study and ordinary request transport passed their software/source checks, with one incorrect relationship explanation explicitly rejected. Audible acting and broader transfer remain unqualified.
+
 Selected Narrator ranges can enter the existing managed scene interpretation during explicit enhanced preparation. Exact source ownership and witnesses bind a local storytelling objective while the narrator's voice and words remain fixed. Optional compatible style is distinct from literal source evidence; uncertain results preserve existing delivery. Opaque-control model checks and ordinary request transport have passed for the bounded initial cases. Listening and transfer remain pending.
 
 Lexical review also preserves quotation-internal hesitation sounds when an ASR spelling differs. A cached replay of 277 actual recordings resolves one spelling-only review row while preserving the other flags, source, voices and audio. This does not establish the hesitation's duration or acting.

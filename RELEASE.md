@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev183 — Interpret selected narrator delivery in managed preparation
+# hamr 0.4.9.dev184 — Carry local character objectives into speech
+
+Explicit enhanced Full Cast preparation can interpret selected, already attributed quotations through the existing managed scene stage. Exact words, reader and nearby source witnesses stay fixed. A local acting objective joins the existing delivery texture: a hoarse voice can express recognition or reassurance instead of receiving hoarseness alone. Abstention preserves the prior delivery, and authored passage directions keep precedence.
+
+The ordinary scene/listener and performance request paths carry these objectives with the accepted voice. Bounded native text-model controls and source/request preservation checks have passed. One model explanation confused two participants; that factual explanation was rejected while the independently compatible acting choice remained separate. These checks establish neither general interpretation quality nor convincing audible performance. Casting, performance banks and earlier recordings retain their existing qualification boundaries.
+
+## Previous update: selected narrator objectives
 
 Explicit enhanced Full Cast preparation can review exact, already narrated source ranges through the existing managed scene stage. The model receives the fixed reader, words and nearby source witnesses and proposes a local storytelling objective. Compatible expressive choices remain distinct from literal delivery facts. Uncertain and no-extra-effect results preserve existing delivery; authored passage directions retain precedence. The result follows the ordinary source-scoped performance path with the accepted narrator voice.
 
