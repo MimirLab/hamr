@@ -8,7 +8,7 @@ import struct
 import sys
 
 from .boundaries import sentence_spans
-from .core import Error, RATE, key, loadjson
+from .core import Error, RATE, digest, key, loadjson
 from .linguistic import spoken_vocal_marker
 from .source_math import MATH_SPANS
 from .source_passages import Continuation, SourcePassages, legacy_prose_scope
@@ -951,91 +951,127 @@ def attribution_preferences(config, recipes):
 
 
 def passage_instructions(config, blocks):
+    if not isinstance(config, dict):
+        raise Error('performance_policy', 'Performance policy must be an object.')
     entries = config.get('passage_instructions', {})
     if not isinstance(entries, dict):
         raise Error('performance_policy', 'Passage instructions must map source block IDs to text and instruction.')
-    required = {'text','instruction'}
     checked = {}
-    for block_id, entry in entries.items():
-        if (block_id not in blocks or not isinstance(entry, dict)
-                or entry.keys()-required-{'tuning','frame_guidance','narration_instruction','prompt_bank'}
-                or not all(isinstance(entry.get(key), str) and entry[key].strip() for key in required)):
-            raise Error('performance_policy', f'Passage instruction for {block_id} needs a known source block, exact text, and a nonempty instruction.')
-        checked[block_id] = dict(entry)
-        if 'prompt_bank' in entry:
-            from .prompt_banks import definitions, intent
+    for block_id, value in entries.items():
+        items = value if isinstance(value, list) else [value]
+        if block_id not in blocks or not items:
+            raise Error('performance_policy', 'Passage instructions need known source blocks and nonempty entries.')
+        checked[block_id] = []
+        spans = []
+        for entry in items:
+            scoped = isinstance(entry, dict) and 'source' in entry
+            required = {'source','speaker','instruction'} if scoped else {'text','instruction'}
+            strings = required-{'source'}
+            if (not isinstance(entry, dict) or entry.keys()-required-{'tuning','frame_guidance','narration_instruction','prompt_bank'}
+                    or not all(isinstance(entry.get(k), str) and entry[k].strip() for k in strings)):
+                raise Error('performance_policy', f'Passage instruction for {block_id} needs exact text or a source span, expected speaker, and a nonempty instruction.')
+            if scoped:
+                source = entry['source']
+                if (not isinstance(source, dict) or set(source)!={'start','end','sha256'}
+                        or any(type(source.get(k)) is not int for k in ('start','end'))
+                        or not 0<=source['start']<source['end']<=len(blocks[block_id].source)
+                        or source['sha256']!=digest(blocks[block_id].source[source['start']:source['end']].encode())):
+                    raise Error('performance_instruction_scope', f'Passage instruction for {block_id} no longer matches its raw source span.')
+                if any(source['start']<end and start<source['end'] for start,end in spans):
+                    raise Error('performance_instruction_scope', f'Passage instructions overlap in {block_id}.')
+                spans.append((source['start'],source['end']))
+            current = dict(entry)
+            if 'prompt_bank' in entry:
+                from .prompt_banks import definitions, intent
 
-            if any(field in entry for field in ('tuning','frame_guidance','narration_instruction')):
-                raise Error('performance_prompt_bank','Use one plain direction when selecting a spoken prompt bank.')
-            checked[block_id]['prompt_bank'] = {'intent':intent(entry['prompt_bank']),
-                                                'registry_sha256':key(definitions(config))}
-        if 'tuning' in entry:
-            checked[block_id]['tuning'] = validated_tuning(entry['tuning'])
-        if 'frame_guidance' in entry:
-            if 'cfg_scale' in entry.get('tuning', {}):
-                raise Error('frame_guidance', 'Set base_scale on the frame schedule when supplying a schedule.')
-            checked[block_id]['frame_guidance'] = validated_frame_guidance(entry['frame_guidance'])
-        if 'narration_instruction' in entry:
-            validate_narration_instruction(entry['narration_instruction'],checked[block_id].get('frame_guidance'))
+                if any(field in entry for field in ('tuning','frame_guidance','narration_instruction')):
+                    raise Error('performance_prompt_bank','Use one plain direction when selecting a spoken prompt bank.')
+                current['prompt_bank'] = {'intent':intent(entry['prompt_bank']),
+                                          'registry_sha256':key(definitions(config))}
+            if 'tuning' in entry:
+                current['tuning'] = validated_tuning(entry['tuning'])
+            if 'frame_guidance' in entry:
+                if 'cfg_scale' in entry.get('tuning', {}):
+                    raise Error('frame_guidance', 'Set base_scale on the frame schedule when supplying a schedule.')
+                current['frame_guidance'] = validated_frame_guidance(entry['frame_guidance'])
+            if 'narration_instruction' in entry:
+                validate_narration_instruction(entry['narration_instruction'],current.get('frame_guidance'))
+            checked[block_id].append(current)
     return checked
 
 
 def apply_passage_instructions(units, entries, blocks, document_digest, registry_sha, revision):
-    from .backend import validate_request
-
     targets = {}
     for unit in units:
         speech = unit.get('performance_candidate', {}).get('speech', unit['text'])
         for block_id in unit['sources']:
-            if block_id in entries and entries[block_id]['text'] == speech:
-                targets.setdefault(block_id, []).append(unit)
+            for index, entry in enumerate(entries.get(block_id, ())):
+                source = entry.get('source')
+                if (source and unit.get('source_instruction')=={'block':block_id,**source}
+                        or not source and entry['text']==speech):
+                    targets.setdefault((block_id,index), []).append(unit)
     added = 0
     redirects = {}
     seen = set()
-    for block_id, entry in entries.items():
-        matches = targets.get(block_id, ())
-        if len(matches) != 1:
-            raise Error('performance_instruction_scope',
-                        f'Passage instruction for {block_id} matched {len(matches)} rendered passages.',
-                        'Use hamr plan or hamr show JOB --content to copy the exact spoken text for one passage.')
-        unit, = matches
-        if unit['id'] in seen:
-            raise Error('performance_instruction_scope', f'More than one passage instruction matches {unit["id"]}.')
-        seen.add(unit['id'])
-        source = {'block': block_id, 'span': [0, len(blocks[block_id].source)]}
-        prior = unit.get('performance_candidate')
-        candidate = dict(prior) if prior else {
-            'recipe': 'passage_instruction', 'speech': unit['text'], 'synthesis': unit['text'],
-            'source': source, 'neutral': unit['text'], 'cfg_scale': 1, 'contextual': True,
-            'evidence': [], 'registry_sha256': registry_sha, 'revision': revision,
-        }
-        candidate.pop('anchor', None)
-        candidate.pop('voice_suffixes', None)
-        candidate['passage_instruction'] = entry['instruction']
-        candidate['instruction'] = entry['instruction']
-        if 'prompt_bank' in entry:
-            candidate['prompt_bank'] = entry['prompt_bank']
-        if tuning:=entry.get('tuning'):
-            candidate['tuning'] = {**candidate.get('tuning',{}),**tuning}
-            candidate['cfg_scale'] = tuning.get('cfg_scale',candidate['cfg_scale'])
-        if schedule:=entry.get('frame_guidance'):
-            candidate['frame_guidance'] = schedule
-            candidate['cfg_scale'] = schedule['base_scale']
-        if narration:=entry.get('narration_instruction'):
-            candidate['narration_instruction'] = narration
-        candidate['evidence'] = [*candidate['evidence'], {'kind': 'source_policy_instruction', **source}]
-        validate_request(candidate['synthesis'], instruction=candidate['instruction'])
-        candidate['id'] = candidate_id(document_digest, candidate)
-        unit['performance_candidate'] = candidate
-        if prior:
-            redirects[prior['id']] = candidate['id']
-        else:
-            added += 1
+    for block_id, items in entries.items():
+        for index, entry in enumerate(items):
+            matches = targets.get((block_id,index), ())
+            scoped = 'source' in entry
+            if not matches or not scoped and len(matches)!=1:
+                raise Error('performance_instruction_scope',
+                            f'Passage instruction for {block_id} matched {len(matches)} rendered passages.',
+                            'Use an exact spoken passage or a raw source span with its current Full Cast speaker.')
+            for unit in matches:
+                if scoped and unit.get('cast',{}).get('speaker')!=entry['speaker']:
+                    raise Error('performance_instruction_scope', f'Passage instruction for {block_id} does not match its current speaker.')
+                added += apply_passage_instruction(unit,entry,block_id,blocks,document_digest,registry_sha,revision,seen,redirects)
     for unit in units:
         candidate = unit.get('performance_candidate')
         if candidate and candidate.get('anchor') in redirects:
             candidate['anchor'] = redirects[candidate['anchor']]
     return added
+
+
+def apply_passage_instruction(unit, entry, block_id, blocks, document_digest, registry_sha, revision, seen, redirects):
+    from .backend import validate_request
+
+    if unit['id'] in seen:
+        raise Error('performance_instruction_scope', f'More than one passage instruction matches {unit["id"]}.')
+    seen.add(unit['id'])
+    source = {'block': block_id, 'span': [0, len(blocks[block_id].source)]}
+    if selected:=entry.get('source'):
+        source = {'block':block_id,'span':[selected['start'],selected['end']],'sha256':selected['sha256'],
+                  'speaker':entry['speaker'],'reading_parts':unit['cast']['reading_parts']}
+    prior = unit.get('performance_candidate')
+    candidate = dict(prior) if prior else {
+        'recipe': 'passage_instruction', 'speech': unit['text'], 'synthesis': unit['text'],
+        'source': source, 'neutral': unit['text'], 'cfg_scale': 1, 'contextual': True,
+        'evidence': [], 'registry_sha256': registry_sha, 'revision': revision,
+    }
+    candidate.pop('anchor', None)
+    candidate.pop('voice_suffixes', None)
+    if 'source' in entry:
+        candidate['source'] = source
+    candidate['passage_instruction'] = entry['instruction']
+    candidate['instruction'] = entry['instruction']
+    if 'prompt_bank' in entry:
+        candidate['prompt_bank'] = entry['prompt_bank']
+    if tuning:=entry.get('tuning'):
+        candidate['tuning'] = {**candidate.get('tuning',{}),**tuning}
+        candidate['cfg_scale'] = tuning.get('cfg_scale',candidate['cfg_scale'])
+    if schedule:=entry.get('frame_guidance'):
+        candidate['frame_guidance'] = schedule
+        candidate['cfg_scale'] = schedule['base_scale']
+    if narration:=entry.get('narration_instruction'):
+        candidate['narration_instruction'] = narration
+    candidate['evidence'] = [*candidate['evidence'], {'kind': 'source_policy_instruction', **source}]
+    validate_request(candidate['synthesis'], instruction=candidate['instruction'])
+    candidate['id'] = candidate_id(document_digest, candidate)
+    unit['performance_candidate'] = candidate
+    if prior:
+        redirects[prior['id']] = candidate['id']
+    return int(prior is None)
+
 
 
 def add_gentle_entries(units, by_id, decisions, occurrences, disabled, digest, registry, registry_sha, *, all_formats):

@@ -312,6 +312,7 @@ class Analysis:
         self.fallbacks = []
         self.projected = {}
         self.reaction_stops = {}
+        self.instruction_ranges = {}
         from .performance import CONTEXT_VERSION, RULES_FILE, attribution_rules
         self.performance_registry = loadjson(RULES_FILE)
         self.reporting_rules = attribution_rules(self.performance_registry,CONTEXT_VERSION,{})
@@ -544,7 +545,7 @@ class Analysis:
                                                    for item in explicit)),
                 *self.narrated_actions.get(block.id,()),*authored,*explicit]
 
-    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), reading_offset=0):
+    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), instructions=(), reading_offset=0):
         """Project ownership after all source and pronunciation changes finish."""
         spans = [*self.source_spans(block),*self.displayed.get(block.id,())]
         reading = block.source if reading is None else reading
@@ -616,6 +617,24 @@ class Analysis:
                          'presentation_label':owner.get('presentation_label') if owner else None,
                          'reported_turns':owner.get('reported_turns',[]) if owner else []})
         self.projected[block.id] = rows
+        for entry in instructions:
+            source = entry['source']
+            original = semantic.span(source['start'],source['end'])
+            target = projection.span(*original) if original else None
+            if target is None:
+                raise Error('performance_instruction_scope', 'A performance boundary cannot be projected through the completed reading.')
+            start,end = target
+            # Keep attached quotation marks and punctuation with their words;
+            # they cannot become a separate speech request at a delivery seam.
+            while start>0 and spoken[start-1] in '\"“‘«([':
+                start -= 1
+            while end<len(spoken) and spoken[end] in '\"”’»)].,!?;:':
+                end += 1
+            start,end = start+reading_offset,end+reading_offset
+            if any(start<row['end'] and row['start']<end for row in self.instruction_ranges.get(block.id,())):
+                raise Error('performance_instruction_scope', 'Projected performance instructions overlap at attached punctuation.')
+            self.instruction_ranges.setdefault(block.id,[]).append({
+                'start':start,'end':end,'source':{'block':block.id,**source},'speaker':entry['speaker']})
         for reaction in reactions:
             source = reaction['source']
             original = semantic.span(source['start'],reaction['sentence_end'])
@@ -694,10 +713,13 @@ class Analysis:
         ranges = []
         block_ranges = []
         reaction_stops = {}
+        instruction_ranges = []
         offset = 0
         for fragment, block in zip(fragments, source_ids):
             block_ranges.append((block, offset, offset + len(fragment)))
             reaction_stops.update({offset+position:actions for position,actions in self.reaction_stops.get(block,{}).items()})
+            instruction_ranges.extend({**row,'start':offset+row['start'],'end':offset+row['end']}
+                                      for row in self.instruction_ranges.get(block,()))
             for span in self.projected.get(block, []):
                 ranges.append({**span, 'start':span['start'] + offset, 'end':span['end'] + offset})
             offset += len(fragment) + 1
@@ -720,6 +742,17 @@ class Analysis:
             stops = {position:actions for stop,actions in reaction_stops.items()
                      if first<stop<=last and (position:=projection.boundary(stop-first)) is not None}
             boundaries.update(stops)
+            instructions = []
+            for entry in instruction_ranges:
+                start,end = max(first,entry['start']),min(last,entry['end'])
+                if start>=end:
+                    continue
+                mapped = projection.span(start-first,end-first)
+                if mapped is None:
+                    raise Error('performance_instruction_scope', 'A performance boundary no longer matches the prepared passage.')
+                start,end = mapped
+                instructions.append({**entry,'start':start,'end':end})
+                boundaries.update((start,end))
             for span in ranges:
                 start, end = max(first, span['start']), min(last, span['end'])
                 if start >= end:
@@ -741,10 +774,14 @@ class Analysis:
                 kind = owner['kind'] if owner else 'narration'
                 reported = owner.get('reported_turns',[]) if owner else []
                 shared = owner.get('shared_dialogue') if owner else None
+                instruction = next((row for row in instructions if row['start']<=start and end<=row['end']),None)
+                if instruction and speaker!=instruction['speaker']:
+                    raise Error('performance_instruction_scope', 'A source performance instruction does not match its current speaker.')
+                instruction_source = instruction['source'] if instruction else None
                 edge = {'kind':kind,'reported_turns':reported}
                 if (runs and runs[-1]['end'] not in stops
-                        and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['shared_dialogue'])
-                            == (speaker,delivery,shared)):
+                        and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['shared_dialogue'],runs[-1]['instruction'])
+                            == (speaker,delivery,shared,instruction_source)):
                     runs[-1]['end'] = end
                     runs[-1]['evidence'].extend(owner['evidence'] if owner else [])
                     runs[-1]['reported_turns'] = list(dict.fromkeys(runs[-1]['reported_turns']+reported))
@@ -756,6 +793,7 @@ class Analysis:
                                  'presentation_label':owner.get('presentation_label') if owner else None,
                                  'reported_turns':reported,'entry':edge,'exit':edge,
                                  'shared_dialogue':shared,
+                                 'instruction':instruction_source,
                                  'evidence':list(owner['evidence']) if owner else []})
             emitted = []
             for run in runs:
@@ -795,6 +833,7 @@ class Analysis:
                     cast['shared_dialogue'] = run['shared_dialogue']
                 cast['occurrence'] = key([source_ids, first + run['start'], last, speaker])[:24]
                 emitted.append({**piece, 'text':spoken, 'cast':cast, 'cast_seam':len(runs) > 1,
+                                **({'source_instruction':run['instruction']} if run['instruction'] else {}),
                                 **({'reactions_after':actions} if actions else {})})
             if ''.join(''.join(row['text'].split()) for row in emitted) != ''.join(text.split()):
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')

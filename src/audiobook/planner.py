@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=561
+RULE_NUMBER=562
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -339,6 +339,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                             vocal_actions=rule_revision in rules_since(558),
                             described_actions=rule_revision in rules_since(561))
     reaction_config = document_policy.get('performance',{})
+    from .performance import passage_instructions
+    source_instructions = {block:[entry for entry in entries if 'source' in entry]
+                           for block,entries in passage_instructions(reaction_config,{b.id:b for b in doc.blocks}).items()}
+    source_instructions = {block:entries for block,entries in source_instructions.items() if entries}
+    if source_instructions and (not casting or rule_revision not in rules_since(562)):
+        raise Error('performance_instruction_scope','Source-span performance instructions require Full Cast and current planning rules.')
+    if policy.get('performance')=='off':
+        source_instructions = {}
     if isinstance(reaction_config,dict) and reaction_config.get('vocal_reactions') and (
             not casting or rule_revision not in rules_since(558)):
         raise Error('performance_policy','Reviewed vocal reactions require Full Cast and the current planning rules.')
@@ -521,6 +529,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     utterance['cast'] = piece['cast']
                     if planned := piece.get('reactions_after'):
                         utterance['reactions_after'] = planned
+                    if scope := piece.get('source_instruction'):
+                        utterance['source_instruction'] = scope
                     if piece.get('cast_seam'):
                         utterance['cast_seam'] = True
                         if not sentence_end.search(part):
@@ -782,6 +792,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 rule_revision in CAPTION_READING_RULES and continuous and placement=='caption_after_paragraph') else '')
         if casting and action=='speak':
             casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()),
+                            instructions=source_instructions.get(b.id,()),
                             reading_offset=len(prefix))
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if prefix:
