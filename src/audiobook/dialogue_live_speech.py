@@ -59,11 +59,13 @@ ARENA_PRESENTER_HANDOFF = re.compile(
     r'(?:announcer|presenter|commentator|referee)|(?:announcer|presenter) (?:was replaced|handed over))\b', re.I)
 ARENA_PARAGRAPH_END = re.compile(r'[ \t]*(?=\n\n|\Z)')
 CAPITAL_SPEECH = re.compile(r"[A-Z][A-Z0-9'’—–,;: .!?-]{7,420}[.!?]")
-AUCTION_BID_CONTINUATION = re.compile(
-    rf'[ \t]+(?P<verb>roared|called|announced) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]+'
+BID_CALLER = rf'(?P<verb>roared|called|announced) (?P<actor>{PERSON_TOKEN}(?: {PERSON_TOKEN}){{0,2}})\.[ \t]+'
+REPEATED_BID_CALL = (
     r'(?P<quote>Would anyone like to (?:match|raise|beat) (?:it|that)\?[ \t]+'
-    r'I[’\x27]m hearing (?P<bid>[0-9][0-9,]*)[—–](?P=bid),? from [Bb]ooth [0-9]+!)'
+    r'I[’\x27]m hearing (?P<bid>[0-9][0-9,]*)(?P<pause>[—–])(?P=bid),? from [Bb]ooth [0-9]+!)'
     r'(?=”[ \t]*(?:\n\n|\Z))')
+AUCTION_BID_CONTINUATION = re.compile(rf'[ \t]+{BID_CALLER}{REPEATED_BID_CALL}')
+WITNESSED_BID_CALL = re.compile(rf'(?<=”)[ \t]+{BID_CALLER}“?{REPEATED_BID_CALL}')
 INVERTED_WEAPON_REPORT = re.compile(
     r'[ \t]+(?P<verb>laughed|cried|shouted) the (?P<weapon>[a-z]+)-(?:wielder|bearer)\.'
     r'[ \t]+(?:He|She|They) (?:was|were|had|looked)\b')
@@ -210,6 +212,20 @@ def resumed_discussion(text,opening):
             and lead['subject'].casefold() == discussion['speaking_subject']):
         return discussion
     return None
+
+
+def bid_readback_pauses(block, occupied):
+    """Project only a witnessed repeated bid's separator into its spoken reading."""
+    readings = []
+    for match in WITNESSED_BID_CALL.finditer(block.source):
+        if not person_name(match['actor']):
+            continue
+        start, end = match.span('pause')
+        if any(span['source_start'] < end and start < span['source_end'] for span in occupied):
+            continue
+        readings.append({'kind': 'layout_reading', 'source_start': start, 'source_end': end,
+                         'source': match['pause'], 'reading': ', ', 'origin': 'Repeated bid call'})
+    return readings
 
 
 def repaired_public_speech(text,quotes,observations,witness,*,discussion_restarts=False,postposed_delivery=False):

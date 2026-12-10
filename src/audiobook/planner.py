@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=572
+RULE_NUMBER=573
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -25,6 +25,7 @@ CAST_SOURCE_VOICE_FIT = {
     for number in RULE_NUMBERS if first<=number<=last
 }
 BREEZE_ACTION_RULES=rules_since(548)
+BID_READBACK_RULES=rules_since(573)
 NAMED_ACTOR_FORMS = rules_since(337)
 TOKEN_EXACT_REPEATS=rules_since(60)
 PLAIN_EMPHASIS_RULES=rules_since(62)
@@ -645,6 +646,13 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .web_reading import source_addresses
 
             web_addresses = source_addresses(b, [*occupied, *rank_modifiers, *decorative_face])
+        bid_pauses = ()
+        if (rule_revision in BID_READBACK_RULES and b.role=='body' and not b.issue and b.id not in overrides
+                and ('—' in b.source or '–' in b.source)):
+            from .dialogue_live_speech import bid_readback_pauses
+
+            bid_pauses = bid_readback_pauses(b, [*occupied, *rank_modifiers, *decorative_face, *web_addresses,
+                                                 *b.locator.get('inline_semantics', ())])
         counted_beats = ()
         if (rule_revision in COUNTED_BEAT_READINGS and doc.format=='epub' and b.role=='body'
                 and b.id not in overrides and effective['mode']!='procedure'):
@@ -656,7 +664,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*chapter_number,
                                                                    *copyright_spans,*copyright_title,*display_labels,
-                                                                   *rank_modifiers,*decorative_face,*web_addresses],
+                                                                   *rank_modifiers,*decorative_face,*web_addresses,*bid_pauses],
                                                       projection_audit=reading_projection)
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -831,6 +839,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if decorative_face and action=='speak':decisions[-1]['source_decorative_face']=list(decorative_face)
         if counted_beats and action=='speak':decisions[-1]['source_counted_beats']=counted_beats
         if web_addresses and action=='speak':decisions[-1]['source_web_addresses']=web_addresses
+        if bid_pauses and action=='speak':decisions[-1]['source_bid_readbacks']=bid_pauses
         if normalization_audit:
             decisions[-1]['normalization']=normalization_audit
         if normalization_audit or context_spans:
