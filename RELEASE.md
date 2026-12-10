@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev176 — Retain reviewed performance seeds
+# hamr 0.4.9.dev177 — Preserve approved passages and adjacent voice evidence
+
+Full Cast repair keeps an approved recording when a chapter selection changes only its positional utterance ID. It verifies the exact source occurrence, words, actor, reference, direction and seed, retaining the actual producer receipt. Changed inputs invalidate the choice; ambiguous source matches stop the repair.
+
+Character retrieval can carry an adjacent narrated voice description alongside an independently owned utterance. The evidence names the described speaker while the reporting sentence stays with the narrator. The normal managed extraction/review path has retained a real high/almost-melodic observation and a temporary-voice control with their local scope. This does not select a permanent voice trait, replace accepted casting or establish acoustic quality. Earlier evidence recipes and auditions remain available.
+
+## Previous update: retain reviewed performance seeds
 
 Prompt-bank variants can retain a reviewed native seed while the occurrence seed varies the choice among acting methods. This keeps the tested instruction, guidance and seed together when other seeds produce a different emotion. Saved choices resume unchanged; explicit retakes can still resample, and their request identity records when the reviewed seed was changed. Existing banks without variant seeds retain their earlier requests. A matching seed does not establish acting quality on new words or in a new scene.
 

@@ -6,6 +6,8 @@ The subsequent performance work adds [reviewed prompt banks](PERFORMANCE_PROMPT_
 
 Variants can now retain a reviewed native seed while occurrence seeds vary the chosen method. Explicit resampling remains possible and records that it left the reviewed seed. Exact reviewed vocal actions retain their captured physical qualifiers. These changes preserve existing requests for banks that do not select a reviewed seed; they do not establish quality for arbitrary words, seeds or characters.
 
+Approved Full Cast recordings can survive chapter-selection renumbering when their exact source occurrence and performance inputs remain unchanged. Adjacent narrated voice observations can also reach the existing character-evidence path with an independently established speaker. A bounded native model check passed extraction and review for a real observation and a temporary-voice control; full creative casting and audible realization of that cue still need qualification. Neither change installs a new book or replaces an accepted voice.
+
 ## Included capabilities
 
 | Area | Available foundation | Qualification boundary |
