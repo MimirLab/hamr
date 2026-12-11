@@ -150,9 +150,8 @@ def reports_relatives_progress(sequence, pos, scene, introduces):
 
 
 def witnessed_family_updates(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_ABOUT_RELATIVE.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if ASKS_ABOUT_RELATIVE.fullmatch(row.words()):
             yield from reports_relatives_progress(sequence, pos, scene, row)
 
 
@@ -197,7 +196,6 @@ def acknowledges_a_reported_message(sequence, pos, scene, initial_reaction):
 
 
 def witnessed_message_reactions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ACKNOWLEDGES_NEWS.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if ACKNOWLEDGES_NEWS.fullmatch(row.words()):
             yield from acknowledges_a_reported_message(sequence, pos, scene, row)

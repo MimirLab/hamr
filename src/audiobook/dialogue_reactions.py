@@ -95,10 +95,8 @@ ANNOUNCES_NEXT_TASK = re.compile(r"I[’\x27]m going to get the\b", re.I)
 
 
 def witnessed_unanswered_greetings(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        first = sequence.row(pos, scene, 1)
-        if not first or first.before.strip() or not NOTICES_WITH_INTERJECTION.fullmatch(first.words()):
+    for pos, scene, first in sequence.paragraphs(1):
+        if first.before.strip() or not NOTICES_WITH_INTERJECTION.fullmatch(first.words()):
             continue
         notice = NOTICE_ONLOOKERS.match(sequence.text(pos - 1) or '')
         response = SCRATCHES_HEAD_AFTER_CONFUSION.match(first.after)
@@ -380,10 +378,8 @@ def source_reactions(sequence, *, exact_named_reveals=False):
 
 def named_reconsiderations(sequence):
     """Keep a named speaker's qualification with their immediately preceding speculation."""
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        resumed = sequence.row(pos,scene,1)
-        if (not resumed or resumed.after.strip() or not RECONSIDERS.match(resumed.words())
+    for pos, scene, resumed in sequence.paragraphs(1):
+        if (resumed.after.strip() or not RECONSIDERS.match(resumed.words())
                 or not (beat:=REFLECTIVE_BEAT.fullmatch(resumed.before))):
             continue
         prior = sequence.row(pos-1,scene,1) or sequence.row(pos-1,scene,2)
@@ -622,10 +618,8 @@ FOLLOWTHROUGH_REPORT = re.compile(
 
 def witnessed_blocked_departure(sequence):
     """A repeated physical interception identifies the speaker who stops a departure."""
-    for pos,group in sequence.turns.items():
-        scene=group[0]['scene']
-        row=sequence.row(pos,scene,1)
-        if (not row or row.after.strip() or not REPEATED_HALT.fullmatch(row.words())
+    for pos, scene, row in sequence.paragraphs(1):
+        if (row.after.strip() or not REPEATED_HALT.fullmatch(row.words())
                 or not (again:=REPEATED_BLOCK.fullmatch(row.before))):
             continue
         leaver,blocker=again['leaver'].casefold(),again['blocker'].casefold()
@@ -678,11 +672,9 @@ def witnessed_blocked_departure(sequence):
 
 
 def witnessed_dialogue_followthrough(sequence):
-    for position, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if row := sequence.row(position, scene, 1):
-            if not row.after.strip():
-                yield from resumes_after_choking_off(sequence, position, scene, row)
-                yield from repeats_a_sparring_complaint(sequence, position, scene, row)
-            else:
-                yield from snorts_before_leaving(sequence, position, scene, row)
+    for position, scene, row in sequence.paragraphs(1):
+        if not row.after.strip():
+            yield from resumes_after_choking_off(sequence, position, scene, row)
+            yield from repeats_a_sparring_complaint(sequence, position, scene, row)
+        else:
+            yield from snorts_before_leaving(sequence, position, scene, row)

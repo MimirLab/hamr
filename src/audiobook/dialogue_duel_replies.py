@@ -142,10 +142,8 @@ OUTCRY_THREAT = re.compile(r"I(?:[’\x27]LL| WILL) KILL YOU!")
 
 
 def witnessed_grief_outcries(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        address = sequence.row(pos, scene, 1)
-        if not address or address.after.strip() or not address.words().isupper():
+    for pos, scene, address in sequence.paragraphs(1):
+        if address.after.strip() or not address.words().isupper():
             continue
         turning = OUTCRY_TURNS_TO_OPPONENT.fullmatch(address.before)
         if not turning or not (target := OUTCRY_ADDRESSEE.fullmatch(address.words())):

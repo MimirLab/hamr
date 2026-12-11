@@ -76,10 +76,8 @@ FOLLOWERS_CHARGE = re.compile(
 
 
 def witnessed_orders_to_followers(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        row = sequence.row(pos, scene, 1)
-        if (not row or sequence.speaker(row.quotes[0]) is not None or row.before.strip()
+    for pos, scene, row in sequence.paragraphs(1):
+        if (sequence.speaker(row.quotes[0]) is not None or row.before.strip()
                 or not ORDER_TO_SEIZE.fullmatch(row.words())):
             continue
         tag = STARTLED_ORDER_REPORT.fullmatch(row.after)
@@ -383,12 +381,8 @@ def responds_to_a_nickname(sequence, pos, scene, correction, nickname):
 
 
 def witnessed_nickname_exchanges(sequence):
-    for pos,group in sequence.turns.items():
-        if len(group)!=1:
-            continue
-        scene = group[0]['scene']
-        row = sequence.row(pos,scene,1)
-        if row and (correction := REJECTS_NICKNAME.fullmatch(row.words())):
+    for pos, scene, row in sequence.paragraphs(1):
+        if (correction := REJECTS_NICKNAME.fullmatch(row.words())):
             yield from responds_to_a_nickname(sequence,pos,scene,row,correction['nickname'])
 
 
@@ -441,12 +435,8 @@ def command_with_encouragement(sequence, pos, scene, order):
 
 
 def witnessed_encouraged_commands(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 2:
-            continue
-        scene = group[0]['scene']
-        row = sequence.row(pos, scene, 2)
-        if row and REFERS_TO_PRIOR_EQUIPMENT.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(2):
+        if REFERS_TO_PRIOR_EQUIPMENT.fullmatch(row.words()):
             yield from command_with_encouragement(sequence, pos, scene, row)
 
 

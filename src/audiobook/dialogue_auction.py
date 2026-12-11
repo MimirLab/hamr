@@ -154,10 +154,7 @@ def clarifies_a_purchase(sequence, pos, scene, question):
 
 
 def witnessed_auction_dialogue(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         words = row.words()
         if BID.fullmatch(words):
             yield from calls_a_bid(sequence, pos, scene, row)
@@ -249,10 +246,8 @@ def witnessed_auction_catalogue(sequence):
 
 def witnessed_auction_briefings(sequence):
     """Follow the person who brings the funds through an uninterrupted buyer briefing."""
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        entry = sequence.row(pos, scene, 1)
-        if not entry or not (handoff := HANDS_ENTRY_ITEM.fullmatch(entry.after)):
+    for pos, scene, entry in sequence.paragraphs(1):
+        if not (handoff := HANDS_ENTRY_ITEM.fullmatch(entry.after)):
             continue
         if not ((indirect := REPORTS_ENTRY_RULE.search(entry.before))
                 and (funds := RETURNS_WITH_FUNDS.search(sequence.text(pos - 3) or ''))
@@ -415,9 +410,8 @@ def recognizes_cat_eared_bidder(sequence, pos, scene, row):
 
 
 def witnessed_anonymous_auction_bidders(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if not (row := sequence.row(pos, scene, 1)) or not NUMBERED_BID.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if not NUMBERED_BID.fullmatch(row.words()):
             continue
         if (report := VOICE_FROM_BOOTH.fullmatch(row.after)) and row.before.strip() in ('', 'Then—', 'Then–'):
             yield from reprises_numbered_booth_bid(sequence, pos, scene, row, report['number'])

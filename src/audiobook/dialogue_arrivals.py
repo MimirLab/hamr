@@ -155,10 +155,7 @@ def announces_shared_intention(sequence, pos, scene, reply):
 
 
 def witnessed_introductions_and_intentions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if ASKS_ABOUT_COMPANION.fullmatch(row.words()):
             yield from introduces_companion(sequence, pos, scene, row)
         elif INTENDS_THE_SAME.fullmatch(row.words()):
@@ -166,10 +163,7 @@ def witnessed_introductions_and_intentions(sequence):
 
 
 def witnessed_arrival_warning(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if ASKS_MEANING.fullmatch(row.words()):
             yield from warns_against_offers(sequence, pos, scene, row)
         elif GREETS_AGAIN.search(row.words()):
@@ -325,10 +319,7 @@ def closes_the_investment_offer(sequence, pos, scene, closing):
 
 
 def witnessed_assessment_exchanges(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if row.words().casefold() in ('fine.', 'all right.'):
             yield from offers_an_assessment(sequence, pos, scene, row)
         elif SAYS_A_NUMBER.fullmatch(row.words()):
@@ -371,9 +362,8 @@ def asks_about_time_limit(sequence, pos, scene, duration):
 
 
 def witnessed_timing_questions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) == 1 and (row := sequence.row(pos, scene, 1)) and ASKS_DURATION.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if ASKS_DURATION.fullmatch(row.words()):
             yield from asks_about_time_limit(sequence, pos, scene, row)
 
 
@@ -644,11 +634,7 @@ def praised_visitor_questions_and_leaves(sequence, pos, scene, question):
 
 
 def witnessed_departures_after_praise(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 1:
-            continue
-        scene = group[0]['scene']
-        question = sequence.row(pos, scene, 1)
+    for pos, scene, question in sequence.paragraphs(1):
         if bare(question) and ASKS_ABOUT_STARING.fullmatch(question.words()):
             yield from praised_visitor_questions_and_leaves(sequence, pos, scene, question)
 
@@ -910,10 +896,8 @@ LEADERS_BRIEF_GREETING = re.compile(r'(?:yo|hey|hi|hello)[.!]', re.I)
 
 
 def witnessed_introduced_leader_greetings(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        greeting = sequence.row(pos, scene, 1)
-        if not greeting or greeting.after.strip() or not LEADERS_BRIEF_GREETING.fullmatch(greeting.words()):
+    for pos, scene, greeting in sequence.paragraphs(1):
+        if greeting.after.strip() or not LEADERS_BRIEF_GREETING.fullmatch(greeting.words()):
             continue
         introduction, address = sequence.row(pos - 1, scene, 1), sequence.row(pos - 2, scene, 2)
         presenter = explicit_owner(address)

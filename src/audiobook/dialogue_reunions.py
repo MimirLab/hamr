@@ -172,12 +172,8 @@ def guide_escorts_injured_companion(sequence, pos, scene, escort):
 
 
 def witnessed_injured_escorts(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 2:
-            continue
-        scene = group[0]['scene']
-        escort = sequence.row(pos, scene, 2)
-        if escort and ENCOURAGES_INJURED.search(escort.words()):
+    for pos, scene, escort in sequence.paragraphs(2):
+        if ENCOURAGES_INJURED.search(escort.words()):
             yield from guide_escorts_injured_companion(sequence, pos, scene, escort)
 
 
@@ -234,12 +230,8 @@ def speaks_during_duel_rescue(sequence, pos, scene, denial):
 
 
 def witnessed_duel_rescues(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 1:
-            continue
-        scene = group[0]['scene']
-        denial = sequence.row(pos, scene, 1)
-        if denial and RESCUE_DENIES_DYING.fullmatch(denial.words()):
+    for pos, scene, denial in sequence.paragraphs(1):
+        if RESCUE_DENIES_DYING.fullmatch(denial.words()):
             yield from speaks_during_duel_rescue(sequence, pos, scene, denial)
 
 

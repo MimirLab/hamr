@@ -439,10 +439,8 @@ def visitors_traveling_to_same_place(sequence):
                     and scene_scope(sequence.roles[who]) is None and PASSING_TRAVELER.search(words)
                     and (match:=NEEDS_DIRECTIONS.search(words))):
                 requests.append((pos,who,destination_words(match['place'])))
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        row = sequence.row(pos,scene,2)
-        if not row or row.before.strip() or row.after.strip() or not INTRODUCES_ORIGIN.search(row.words(0)):
+    for pos, scene, row in sequence.paragraphs(2):
+        if row.before.strip() or row.after.strip() or not INTRODUCES_ORIGIN.search(row.words(0)):
             continue
         visitor = sequence.speaker(row.quotes[0])
         role = sequence.roles.get(visitor,{})
@@ -532,11 +530,9 @@ def visitor_recognizes_subject(sequence,pos,scene,visitor,form):
 def recognized_title_speakers(sequence):
     """Resolve a shortened title for this exchange using the full title and the named continuation."""
     blocks = sequence.blocks
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        pair = sequence.row(pos,scene,2)
+    for pos, scene, pair in sequence.paragraphs(2):
         reply = sequence.row(pos+2,scene,1)
-        if (not pair or not reply or pair.before.strip() or pair.after.strip()
+        if (not reply or pair.before.strip() or pair.after.strip()
                 or reply.before.strip() or reply.after.strip() or not reply.words().endswith('?')
                 or not re.search(r'\byour\b',pair.words(),re.I)
                 or not re.search(r'\bmine\?',reply.words(),re.I)
@@ -589,11 +585,9 @@ def recognized_title_speakers(sequence):
 def remembered_parent_speakers(sequence):
     """Connect a child's recalled family tag to the parent named in the continuing story."""
     blocks = sequence.blocks
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        row = sequence.row(pos,scene,1)
+    for pos, scene, row in sequence.paragraphs(1):
         prior = sequence.text(pos-1)
-        if (not row or not prior or row.before.strip() or not (report:=REMEMBERED_PARENT.fullmatch(row.after))
+        if (not prior or row.before.strip() or not (report:=REMEMBERED_PARENT.fullmatch(row.after))
                 or row.quotes[0].get('basis')!='explicit_reporting_clause'):
             continue
         title = report['title'].casefold()
@@ -661,10 +655,8 @@ SHORTENED_INSTRUCTOR_TAG = re.compile(
 
 def witnessed_shortened_lesson_titles(sequence):
     """Carry the full printed title through the first step of the same lesson."""
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        first_step = sequence.row(pos, scene, 2)
-        if not first_step or first_step.before.strip() or first_step.after.strip():
+    for pos, scene, first_step in sequence.paragraphs(2):
+        if first_step.before.strip() or first_step.after.strip():
             continue
         if not FIRST_LESSON_PART.fullmatch(first_step.words(0)):
             continue

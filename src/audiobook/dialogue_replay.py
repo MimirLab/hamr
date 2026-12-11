@@ -258,9 +258,8 @@ def demonstrates_brew_with_bird(sequence, pos, scene, command):
 
 
 def witnessed_workshop_demonstrations(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if not (row := sequence.row(pos, scene, 1)) or not WORKSHOP_CALLS_FOR_FIRE.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if not WORKSHOP_CALLS_FOR_FIRE.fullmatch(row.words()):
             continue
         if WORKSHOP_POINTS_AT_TABLE.match(row.before):
             yield from directs_bird_at_workbench(sequence, pos, scene, row)

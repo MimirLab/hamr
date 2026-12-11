@@ -436,10 +436,7 @@ def explains_opponents_mistake(sequence, pos, scene, explanation):
 
 
 def witnessed_duel_challenges(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if DUELIST_QUESTIONS_BOAST.search(row.words()):
             yield from asks_whether_opponent_meant_the_boast(sequence, pos, scene, row)
         elif RECOMMENDS_DUEL_WEAPON.match(row.words()):
@@ -460,9 +457,7 @@ REJOINS_DUEL_CHALLENGER = re.compile(
 
 
 def accepts_a_speechless_opponents_challenge(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        row = sequence.row(pos, scene, 1)
+    for pos, scene, row in sequence.paragraphs(1):
         if not bare(row) or not ACCEPTS_DUEL_CHALLENGE.fullmatch(row.words()):
             continue
         lead = sequence.row(pos - 4, scene, 2)

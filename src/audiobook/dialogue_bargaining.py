@@ -280,7 +280,6 @@ def follows_witnessed_request_and_counteroffer(sequence, pos, scene, refusal):
 
 
 def witnessed_refusals_and_counteroffers(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 1)) and DECLINES_TO_LISTEN.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if DECLINES_TO_LISTEN.fullmatch(row.words()):
             yield from follows_witnessed_request_and_counteroffer(sequence, pos, scene, row)

@@ -105,10 +105,8 @@ def checked_blocks(sequence, indices):
 def companion_reaction_turns(sequence):
     """Use the named reaction attached to a reply and a nearby reported surname."""
     names_by_scene = {}
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        row = sequence.row(pos,scene,1)
-        if (not row or row.after.strip() or not SECOND_PERSON.search(row.words())
+    for pos, scene, row in sequence.paragraphs(1):
+        if (row.after.strip() or not SECOND_PERSON.search(row.words())
                 or row.words()[-1:] not in '.!?' or not (beat:=COMPANION_REACTION.search(row.before))
                 or not (printed:=person_name(beat['name']))):
             continue
@@ -152,10 +150,8 @@ def companion_reaction_turns(sequence):
 
 def paired_greeting_turns(sequence):
     """Follow a named greeter through an explicitly contrasted companion's replies."""
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        greeting = sequence.row(pos,scene,1)
-        if (not greeting or not GREETING.fullmatch(greeting.words())
+    for pos, scene, greeting in sequence.paragraphs(1):
+        if (not GREETING.fullmatch(greeting.words())
                 or greeting.quotes[0].get('basis')!='explicit_reporting_clause'
                 or not (arrival:=ARRIVAL_WITH_COMPANION.fullmatch(greeting.after))):
             continue

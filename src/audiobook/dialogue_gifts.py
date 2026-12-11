@@ -193,12 +193,8 @@ def witnessed_handmade_gifts(sequence):
     from .dialogue_lessons import explicit_owner
     from .dialogue_reactions import gap
 
-    for pos, group in sequence.turns.items():
-        if len(group) != 1:
-            continue
-        scene = group[0]['scene']
-        explanation = sequence.row(pos, scene, 1)
-        if not explanation or explanation.after.strip():
+    for pos, scene, explanation in sequence.paragraphs(1):
+        if explanation.after.strip():
             continue
         name = EXPLAINS_RECIPIENT_NAME.match(explanation.words())
         pause = RECIPIENT_AND_GIVER_WAIT.fullmatch(explanation.before)

@@ -87,12 +87,8 @@ def witness_reassurance(sequence,pos,scene,reassurance):
 
 
 def witnessed_reassurances(sequence):
-    for pos,quotes in sequence.turns.items():
-        if len(quotes)!=3:
-            continue
-        scene = quotes[0]['scene']
-        row = sequence.row(pos,scene,3)
-        if row and STATES_ROLES.match(row.words(1)) and PARTNER_ROLE.match(row.words(2)):
+    for pos, scene, row in sequence.paragraphs(3):
+        if STATES_ROLES.match(row.words(1)) and PARTNER_ROLE.match(row.words(2)):
             yield from witness_reassurance(sequence,pos,scene,row)
 
 
@@ -151,12 +147,8 @@ def reassurance_before_introductions(sequence, pos, scene, offer):
 
 
 def witnessed_reassurance_introductions(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 2:
-            continue
-        scene = group[0]['scene']
-        row = sequence.row(pos, scene, 2)
-        if row and OFFERS_SAFETY.search(row.words()):
+    for pos, scene, row in sequence.paragraphs(2):
+        if OFFERS_SAFETY.search(row.words()):
             yield from reassurance_before_introductions(sequence, pos, scene, row)
 
 

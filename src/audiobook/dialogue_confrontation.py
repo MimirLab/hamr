@@ -263,12 +263,8 @@ def answers_the_cult_warning(sequence, pos, scene, introduction, allegiance):
 
 
 def witnessed_cult_warnings(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 2:
-            continue
-        scene = group[0]['scene']
-        introduction = sequence.row(pos, scene, 2)
-        if introduction and (allegiance := WARNING_NAMES_FACTION.search(introduction.words(0))):
+    for pos, scene, introduction in sequence.paragraphs(2):
+        if (allegiance := WARNING_NAMES_FACTION.search(introduction.words(0))):
             yield from answers_the_cult_warning(sequence, pos, scene, introduction, allegiance)
 
 
@@ -353,9 +349,8 @@ def guide_answers_about_the_stronghold(sequence, pos, scene, consent, appearance
 
 
 def witnessed_stronghold_guides(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if ((row := sequence.row(pos, scene, 2)) and DIRECTIONS_AGREES.fullmatch(row.words(0))
+    for pos, scene, row in sequence.paragraphs(2):
+        if (DIRECTIONS_AGREES.fullmatch(row.words(0))
                 and (appearance := DIRECTIONS_DESCRIBES_GUIDE.search(sequence.text(pos - 1) or ''))):
             yield from guide_answers_about_the_stronghold(sequence, pos, scene, row, appearance)
 
@@ -415,9 +410,8 @@ def demonstrates_then_gets_interrupted(sequence, pos, scene, warning):
 
 
 def witnessed_interrupted_demonstrations(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 2)) and CHALLENGER_DEMONSTRATES.search(row.words()):
+    for pos, scene, row in sequence.paragraphs(2):
+        if CHALLENGER_DEMONSTRATES.search(row.words()):
             yield from demonstrates_then_gets_interrupted(sequence, pos, scene, row)
 
 
@@ -999,9 +993,7 @@ EXPLANATION_TAG = re.compile(
 
 def witnessed_interrupted_questions(sequence):
     """A continuing physical challenge grounds a question after a cut-off denial."""
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        question = sequence.row(pos, scene, 1)
+    for pos, scene, question in sequence.paragraphs(1):
         denial = sequence.row(pos - 1, scene, 1)
         challenge = sequence.row(pos - 3, scene, 2)
         answer = sequence.row(pos + 2, scene, 2)

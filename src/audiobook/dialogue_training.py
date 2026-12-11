@@ -92,10 +92,7 @@ def reacts_to_new_mirage(sequence, pos, scene, row):
 
 
 def witnessed_training_before_battle(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if CALLS_HELLO.fullmatch(row.words()):
             yield from exchanges_training_news(sequence, pos, scene, row)
         elif OBJECTS_TO_MIMICRY.fullmatch(row.words()):
@@ -145,8 +142,7 @@ def assesses_the_array(sequence, pos, scene, hesitation):
 
 
 def witnessed_array_assessments(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if ((row := sequence.row(pos, scene, 1)) and ARRAY_HESITATION.fullmatch(row.words())
+    for pos, scene, row in sequence.paragraphs(1):
+        if (ARRAY_HESITATION.fullmatch(row.words())
                 and RETURNS_TO_ARRAY.fullmatch(row.before)):
             yield from assesses_the_array(sequence, pos, scene, row)

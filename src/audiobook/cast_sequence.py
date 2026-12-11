@@ -198,16 +198,20 @@ class SourceSequence:
         if len(group)==count:
             return _source_paragraph(tuple(group),scene,self.blocks,self.order,self.manual)
 
-    def match_rows(self, handlers_by_count):
-        """Run the ordered rules for this paragraph's exact quotation count."""
+    def paragraphs(self, *counts):
+        """Yield eligible paragraphs in source order, observing current ownership."""
         for pos, group in self.turns.items():
             count = len(group)
-            handlers = handlers_by_count.get(count)
-            if handlers:
+            if count in counts:
                 scene = group[0]['scene']
                 if row := self.row(pos, scene, count):
-                    for handler in handlers:
-                        yield from handler(self, pos, scene, row)
+                    yield pos, scene, row
+
+    def match_rows(self, handlers_by_count):
+        """Run the ordered rules for this paragraph's exact quotation count."""
+        for pos, scene, row in self.paragraphs(*handlers_by_count):
+            for handler in handlers_by_count[len(row.quotes)]:
+                yield from handler(self, pos, scene, row)
 
     def owner(self, row):
         if row:

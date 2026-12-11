@@ -177,9 +177,8 @@ def witnessed_parent_and_child_reactions(sequence):
                 entry.setdefault(identify['name'], proof)
     if not family:
         return
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if not (question := sequence.row(pos, scene, 1)) or question.after.strip():
+    for pos, scene, question in sequence.paragraphs(1):
+        if question.after.strip():
             continue
         if not PARENT_QUESTIONS_OUTCRY.fullmatch(question.words()):
             continue

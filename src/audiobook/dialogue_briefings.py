@@ -112,13 +112,11 @@ def takes_the_door(sequence, pos, scene):
 
 
 def witnessed_briefings(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if (row := sequence.row(pos, scene, 2)):
-            if RESUMES.fullmatch(row.words(0)):
-                yield from reviews_the_risk(sequence, pos, scene, row)
-            elif GREETING.fullmatch(row.words(0)):
-                yield from takes_the_door(sequence, pos, scene)
+    for pos, scene, row in sequence.paragraphs(2):
+        if RESUMES.fullmatch(row.words(0)):
+            yield from reviews_the_risk(sequence, pos, scene, row)
+        elif GREETING.fullmatch(row.words(0)):
+            yield from takes_the_door(sequence, pos, scene)
 
 
 GESTURES_TO_GROUP = re.compile(r'(He|She) gestured (?:around|to|at) (?:them|the group)\.[ \t]*')
@@ -186,10 +184,7 @@ def clarifies_the_briefing(sequence, pos, scene, echo):
 
 
 def witnessed_briefing_handoffs(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if len(group) != 1 or not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         if ASKS_COLLEAGUES.fullmatch(row.words()):
             yield from hands_briefing_to_colleagues(sequence, pos, scene, row)
         elif bare(row) and ECHOED_TERM.fullmatch(row.words()):

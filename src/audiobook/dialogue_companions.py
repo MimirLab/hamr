@@ -45,11 +45,9 @@ class Encounter:
 def injury_encounters(sequence):
     """Use the immediate named continuation to identify the victim and the caller."""
     blocks = sequence.blocks
-    for pos,group in sequence.turns.items():
-        scene = group[0]['scene']
-        outcry = sequence.row(pos,scene,1)
+    for pos, scene, outcry in sequence.paragraphs(1):
         before,after = sequence.text(pos-1) or '',sequence.text(pos+1) or ''
-        if (not outcry or outcry.after.strip() or not CALLS_IN_DISTRESS.fullmatch(outcry.words())
+        if (outcry.after.strip() or not CALLS_IN_DISTRESS.fullmatch(outcry.words())
                 or not (runner:=RUNNER.search(before)) or not FALLS.search(outcry.before)
                 or not (observer:=SHOCKED_OBSERVER.search(outcry.before)) or not (victim:=STILL_DOWN.match(after))):
             continue

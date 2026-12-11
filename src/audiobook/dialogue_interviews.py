@@ -277,9 +277,8 @@ def addresses_a_viewer(sequence,pos,scene,row):
 
 
 def witnessed_camera_handoffs(sequence):
-    for pos,quotes in sequence.turns.items():
-        scene = quotes[0]['scene']
-        if (row:=sequence.row(pos,scene,2)) and REQUESTS_MICROPHONE.search(row.words()):
+    for pos, scene, row in sequence.paragraphs(2):
+        if REQUESTS_MICROPHONE.search(row.words()):
             yield from addresses_a_viewer(sequence,pos,scene,row)
 
 
@@ -341,9 +340,8 @@ def reports_from_the_field(sequence,pos,scene,reporter,pronoun):
 
 
 def witnessed_correspondents(sequence):
-    for pos,quotes in sequence.turns.items():
-        scene = quotes[0]['scene']
-        if not (row:=sequence.row(pos,scene,1)) or row.before.strip():
+    for pos, scene, row in sequence.paragraphs(1):
+        if row.before.strip():
             continue
         description = FIELD_CORRESPONDENT.match(row.after)
         reporter = correspondent_role(sequence,row,description)
@@ -794,9 +792,8 @@ def introduces_the_expedition(sequence, pos, scene, intro, *, include_tagged_tur
 
 
 def witnessed_expedition_broadcasts(sequence, *, include_tagged_turns=False):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if (row := sequence.row(pos, scene, 1)) and EXPEDITION_INTRO.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if EXPEDITION_INTRO.fullmatch(row.words()):
             yield from introduces_the_expedition(sequence, pos, scene, row, include_tagged_turns=include_tagged_turns)
 
 
@@ -843,9 +840,8 @@ def recognizes_commentators_by_appearance(sequence, pos, scene, enthusiasm):
 
 
 def witnessed_commentator_nicknames(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 2)) and COMMENTATOR_EXCLAIMS.fullmatch(row.words(0)):
+    for pos, scene, row in sequence.paragraphs(2):
+        if COMMENTATOR_EXCLAIMS.fullmatch(row.words(0)):
             yield from recognizes_commentators_by_appearance(sequence, pos, scene, row)
 
 
@@ -893,9 +889,8 @@ def returns_to_credited_field_reporter(sequence, pos, scene, question, report):
 
 
 def witnessed_named_field_reports(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if (row := sequence.row(pos, scene, 1)) and not row.before.strip():
+    for pos, scene, row in sequence.paragraphs(1):
+        if not row.before.strip():
             if report := FIELD_REPORTER_QUERIES.match(row.after):
                 yield from returns_to_credited_field_reporter(sequence, pos, scene, row, report)
 
@@ -915,9 +910,8 @@ STUDIO_GUEST_ANSWERS = re.compile(rf'[ \t]*said (?P<name>{REPORT_NAME})(?:,[ \t]
 
 
 def witnessed_studio_guest_dialogue(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        if not (greeting := sequence.row(pos, scene, 2)) or greeting.before.strip():
+    for pos, scene, greeting in sequence.paragraphs(2):
+        if greeting.before.strip():
             continue
         host_address = STUDIO_GREETS_HOST.fullmatch(greeting.words(0))
         if not host_address or not (turn := STUDIO_GUEST_TO_CAMERA.fullmatch(gap(greeting))):
@@ -967,9 +961,7 @@ ANCHORMAN_DIRECTS_ATTENTION = re.compile(r'look there[—–,.!]\s*one of them\b
 
 
 def witnessed_anchorman_updates(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene=fragments[0]['scene']
-        update = sequence.row(pos, scene, 1)
+    for pos, scene, update in sequence.paragraphs(1):
         if bare(update) and ANCHORMAN_FIRST_REPORT.fullmatch(update.words()):
             opening, cohost, followup = (sequence.row(pos+offset,scene,count)
                                         for offset,count in ((-1,1),(1,2),(2,2)))

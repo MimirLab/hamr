@@ -575,11 +575,7 @@ def explains_unexpected_learning(sequence, pos, scene, elapsed):
 
 
 def witnessed_learning_explanations(sequence):
-    for pos, group in sequence.turns.items():
-        if len(group) != 1:
-            continue
-        scene = group[0]['scene']
-        elapsed = sequence.row(pos, scene, 1)
+    for pos, scene, elapsed in sequence.paragraphs(1):
         if bare(elapsed) and TALENT_ELAPSED.fullmatch(elapsed.words()):
             yield from explains_unexpected_learning(sequence, pos, scene, elapsed)
 
@@ -761,9 +757,8 @@ def congratulations_from_the_gift_bearer(sequence, pos, scene, congratulations):
 
 
 def witnessed_gift_greetings(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if (row := sequence.row(pos, scene, 1)) and CONFIRMS_FEAT.fullmatch(row.words()):
+    for pos, scene, row in sequence.paragraphs(1):
+        if CONFIRMS_FEAT.fullmatch(row.words()):
             yield from congratulations_from_the_gift_bearer(sequence, pos, scene, row)
 
 
@@ -783,10 +778,8 @@ COACH_EXPLAINS_PROTECTION = re.compile(r"\bit[’\x27]s not a strength thing\.",
 
 
 def witnessed_training_feedback(sequence):
-    for pos, fragments in sequence.turns.items():
-        scene = fragments[0]['scene']
-        command = sequence.row(pos, scene, 1)
-        if not command or command.before.strip() or not SHIELD_COMMAND.fullmatch(command.words()):
+    for pos, scene, command in sequence.paragraphs(1):
+        if command.before.strip() or not SHIELD_COMMAND.fullmatch(command.words()):
             continue
         prompt, reply, correction = (sequence.row(pos + offset, scene, count)
                                      for offset, count in ((3, 1), (4, 2), (5, 2)))
@@ -1001,10 +994,7 @@ def calls_the_companion_closer(sequence, pos, scene, invitation):
 
 
 def witnessed_companion_planning_and_care(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        if not (row := sequence.row(pos, scene, 1)):
-            continue
+    for pos, scene, row in sequence.paragraphs(1):
         words = row.words()
         if BUILDS_ON_THE_PLAN.fullmatch(words):
             yield from presents_a_sketched_plan(sequence, pos, scene, row)
@@ -1026,10 +1016,8 @@ CHEERS_FOR_ANOTHER = re.compile(r'(?:He|She|They) did it!', re.I)
 
 
 def witnessed_shared_success_reactions(sequence):
-    for pos, group in sequence.turns.items():
-        scene = group[0]['scene']
-        cheer = sequence.row(pos, scene, 1)
-        if not cheer or cheer.after.strip() or not CHEERS_FOR_ANOTHER.fullmatch(cheer.words()):
+    for pos, scene, cheer in sequence.paragraphs(1):
+        if cheer.after.strip() or not CHEERS_FOR_ANOTHER.fullmatch(cheer.words()):
             continue
         speaker = person(sequence, scene, GASPS_AND_BEAMS.fullmatch(cheer.before))
         opening = sequence.row(pos - 1, scene, 1)
