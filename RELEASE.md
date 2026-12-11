@@ -2,7 +2,7 @@
 
 Full Cast's evidence producers share one lazy paragraph traversal. It checks quotation count, source eligibility and scene ownership through the existing parser. Source witnesses retain their order and saved rules retain their original registrations.
 
-Faithful revision 576 gives the managed speaker pass a printed recipient cue in commands such as “Hold the rope, Ada! It’s slipping.” A conflicting recipient stays unresolved. A reporting witness still takes precedence.
+Faithful revision 576 gives the managed speaker pass a printed recipient cue in commands such as “Hold the rope, Ada! It’s slipping.” Conflicting names produce no recipient hint. A reporting witness still takes precedence.
 
 ## Previous update — Simpler attribution replay
 

@@ -15,6 +15,30 @@ from audiobook.planner import plan
 from audiobook.source_projection import SpanProjection
 
 
+@pytest.mark.parametrize(('report','continues'),[
+    ('He gestured toward the rail.', True),
+    ('He looked down at his notes.', False),
+])
+def test_anchorman_gesture_supports_both_quotations_in_the_next_paragraph(report,continues):
+    from audiobook.planner import RULES
+
+    doc = Document('The harbour report','text','anchorman-gesture',[
+        Block('lead',f'“See that?” said a gray-haired anchorman. {report}',{}),
+        Block('update','“Those are steel crabs—all in the Level 60s!” he said. '
+              '“Look there—one of them has climbed the wall.”',{}),
+    ])
+    for rules in ('faithful-519','faithful-520',RULES):
+        first,*update = plan(doc,{'full_cast':True},rule_revision=rules)['full_cast']['quotation_fragments']
+        assert len(update)==2
+        if continues and rules!='faithful-519':
+            for fragment in update:
+                assert fragment['speaker']==first['speaker']
+                assert fragment['basis']=='verified_cast_report'
+                assert [part['block'] for part in fragment['attribution_witness']['parts']]==['lead','update']
+        else:
+            assert all(fragment['speaker'] is None for fragment in update)
+
+
 @pytest.mark.parametrize(("lead","reply","extra","merged"),[
     ("When Mara asked why he'd done that, Lee frowned.", "he said.", "", True),
     ("When Mara asked why he'd done that, Lee frowned.", "said Rob Dale.", "", False),

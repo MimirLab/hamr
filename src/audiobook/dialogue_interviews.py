@@ -961,8 +961,9 @@ ANCHORMAN_DIRECTS_ATTENTION = re.compile(r'look there[—–,.!]\s*one of them\b
 
 
 def witnessed_anchorman_updates(sequence):
-    for pos, scene, update in sequence.paragraphs(1):
-        if bare(update) and ANCHORMAN_FIRST_REPORT.fullmatch(update.words()):
+    for pos, scene, row in sequence.paragraphs(1, 2):
+        count = len(row.quotes)
+        if count == 1 and bare(row) and ANCHORMAN_FIRST_REPORT.fullmatch(row.words()):
             opening, cohost, followup = (sequence.row(pos+offset,scene,count)
                                         for offset,count in ((-1,1),(1,2),(2,2)))
             if not (opening and cohost and followup and ANCHORMAN_LEAD.fullmatch(opening.words())
@@ -976,21 +977,21 @@ def witnessed_anchorman_updates(sequence):
             speaker, analyst, later_anchor = (sequence.speaker(row.quotes[0]) for row in (opening,cohost,followup))
             if speaker and analyst and later_anchor and analyst not in {speaker,later_anchor}:
                 if proof := sequence.proof(pos-1,pos+2,scene,{speaker,analyst,later_anchor},narrated_transitions=True):
-                    yield assignments(speaker, update), proof, ()
-        elif (pair := sequence.row(pos,scene,2)) and ANCHORMAN_IDENTIFIES_THREAT.fullmatch(pair.words(0)):
+                    yield assignments(speaker, row), proof, ()
+        elif count == 2 and ANCHORMAN_IDENTIFIES_THREAT.fullmatch(row.words(0)):
             lead = sequence.row(pos-1,scene,1)
-            if not (lead and not pair.before.strip() and not pair.after.strip()
+            if not (lead and not row.before.strip() and not row.after.strip()
                     and ANCHORMAN_INDICATES.fullmatch(lead.words())
                     and (credit := ANCHORMAN_CREDIT.match(lead.after))
                     and ANCHORMAN_IMMEDIATE_GESTURE.match(lead.after,credit.end())
-                    and ANCHORMAN_DIRECTS_ATTENTION.match(pair.words())
+                    and ANCHORMAN_DIRECTS_ATTENTION.match(row.words())
                     and lead.quotes[0].get('basis')=='explicit_reporting_clause'
-                    and (report := REPORT.fullmatch(gap(pair)))):
+                    and (report := REPORT.fullmatch(gap(row)))):
                 continue
             speaker = sequence.speaker(lead.quotes[0])
             if speaker and compatible(sequence.roles[speaker],report['actor'].casefold()):
                 if proof := sequence.proof(pos-1,pos,scene,{speaker},narrated_transitions=True):
-                    yield assignments(speaker, pair), proof, ()
+                    yield assignments(speaker, row), proof, ()
 
 
 RANKED_LAYER_PROGRESS = re.compile(
