@@ -31,7 +31,7 @@ ROOT_FILES = {'README.md', 'RELEASE.md', 'LICENSE', 'pyproject.toml', 'uv.lock',
               'tools/performance_review.py', 'tools/master_cast_gallery.py', 'docs/ENGINES.md',
               'PKG-INFO', '.gitignore', 'AGENTS.md', 'tools/check_release.py',
               'docs/USAGE.md', 'docs/CAST.md', 'docs/CASTING_QUALITY.md', 'docs/FULL_CAST_STATUS.md', 'docs/PERFORMANCE_PROMPT_BANKS.md',
-              'docs/ARTWORK.md', 'docs/listen/manifest.json',
+              'docs/ARTWORK.md', 'docs/ATTRIBUTION.md', 'docs/listen/manifest.json',
               'docs/art/hamr-storyforge.png', 'docs/art/hamr-listener.png',
               'docs/demo/lantern.md', 'docs/demo/lantern-plain.mp3', 'docs/demo/lantern-expressive.mp3',
               'docs/man/hamr.1', 'docs/man/audiobook.1'}

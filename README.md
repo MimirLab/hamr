@@ -282,6 +282,8 @@ Setup downloads models. Planning, rendering, and speech verification happen loca
 
 Software checks cover code behavior and recovery. Casting quality also requires real model output, contrasting characters and listening to ordinary cloned speech; passing mocked tests or matching transcripts does not establish it. [Casting evaluation](docs/CASTING_QUALITY.md)
 
+Attribution fixes belong in the shared source, identity and ownership paths. Preserve ordered evidence and saved jobs when consolidating rules. [Attribution maintenance](docs/ATTRIBUTION.md)
+
 [Command guide](docs/USAGE.md) · [Linux manual](docs/man/hamr.1) · [Cast guide](docs/CAST.md) · [Release notes](RELEASE.md) · [Published releases](https://github.com/MimirLab/hamr/releases) · [MIT application code](LICENSE)
 
 Bug reports are most useful with a source location or timestamp, the expected words, and what you heard. [Open an issue](https://github.com/MimirLab/hamr/issues/new)

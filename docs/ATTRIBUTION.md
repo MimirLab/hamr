@@ -1,0 +1,44 @@
+# Maintaining source attribution
+
+Full Cast keeps source interpretation, speaker identity, creative casting and acoustic performance separate. A source witness can establish who said a line without establishing a good voice or delivery. A creative portrait can invent compatible details without making those details evidence for future dialogue ownership.
+
+## Repair the first broken operation
+
+| Operation | Existing home | Preserve |
+| --- | --- | --- |
+| Quotation eligibility and boundaries | `dialogue_analysis`, source scanner and projection | Exact ordered parts; printing, nested speech, thoughts, displays and narrator prose remain distinct. |
+| Reporting grammar | `dialogue_actions`, `dialogue_identity` | Attached grammatical subject, verb and source witness; a printed name need not resolve to a voice. |
+| Names and identity | `dialogue_context`, `dialogue_declared_names`, `cast_role_merge` | Edition, scene, exact role IDs, ambiguity and independent people with similar names. |
+| Directed conversational proof | `SourceSequence` and the existing specialized evidence producers | Actor, recipient, observer and current speaker are different relations. |
+| Ownership admission | `dialogue_analysis` handoff consumer | Source/manual authority, exclusions, candidates, group members and reporting prose. |
+| Unresolved model decisions | `cast_analysis.Passages` proposal and verification | The same source window, closed role menu, fixed speakers, abstention and managed runtime identity. |
+| Spoken projection | `dialogue_live_speech`, planner | Original glyphs and offsets, edition policy and the separately derived reading. |
+| Review and retained audio | Cast review, jobs repair/rebase and performance binding | Exact source occurrence, selected reference, instruction, seed and actual producer receipt. |
+
+A new synonym belongs in an already characterized grammar. A missing referent belongs in identity. A wrong recipient belongs in directed context evidence. A reading error belongs in projection. Add a new evidence producer only when the existing operations cannot express its positive and negative cases; a new scene or prop alone is insufficient reason.
+
+## Shared ordered traversal and admission
+
+`SourceSequence.match_rows` runs ordered detectors for the exact quotation count. The common name resolver requires one role instead of choosing the first surname match. Reporting matchers are shared while their callers retain their distinct grammatical meanings.
+
+`SourceRoute` and `combine_handoffs` describe ordinary versioned registrations in the existing handoff pass. Their order is intentional and is not a revision sort. Prepending affects consumption order; it does not reverse factory construction order. Providers remain lazy because earlier accepted handoffs can change the ownership inspected by a later proof. Title, parent and descriptor evidence barriers remain explicit at the caller. Do not eagerly materialize the entire provider list or move those barriers across a registration group.
+
+The consolidation removes duplicated traversal and registration implementations. It retains specialized source predicates whose different participants, directions or exceptions have not been shown equivalent. A module marked for qualification is not permission to delete it.
+
+Before retiring a semantic producer, disable it and demonstrate that its replacement preserves the positive witness, a renamed/rescoped transfer, a participant swap and the nearest false positive. Compare full fragments, ordered proofs, exclusions, reporting prose and projected utterances, then run normal saved-job operations. Matching a final speaker label alone is insufficient. Historical rule entry points remain where saved jobs still recompute them.
+
+## Reported names are observations
+
+New identity revision 446 can retain a witnessed statement such as “My friends call me Kit” in `naming_observations`. It records the claimant, subject/owner, spelling, scene, edition, exact source bounds and witness hashes. Repetition by the same claimant remains provisional. An independent narrator assertion can strengthen a same-scene candidate; it still does not silently merge roles, select a voice, infer a surname or add a global alias.
+
+Negations, another person's name, nested quotations and conflicting speakers must not become self-identification. Reviewed role merges redirect the observation's role references while retaining its source scope. The existing model request includes only observations whose complete witnesses fit the same source window and candidate roster, with an explicit distinction from validated aliases.
+
+## Revisions and qualification
+
+Reading revision 573 covers an attached exact repeated bid such as `340—340`; its spoken projection contains both occurrences. Numeric ranges, changed values and uncertain/manual readings retain their own policy. Revision 574 resolves the narrowly characterized `blustered` and `stammered` tags against the completed scoped cast. A unique person may own the line; competing full names leave the literal subject and candidates unresolved. Revision 575 adds the reported-name observation contract. Already shipped revision 572 retains identity revision 444 and its earlier reading.
+
+Mechanical changes require exact full-manifest and utterance parity independently of intended behavior changes. Software tests establish routing and recovery, not acting quality. The private eight-novel qualification preserved every old owner and continuous word stream, recovered one directly reported speaker and retained one ambiguous tag without selecting a voice.
+
+Optional research backends remain outside the application dependencies. A paired 48-gap GPU pilot produced 30 correct selections, four wrong selections and 14 abstentions for a closed-choice managed candidate. The incumbent proposal/verification path produced 34 correct, four known wrong, five unmapped selections and five abstentions. The native candidate produced 14 correct, two unmapped selections, 24 abstentions and eight missing candidates. These are bounded research results, not a release threshold or a general accuracy claim. No new backend is automatically enabled. Gold identity maps grade outputs only; oracle-roster results must remain separate from operational candidate retrieval.
+
+Keep private books, annotation corpora, research programs, recordings and model weights outside the source package. Before automatic promotion, require at least 200 issued decisions across at least six independently selected books, an out-of-series HAMR-domain book, unchanged protected owners, and a one-sided precision lower bound of at least 95%. Report abstention, candidate misses, identity collisions and failures separately; coverage cannot disappear from the denominator. Human casting and listening review remain separate.

@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev186 — EPUB and speech-review reliability
+# hamr 0.4.9.dev187 — Shared source attribution
+
+Full Cast shares ordered quotation traversal, reporting matchers, unique-name resolution and versioned handoff registration. The shared dispatcher replaces 77 repeated registration branches while retaining lazy proof evaluation, source scopes, evidence barriers and historical rule behavior. Both mechanical consolidations passed exact cast-manifest and utterance comparisons across 3,459 plans. Specialized source rules remain where their distinct guards have not been shown redundant; the [attribution maintenance guide](docs/ATTRIBUTION.md) records where future repairs belong and how to qualify retirement.
+
+New reading revisions preserve both occurrences of a witnessed repeated bid and resolve narrowly grounded `blustered`/`stammered` tags against the completed scoped cast. Ambiguous names retain their literal witness and candidates. Scoped self-reported names now survive in the existing discovery and model-request paths as observations, without silently merging characters or choosing their voices. Shipped revision 572 retains its earlier behavior.
+
+Private whole-novel comparisons preserved all old owners and continuous words, with one recovered directly reported speaker and one ambiguous tag left unresolved. Actual GPU shadow comparisons also ran through the managed runtime. Neither candidate met the evidence needed for automatic replacement, so no new model backend, dependency or automatic route is enabled. These checks qualify source attribution and compatibility, not acoustic performance or an error-free book.
+
+## Previous update: EPUB and speech-review reliability
 
 EPUB placeholders and repeated ornaments no longer become spoken image labels. Section breaks preserve pauses, meaningful descriptions remain reviewable, and a source-bound book policy can silence an individual image resource. EPUB landmarks, section types and conventional reference headings now feed the same companion policy as PDF references; narrative introductions remain spoken.
 
