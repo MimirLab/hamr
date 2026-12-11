@@ -43,7 +43,7 @@ def category(flags, findings, edits, intended, row, ending=()):
         first, end = edits[-1]['expected_token_range']
         earlier_edits = sum(max(len(edit['expected']), len(edit['observed'])) for edit in edits[:-1])
         if (end == length and end-first >= 3 and first >= 3 and len(edits[-1]['observed']) <= 1
-                and (earlier_edits <= min(2, first//5)
+                and (earlier_edits <= min(2, first//2)
                      or end-first>=max(8,length//2) and earlier_edits<=max(3,first))):
             return 'cutoff'
     if any(term in flags for term in ('internal source phrase','opening verb','opening words')):
@@ -85,6 +85,7 @@ def second_observer(directory, jid, plan, primary):
 
 
 def snapshot(store, job):
+    from .qa import unaccepted_word_edits
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
     report_path = directory / f'qa-r{rev}.json'
@@ -106,7 +107,8 @@ def snapshot(store, job):
     passages = {u['id']: u for u in job['plan']['utterances']}
     by_take = defaultdict(list)
     history = []
-    for field, decision in (('audio_acceptances', 'Accepted'), ('revoked_audio_acceptances', 'Acceptance withdrawn'),
+    for field, decision in (('audio_acceptances', 'Accepted'), ('word_edit_acceptances', 'Word accepted'),
+                            ('revoked_audio_acceptances', 'Acceptance withdrawn'),
                             ('listening_findings', 'Reported')):
         for row in job.get(field, []):
             uid, clip, pcm = (row.get(field) for field in ('utterance', 'clip_key', 'pcm_sha256'))
@@ -138,7 +140,8 @@ def snapshot(store, job):
         reading = pending.get('reading_sha256')
         findings = [finding for finding in findings if not finding.get('reading_sha256')
                     or finding.get('reading_sha256')==reading]
-        edits = row.get('residual_word_edits') or pending.get('residual_word_edits', [])
+        edits = unaccepted_word_edits(job,u,pcm,
+                                     row.get('residual_word_edits') or pending.get('residual_word_edits', []))
         compared = row.get('comparison_text')
         ending = extra_final_words(comparison_tokens(intended), comparison_tokens(compared)) if compared else ()
         reason = pending.get('kind') or category(pending['flags'], findings, edits, intended, row, ending)
@@ -205,27 +208,29 @@ def snapshot(store, job):
             'flags': pending['flags'], 'warnings': warnings,
             'export': export, 'repair': repair,
         })
-        # Only a single short substitution is eligible for sampled bulk review.
-        # Missing clauses, values and human findings keep their own decisions.
-        if (reason in ('words','name') and len(edits)==1
-                and edits[0]['operation']=='replace' and edits[0]['expected'] and edits[0]['observed']
-                and len(edits[0]['expected'])+len(edits[0]['observed'])<=4
-                and not any(finding['status']=='open' for finding in findings)):
-            edit=edits[0]
-            signature=(reason,tuple(edit['expected']),tuple(edit['observed']))
-            repeated[signature].append({'utterance':uid,'clip_key':clip,'pcm_sha256':pcm,
-                                        'reading_sha256':reading})
+        if reason in ('words','name') and not any(finding['status']=='open' for finding in findings):
+            for edit in edits:
+                if (edit['operation']=='replace' and edit['expected'] and edit['observed']
+                        and len(edit['expected'])+len(edit['observed'])<=4
+                        and not any(token.startswith('#') or token in ('not','never','no')
+                                    for token in edit['expected']+edit['observed'])):
+                    repeated[tuple(edit['expected'])].append({
+                        'utterance':uid,'clip_key':clip,'pcm_sha256':pcm,
+                        'reading_sha256':reading,'edit':edit})
 
     ordered = [{'reason': reason, 'label': label, 'count': len(groups[reason]), 'passages': groups[reason]}
                for reason, (_, label) in sorted(REASONS.items(), key=lambda pair: pair[1][0]) if groups[reason]]
     word_groups=[]
-    for (reason,expected,observed),members in repeated.items():
-        if len(members)<2:
+    for expected,members in repeated.items():
+        count = len({member['utterance'] for member in members})
+        if count<2:
             continue
         identity={'job':jid,'revision':rev,'plan':job['plan']['plan_sha256'],
-                  'reason':reason,'expected':expected,'observed':observed,'members':members}
-        group={'id':key(identity),'reason':reason,'expected':list(expected),'observed':list(observed),
-               'label':' '.join(expected)+f' ×{len(members)}','count':len(members),'members':members}
+                  'expected':expected,'members':members}
+        variants = sorted({tuple(member['edit']['observed']) for member in members})
+        group={'id':key(identity),'reason':'words','expected':list(expected),'observed':list(variants[0]),
+               'variants':[list(words) for words in variants],
+               'label':' '.join(expected)+f' ×{count}','count':count,'members':members}
         group['accept']=command(store.root,'review',jid,'--accept-group',group['id'],
                                 '--expect-revision',str(rev),'--reason','Describe the sampled recordings you checked')
         word_groups.append(group)

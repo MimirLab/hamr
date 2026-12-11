@@ -75,3 +75,13 @@ def test_study_mode_can_read_reference_sections_and_a_new_heading_resets_the_sco
     assert 'Copyright details.' not in words(plan(document))
     assert 'New narrative.' in words(plan(document))
     assert 'Copyright details.' in words(plan(document,{'mode':'study'}))
+
+
+def test_heading_typo_hint_before_a_colon_keeps_the_printed_reading(tmp_path):
+    from audiobook.intake import inspect_source
+    source=tmp_path/'heading.epub'
+    source.write_bytes(package({'chapter':'<h1>Chapter SixL: The Dairy</h1><p>The story starts here.</p>'}))
+    document=inspect_source(source)
+    result=plan(document)
+    assert any('single-character typo' in warning for warning in document.warnings)
+    assert 'Chapter SixL: The Dairy' in words(result)

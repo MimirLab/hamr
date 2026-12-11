@@ -88,6 +88,9 @@ def corroborated(expected,first,second,protected=None,reference=None):
             tuple(gap['expected_token_range']) for gap in qa.content_gaps(expected,second)}
     if 'tail' in shared:
         sites['tail'] = shared_cutoff(ref,a,b,source=expected)
+    if 'opening_loss' in shared:
+        left,right = qa.opening_word_cut(ref,a),qa.opening_word_cut(ref,b)
+        sites['opening_loss'] = left is not None and left==right
     return {kind for kind in shared if sites.get(kind)}
 
 
@@ -502,6 +505,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     if shared:
                         witness = {'pcm_sha256':row['pcm_sha256'],
                                    'observer_sha256':[key(observer),key(confirming_observer)]}
+                        if 'internal_gap' in shared:
+                            witness['parenthetical_spans'] = speech_text.parenthetical_losses(u,first,second)
                         if sites:
                             witness['sites']=[[start,end,list(words)] for start,end,words in sorted(sites)]
                         if terminal_endings:

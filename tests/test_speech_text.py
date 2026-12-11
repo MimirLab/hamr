@@ -6,6 +6,19 @@ from audiobook.planner import plan
 CURRENT = {'speech_text_revision': speech_text.REVISION}
 
 
+def test_parenthetical_retake_keeps_words_and_exact_bracket_sites():
+    text = 'The soldier (a French Tommy) waited beside the gate (1917) until early dawn.'
+    unit = {'text':text}
+    heard = text.replace('(a French Tommy) ','')
+    spans = speech_text.parenthetical_losses(unit,heard,heard)
+    assert spans==[[text.index('('),text.index(')')+1]]
+    assert speech_text.parenthetical_variant(unit,spans)==text.replace(' (a French Tommy)',', a French Tommy,')
+    assert not speech_text.parenthetical_losses(unit,heard,text)
+    assert not speech_text.parenthetical_variant(unit,[[0,10]])
+    assert not speech_text.parenthetical_variant(unit,[*spans,*spans])
+    assert speech_text.parenthetical_losses(unit,text.replace('(1917) ',''),text.replace('(1917) ',''))
+
+
 def test_narrated_repeat_requires_a_complete_neutral_report():
     cast = {'speaker':'narrator','kind':'narration'}
     unit = {'cast':cast,'text':'He repeated his words, "We’re beat."'}

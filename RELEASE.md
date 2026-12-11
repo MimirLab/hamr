@@ -1,4 +1,16 @@
-# hamr 0.4.9.dev189 — Shared speaker evidence traversal
+# hamr 0.4.9.dev190 — Less repetition in listening review
+
+Speech review groups repeated source words across different recognizer spellings and passages with several edits. Browser and CLI acceptance record each reviewed word site on its exact recording. A passage clears only after all its residual edits are accepted; missing clauses, altered values and listening findings retain their holds.
+
+Speech comparison recognizes productive British/American verb inflections and prefixes, additional `-our` forms, learnt/learned, exact compound joins and named Saint/St variants. Source-bound title alternatives keep their independent readback checks. Recognizer homophones can be reviewed together without globally equating different words or names. Obvious duplicated source function words/comparators may be spoken once; meaningful repetitions remain distinct.
+
+The existing two-attempt recovery budget now catches one missing opening word or number and single-word bracket omissions. A repeated, independently confirmed bracket loss tries commas in the second TTS request, retaining the canonical text, voice and all words. Standalone shortened year ranges such as `1901–74` now read as `1901 to 1974` in new plans; saved reading revisions retain their behavior.
+
+Independently corroborated repeated-word stutters and spoken quote/slash labels at printed punctuation use the existing word-recovery route. The Unix installer also gives its pre-install export and child processes an owned checkout scratch directory, cleaned on success or failure.
+
+Use `hamr qa JOB --recheck` to rescore existing exact-take transcripts. Use the normal `run`/`resume` flow for automatic retakes; QA alone does not synthesize audio. Replanning an old book remains an explicit repair.
+
+## Previous update — Shared speaker evidence traversal
 
 Full Cast's evidence producers share one lazy paragraph traversal. It checks quotation count, source eligibility and scene ownership through the existing parser. Source witnesses retain their order and saved rules retain their original registrations.
 

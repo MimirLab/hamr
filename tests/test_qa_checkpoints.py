@@ -1676,3 +1676,78 @@ def test_word_timing_fallback_requires_two_exact_recording_reads(case,monkeypatc
     recheck=qa(case,recheck=True)
     assert recheck['flagged_passages']==result['flagged_passages']
     assert loadjson(Path(recheck['report']))['rows'][0]==row
+
+@pytest.mark.parametrize('transport',['api','cli','http'])
+def test_multi_edit_groups_clear_only_reviewed_sites_and_keep_missing_clauses(case,transport):
+    from audiobook import qa as decisions
+    from audiobook.speech_review import snapshot
+    store,jid,observer,_,_,clips=case
+    job=store.get(jid)
+    template=job['plan']['utterances'][0]
+    samples=[
+        ('We carried Caerphilly cheese beside Wensleydale through the market.',
+         'We carried carefilly cheese beside wenseldail through the market.'),
+        ('They brought Caerphilly cheese beside Wensleydale through the village.',
+         'They brought kerfilli cheese beside wenseldail through the village.'),
+        ('The driver carried Caerphilly cheese through the village before the gate closed.',
+         'The driver carried carefilly cheese.'),
+    ]
+    job['plan']['utterances']=[{**template,'id':f'u{i:05d}','text':text}
+                               for i,(text,_) in enumerate(samples,1)]
+    job['plan']['plan_sha256']=key(job['plan'])
+    store.save(job)
+    clips()
+    for u,(_,heard) in zip(job['plan']['utterances'],samples,strict=True):
+        clip=clip_key(u,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),observer,
+                                {'text':heard,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    qa(case,require_review=True)
+    def accept_sample(group):
+        args=['--home',str(store.root),'review',jid,'--accept-group',group['id'],
+              '--reason','Listened to the name samples.','--expect-revision',str(job['revision']),'--json']
+        if transport=='cli':
+            from audiobook.cli import main
+            assert main(args)==0
+        elif transport=='http':
+            from audiobook.speech_review_server import server
+            from threading import Thread
+            from http.client import HTTPConnection
+            from urllib.parse import urlsplit
+            httpd,url=server(store,jid)
+            thread=Thread(target=httpd.serve_forever);thread.start()
+            address=urlsplit(url)
+            connection=HTTPConnection(address.hostname,address.port)
+            try:
+                connection.request('POST',address.path+'decision',json.dumps({
+                    'action':'accept_group','group':group['id'],'reason':'Listened to samples.',
+                    'revision':job['revision']}),{'Content-Type':'application/json','Origin':'http://'+address.netloc})
+                response=connection.getresponse()
+                assert response.status==200,response.read()
+                response.read()
+            finally:
+                connection.close();httpd.shutdown();thread.join();httpd.server_close()
+        else:
+            decisions.accept_group(store,jid,group['id'],'Listened to name samples.',
+                                   expect_revision=job['revision'])
+    data=snapshot(store,store.get(jid))
+    group=next(g for g in data['word_groups'] if g['expected']==['caerphilly'])
+    assert group['count']==2 and len(group['variants'])==2
+    accept_sample(group)
+    assert len(store.get(jid)['audio_review'])==3
+    assert not store.get(jid).get('audio_acceptances')
+    # Rechecking retains partial listening decisions without trusting new PCM.
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==3
+    data=snapshot(store,store.get(jid))
+    [remaining]=data['word_groups']
+    assert remaining['expected']==['wensleydale']
+    accept_sample(remaining)
+    assert [row['utterance'] for row in store.get(jid)['audio_review']]==['u00003']
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==1
+    assert len(store.get(jid)['word_edit_acceptances'])==4
+    current=store.get(jid)
+    assert len([r for r in snapshot(store,current)['history'] if r['decision']=='Word accepted'])==4
+    u=current['plan']['utterances'][0]
+    accepted=[row['edit'] for row in current['word_edit_acceptances'] if row['utterance']==u['id']]
+    pcm=current['word_edit_acceptances'][0]['pcm_sha256']
+    assert not decisions.unaccepted_word_edits(current,u,pcm,accepted)
+    assert decisions.unaccepted_word_edits(current,{**u,'seed':u.get('seed',42)+1},pcm,accepted)==accepted

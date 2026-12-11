@@ -29,3 +29,16 @@ def test_new_readings_are_versioned_and_changes_of_values_still_disagree():
     assert 'fourteenth' in normalize('Louis XIV at 08:05 UTC.')
     for a,b in [('03/04','04/03'),('08:05 UTC','08:50 UTC'),('an 8:5 ratio','an 5:8 ratio'),('§ 4.2(a)','§ 4.2(b)'),('1/4 cup','3/4 cup')]:
         assert comparison_tokens(a)!=comparison_tokens(b)
+
+
+@pytest.mark.parametrize(('source','spoken'),[('1901–74','1901 to 1974'),('1974–99','1974 to 1999'),
+                                           ('1999–02','1999 to 2002')])
+def test_standalone_shortened_year_span_has_an_unambiguous_endpoint(source,spoken):
+    assert normalize(source)==spoken
+    assert normalize(source,rule_revision='faithful-576')==source.replace('–',' to ')
+
+
+def test_shortened_year_rule_keeps_other_numbers_and_measurements_literal():
+    from audiobook.spoken_forms import abbreviated_years
+    for text in ('17–19','1901–1874','The rod measured 1901–74 mm.','https://example.test/1901–74'):
+        assert abbreviated_years(text)==text

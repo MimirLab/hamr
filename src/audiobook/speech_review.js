@@ -143,11 +143,12 @@ function renderFlags() {
   const repeated = (review.word_groups || []).filter(group => group.members.some(member => current.some(row => row.utterance === member.utterance)));
   const panels = repeated.map(group => {
     const panel = element('article');
-    panel.append(element('h3', group.label), element('p', `Repeated mismatch: ${group.expected.join(' ')} → ${group.observed.join(' ')}. Listen to samples before accepting all ${group.count} recordings across this book. Other disagreements stay pending.`));
-    for (const member of group.members.slice(0, 3)) {
+    panel.append(element('h3', group.label), element('p', `Repeated mismatch: ${group.expected.join(' ')} → ${(group.variants || [group.observed]).map(words => words.join(' ')).join(' / ')}. Listen to samples before accepting these word disagreements across ${group.count} recordings. Passages clear when all their disagreements have been reviewed.`));
+    const samples = [...new Map(group.members.map(member => [member.utterance, member])).values()];
+    for (const member of samples.slice(0, 3)) {
       panel.append(element('p', member.utterance), audio(member));
     }
-    panel.append(notes({group: group.id}, [[`Accept all ${group.count} in this group`, 'accept_group']]));
+    panel.append(notes({group: group.id}, [[`Accept this word in ${group.count} passages`, 'accept_group']]));
     return panel;
   });
   get('passages').replaceChildren(...panels, ...current.map(passage));

@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=576
+RULE_NUMBER=577
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -148,6 +148,9 @@ def decorative_face_reading(block,occupied):
 
 def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
+    if rule_revision in rules_since(577):
+        from .spoken_forms import abbreviated_years
+        text=abbreviated_years(text)
     progression = rule_revision in WRITTEN_PROGRESSION_RULES
     if rule_revision in NUMERIC_TRANSITION_RULES:
         text=NUMERIC_TRANSITION.sub(r'\1 to ',text)

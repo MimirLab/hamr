@@ -91,7 +91,7 @@ e6ff67e457854bb6 · ready · Ravens in Winter
 
 ## What hamr can do
 
-EPUB listening skips publisher reference matter into the companion, preserves narrative introductions, and turns decorative image placeholders into silence or a section pause. Meaningful image descriptions remain readable and reviewable. Speech checks distinguish likely cutoffs from spelling differences and let you sample repeated word disagreements before accepting a whole group. [Reading and reviewing an EPUB](docs/USAGE.md#epub-listening-and-image-descriptions)
+EPUB listening skips publisher reference matter into the companion, preserves narrative introductions, and turns decorative image placeholders into silence or a section pause. Meaningful image descriptions remain readable and reviewable. Speech checks distinguish likely cutoffs from spelling differences and let you review repeated words across recognizer spellings. Group acceptance handles passages with several edits while keeping other disagreements pending. The normal recovery budget tries a new seed and then comma boundaries for a repeatedly omitted bracketed aside. [Reading and reviewing an EPUB](docs/USAGE.md#epub-listening-and-image-descriptions)
 
 ### A voice for each character
 

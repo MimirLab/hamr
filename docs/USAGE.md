@@ -67,13 +67,17 @@ To silence one resource for a particular book, use its exact `image_resource` fr
 
 Pass that file to `hamr plan BOOK --document-policy POLICY.json`, or to `hamr repair JOB --document-policy POLICY.json` before resuming. This affects only that resource's description; neighboring prose and other images remain intact.
 
-Speech comparison normalizes supported British/American spellings, conventional compound splits and spoken honorifics on both sides. Ambiguous abbreviations still need context. Missing clauses, negation and changed values remain separate findings. Likely early stops, including short prefixes at opening quotes or brackets, enter the existing bounded retake process when independently corroborated.
+Speech comparison normalizes supported British/American spellings, including productive verb inflections and prefixes, `-our` forms and learnt/learned. Exact compound joins and splits use recovered neighboring words; source-bound title alternatives keep their existing independent readback checks. Saint/St and other ambiguous abbreviations still need context. Missing clauses, negation and changed values remain separate findings. Likely early stops, including short prefixes at opening quotes or brackets, enter the existing bounded retake process when independently corroborated. A repeatedly omitted bracketed aside first gets a new seed, then comma boundaries in the second request. The source text and spoken words remain intact; exhausting the budget leaves a review hold.
 
 In `hamr review JOB --serve`, repeated short substitutions have a group card with sample playback and **Accept all**. Sample the pronunciation before accepting the group. The JSON/Markdown review includes the same exact group ID and CLI command:
 
 ```sh
 hamr review JOB --accept-group GROUP --expect-revision REVISION --reason 'Listened to samples; the name was pronounced correctly'
 ```
+
+Groups combine the same expected word across recognizer variants, even when a passage has several edits. Accepting a group records only those exact word sites on the checked recordings. A passage stays pending until every remaining edit is accepted. Missing words, numbers and open listening findings cannot be cleared by accepting a name. Decisions survive comparison-only rechecks and are not transferred to replacement audio. Use a source-bound pronunciation alias when you deliberately want to change a book's chosen spoken form; a global phonetic match must not silently interchange different names or words.
+
+A standalone abbreviated year span such as `1901–74` reads as `1901 to 1974` in new reading revisions. Embedded prose and measurements are left literal. A recognized duplicated source function word or comparator, such as `into into` or `less than less than`, can be spoken once without requiring a stutter; raw source and transcripts remain available.
 
 Acceptance is bound to every current recording in that group. A changed member, recording or revision requires a fresh review. Truncations, changed numbers and other disagreements stay pending. To apply updated comparison rules to existing recordings, run `hamr qa JOB --recheck`; this does not synthesize speech.
 

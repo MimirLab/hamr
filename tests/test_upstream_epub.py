@@ -182,7 +182,8 @@ def test_epub_title_spelling_preserves_other_speech_disagreements():
             'Duskmantle Warden, part six','Chapter nine. Duskmantle Warden, part six']
         for unit in titles:
             number = 'Chapter 9. ' if unit['text'].startswith('Chapter ') else ''
-            original = notation_observation(unit['text'],number+'Dusk Mantle Warden. Part 6.')
+            original = notation_observation(unit['text'],number+'Dusk Mantle Warden. Part 6.',
+                                            protected_compounds=spellings[0][unit['sources'][0]][1])
             compared,proof = compound_observation(unit,original,spellings)
             assert comparison_tokens(compared)==comparison_tokens(unit['text'])
             assert proof['chapter_title_block']==titles[1]['sources'][0]

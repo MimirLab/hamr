@@ -335,6 +335,14 @@ def planned_request(job,unit,voice):
             _,text = copula
         elif rarity:=interface_rarity_retake(job,unit,voice):
             _,text = rarity
+        else:
+            for record in reversed(job.get('automatic_retakes',())):
+                if (record.get('identity')==take_selection(unit)
+                        and record.get('seed')==unit.get('seed',42)
+                        and record.get(speech_text.PARENTHETICAL_RETAKE_FIELD)
+                        and record[speech_text.PARENTHETICAL_RETAKE_FIELD]==key(full_cast.voice_identity(voice))):
+                    text = speech_text.parenthetical_variant(unit,record.get('parenthetical_spans',())) or text
+                    break
     return text,options
 
 
@@ -1730,6 +1738,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                         and not continued_dialogue.selection(j,target) and not quote_timing.active(j,target)
                         and not target.get('performance') and not speech_text.narrator_parenthesis(target)):
                     voice = full_cast.effective_voice(j,target)
+                    parenthetical = witness.get('parenthetical_spans',())
+                    prior_gap = any(row['identity']==identity and 'internal_gap' in row.get('reasons',())
+                                    for row in history)
+                    if ('internal_gap' in automatic['reasons'] and prior_gap
+                            and speech_text.parenthetical_variant(target,parenthetical)):
+                        retake_record['parenthetical_spans'] = parenthetical
+                        retake_record[speech_text.PARENTHETICAL_RETAKE_FIELD] = key(full_cast.voice_identity(voice))
                     sites = witness.get('counted_beat_spans',()) if 'quantity' in automatic['reasons'] else ()
                     if active:=counted_beat_retake(j,target,voice):
                         earlier,_ = active
@@ -1738,6 +1753,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                         retake_record['counted_beat_spans'] = [list(site) for site in sites]
                         retake_record[speech_text.COUNT_RETAKE_FIELD] = key(full_cast.voice_identity(voice))
                     if not any(field in retake_record for field in (*speech_text.QUOTE_RETAKE_FIELDS,
+                                                                    speech_text.PARENTHETICAL_RETAKE_FIELD,
                                                                     speech_text.COUNT_RETAKE_FIELD)):
                         spans = witness.get('copula_spans',())
                         if active:=copula_retake(j,target,voice):
@@ -1984,7 +2000,7 @@ def cleanup(store,purge_job=None,apply=False):
                             pins.add(speech_clip_key(unit,j,dry=True))
                 # Listening evidence remains inspectable after a retake. Purging
                 # its owning job explicitly releases these historical pins.
-                for field in ('listening_findings','audio_acceptances','revoked_audio_acceptances'):
+                for field in ('listening_findings','audio_acceptances','word_edit_acceptances','revoked_audio_acceptances'):
                     pins.update(finding['clip_key'] for finding in j.get(field,[]))
                 for actor in j.get('cast_recast_history',[]):
                     pins.update(actor.get('clips',{}).values())

@@ -48,11 +48,16 @@ for command in hamr audiobook; do
         fi
     fi
 done
-requirements_file=$(mktemp)
-trap 'rm -f "$requirements_file"' 0
+# Bootstrap precedes the installed Python scratch helper. Keep its export and
+# child-process spools in one owned checkout directory, with the same lifetime.
+scratch_dir=$(mktemp -d "$project_dir/.hamr-install.XXXXXXXXXX")
+requirements_file="$scratch_dir/requirements.txt"
+trap 'rm -rf -- "$scratch_dir"' 0
 trap 'exit 129' HUP
 trap 'exit 130' INT
 trap 'exit 143' TERM
+TMPDIR=$scratch_dir TEMP=$scratch_dir TMP=$scratch_dir
+export TMPDIR TEMP TMP
 uv export --project "$project_dir" --locked --no-dev --no-emit-project --format requirements-txt > "$requirements_file"
 # One exact sync replaces the former distribution and avoids overlapping records
 # for the same Python modules. Hash the local wheel as well as its dependencies.

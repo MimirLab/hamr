@@ -25,6 +25,11 @@ def test_opening_loss_requires_two_matching_observations_of_the_complete_remaini
                   'Nora drew a word in the ledger.', 'Drew a line in the ledger.'):
         assert 'opening_loss' not in pipeline.corroborated(source,shortened,other)
     assert 'opening_loss' not in pipeline.critical('The sky is clear. The ship is home.', 'The ship is home.')
+    for source,shortened in [('I spent the morning beside the old gate.','Spent the morning beside the old gate.'),
+                             ('Oh – and we took the long road home.','And we took the long road home.'),
+                             ('1901 to 1974','To seventy four')]:
+        assert pipeline.corroborated(source,shortened,shortened)
+        assert not pipeline.corroborated(source,shortened,source)
 
 
 def test_short_opening_variant_keeps_speaker_source_and_delivery_constraints():
@@ -942,3 +947,57 @@ def test_repair_after_publication_before_return_cannot_report_stale_ready_state(
     with pytest.raises(Error,match='changed outside this run'):pipeline.run(s,j['id'],Path('/unused'),Path('/unused'))
     current=s.get(j['id']);assert current['revision']==2 and current['status']=='queued'
     assert jobs.final_path(j).exists() and not jobs.final_path(current).exists()
+
+
+@pytest.mark.parametrize('case',['recovered','still_missing','one_reader'])
+def test_parenthetical_retake_ladder_preserves_source_and_uses_existing_budget(tmp_path,monkeypatch,case):
+    from audiobook import qa_cache
+    from audiobook.core import Store
+
+    text='The soldier (a French Tommy) waited beside the gate until dawn.'
+    source=tmp_path/'book.txt';source.write_text(text)
+    output=tmp_path/'books';output.mkdir()
+    store=Store(tmp_path/'state')
+    jid=jobs.create(store,source,voice='cast:james-burke',output=output)['job']
+    job=store.get(jid);job['backend']={'fixture':'request transport only'};store.save(job)
+    primary,secondary=Path('/first'),Path('/second')
+    requests=[]
+    def identity(_python,model,_worker):
+        return {'model_files':{'model.bin':model.name}}
+    def observe(store,current,units,python,model):
+        rows=[]
+        for u in units:
+            take=jobs.valid_take(store,current,u,jobs.clip_key(u,current))
+            omission=(u.get('seed',42)<44 or case=='still_missing') and not (case=='one_reader' and model==secondary)
+            heard=u['text'].replace('(a French Tommy) ','') if omission else u['text']
+            rows.append({'utterance':u['id'],'text':heard,'pcm_sha256':take['sha256'],
+                         'audio_seconds':take['seconds'],'audio_samples':take['samples'],
+                         'segments':[{'start':0,'end':take['seconds'],'text':heard}]})
+        return rows,identity(python,model,None),{}
+    def subset(store,current,targets,python,model,_excluded,**options):
+        rows,who,_=observe(store,current,[u for u,_ in targets],python,model)
+        return who,{r['utterance']:r for r in rows}
+    class Engine:
+        def __init__(self,*args):pass
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def speech(self,text,voice,seed=42):
+            requests.append((text,seed))
+            return validate_pcm((10000*np.sin(np.arange(RATE)*2*np.pi*(220+seed)/RATE)).astype('<i2').tobytes())
+    monkeypatch.setattr(jobs,'Engine',Engine)
+    monkeypatch.setattr(qa_cache,'observe',observe)
+    monkeypatch.setattr(qa_cache,'observe_subset',subset)
+    monkeypatch.setattr(qa_cache,'observer_identity',identity)
+    result=pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2)
+    saved=store.get(jid)
+    assert saved['plan']['utterances'][0]['text']==text
+    if case=='one_reader':
+        assert not saved['automatic_retakes'] and requests==[(text,42)]
+    else:
+        assert requests==[(text,42),(text,43),(text.replace(' (a French Tommy)',', a French Tommy,'),44)]
+        assert len(saved['automatic_retakes'])==2
+        assert saved['automatic_retakes'][1]['parenthetical_spans']
+        assert result['status']==('ready' if case=='recovered' else 'needs_review')
+        # Exhausted occurrence budgets survive an ordinary resume.
+        pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2)
+        assert len(requests)==3

@@ -106,7 +106,7 @@ def final_word_cut(reference, heard):
 def opening_word_cut(reference, heard):
     """Find an absent opening phrase with an otherwise exact recovered reading."""
     missing = len(reference)-len(heard)
-    if missing>=2 and len(heard)>=5 and reference[missing:]==heard:
+    if missing>=1 and len(heard)>=5 and reference[missing:]==heard:
         return missing
 
 
@@ -131,7 +131,7 @@ def content_gaps(expected,observed):
         exact=hyp==ref[:start]+ref[end:]
         short_subject=(start==2 and len(ref)-end>=8 and len(hyp)==len(ref)-(end-start)
                        and distance(ref[:start],hyp[:start])<=1 and hyp[start:]==ref[end:])
-        if (start>=2 and len(ref)-end>=3 and 2<=end-start<=12
+        if (start>=2 and len(ref)-end>=3 and 1<=end-start<=12
                 and (exact or short_subject)
                 and not any(gap['expected_token_range']==[start,end] for gap in gaps)):
             gaps.append({'expected_token_range':[start,end],'observed_token_range':[start,start]})
@@ -339,6 +339,10 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         chapter_spellings = title_spellings(j)
         story_spellings = body_spellings(j,chapter_spellings)
         title_joins = joined_title_spellings(j,chapter_spellings)
+        # Source-bound title/name alternatives keep their existing independent
+        # readback route. Generic word joining cannot override that evidence.
+        protected_compounds = set(story_spellings[0]) | {
+            word for _,names in chapter_spellings[0].values() for word in names}
         displays = display_sources(j)
         if recheck: require_review=True
         if require_review: all_clips=True
@@ -412,7 +416,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     rank_evidence.update(observed_rank_text=lexical,printed_title_ranks=resolved)
                 lexical = compared
             comparison_text=notation_observation(u['text'],lexical,name_roles=roles,rank_evidence=rank_evidence,
-                                                 brief_negation_evidence=brief_negation)
+                                                 brief_negation_evidence=brief_negation,
+                                                 protected_compounds=protected_compounds)
             comparison_text,chapter_spelling=compound_observation(u,comparison_text,chapter_spellings)
             comparison_text,body_spelling=body_compound_observation(u,comparison_text,story_spellings)
             comparison_text,display_transition=transition_observation(u,comparison_text,displays)
@@ -460,7 +465,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if challenger:=historical_challengers.get((u['id'],row['pcm_sha256'])):
                 compared = performance.lexical_observation(u,challenger['text'])
                 compared,_ = title_number_observation(compared,title_ranks.get(u['id'],()))
-                compared = notation_observation(u['text'],compared)
+                compared = notation_observation(u['text'],compared,protected_compounds=protected_compounds)
                 compared,_=compound_observation(u,compared,chapter_spellings)
                 compared,_=body_compound_observation(u,compared,story_spellings)
                 compared,_=transition_observation(u,compared,displays)
@@ -558,6 +563,12 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     errors -= row['word_errors']
                     row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
                     row.pop('residual_word_edits',None)
+        for unit,row in zip(utterances,rows,strict=True):
+            if row['flags'] and set(row['flags'])<={RESIDUAL_WORD_REVIEW,WORD_ERROR_REVIEW}:
+                pending = unaccepted_word_edits(j,unit,row['pcm_sha256'],row.get('residual_word_edits',[]))
+                if not pending and row.get('residual_word_edits'):
+                    row['flags'] = []
+                    row['word_edit_listening_accepted'] = True
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
@@ -652,6 +663,16 @@ def exact_take(identity,k,receipt):
         raise Error('review_changed','This recording changed since you opened the review. Reload and listen to the current take.')
 
 
+def unaccepted_word_edits(job,unit,pcm,edits):
+    """Apply sampled listening only to the recorded word site in the same take."""
+    clip = clip_key(unit,job)
+    reading = reading_identity(job,unit)
+    accepted = {key(row['edit']) for row in job.get('word_edit_acceptances',())
+                if (row['clip_key'],row['pcm_sha256'],row['reading_sha256'],row['source_sha256'])==
+                (clip,pcm,reading,job['document']['source_sha256'])}
+    return [edit for edit in edits if key(edit) not in accepted]
+
+
 def _accept_review(store,j,utterance,reason,expected_take=None):
     jid=j['id']
     if j.get('audio_gate_checked_plan')!=j['plan']['plan_sha256']: raise Error('review_changed','The plan changed since the last complete required QA pass.',command(store.root,'qa',jid,'--all','--require-review'))
@@ -702,7 +723,7 @@ def accept(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
 
 
 def accept_group(store,jid,group,reason,*,expect_revision=None,include_summary=True):
-    """Accept a sampled exact mismatch group as one atomic review transaction."""
+    """Accept reviewed word sites, releasing a passage after its last disagreement."""
     from .speech_review import snapshot
     if not reason.strip(): raise Error('review_reason','Record which samples you listened to and checked.')
     if expect_revision is None: raise Error('review_changed','Give the revision from the current grouped review.')
@@ -711,8 +732,25 @@ def accept_group(store,jid,group,reason,*,expect_revision=None,include_summary=T
         check_revision(j,expect_revision)
         selected=next((row for row in snapshot(store,j)['word_groups'] if row['id']==group),None)
         if selected is None: raise Error('review_changed','This mismatch group changed. Reload the review and check its current recordings.')
+        units={u['id']:u for u in j['plan']['utterances']}
+        pending={row['utterance']:row for row in j['audio_review']}
         for member in selected['members']:
-            _accept_review(store,j,member['utterance'],reason,(member['clip_key'],member['pcm_sha256']))
+            unit=units[member['utterance']]
+            clip=clip_key(unit,j)
+            receipt=valid_take(store,j,unit,clip)
+            if (j.get('audio_gate_checked_plan')!=j['plan']['plan_sha256']
+                    or j.get('audio_gate_checked_comparison_policy')!=POLICY or not receipt
+                    or (clip,receipt['sha256'])!=(member['clip_key'],member['pcm_sha256'])):
+                raise Error('review_changed','The reviewed words or recording changed. Recheck the current takes.')
+            j.setdefault('word_edit_acceptances',[]).append({
+                **member,'reading_sha256':reading_identity(j,unit),
+                'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],
+                'group':group,'reason':reason,'at':time.time()})
+        for uid in dict.fromkeys(member['utterance'] for member in selected['members']):
+            row=pending[uid]
+            edits=unaccepted_word_edits(j,units[uid],row['pcm_sha256'],row['residual_word_edits'])
+            if not edits and set(row['flags'])<={RESIDUAL_WORD_REVIEW,WORD_ERROR_REVIEW}:
+                _accept_review(store,j,uid,reason,(row['clip_key'],row['pcm_sha256']))
         store.save(j)
         return summary(store,j) if include_summary else None
 

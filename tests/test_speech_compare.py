@@ -1,3 +1,5 @@
+import pytest
+
 from audiobook.speech_compare import comparison_tokens as c,negations,quantities
 from audiobook.speech_compare import mathematical_markers as math
 
@@ -1449,3 +1451,24 @@ def test_asr_digit_format_retains_article_at_same_measurement():
     printed_digits = 'Stay within a 100-foot radius.'
     missing_article = 'Stay within 100-foot radius.'
     assert comparison_tokens(notation_observation(printed_digits,missing_article)) != comparison_tokens(printed_digits)
+
+
+@pytest.mark.parametrize(('source','heard'),[
+    ('The keeper checked the basket before noon.','The keeper keeper checked the basket before noon.'),
+    ('He was entitled to “all the cheese” before noon.','He was entitled to quote all the cheese before noon.'),
+    ('They sold goat/sheep cheese before noon.','They sold goat slash sheep cheese before noon.'),
+])
+def test_corroborated_stutters_and_punctuation_labels_use_existing_word_retake_sites(source,heard):
+    from audiobook.speech_compare import shared_residual_sites
+    assert shared_residual_sites(source,heard,heard)
+    assert not shared_residual_sites(source,heard,source)
+
+
+@pytest.mark.parametrize(('source','heard'),[
+    ('He was entitled to all the cheese before noon.','He was entitled to quote all the cheese before noon.'),
+    ('They sold goat and sheep cheese before noon.','They sold goat slash and sheep cheese before noon.'),
+    ('They sold fresh cheese before noon.','They sold wonderfully fresh cheese before noon.'),
+])
+def test_uncorroborated_or_unanchored_insertions_are_not_punctuation_retake_sites(source,heard):
+    from audiobook.speech_compare import shared_residual_sites
+    assert not shared_residual_sites(source,heard,heard)

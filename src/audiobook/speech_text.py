@@ -11,6 +11,7 @@ QUOTE_RETAKE_FIELDS = ('unwrapped_quote_voice_sha256','narrated_repeat_voice_sha
 COUNT_RETAKE_FIELD = 'counted_beat_voice_sha256'
 COPULA_RETAKE_FIELD = 'predicative_copula_voice_sha256'
 INTERFACE_RARITY_RETAKE_FIELD = 'interface_rarity_voice_sha256'
+PARENTHETICAL_RETAKE_FIELD = 'parenthetical_voice_sha256'
 WORD_JOINERS = "\ufeff\u2060"
 PUNCTUATION_LAYOUT = re.compile(r'(?<![\ufeff\u2060 \u200a])[\ufeff\u2060 \u200a]++[—…]')
 DROP_JOINERS = str.maketrans('', '', WORD_JOINERS)
@@ -264,6 +265,40 @@ def narrator_parenthesis(unit):
     if note:=PARENTHETICAL_TAG.fullmatch(text):
         return note['aside'].strip()+(',' if text.endswith(',') else '')
     return ''
+
+
+def parenthetical_losses(unit, first, second):
+    """Locate an entire bracketed aside missed by both independent observations."""
+    from .qa import content_gaps
+    from .speech_compare import comparison_tokens
+
+    text = unit['text']
+    shared = {tuple(row['expected_token_range']) for row in content_gaps(text,first)} & {
+        tuple(row['expected_token_range']) for row in content_gaps(text,second)}
+    spans = []
+    for match in re.finditer(r'\([^()\n]+\)|\[[^\[\]\n]+\]',text):
+        before = len(comparison_tokens(text[:match.start()]))
+        end = before+len(comparison_tokens(match[0]))
+        if (before,end) in shared:
+            spans.append(list(match.span()))
+    return spans
+
+
+def parenthetical_variant(unit, spans):
+    """Use spoken comma boundaries at verified aside locations in the TTS request."""
+    from .speech_compare import comparison_tokens
+
+    text = original = unit['text']
+    valid = {match.span() for match in re.finditer(r'\([^()\n]+\)|\[[^\[\]\n]+\]',text)}
+    sites = [tuple(span) for span in spans]
+    if not sites or len(set(sites))!=len(sites) or any(site not in valid for site in sites):
+        return ''
+    for start,end in sorted(sites,reverse=True):
+        text = text[:start]+', '+text[start+1:end-1].strip()+', '+text[end:]
+    text = re.sub(r'[ \t]+', ' ', text)
+    text = re.sub(r'\s+,', ',', text)
+    text = re.sub(r',\s*([,.;:!?])',r'\1',text)
+    return text if comparison_tokens(original)==comparison_tokens(text) else ''
 
 
 def narrated_repeat(unit):

@@ -9,6 +9,18 @@ REGNAL_NUMBER=re.compile(r'\b('+REGNAL_NAME+r')\s+([IVXLCDM]+)\b')
 ABILITY_RARITY = r'(?:Common|Uncommon|Rare|Epic|Legendary)'
 
 
+def abbreviated_years(text):
+    """Expand a standalone shortened year span; leave prose/measurements literal."""
+    match = re.fullmatch(r'\s*(?P<start>1[0-9]{3}|20[0-9]{2})[–—](?P<end>[0-9]{2})\s*',text)
+    if match is None:
+        return text
+    start = int(match['start'])
+    end = start//100*100+int(match['end'])
+    if end<start:
+        end += 100
+    return f'{start} to {end}'
+
+
 def number(n):
     if n<20:return ONES[n]
     if n<100:return TENS[n//10]+(' '+ONES[n%10] if n%10 else '')

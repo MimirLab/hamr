@@ -28,11 +28,11 @@ def bounded_segments(row, raw):
                     for left,right in zip(segments,segments[1:])))
 
 
-def complete_timed_reading(unit, row, raw, roles, *, exact_names=False):
+def complete_timed_reading(unit, row, raw, roles, *, exact_names=False, protected_compounds=()):
     if not bounded_segments(row,raw):
         return False
     expected = unit['text']
-    spoken = raw['text'] if exact_names else notation_observation(expected,raw['text'],name_roles=roles)
+    spoken = raw['text'] if exact_names else notation_observation(expected,raw['text'],name_roles=roles,protected_compounds=protected_compounds)
     return (comparison_tokens(spoken)==comparison_tokens(expected)
             and mathematical_markers(spoken)==mathematical_markers(expected))
 
@@ -163,7 +163,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
             if not qa_cache.reading(unit,row,raw,roles,coarse)['timing_valid']:
                 untimed.append((unit,row))
             elif (coarse_model and coarse_model!=primary_model
-                  and complete_timed_reading(unit,row,raw,roles)):
+                  and complete_timed_reading(unit,row,raw,roles,protected_compounds=compound_spellings[0])):
                 coarse_matches.append((unit,row))
                 readings[unit['id']] = coarse,raw
             elif (coarse_model and coarse_model!=primary_model
@@ -198,7 +198,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
             if not needs_check:
                 identity,raw = first_reading
                 eligible = (uid in compound_matches or complete_timed_reading(
-                    unit,row,raw,roles,exact_names=uid in name_matches))
+                    unit,row,raw,roles,exact_names=uid in name_matches,protected_compounds=compound_spellings[0]))
                 needs_check = eligible and (confirmation_observer is None or (
                     qa_cache.model_fingerprint(confirmation_observer) not in
                     {primary_model,qa_cache.model_fingerprint(identity)}
@@ -217,7 +217,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
         return {}
     recovered = [(unit,row) for unit,row in selected if unit['id'] in readings and (
         unit['id'] in compound_matches or complete_timed_reading(
-            unit,row,readings[unit['id']][1],roles,exact_names=unit['id'] in name_matches))]
+            unit,row,readings[unit['id']][1],roles,exact_names=unit['id'] in name_matches,protected_compounds=compound_spellings[0]))]
     existing = {primary_model}
     if first:
         existing.add(qa_cache.model_fingerprint(first))
@@ -240,7 +240,7 @@ def check_words(store, job, disputes, roles, primary, python, model, coarse, *, 
             if not proof:
                 continue
             detail['chapter_compound'] = proof
-        elif not complete_timed_reading(unit,row,confirmation,roles,exact_names=uid in name_matches):
+        elif not complete_timed_reading(unit,row,confirmation,roles,exact_names=uid in name_matches,protected_compounds=compound_spellings[0]):
             continue
         row['word_timing_resolution'] = {
             **detail,'pcm_sha256':row['pcm_sha256'],'original_comparison_text':row['comparison_text'],

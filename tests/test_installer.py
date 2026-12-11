@@ -23,6 +23,7 @@ def installer_project(tmp_path, *, current_wheel=True):
     probe.write_text('''#!/usr/bin/env python3
 import json, os, sys
 from pathlib import Path
+Path(os.environ['INSTALL_TEST_UV_LOG'] + '.scratch').write_text(json.dumps([os.environ.get(k) for k in ('TMPDIR','TEMP','TMP')]))
 with open(os.environ['INSTALL_TEST_UV_LOG'], 'a') as stream:
     stream.write(json.dumps(sys.argv[1:]) + '\\n')
 if sys.argv[1] == 'venv':
@@ -132,3 +133,15 @@ def test_existing_manual_is_preserved_before_environment_mutation(tmp_path):
     assert result.returncode == 2 and 'Existing manual' in result.stderr
     assert page.read_text() == 'unrelated manual\n'
     assert not log.exists() and not app.exists()
+
+
+def test_bootstrap_uses_owned_scratch_and_removes_it_with_hostile_system_temp(tmp_path):
+    project,app,commands,log,env=installer_project(tmp_path)
+    hostile=tmp_path/'unwritable';hostile.mkdir();hostile.chmod(0o500)
+    env.update(TMPDIR=str(hostile),TEMP=str(hostile),TMP=str(hostile))
+    result=run_install(project,app,commands,env)
+    assert result.returncode==0,result.stderr
+    paths=json.loads(Path(str(log)+'.scratch').read_text())
+    assert len(set(paths))==1 and Path(paths[0]).parent==project
+    assert not Path(paths[0]).exists()
+    assert not list(project.glob('.hamr-install.*'))

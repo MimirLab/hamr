@@ -21,7 +21,7 @@ def prepare_navigation(document):
     for block in document.blocks:
         if block.role=='heading' and re.fullmatch(
                 r'(?:chapter|part|section)\s+(?:one|two|three|four|five|six|seven|eight|nine|ten|'
-                r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[a-z]',
+                r'eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen|twenty)[a-z](?:\s*:.*)?',
                 block.source.strip(),re.I):
             warning=f'Possible single-character typo in heading {block.source!r}; the printed reading is unchanged.'
             if warning not in document.warnings: document.warnings.append(warning)

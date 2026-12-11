@@ -18,7 +18,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-spelling-compounds-v142'
+POLICY='bounded-english-spelling-compounds-v143'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -49,9 +49,6 @@ TERMINAL_ROMAN_LEVEL = re.compile(LEVEL_ROMAN_PREFIX+r'(?P<roman>[IVX]{2,8})' + 
 WORLD_RANK = r'\b(?i:(?:world|global|regional)[ \t]+rank)[ \t]+'
 RANK_CARDINAL = re.compile(WORLD_RANK+r'(?P<value>[1-9][0-9]?)(?![\w/]|[.,][0-9])')
 TRANSCRIBED_RANK = re.compile(WORLD_RANK+ROMAN_PART+r"(?![\w/'’])")
-PRINTED_SAINT_PLACE = re.compile(
-    r"\b(?P<saint>Saint)[ \t]+[A-Z][a-z]+")
-OBSERVED_SAINT = re.compile(r"\bSt\.?(?=[ \t]+[^\W\d_])",re.I)
 MASKED_YEAR_DECADES={'oh':0,'ten':1,**{word:value//10 for word,value in TENS_VALUES.items()}}
 MASKED_YEAR_WORDS=re.compile(r'\b[a-z]+(?:-[a-z]+)+-something\b',re.I)
 MASKED_YEAR_MONTH=re.compile(rf'\b({MONTH_PATTERN})(?:[ \t]+{CALENDAR_DAY})?[, \t]*\Z',re.I)
@@ -190,6 +187,24 @@ COMPOUND_SPELLINGS={'dustbowl':('dust','bowl'),'mathml':('math','ml'),'dtbook':(
                     'daresay':('dare','say'),'onto':('on','to'),'someday':('some','day'),
                     'goodbye':('good','bye'),'goldfish':('gold','fish'),
                     'sandpit':('sand','pit'),'gatehouse':('gate','house')}
+# Normalize productive verb suffixes, including prefixes, without collapsing
+# short roots such as prise/prize, rise or seize into different words.
+OUR_STEMS = frozenset(('colour','flavour','labour','neighbour','favour','honour','humour',
+                      'savour','odour','parlour','armour','behaviour'))
+SPELLING_SUFFIX = re.compile(r'(?P<stem>[a-z]+?)(?P<suffix>isations?|ising|ised|ises?|ization(?:s)?|izing|ized|izes?)$')
+
+
+def spelling_token(token):
+    if token in SPELLING_VARIANTS:
+        return SPELLING_VARIANTS[token]
+    if match := SPELLING_SUFFIX.fullmatch(token):
+        stem = match['stem']
+        if len(stem)>=4:
+            return stem+match['suffix'].replace('is','iz',1)
+    for stem in OUR_STEMS:
+        if token.startswith(stem) and token[len(stem):] in ('','s','ed','ing','able','ably','ite','ites','y'):
+            return stem.replace('our','or')+token[len(stem):]
+    return {'learnt':'learned','dreamt':'dreamed','spelt':'spelled','spoilt':'spoiled'}.get(token,token)
 ORDINALS={word:i for i,word in enumerate(['zeroth','first','second','third','fourth','fifth','sixth','seventh','eighth','ninth','tenth','eleventh','twelfth','thirteenth','fourteenth','fifteenth','sixteenth','seventeenth','eighteenth','nineteenth','twentieth'])}
 ORDINALS.update(thirtieth=30,fortieth=40,fiftieth=50,sixtieth=60,seventieth=70,eightieth=80,ninetieth=90)
 SCALES={'thousand':1000,'million':10**6,'billion':10**9}
@@ -459,27 +474,62 @@ def roman_rank_observation(expected,observed):
 
 
 def saint_place_observation(expected,observed):
-    intended = {word_context(expected,*match.span('saint')) for match in PRINTED_SAINT_PLACE.finditer(expected)}
-    if not intended:
-        return observed
-    return OBSERVED_SAINT.sub(lambda match:'Saint' if word_context(observed,*match.span()) in intended
-                             else match[0],observed)
+    pattern = re.compile(r"\b(?P<saint>Saint|St\.?)\s+(?P<name>[A-Z][a-z]+)\b")
+    intended = {word_context(expected,*match.span('saint')):match['saint']
+                for match in pattern.finditer(expected)
+                if not re.search(r'\b[0-9]+\s+\S+\s*$',expected[:match.start()])}
+    return re.sub(r'\b(?:Saint|St\.?)(?=\s+[A-Za-z])',
+                  lambda match:intended.get(word_context(observed,*match.span()),match[0]),
+                  observed,flags=re.I)
 
 
-def compound_observation(expected,observed):
+def compound_observation(expected,observed,protected_compounds=()):
     intended={}
     for match in COMPOUND_FORMS.finditer(expected):
         neighbors=word_context(expected,*match.span())
         if any(neighbors) or match.lastgroup=='acknowledgment':
             intended.setdefault((match.lastgroup,neighbors),set()).add(match[0].casefold())
-    if not intended:
-        return observed
-
     def match_form(match):
         forms=intended.get((match.lastgroup,word_context(observed,*match.span())),())
         return next(iter(forms)) if len(forms)==1 and match[0].casefold() not in forms else match[0]
 
-    return COMPOUND_FORMS.sub(match_form,observed)
+    observed = COMPOUND_FORMS.sub(match_form,observed) if intended else observed
+    written = list(LEX.finditer(expected))
+    heard = list(LEX.finditer(observed))
+    reference = [spelling_token(row[0].casefold()) for row in written]
+    transcript = [spelling_token(row[0].casefold()) for row in heard]
+    edits = SequenceMatcher(None,reference,transcript,autojunk=False).get_opcodes()
+    replacements = []
+    for index,(operation,a,b,c,d) in enumerate(edits):
+        if operation!='replace' or sorted((b-a,d-c))!=[1,2]:
+            continue
+        left,right = edits[index-1] if index else None,edits[index+1] if index+1<len(edits) else None
+        if not ((a==c==0 or left and left[0]=='equal') and
+                (b==len(reference) and d==len(transcript) or right and right[0]=='equal')):
+            continue
+        tokens = reference[a:b]+transcript[c:d]
+        joined = ''.join(reference[a:b])
+        if (not all(word.isalpha() for word in tokens) or
+                any(len(word)<3 for word in tokens) or 'the' in tokens or
+                joined in protected_compounds or
+                b-a==2 and all(row[0].istitle() for row in written[a:b]) or
+                any(word in ('not','no','never','can','cannot') for word in tokens)
+                or ''.join(reference[a:b])!=''.join(transcript[c:d])):
+            continue
+        first,last = written[a].start(),written[b-1].end()
+        start,end = heard[c].start(),heard[d-1].end()
+        if (re.search(r'[/\\@:]|(?<=\w)\.(?=\w)',
+                      expected[max(0,first-1):last+2]+' '+observed[max(0,start-1):end+2])
+                or any(not expected[written[i].end():written[i+1].start()].isspace() for i in range(a,b-1))
+                or any(not observed[heard[i].end():heard[i+1].start()].isspace() for i in range(c,d-1))):
+            continue
+        if any(word in ('nowhere','apart','into','onto','maybe','already','anymore',
+                        'onramp','bigwig','tonight','lookout') for word in tokens):
+            continue
+        replacements.append((start,end,expected[first:last]))
+    for start,end,reading in reversed(replacements):
+        observed = observed[:start]+reading+observed[end:]
+    return observed
 
 
 def reporting_adverb_observation(expected,observed):
@@ -996,15 +1046,23 @@ def decimal_spacing_observation(expected, observed):
     return observed
 
 
-def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None, brief_negation_evidence=None):
+def notation_observation(expected, observed, *, name_roles=None, rank_evidence=None, brief_negation_evidence=None,
+                         protected_compounds=()):
     """Resolve ASR formatting that represents the chosen spoken reading."""
     from .web_reading import compact_observation
+
+    # A recognizer may recover a single reading of an obvious duplicated
+    # function word/comparator in the source. Keep emphatic repetitions intact.
+    deduplicated = re.sub(r'\b(?P<words>less than|more than|at least|up to|the|a|an|of|to|into|from|with|for|at|by|on|in)'
+                         r'\s+(?P=words)\b',r'\g<words>',expected,flags=re.I)
+    if deduplicated!=expected and comparison_tokens(deduplicated)==comparison_tokens(observed):
+        return expected
 
     observed=compact_observation(expected,observed)
     if ISOLATED_HESITATION.fullmatch(expected) and ISOLATED_MM.fullmatch(observed):
         return expected
     observed=spoken_currency_observation(expected,observed)
-    observed=compound_observation(expected,observed)
+    observed=compound_observation(expected,observed,protected_compounds)
     observed=colloquial_phrase_observation(expected,observed,brief_negation_evidence=brief_negation_evidence)
     observed=saint_place_observation(expected,observed)
     observed=roman_part_observation(expected,observed)
@@ -1066,6 +1124,21 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
 
 def spoken_currency_observation(expected, observed):
     """Resolve ASR currency glyphs using the rendering they describe."""
+    sterling = set()
+    for match in PRINTED_CURRENCY.finditer(expected):
+        if match[2]!='£':
+            continue
+        amount = comparison_tokens(money_words(match[1]+match[3].replace(',',''),'GBP'))
+        if len(amount)==2 and amount[-1] in ('pound','pounds'):
+            before = comparison_tokens(expected[:match.start()])+amount[:-1]
+            after = comparison_tokens(expected[match.end():])
+            sterling.add((tuple(before[-3:]),tuple(after[:1])))
+    if sterling:
+        def pounds(match):
+            site = (tuple(comparison_tokens(observed[:match.start()])[-3:]),
+                    tuple(comparison_tokens(observed[match.end():])[:1]))
+            return 'British '+match[0] if site in sterling else match[0]
+        observed = re.sub(r'\bpounds?\b',pounds,observed,flags=re.I)
     if '$' in observed and re.search(r'\bdollars?\b',expected,re.I):
         # A recognizer can omit the space before a complete printed amount.
         # Bound the repair to a reading that still matches all planned words.
@@ -1368,7 +1441,7 @@ def comparison_tokens(text):
         elif t=='alright':out.extend(('all','right'))
         elif t in COMPOUND_SPELLINGS:out.extend(COMPOUND_SPELLINGS[t])
         elif re.fullmatch('n+o+',t):out.append('no')
-        else:out.append(SPELLING_VARIANTS.get(t,t))
+        else:out.append(spelling_token(t))
         i+=1
     return money_tokens(out)
 
@@ -1397,7 +1470,18 @@ def shared_residual_sites(expected, first, second):
         result = set()
         alignment = SequenceMatcher(None,reference,heard,autojunk=False).get_opcodes()
         for index,(operation,start,end,first,last) in enumerate(alignment):
-            if operation not in ('replace','delete'):
+            if operation=='insert':
+                extra = heard[first:last]
+                repeated = (1<=len(extra)<=3 and all(word.isalpha() for word in extra)
+                            and (extra==reference[start:start+len(extra)]
+                                 or start>=len(extra) and extra==reference[start-len(extra):start]))
+                marks = {'quote':'“”‘’"', 'unquote':'“”‘’"', 'slash':'/'}
+                labelled = (len(extra)==1 and extra[0] in marks and any(
+                    len(comparison_tokens(expected[:m.start()]))==start
+                    for m in re.finditer('['+re.escape(marks[extra[0]])+']',expected)))
+                if not (repeated or labelled):
+                    continue
+            elif operation not in ('replace','delete'):
                 continue
             left = alignment[index-1] if index else None
             right = alignment[index+1] if index+1<len(alignment) else None
