@@ -8,286 +8,31 @@ from .core import key
 
 
 REVISION = 83
-RULE_REVISIONS = {'faithful-40':2,'faithful-41':3,'faithful-42':3,'faithful-43':4,
-                  'faithful-44':4,'faithful-45':5,'faithful-46':5,'faithful-47':6,
-                  'faithful-48':6,'faithful-49':7,'faithful-50':8,'faithful-51':8,
-                  'faithful-52':8,'faithful-53':9,'faithful-54':10,'faithful-55':10,'faithful-56':11,
-                  'faithful-57':12,'faithful-58':13,'faithful-59':13,'faithful-60':13,'faithful-61':13,'faithful-62':13,'faithful-63':13,
-                  'faithful-64':14,'faithful-65':15,'faithful-66':16,'faithful-67':17,'faithful-68':18,
-                  'faithful-69':19,'faithful-70':20,'faithful-71':21,'faithful-72':22,'faithful-73':23,'faithful-74':24,
-                  'faithful-75':25,'faithful-76':26,'faithful-77':27,'faithful-78':28,'faithful-79':29,
-                  'faithful-80':30,'faithful-81':31,'faithful-82':31,'faithful-83':32,'faithful-84':33,
-                  'faithful-85':34,'faithful-86':35,'faithful-87':36,'faithful-88':37,'faithful-89':38,
-                  'faithful-90':39,'faithful-91':40,'faithful-92':41,'faithful-93':42,'faithful-94':43,
-                  'faithful-95':44,'faithful-96':45,'faithful-97':46,'faithful-98':47,
-                  'faithful-99':48,'faithful-100':49,'faithful-101':50,'faithful-102':51,
-                  'faithful-103':52,'faithful-104':52,'faithful-105':52,'faithful-106':52,'faithful-107':53,
-                  'faithful-108':54,'faithful-109':55,'faithful-110':56,'faithful-111':57,
-                  'faithful-112':57,'faithful-113':58,'faithful-114':59,'faithful-115':60,'faithful-116':61,
-                  'faithful-117':62,'faithful-118':63,'faithful-119':63,'faithful-120':63,'faithful-121':64,
-                  'faithful-122':65,'faithful-123':66,'faithful-124':67,'faithful-125':67,'faithful-126':68,
-                  'faithful-127':69,'faithful-128':70,'faithful-129':71,'faithful-130':71,'faithful-131':71,
-                  'faithful-132':72,'faithful-133':72,'faithful-134':72,'faithful-135':73,'faithful-136':74,
-                  'faithful-137':75,'faithful-138':76,'faithful-139':77,'faithful-140':78,
-                  'faithful-141':79,'faithful-142':79,'faithful-143':79,'faithful-144':80,'faithful-145':81,
-                  'faithful-146':82,'faithful-147':83,'faithful-148':83,'faithful-149':84,'faithful-150':85,
-                  'faithful-151':86,'faithful-152':87,'faithful-153':87,'faithful-154':87,
-                  'faithful-155':88,'faithful-156':89,'faithful-157':90,'faithful-158':91,'faithful-159':92,
-                  'faithful-160':93,'faithful-161':94,'faithful-162':95,'faithful-163':95,'faithful-164':95,
-                  'faithful-165':95, 'faithful-166':95, 'faithful-167':96, 'faithful-168':97,
-                  'faithful-169':98, 'faithful-170':98, 'faithful-171':99, 'faithful-172':100,
-                  'faithful-173':101, 'faithful-174':102, 'faithful-175':103, 'faithful-176':104,
-                  'faithful-177':105, 'faithful-178':106, 'faithful-179':107, 'faithful-180':108,
-                  'faithful-181':109, 'faithful-182':110, 'faithful-183':111, 'faithful-206':112,
-                  'faithful-207':113, 'faithful-208':114, 'faithful-209':115, 'faithful-210':116, 'faithful-211':117,
-                  'faithful-212':118, 'faithful-213':119, 'faithful-214':120, 'faithful-215':121,
-                  'faithful-216':122, 'faithful-217':123, 'faithful-218':124, 'faithful-219':125, 'faithful-220':126, 'faithful-221':127, 'faithful-222':128, 'faithful-223':129, 'faithful-224':130, 'faithful-225':131, 'faithful-226':132, 'faithful-227':133, 'faithful-228':134, 'faithful-229':135, 'faithful-230':136, 'faithful-231':137, 'faithful-232':138, 'faithful-233':139, 'faithful-234':140, 'faithful-235':141, 'faithful-236':142, 'faithful-237':143, 'faithful-238':144, 'faithful-239':145, 'faithful-240':146, 'faithful-241':147, 'faithful-242':148, 'faithful-243':149, 'faithful-244':150, 'faithful-245':151, 'faithful-246':152, 'faithful-247':153, 'faithful-248':154, 'faithful-249':155, 'faithful-250':156, 'faithful-251':157, 'faithful-252':158, 'faithful-253':159, 'faithful-254':160, 'faithful-255':161, 'faithful-256':162, 'faithful-257':163, 'faithful-258':164, 'faithful-259':165, 'faithful-260':166, 'faithful-261':167, 'faithful-262':168, 'faithful-263':169, 'faithful-264':170, 'faithful-265':171, 'faithful-266':172, 'faithful-267':173, 'faithful-268':174, 'faithful-269':175, 'faithful-270':176, 'faithful-271':177, 'faithful-272':178, 'faithful-273':179, 'faithful-274':180, 'faithful-275':181, 'faithful-276':182, 'faithful-277':183, 'faithful-278':184, 'faithful-279':185, 'faithful-280':186, 'faithful-281':187, 'faithful-282':188, 'faithful-283':189, 'faithful-284':190, 'faithful-285':191, 'faithful-286':192, 'faithful-287':193, 'faithful-288':194, 'faithful-289':195, 'faithful-290':196, 'faithful-291':197, 'faithful-292':198, 'faithful-293':199, 'faithful-294':200, 'faithful-295':201, 'faithful-296':202, 'faithful-297':203, 'faithful-298':204, 'faithful-299':205, 'faithful-300':206, 'faithful-301':207, 'faithful-302':208, 'faithful-303':209, 'faithful-304':210, 'faithful-305':211, 'faithful-306':212, 'faithful-307':213, 'faithful-308':214, 'faithful-309':215, 'faithful-310':216, 'faithful-311':217, 'faithful-312':218, 'faithful-313':219, 'faithful-314':220, 'faithful-315':221, 'faithful-318':224, 'faithful-319':225, 'faithful-320':226, 'faithful-321':227, 'faithful-322':228, 'faithful-323':229, 'faithful-324':230, 'faithful-329':235, 'faithful-328':234, 'faithful-327':233, 'faithful-326':232, 'faithful-325':231}
+# Archived planner ranges. Identity advances once per planner revision except
+# for releases that only changed readings, delivery, or other preparation.
+# Explicit endpoints preserve the historical gaps and the unknown-rule fallback.
+def _identity_history(first, last, identity, *, unchanged=()):
+    for rule in range(first, last + 1):
+        if rule != first and rule not in unchanged:
+            identity += 1
+        yield f'faithful-{rule}', identity
 
-RULE_REVISIONS['faithful-331'] = 236
-RULE_REVISIONS['faithful-332'] = 237
-RULE_REVISIONS['faithful-333'] = 238
-RULE_REVISIONS['faithful-334'] = 239
-RULE_REVISIONS['faithful-335'] = 240
-RULE_REVISIONS['faithful-336'] = 241
-RULE_REVISIONS['faithful-337'] = RULE_REVISIONS['faithful-336']
-RULE_REVISIONS['faithful-338'] = RULE_REVISIONS['faithful-337']
-RULE_REVISIONS['faithful-339'] = 242
-RULE_REVISIONS['faithful-340'] = 243
-RULE_REVISIONS['faithful-341'] = 244
-RULE_REVISIONS['faithful-342'] = 245
-RULE_REVISIONS['faithful-343'] = 246
-RULE_REVISIONS['faithful-344'] = 247
-RULE_REVISIONS['faithful-345'] = 247
-RULE_REVISIONS['faithful-346'] = 247
-RULE_REVISIONS['faithful-347'] = 247
-RULE_REVISIONS['faithful-348'] = 247
-RULE_REVISIONS['faithful-349'] = 247
-RULE_REVISIONS['faithful-350'] = 248
-RULE_REVISIONS['faithful-351'] = 249
-RULE_REVISIONS['faithful-352'] = 250
-RULE_REVISIONS['faithful-353'] = 251
-RULE_REVISIONS['faithful-354'] = 251
-RULE_REVISIONS['faithful-355'] = 252
-RULE_REVISIONS['faithful-356'] = 253
-RULE_REVISIONS['faithful-357'] = 254
-RULE_REVISIONS['faithful-358'] = 255
-RULE_REVISIONS['faithful-359'] = RULE_REVISIONS['faithful-358']
-RULE_REVISIONS['faithful-360'] = RULE_REVISIONS['faithful-359']
-RULE_REVISIONS['faithful-361'] = 256
-RULE_REVISIONS['faithful-362'] = RULE_REVISIONS['faithful-361']
-RULE_REVISIONS['faithful-363'] = 257
-RULE_REVISIONS['faithful-364'] = RULE_REVISIONS['faithful-363']
-RULE_REVISIONS['faithful-365'] = RULE_REVISIONS['faithful-364']
-RULE_REVISIONS['faithful-366'] = RULE_REVISIONS['faithful-365']
-RULE_REVISIONS['faithful-367'] = RULE_REVISIONS['faithful-366']
-RULE_REVISIONS['faithful-368'] = RULE_REVISIONS['faithful-367']
-RULE_REVISIONS['faithful-369'] = RULE_REVISIONS['faithful-368']
-RULE_REVISIONS['faithful-370'] = RULE_REVISIONS['faithful-369']
-RULE_REVISIONS['faithful-371'] = RULE_REVISIONS['faithful-370']
-RULE_REVISIONS['faithful-372'] = RULE_REVISIONS['faithful-371']
-RULE_REVISIONS['faithful-373'] = 258
-RULE_REVISIONS['faithful-374'] = 258
-RULE_REVISIONS['faithful-375'] = 259
-RULE_REVISIONS['faithful-376'] = 260
-RULE_REVISIONS['faithful-377'] = 261
-RULE_REVISIONS['faithful-378'] = 262
-RULE_REVISIONS['faithful-379'] = 263
-RULE_REVISIONS['faithful-380'] = 264
-RULE_REVISIONS['faithful-381'] = 265
-RULE_REVISIONS['faithful-382'] = 266
-RULE_REVISIONS['faithful-383'] = 267
-RULE_REVISIONS['faithful-384'] = 268
-RULE_REVISIONS['faithful-385'] = 269
-RULE_REVISIONS['faithful-386'] = 270
-RULE_REVISIONS['faithful-387'] = 271
-RULE_REVISIONS['faithful-388'] = 272
-RULE_REVISIONS['faithful-389'] = 273
-RULE_REVISIONS['faithful-390'] = 274
-RULE_REVISIONS['faithful-391'] = 275
-RULE_REVISIONS['faithful-392'] = 276
-RULE_REVISIONS['faithful-393'] = 277
-RULE_REVISIONS['faithful-394'] = 278
-RULE_REVISIONS['faithful-395'] = 279
-RULE_REVISIONS['faithful-396'] = 279
-RULE_REVISIONS['faithful-397'] = 280
-RULE_REVISIONS['faithful-398'] = 281
-RULE_REVISIONS['faithful-399'] = 282
-RULE_REVISIONS['faithful-400'] = 283
-RULE_REVISIONS['faithful-401'] = 284
-RULE_REVISIONS['faithful-402'] = 285
-RULE_REVISIONS['faithful-403'] = 286
-RULE_REVISIONS['faithful-404'] = 287
-RULE_REVISIONS['faithful-405'] = 288
-RULE_REVISIONS['faithful-406'] = 289
-RULE_REVISIONS['faithful-407'] = 290
-RULE_REVISIONS['faithful-408'] = 291
-RULE_REVISIONS['faithful-409'] = 292
-RULE_REVISIONS['faithful-410'] = 293
-RULE_REVISIONS['faithful-411'] = 294
-RULE_REVISIONS['faithful-412'] = 295
-RULE_REVISIONS['faithful-413'] = 296
-RULE_REVISIONS['faithful-414'] = 297
-RULE_REVISIONS['faithful-415'] = 298
-RULE_REVISIONS['faithful-416'] = 299
-RULE_REVISIONS['faithful-417'] = 300
-RULE_REVISIONS['faithful-418'] = 301
-RULE_REVISIONS['faithful-419'] = 302
-RULE_REVISIONS['faithful-420'] = 303
-RULE_REVISIONS['faithful-421'] = 304
-RULE_REVISIONS['faithful-422'] = 305
-RULE_REVISIONS['faithful-423'] = 306
-RULE_REVISIONS['faithful-424'] = 307
-RULE_REVISIONS['faithful-425'] = 308
-RULE_REVISIONS['faithful-426'] = 309
-RULE_REVISIONS['faithful-427'] = 310
-RULE_REVISIONS['faithful-428'] = 311
-RULE_REVISIONS['faithful-429'] = 312
-RULE_REVISIONS['faithful-430'] = 313
-RULE_REVISIONS['faithful-431'] = 314
-RULE_REVISIONS['faithful-432'] = 315
-RULE_REVISIONS['faithful-433'] = 316
-RULE_REVISIONS['faithful-434'] = 317
-RULE_REVISIONS['faithful-435'] = 318
-RULE_REVISIONS['faithful-436'] = 319
-RULE_REVISIONS['faithful-437'] = 320
-RULE_REVISIONS['faithful-438'] = 321
-RULE_REVISIONS['faithful-439'] = 322
-RULE_REVISIONS['faithful-440'] = 323
-RULE_REVISIONS['faithful-441'] = 324
-RULE_REVISIONS['faithful-442'] = 325
-RULE_REVISIONS['faithful-443'] = 326
-RULE_REVISIONS['faithful-444'] = 327
-RULE_REVISIONS['faithful-445'] = 328
-RULE_REVISIONS['faithful-446'] = 329
-RULE_REVISIONS['faithful-447'] = 330
-RULE_REVISIONS['faithful-448'] = 331
-RULE_REVISIONS['faithful-449'] = 332
-RULE_REVISIONS['faithful-450'] = 333
-RULE_REVISIONS['faithful-451'] = 334
-RULE_REVISIONS['faithful-452'] = 335
-RULE_REVISIONS['faithful-453'] = 336
-RULE_REVISIONS['faithful-454'] = 337
-RULE_REVISIONS['faithful-455'] = 338
-RULE_REVISIONS['faithful-456'] = 339
-RULE_REVISIONS['faithful-457'] = 340
-RULE_REVISIONS['faithful-458'] = 341
-RULE_REVISIONS['faithful-459'] = 342
-RULE_REVISIONS['faithful-460'] = 343
-RULE_REVISIONS['faithful-461'] = 344
-RULE_REVISIONS['faithful-462'] = 345
-RULE_REVISIONS['faithful-463'] = 346
-RULE_REVISIONS['faithful-464'] = 347
-RULE_REVISIONS['faithful-465'] = 348
-RULE_REVISIONS['faithful-466'] = 349
-RULE_REVISIONS['faithful-467'] = 350
-RULE_REVISIONS['faithful-468'] = 351
-RULE_REVISIONS['faithful-469'] = 352
-RULE_REVISIONS['faithful-470'] = 353
-RULE_REVISIONS['faithful-471'] = 354
-RULE_REVISIONS['faithful-472'] = 355
-RULE_REVISIONS['faithful-473'] = 356
-RULE_REVISIONS['faithful-474'] = 357
-RULE_REVISIONS['faithful-475'] = 358
-RULE_REVISIONS['faithful-476'] = 359
-RULE_REVISIONS['faithful-477'] = 360
-RULE_REVISIONS['faithful-478'] = 361
-RULE_REVISIONS['faithful-479'] = 362
-RULE_REVISIONS['faithful-480'] = 363
-RULE_REVISIONS['faithful-481'] = 364
-RULE_REVISIONS['faithful-482'] = 365
-RULE_REVISIONS['faithful-483'] = 366
-RULE_REVISIONS['faithful-484'] = 367
-RULE_REVISIONS['faithful-485'] = 368
-RULE_REVISIONS['faithful-486'] = 369
-RULE_REVISIONS['faithful-487'] = 370
-RULE_REVISIONS['faithful-488'] = 371
-RULE_REVISIONS['faithful-489'] = 372
-RULE_REVISIONS['faithful-490'] = 373
-RULE_REVISIONS['faithful-491'] = 374
-RULE_REVISIONS['faithful-492'] = 375
-RULE_REVISIONS['faithful-493'] = 376
-RULE_REVISIONS['faithful-494'] = 377
-RULE_REVISIONS['faithful-495'] = 378
-RULE_REVISIONS['faithful-496'] = 379
-RULE_REVISIONS['faithful-497'] = 380
-RULE_REVISIONS['faithful-498'] = 381
-RULE_REVISIONS['faithful-499'] = 382
-RULE_REVISIONS['faithful-500'] = 383
-RULE_REVISIONS['faithful-501'] = 384
-RULE_REVISIONS['faithful-502'] = 385
-RULE_REVISIONS['faithful-503'] = 386
-RULE_REVISIONS['faithful-504'] = 387
-RULE_REVISIONS['faithful-505'] = 388
-RULE_REVISIONS['faithful-506'] = 389
-RULE_REVISIONS['faithful-507'] = 390
-RULE_REVISIONS['faithful-508'] = 391
-RULE_REVISIONS['faithful-509'] = 392
-RULE_REVISIONS['faithful-510'] = 393
-RULE_REVISIONS['faithful-511'] = 394
-RULE_REVISIONS['faithful-512'] = 395
-RULE_REVISIONS['faithful-513'] = 396
-RULE_REVISIONS['faithful-514'] = 397
-RULE_REVISIONS['faithful-515'] = 398
-RULE_REVISIONS['faithful-516'] = 399
-RULE_REVISIONS['faithful-517'] = 400
-RULE_REVISIONS['faithful-518'] = 401
-RULE_REVISIONS['faithful-519'] = 402
-RULE_REVISIONS['faithful-520'] = 403
-RULE_REVISIONS['faithful-521'] = 404
-RULE_REVISIONS['faithful-522'] = 405
-RULE_REVISIONS['faithful-523'] = 406
-RULE_REVISIONS['faithful-524'] = 407
-RULE_REVISIONS['faithful-525'] = 408
-RULE_REVISIONS['faithful-526'] = 409
-RULE_REVISIONS['faithful-527'] = 410
-RULE_REVISIONS['faithful-528'] = 411
-RULE_REVISIONS['faithful-529'] = 412
-RULE_REVISIONS['faithful-530'] = 413
-RULE_REVISIONS['faithful-531'] = 414
-RULE_REVISIONS['faithful-532'] = 415
-RULE_REVISIONS['faithful-533'] = 416
-RULE_REVISIONS['faithful-534'] = 417
-RULE_REVISIONS['faithful-535'] = 418
-RULE_REVISIONS['faithful-536'] = 419
-RULE_REVISIONS['faithful-537'] = 420
-RULE_REVISIONS['faithful-538'] = 421
-RULE_REVISIONS['faithful-539'] = 422
-RULE_REVISIONS['faithful-540'] = 423
-RULE_REVISIONS['faithful-541'] = 424
-RULE_REVISIONS['faithful-542'] = 425
-RULE_REVISIONS['faithful-543'] = 426
-RULE_REVISIONS['faithful-544'] = 427
-RULE_REVISIONS['faithful-545'] = 428
-RULE_REVISIONS['faithful-546'] = 429
-RULE_REVISIONS['faithful-547'] = 430
-RULE_REVISIONS['faithful-548'] = 430
-RULE_REVISIONS['faithful-549'] = 431
-RULE_REVISIONS['faithful-550'] = 432
-RULE_REVISIONS['faithful-551'] = 433
-RULE_REVISIONS['faithful-552'] = 434
-RULE_REVISIONS['faithful-553'] = 435
-RULE_REVISIONS['faithful-554'] = 436
-RULE_REVISIONS['faithful-555'] = 437
-RULE_REVISIONS['faithful-556'] = 438
-RULE_REVISIONS['faithful-557'] = 439
-RULE_REVISIONS['faithful-558'] = RULE_REVISIONS['faithful-557']
-RULE_REVISIONS['faithful-559'] = 440
-RULE_REVISIONS['faithful-560'] = 441
-RULE_REVISIONS['faithful-561'] = RULE_REVISIONS['faithful-560']
-RULE_REVISIONS['faithful-562'] = RULE_REVISIONS['faithful-561']
-RULE_REVISIONS['faithful-563'] = 442
-RULE_REVISIONS['faithful-564'] = RULE_REVISIONS['faithful-563']
-RULE_REVISIONS['faithful-565'] = RULE_REVISIONS['faithful-564']
-RULE_REVISIONS['faithful-566'] = RULE_REVISIONS['faithful-565']
-RULE_REVISIONS['faithful-567'] = 443
-RULE_REVISIONS['faithful-568'] = 444
-RULE_REVISIONS['faithful-569'] = RULE_REVISIONS['faithful-568']
-RULE_REVISIONS['faithful-570'] = RULE_REVISIONS['faithful-569']
-RULE_REVISIONS['faithful-571'] = RULE_REVISIONS['faithful-570']
-RULE_REVISIONS['faithful-572'] = RULE_REVISIONS['faithful-571']
-RULE_REVISIONS['faithful-573'] = RULE_REVISIONS['faithful-572']
-RULE_REVISIONS['faithful-574'] = 445
-RULE_REVISIONS['faithful-575'] = 446
+
+RULE_REVISIONS = dict([
+    *_identity_history(40, 183, 2, unchanged=(
+        42, 44, 46, 48, 51, 52, 55, 59, 60, 61, 62, 63, 82, 104, 105, 106,
+        112, 119, 120, 125, 130, 131, 133, 134, 142, 143, 148, 153, 154,
+        163, 164, 165, 166, 170,
+    )),
+    *_identity_history(206, 315, 112),
+    *_identity_history(318, 329, 224),
+    *_identity_history(331, 575, 236, unchanged=(
+        337, 338, 345, 346, 347, 348, 349, 354, 359, 360, 362, 364, 365,
+        366, 367, 368, 369, 370, 371, 372, 374, 396, 548, 558, 561, 562,
+        564, 565, 566, 569, 570, 571, 572, 573,
+    )),
+])
+
 
 KINSHIP_PRESENTATION = {
     **dict.fromkeys(('mother','mama','mamma','mom','mum','grandmother','grandma','aunt','sister',
