@@ -25,6 +25,10 @@ A new synonym belongs in an already characterized grammar. A missing referent be
 
 The consolidation removes duplicated traversal and registration implementations. It retains specialized source predicates whose different participants, directions or exceptions have not been shown equivalent. A module marked for qualification is not permission to delete it.
 
+The exchange proofs in `dialogue_explanations` share one ordered catalogue across source discovery and saved-analysis replay. Group source fragments once per pass and keep each proof lazy. Saved analysis releases newly verified speakers after each rule, so the next rule can use them as witnesses. The caller still checks its own authority to change a speaker.
+
+Keep reporting and continuation feature gates in their grammar. The planner supplies the saved identity revision and any source context the matcher needs. Both passes of the quotation scanner reuse the same boundary options. The archived identity mapping lists its supported revision ranges and the releases in each range that kept the previous identity revision.
+
 Before retiring a semantic producer, disable it and demonstrate that its replacement preserves the positive witness, a renamed/rescoped transfer, a participant swap and the nearest false positive. Compare full fragments, ordered proofs, exclusions, reporting prose and projected utterances, then run normal saved-job operations. Matching a final speaker label alone is insufficient. Historical rule entry points remain where saved jobs still recompute them.
 
 ## Reported names are observations

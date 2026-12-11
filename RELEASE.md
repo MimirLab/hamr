@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev187 — Shared source attribution
+# hamr 0.4.9.dev188 — Simpler attribution replay
+
+Source discovery and saved-analysis replay now share one ordered exchange catalogue and one paragraph grouping pass for 30 rules. They retain their own checks for which evidence may change a speaker. Reporting and continuation rules select their features from the saved identity revision. The quotation scanner uses the same settings when it retries an orphaned apostrophe.
+
+The follow-up removes 545 net lines of production code from dev187. It retains the 511 historical identity mappings and the existing planner revision.
+
+## Previous update — Shared source attribution
 
 Full Cast shares ordered quotation traversal, reporting matchers, unique-name resolution and versioned handoff registration. The shared dispatcher replaces 77 repeated registration branches while retaining lazy proof evaluation, source scopes, evidence barriers and historical rule behavior. Both mechanical consolidations passed exact cast-manifest and utterance comparisons across 3,459 plans. Specialized source rules remain where their distinct guards have not been shown redundant; the [attribution maintenance guide](docs/ATTRIBUTION.md) records where future repairs belong and how to qualify retirement.
 
