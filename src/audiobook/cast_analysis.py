@@ -2310,7 +2310,8 @@ class Passages:
         if re.fullmatch(r"[^,]+,\s*(?:sir|madam|miss|ma['’]am)[.!?…]?\s*",line,re.I):
             return set()
         listener = addressed_role(line,names,greeting=True,
-                                  leading_greeting=self.analysis.discovery['identity_revision']>=46)
+                                  leading_greeting=self.analysis.discovery['identity_revision']>=46,
+                                  interior_commands=self.analysis.discovery['identity_revision']>=447)
         return {listener} if listener else set()
 
     def request(self,batch,padding,context,*,bounds=None):

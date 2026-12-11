@@ -19,7 +19,7 @@ A new synonym belongs in an already characterized grammar. A missing referent be
 
 ## Shared ordered traversal and admission
 
-`SourceSequence.match_rows` runs ordered detectors for the exact quotation count. The common name resolver requires one role instead of choosing the first surname match. Reporting matchers are shared while their callers retain their distinct grammatical meanings.
+`SourceSequence.paragraphs` supplies eligible source paragraphs in order for the requested quotation counts. `match_rows` and individual detectors use the same iterator. It remains lazy so a later paragraph sees ownership already accepted by the handoff pass. The common name resolver requires one role instead of choosing the first surname match. Reporting matchers are shared while their callers retain their distinct grammatical meanings.
 
 `SourceRoute` and `combine_handoffs` describe ordinary versioned registrations in the existing handoff pass. Their order is intentional and is not a revision sort. Prepending affects consumption order; it does not reverse factory construction order. Providers remain lazy because earlier accepted handoffs can change the ownership inspected by a later proof. Title, parent and descriptor evidence barriers remain explicit at the caller. Do not eagerly materialize the entire provider list or move those barriers across a registration group.
 
@@ -31,6 +31,12 @@ Keep reporting and continuation feature gates in their grammar. The planner supp
 
 Before retiring a semantic producer, disable it and demonstrate that its replacement preserves the positive witness, a renamed/rescoped transfer, a participant swap and the nearest false positive. Compare full fragments, ordered proofs, exclusions, reporting prose and projected utterances, then run normal saved-job operations. Matching a final speaker label alone is insufficient. Historical rule entry points remain where saved jobs still recompute them.
 
+## Saved jobs and rule retirement
+
+Playback and occurrence-only retakes can often use a saved plan. Edits to pronunciation, source, chapter selection or cast policy may replan using the saved rule revision. Reimport first rebinds occurrence data against the new source. Keep those replay paths callable while archived callers still depend on them.
+
+Qualify any migration on a private copy through ordinary repair and reimport. Compare edition and visible source hashes, ordered quotation and report ranges, owner IDs and aliases, exclusions, proofs and explicit user decisions. Check selected takes by exact occurrence, reference, request and seed. Reuse a saved binding only where its source and request still match. Changed or ambiguous ranges need ordinary reviewed rebase or the saved-rule replay. Record any opt-in rules upgrade as a new revision so the old plan can still be replayed.
+
 ## Reported names are observations
 
 New identity revision 446 can retain a witnessed statement such as “My friends call me Kit” in `naming_observations`. It records the claimant, subject/owner, spelling, scene, edition, exact source bounds and witness hashes. Repetition by the same claimant remains provisional. An independent narrator assertion can strengthen a same-scene candidate; it still does not silently merge roles, select a voice, infer a surname or add a global alias.
@@ -40,6 +46,8 @@ Negations, another person's name, nested quotations and conflicting speakers mus
 ## Revisions and qualification
 
 Reading revision 573 covers an attached exact repeated bid such as `340—340`; its spoken projection contains both occurrences. Numeric ranges, changed values and uncertain/manual readings retain their own policy. Revision 574 resolves the narrowly characterized `blustered` and `stammered` tags against the completed scoped cast. A unique person may own the line; competing full names leave the literal subject and candidates unresolved. Revision 575 adds the reported-name observation contract. Already shipped revision 572 retains identity revision 444 and its earlier reading.
+
+Revision 576 shares command vocatives that end before another sentence with the existing managed proposal and verification requests. A unique printed name is recipient evidence and a contradictory name leaves the evidence ambiguous. An unwitnessed model vote for the recipient cannot establish the speaker.
 
 Mechanical changes require exact full-manifest and utterance parity independently of intended behavior changes. Software tests establish routing and recovery, not acting quality. The private eight-novel qualification preserved every old owner and continuous word stream, recovered one directly reported speaker and retained one ambiguous tag without selecting a voice.
 

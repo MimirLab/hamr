@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev188 — Simpler attribution replay
+# hamr 0.4.9.dev189 — Shared speaker evidence traversal
+
+Full Cast's evidence producers share one lazy paragraph traversal. It checks quotation count, source eligibility and scene ownership through the existing parser. Source witnesses retain their order and saved rules retain their original registrations.
+
+Faithful revision 576 gives the managed speaker pass a printed recipient cue in commands such as “Hold the rope, Ada! It’s slipping.” A conflicting recipient stays unresolved. A reporting witness still takes precedence.
+
+## Previous update — Simpler attribution replay
 
 Source discovery and saved-analysis replay now share one ordered exchange catalogue and one paragraph grouping pass for 30 rules. They retain their own checks for which evidence may change a speaker. Reporting and continuation rules select their features from the saved identity revision. The quotation scanner uses the same settings when it retries an orphaned apostrophe.
 

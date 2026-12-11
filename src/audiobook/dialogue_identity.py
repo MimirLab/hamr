@@ -26,7 +26,7 @@ RULE_REVISIONS = dict([
     )),
     *_identity_history(206, 315, 112),
     *_identity_history(318, 329, 224),
-    *_identity_history(331, 575, 236, unchanged=(
+    *_identity_history(331, 576, 236, unchanged=(
         337, 338, 345, 346, 347, 348, 349, 354, 359, 360, 362, 364, 365,
         366, 367, 368, 369, 370, 371, 372, 374, 396, 548, 558, 561, 562,
         564, 565, 566, 569, 570, 571, 572, 573,
@@ -278,14 +278,19 @@ def source_at(locations, offsets, start, end):
     return None
 
 
-def address(line, *, greeting=False, leading_greeting=False):
+def address(line, *, greeting=False, leading_greeting=False, command=None):
     """Read a printed vocative and identify its offset in the quote interior."""
     candidates = []
     opening = re.match(r"\s*(?:(?i:my dear|listen|look|well|oh)\s*,?\s+)?([^,!?;:]+?),",line)
-    closing = re.search(r",\s*((?:(?i:my dear)\s+)?[^,;:!?]+)[.!?]?\s*$",line.rstrip().removesuffix(','))
+    end_address = re.compile(r",\s*((?:(?i:my dear)\s+)?[^,;:!?]+)[.!?]?\s*$")
+    closing = end_address.search(line.rstrip().removesuffix(','))
     middle = re.finditer(r",\s*([^,!?;:]+?),\s*(?=[^.!?;]*(?:\byou\b|\byour\b))",line)
     greeted = GREETING_ADDRESSEE.match(line) if leading_greeting else None
-    for match in (greeted or opening,closing,*middle):
+    command_addresses = (() if command is None else
+                         (end_address.search(line,clause.start(),clause.end())
+                          for clause in re.finditer(r'[^!?]+[!?](?=\s+\S)',line)
+                          if command.match(clause[0].lstrip())))
+    for match in (greeted or opening,closing,*middle,*command_addresses):
         if match:
             raw = match[1].strip()
             if greeting and match is opening and raw.casefold() in ('hello','hi','good morning','good evening'):

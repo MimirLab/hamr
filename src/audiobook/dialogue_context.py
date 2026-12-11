@@ -217,9 +217,10 @@ def named_roles(roles, scene):
     return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
 
 
-def addressed_role(line, names, *, greeting=False, leading_greeting=False):
+def addressed_role(line, names, *, greeting=False, leading_greeting=False, interior_commands=False):
     """Resolve a printed form when the complete or titled name has one owner."""
-    if not (named:=address(line,greeting=greeting,leading_greeting=leading_greeting)):
+    if not (named:=address(line,greeting=greeting,leading_greeting=leading_greeting,
+                           command=COMMAND if interior_commands else None)):
         return None
     return unique_named_role(named[0],names)
 

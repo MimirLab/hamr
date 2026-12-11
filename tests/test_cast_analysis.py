@@ -256,6 +256,43 @@ def test_short_polite_name_answer_does_not_mark_the_speaker_as_addressee(tmp_pat
     assert not passages.addressees(answer)
 
 
+@pytest.mark.parametrize(('quote','historical','current'),[
+    ('“Hold the rope, Ada! It’s slipping.”',None,'Ada'),
+    ('“Take the parcel, Ben! Watch the steps.”',None,'Ben'),
+    ('“We invited Elsie, Ada! We invited the twins too.”',None,None),
+    ('“Hold the rope, Ada! Take the parcel, Ben!”','Ben',None),
+])
+def test_command_vocative_precedes_another_sentence(tmp_path,quote,historical,current):
+    from audiobook.cast_attribution import identify
+    from audiobook.dialogue_identity import for_rules
+    from audiobook.full_cast import Analysis
+    from audiobook.planner import RULES
+
+    source = tmp_path/'commands.txt'
+    source.write_text('“My hands are full,” said Ada.\n\n“Mine too,” said Ben.\n\n'
+                      f'“I’ll take the bags,” said Elsie.\n\n{quote}',encoding='utf-8')
+    doc = inspect_source(source)
+    for rules in ('faithful-575',RULES):
+        analysis = Analysis(doc,{},identity_revision=for_rules(rules))
+        passages = cast_analysis.Passages(analysis)
+        target, = [row for row in cast_analysis.targets(analysis)
+                   if passages.text[slice(*passages.range(row))]==quote]
+        expected = current if rules==RULES else historical
+        label = expected or 'Ada'
+        owner = next(role for role,row in analysis.roles.items() if row['label']==label)
+        assert passages.addressees(target)==({owner} if expected else set())
+
+        class UnwitnessedAnswer:
+            def decide(self,messages,schema,budget):
+                request = json.loads(messages[1]['content'])
+                slot, = [slot for slot,row in request['roles'].items() if row['name']==label]
+                assert request.get('addressed_person')==({'q1':slot} if expected else None)
+                return {'q1':{'speaker':slot,'witness':'none'}},{}
+
+        review,_ = identify(UnwitnessedAnswer(),passages,[(target,owner)],4096)
+        assert (review[target['id']].get('reason')=='speaker_is_addressee')==bool(expected)
+
+
 @pytest.mark.parametrize('quote',[
     '“Morning, Mrs Gildea ... a heavy mail for you!”',
     '“Good afternoon, Mrs. Gildea… a letter for you.”',
