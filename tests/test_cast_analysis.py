@@ -4983,7 +4983,7 @@ def test_commissioned_report_resumes_after_the_chairs_brief_approval(case):
 @pytest.mark.parametrize('case', ['linked', 'same_name_new_paragraph', 'different_pronoun', 'different_pause'])
 def test_named_reporter_resumes_after_their_pause_without_model_choices(case):
     from audiobook.core import Block, Document
-    from audiobook.dialogue_explanations import witnessed_named_report_after_pause
+    from audiobook.dialogue_explanations import group_fragments, witnessed_named_report_after_pause
     from audiobook.full_cast import Analysis
 
     pronoun = 'she' if case=='different_pronoun' else 'he'
@@ -5005,7 +5005,7 @@ def test_named_reporter_resumes_after_their_pause_without_model_choices(case):
         if quote['parts'][0]['block']=='first':
             quote.update(speaker='hale',basis='explicit_reporting_clause')
     matches = list(witnessed_named_report_after_pause(
-        fragments,analysis.roles,analysis.document.blocks,analysis.block_order,lambda quote:quote['speaker']))
+        group_fragments(fragments),analysis.roles,analysis.document.blocks,analysis.block_order,lambda quote:quote['speaker']))
     if case in ('linked','same_name_new_paragraph'):
         assignments,proof = matches[0]
         (quote,owner), = assignments

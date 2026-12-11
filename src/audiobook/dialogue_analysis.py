@@ -487,50 +487,13 @@ def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=
     return re.compile(rf'(?:{"|".join(siblings)})(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
 
 
-def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, recover_orphan_apostrophes=False,
-               mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
-               narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
-               gesture_report=None, named_cutoff_beats=False, supplemental_mixed_reports=False,
-               vocal_effort_reports=False,sibling_report=None,paragraph_cutoff_restarts=False,
-               mixed_elision_closers=False,anonymous_replies=False,mixed_single_siblings=False,
-               adverbial_cutoff_restarts=False,postposed_outcries=False,altered_voice_reports=False,
-               possessive_voice_beats=False,orphaned_double_marks=False,elided_until=False,
-               corroborated_double_closers=False,reaction_double_closers=False,structured_mixed_quotes=False,
-               interrupted_mixed_speech=False, malformed_speech_boundaries=False, interrupted_exclamations=False,
-               mixed_quote_bridges=False, causal_elisions=False, audible_quote_asides=False,
-               curly_reported_restart=False, live_speech=False, office_replies=False, witnessed_restarts=False,
-               silent_restarts=False, vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
-               printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
-               postposed_delivery=False, spluttered_questions=False):
+def quotations(text, *, recover_orphan_apostrophes=False, causal_elisions=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
-    scan = scan_quotations(text,elided_recipients,repeated_nested_closer,mixed_top_level=mixed_top_level,
-                           interrupted_quote_beats=interrupted_quote_beats,postposed_mixed_reports=postposed_mixed_reports,
-                           narrated_quote_restarts=narrated_quote_restarts,
-                           adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
-                           gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
-                           supplemental_mixed_reports=supplemental_mixed_reports,
-                           vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
-                           paragraph_cutoff_restarts=paragraph_cutoff_restarts,
-                           mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
-                           mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
-                           postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
-                           possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                           elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
-                           reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
-                           interrupted_mixed_speech=interrupted_mixed_speech,
-                           malformed_speech_boundaries=malformed_speech_boundaries,
-                           interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
-                           audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                           live_speech=live_speech,office_replies=office_replies,
-                           witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                           vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                           scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                           discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
-                           postposed_delivery=postposed_delivery,spluttered_questions=spluttered_questions)
+    scan = scan_quotations(text, **boundary_rules)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -545,30 +508,7 @@ def quotations(text, *, elided_recipients=False, repeated_nested_closer=False, r
         return scan
     # A straight apostrophe at the start of 'tis can be a printed quote.
     # Only revisit openings that never acquired a closing mark.
-    recovered = scan_quotations(text,elided_recipients,repeated_nested_closer,contractions,
-                                mixed_top_level=mixed_top_level,interrupted_quote_beats=interrupted_quote_beats,
-                                postposed_mixed_reports=postposed_mixed_reports,narrated_quote_restarts=narrated_quote_restarts,
-                                adverbial_mixed_reports=adverbial_mixed_reports, split_report=split_report,
-                                gesture_report=gesture_report,named_cutoff_beats=named_cutoff_beats,
-                                supplemental_mixed_reports=supplemental_mixed_reports,
-                                vocal_effort_reports=vocal_effort_reports,sibling_report=sibling_report,
-                                paragraph_cutoff_restarts=paragraph_cutoff_restarts,
-                                mixed_elision_closers=mixed_elision_closers,anonymous_replies=anonymous_replies,
-                                mixed_single_siblings=mixed_single_siblings,adverbial_cutoff_restarts=adverbial_cutoff_restarts,
-                                postposed_outcries=postposed_outcries,altered_voice_reports=altered_voice_reports,
-                                possessive_voice_beats=possessive_voice_beats,orphaned_double_marks=orphaned_double_marks,
-                                elided_until=elided_until,corroborated_double_closers=corroborated_double_closers,
-                                reaction_double_closers=reaction_double_closers,structured_mixed_quotes=structured_mixed_quotes,
-                                interrupted_mixed_speech=interrupted_mixed_speech,
-                                malformed_speech_boundaries=malformed_speech_boundaries,
-                                interrupted_exclamations=interrupted_exclamations,mixed_quote_bridges=mixed_quote_bridges,
-                                audible_quote_asides=audible_quote_asides,curly_reported_restart=curly_reported_restart,
-                                live_speech=live_speech,office_replies=office_replies,
-                                witnessed_restarts=witnessed_restarts,silent_restarts=silent_restarts,
-                                vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
-                                scene_cutoffs=scene_cutoffs,printed_quote_boundaries=printed_quote_boundaries,
-                                discussion_restarts=discussion_restarts,quiz_replies=quiz_replies,news_replies=news_replies,
-                                postposed_delivery=postposed_delivery,spluttered_questions=spluttered_questions)
+    recovered = scan_quotations(text, lexical_openings=contractions, **boundary_rules)
     closed = {quote.start for quote in scan.quotations}
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
@@ -864,7 +804,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
     return narrated_quote_restarts and INLINE_CUTOFF_REACTION.match(text,position+1) is not None
 
 
-def scan_quotations(text, elided_recipients, repeated_nested_closer, lexical_openings=(), *,
+def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repeated_nested_closer=False,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
@@ -1521,35 +1461,35 @@ def continued_vocal_delivery(text, quote, prefix, outer, index, found):
             'introduced_subject':(name,report['mention_start'],report['mention_end'],anchor.start)}
 
 
-def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
-                    quoted_onset=False, exclaimed=False, spoken_forms=False, reporting_cues=False,
-                    extended_reporting=False, vocal_manners=False, voice_sources=False,
-                    named_onsets=False, standalone_report=False, reporting_names=False, kinship_reports=False,
-                    named_relatives=False, interjection_reports=False, complete_reporting=False,
-                    reported_turn_onset=False, named_speech_opening=False, continued_turn_reports=False,
-                    comparative_reporting_manner=False, native_report_wraps=(), extended_neuter=False,
-                    attached_speech_verbs=False, fronted_report=False, voice_origins=False,
-                    coordinated_voice_origins=False, leading_reporting_manner=False,
-                    wrapped_leading_manner=False, native_label_wraps=(), descriptive_onsets=False,
-                    pronoun_resumptions=False, keep_reporting_subject=None, rejoinder_reports=False,
-                    wrapped_pronoun_reports=False, vocal_outcry_reports=False, titled_epithets=False,
-                    native_title_wraps=(), wrapped_preposed_reports=False, inline_title_wraps=False,
-                    action_reports=False, interposed_reports=False, repeated_word_reports=False,
-                    named_speech_cues=False, split_vocal_reports=False, introduced_speakers=False, addressed_reports=False,
-                    addressed_assurances=False,
-                    announcements=False, revealed_speakers=False, strained_reports=False, croaked_reports=False,
-                    hesitant_questions=False,grumbled_reports=False,vocal_effort_reports=False,
-                    deliberative_questions=False,derisive_reports=False,effortful_completion=False,
-                    interposed_comparatives=False,clarification_reports=False,possessive_voice_beats=False,
-                    named_insistence=False,addressed_resumption=False,delivery_asides=False,named_spat=False,
-                    named_drawled=False, visual_speaker_reveals=False, rumbled_reports=False,
-                    coordinated_reporting_subjects=False, affective_reporting_manner=False,
-                    named_outcry_reports=False, apostrophized_reports=False, relative_object_reports=False,
-                    named_purred_reports=False, responsive_delivery=False, narrated_vocal_leads=False,
-                    named_question_leads=False, adjacent_named_reports=False, results_announcements=False,
-                    direct_vocal_witnesses=False, final_adjunct_reports=False, prepared_self_introductions=False,
-                    passive_speaker_introductions=False, isolated_vocal_tags=None):
+def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, revision=1,
+                    native_report_wraps=(), native_label_wraps=(), native_title_wraps=(),
+                    keep_reporting_subject=None, isolated_vocal_tags=None):
     """Link a quote to an adjacent authored reporting mention, outside quotes."""
+    spoken_forms = revision >= 5
+    reporting_cues = revision >= 7
+    extended_reporting = revision >= 9
+    voice_sources = revision >= 13
+    named_onsets = revision >= 21
+    standalone_report = revision >= 25
+    reporting_names = revision >= 26
+    kinship_reports = revision >= 36
+    named_relatives = revision >= 37
+    named_speech_opening = revision >= 44
+    continued_turn_reports = revision >= 50
+    extended_neuter = revision >= 57
+    voice_origins = revision >= 64
+    leading_reporting_manner = revision >= 69
+    descriptive_onsets = revision >= 78
+    rejoinder_reports = revision >= 89
+    action_reports = revision >= 107
+    named_speech_cues = revision >= 117
+    introduced_speakers = revision >= 127
+    possessive_voice_beats = revision >= 188
+    delivery_asides = revision >= 199
+    narrated_vocal_leads = revision >= 296
+    results_announcements = revision >= 334
+    direct_vocal_witnesses = revision >= 339
+
     from .dialogue_context import OTHER_SUBJECT, REPORTING_HANDOFF, account_aside
     from .dialogue_titles import fold_title_wraps
     if results_announcements:
@@ -1568,7 +1508,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                                      r'(?=[ \t]*[,.;:!?—–]|\s*$)')
     speaker = r'(?P<actor>'+actor_pattern+r')'
     relative_object = None
-    if relative_object_reports:
+    if revision >= 262:
         from .performance import ROLE_DETERMINER, ROLE_WORD
 
         relative_object = re.compile(
@@ -1579,11 +1519,11 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     aux = r'(?:(?:had|has|have)\s+)?'
     continuous = r'(?:was|were|is|are)\s+(?:saying|asking|replying|answering|responding)'
     extra = r'cried|spoke|questioned|mused|responded|explained|broke in'
-    if exclaimed:
+    if revision >= 3:
         extra += '|exclaimed'
     if reporting_cues:
         extra += '|hissed'
-    if interposed_reports:
+    if revision >= 108:
         extra += '|interposed'
     first_person_onset = re.compile(r'\s*,?\s*(?P<actor>I)\s+(?P<verb>began)(?=\s*(?:[,;.!?—–]|$))')
     verb = rf'(?P<verb>{continuous}|{cue_pattern}|{extra})(?!\w)'
@@ -1597,15 +1537,15 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
     split_vocal = re.compile(
         rf'[ \t]+{speaker}[ \t]+(?P<verb>snarled|growled|barked|huffed|snapped)(?=[.,][ \t]*$)')
     before = re.compile(rf'(?<!\w){forward}\s*[:,]\s*$')
-    wrapped_before = (re.compile(before.pattern.replace(r'\ ',r'\s+')) if wrapped_preposed_reports else None)
+    wrapped_before = re.compile(before.pattern.replace(r'\ ',r'\s+')) if revision >= 101 else None
     before_inverted = re.compile(rf'(?<!\w){reverse}\s*[:,]\s*$')
-    repeated_words = re.compile(REPEATED_WORD_REPORT.pattern+r'$') if repeated_word_reports else None
+    repeated_words = re.compile(REPEATED_WORD_REPORT.pattern+r'$') if revision >= 109 else None
     # The named subject can reach a speech verb through a relative clause,
     # as in “by Lydia, who, flying to her, cried in a half whisper”.
     relative = r',\s+who(?:,\s+[^,.!?;:\r\n]{1,160},)?\s+'
     manner = r'(?:\s+in\s+(?:a|an)\s+(?:[a-z]+[ -]){0,3}(?:voice|tone|whisper))?'
     before_relative = re.compile(rf'(?<!\w){speaker}{relative}{aux}{verb}{adverb}{manner}\s*[:,]\s*$')
-    turn_onset = re.compile(rf'\b(?i:whereupon)\s+{speaker}\s+(?P<verb>spoke)\.\s*$') if reported_turn_onset else None
+    turn_onset = re.compile(rf'\b(?i:whereupon)\s+{speaker}\s+(?P<verb>spoke)\.\s*$') if revision >= 43 else None
     if named_speech_opening:
         opens_turn = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>spoke)(?:\s+again)?\s*:\s*$')
         rises_to_speak = re.compile(rf'(?<!\w){speaker}\s+(?P<verb>rose to say)'
@@ -1643,9 +1583,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         went_on = re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>went[ \t]+on){adverb}{boundary}')
     complete_tags = []
     closing = r'(?=[ \t]*[.!?;:]|\s*$)'
-    if interjection_reports:
+    if revision >= 40:
         complete_tags.append(re.compile(rf'\s*,?\s*{speaker}\s+(?P<verb>put in){closing}'))
-    if complete_reporting:
+    if revision >= 41:
         cue = r'(?P<verb>demanded|intimated)'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
@@ -1653,33 +1593,33 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         cue = r'(?P<verb>promised|vowed)'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
-    if addressed_reports:
+    if revision >= 130:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>told)[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[,.;!?…]|$)'))
-    if addressed_assurances:
+    if revision >= 325:
         name = rf'(?P<actor>{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
         complete_tags.append(re.compile(rf'[ \t]+{name}[ \t]+(?P<verb>assured|informed)[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*\.)'))
-    if addressed_resumption:
+    if revision >= 197:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}[ \t]+(?P<verb>said)[ \t]+to[ \t]+'
                                         rf'{REPORT_RECEIVER}(?=[ \t]*[.!?]|$)'))
-    if announcements:
+    if revision >= 131:
         cue = r'(?P<verb>announced)'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}(?=[ \t]*[,.;!?]|$)')
                              for tag in (rf'{speaker}[ \t]+{cue}',rf'{cue}[ \t]+{speaker}'))
-    if strained_reports:
-        extra = '|croaked' if croaked_reports else ''
+    if revision >= 137:
+        extra = '|croaked' if revision >= 140 else ''
         cue = rf'(?P<verb>gritted[ \t]+out|growled|snarled{extra})'
         subject = rf'(?P<actor>he|she|they|I|we|{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
         complete_tags.extend(re.compile(rf'[ \t]+{tag}{adverb}{closing}')
                              for tag in (rf'{subject}[ \t]+{cue}',rf'{cue}[ \t]+{subject}'))
-    if grumbled_reports:
+    if revision >= 145:
         complete_tags.append(GRUMBLED_REPORT)
-    if vocal_effort_reports:
+    if revision >= 146:
         complete_tags.extend(VOCAL_EFFORT_REPORTS)
-    if clarification_reports:
+    if revision >= 167:
         complete_tags.append(re.compile(rf'[ \t]+{speaker}\s+(?P<verb>clarified){adverb}{closing}'))
-    if vocal_outcry_reports:
+    if revision >= 98:
         cue = r'(?P<verb>screamed)\b'
         complete_tags.extend(re.compile(rf'\s*,?\s*{tag}{adverb}{closing}')
                              for tag in (rf'{speaker}\s+{cue}',rf'{cue}\s+{speaker}'))
@@ -1688,7 +1628,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         manner_boundary = r'(?=[ \t]*(?:[,.;!?…:—–]|(?:from|through|over)\b|$))'
         manner_inversion = re.compile(rf'\s*,?\s*(?P<manner>[a-z]+ly)[ \t]+'
                                       rf'{manner_verb}[ \t]+{speaker}{manner_boundary}')
-    if attached_speech_verbs:
+    if revision >= 59:
         complete_tags.append(re.compile(
             rf'\s*,?\s*{speaker}\s+(?P<verb>admitted|hazarded|boomed){adverb}'
             r'(?=[ \t]*[,.;:!?—–]|\s*$)'))
@@ -1723,7 +1663,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         origin_verb = r'(?P<verb>said|cried|asked|replied|answered|called|shouted|whispered|murmured|hissed|exclaimed)'
         origin_end = r'(?=\s*(?:[,.!?;:—–]|(?:to|from|through|over|who|whom|whose)\b|$))'
         voice_modifier = r'(?:[a-z-]+,?\s+){0,3}'
-        if coordinated_voice_origins:
+        if revision >= 65:
             # Keep a single modified noun. A comma can instead separate an
             # already printed speaker from an adjoining manner of speech.
             coordinated = r'[a-z-]+\s+(?:and|but)\s+(?:rather|very|quite|almost|slightly|still)\s+[a-z-]+\s+'
@@ -1748,13 +1688,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         prefix = paragraphs[-1]
         suffix = text[quote.end:following].split('\n\n',1)[0]
         seam = quote.end+len(suffix)
-        if inline_title_wraps:
+        if revision >= 105:
             prefix,suffix = fold_title_wraps(prefix),fold_title_wraps(suffix)
         if seam in native_label_wraps and seam<following and re.fullmatch(
                 r'\s*(?:said|asked|replied|answered) the',suffix):
             # Spaces retain the two source offsets across the checked PDF wrap.
             suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
-        if (wrapped_pronoun_reports and seam in native_report_wraps and not suffix.strip()
+        if (revision >= 92 and seam in native_report_wraps and not suffix.strip()
                 and text[quote.end-2:quote.end-1]==','):
             continuation = text[seam+2:following].split('\n\n',1)[0]
             if re.fullmatch(r'\s*(?:(?:he|she)\s+(?:said|added|continued)|(?:said|added|continued)\s+(?:he|she))'
@@ -1762,7 +1702,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 suffix += '  '+continuation
         prefix_match = before.search(prefix) or (repeated_words and repeated_words.search(prefix))
         prefix_match = prefix_match or before_inverted.search(prefix) or before_relative.search(prefix)
-        if (prefix_match is None and prepared_self_introductions and not (quote.continued_at or quote.missing_opening)
+        if (prefix_match is None and (revision >= 416) and not (quote.continued_at or quote.missing_opening)
                 and (lead:=NAMED_INTRODUCTION_PREPARATION.fullmatch(prefix))
                 and (name:=PREPARED_SELF_INTRODUCTION.match(text,quote.content_start,quote.end-1))
                 and lead['actor'] in (name['given'],f"{name['given']} {name['surname']}")):
@@ -1783,13 +1723,13 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             candidate = interjection.fullmatch(prefix)
             if candidate and person_name(candidate['actor']):
                 prefix_match = candidate
-        if (prefix_match is None and hesitant_questions and not quote.continued_at
+        if (prefix_match is None and (revision >= 143) and not quote.continued_at
                 and '?' in text[quote.end-3:quote.end-1]
                 and (candidate:=HESITANT_QUESTION.fullmatch(prefix)) and person_name(candidate['actor'])
                 and not OTHER_SUBJECT.search(prefix,candidate.end('verb'))
                 and not REPORTING_HANDOFF.search(prefix,candidate.end('verb'))):
             prefix_match = candidate
-        if (prefix_match is None and deliberative_questions and not quote.continued_at
+        if (prefix_match is None and (revision >= 149) and not quote.continued_at
                 and '?' in text[quote.end-3:quote.end-1]
                 and (candidate:=DELIBERATIVE_QUESTION.fullmatch(prefix)) and person_name(candidate['actor'])
                 and (candidate['thought']==(pronoun:=candidate['subject'].casefold())
@@ -1798,7 +1738,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and not OTHER_SUBJECT.search(prefix,candidate.end('actor'),candidate.start('subject'))
                 and not REPORTING_HANDOFF.search(prefix,candidate.end('actor'),candidate.start('subject'))):
             prefix_match = candidate
-        if (prefix_match is None and named_question_leads and not (quote.continued_at or quote.missing_opening)
+        if (prefix_match is None and (revision >= 305) and not (quote.continued_at or quote.missing_opening)
                 and '?' in text[quote.end-3:quote.end-1]
                 and (candidate:=NAMED_QUESTION_LEAD.fullmatch(prefix))
                 and person_name(candidate['actor'])):
@@ -1818,10 +1758,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
         suffix_match = (relative_object.match(suffix) if relative_object and text[quote.end-2] in ',!?…'
                         else None)
         suffix_match = suffix_match or after.match(suffix) or inverted.match(suffix)
-        if (coordinated_reporting_subjects and text[quote.end-2] in ',?!'
+        if (revision >= 233 and text[quote.end-2] in ',?!'
                 and (coordinated:=COORDINATED_REPORTING_SUBJECT.match(suffix))):
             suffix_match = coordinated
-        if titled_epithets:
+        if revision >= 99:
             titled_suffix = suffix
             named = TITLED_EPITHET.match(suffix)
             if not named and seam in native_title_wraps and seam<following:
@@ -1842,7 +1782,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             quote_words = text[quote.content_start:quote.end-1].rstrip()
             attached = re.search(r'\w',quote_words) and (
                 quote_words.endswith((',', '?', '!', '…')) or suffix.lstrip().startswith(','))
-            if adjacent_named_reports and suffix_match is None and not (quote.continued_at or quote.missing_opening):
+            if revision >= 327 and suffix_match is None and not (quote.continued_at or quote.missing_opening):
                 if attached:
                     named_report = (INVERTED_VOCAL_REPORT.match(suffix) or NAMED_RESPONSE_REPORT.match(suffix)
                                     or INVERTED_CONCLUSION_REPORT.match(suffix))
@@ -1853,14 +1793,14 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                     named_report = None
                 if named_report and named_report['actor'] not in DAYS and person_name(named_report['actor']):
                     suffix_match = named_report
-            if (interposed_comparatives and quote_words.endswith(',') and seam==following
+            if (revision >= 167 and quote_words.endswith(',') and seam==following
                     and index+1<len(outer) and text[following] in ('"','“')
                     and text[outer[index+1].end-2]=='?'
                     and (candidate:=INTERPOSED_COMPARATIVE_TAG.match(suffix))):
                 suffix_match = candidate
-            if (revealed_speakers and attached and not (prefix_match or quote.continued_at)
+            if (revision >= 131 and attached and not (prefix_match or quote.continued_at)
                     and (revealed := REVEALED_SPEAKER.match(suffix) or (
-                        visual_speaker_reveals and VISUALLY_REVEALED_SPEAKER.match(suffix)))
+                        (revision >= 225) and VISUALLY_REVEALED_SPEAKER.match(suffix)))
                     and revealed['actor'] not in DAYS and person_name(revealed['actor'])):
                 suffix_match = revealed
             if (voice_origins and attached and (origin:=reporting_actor(origin_report.match(suffix)))
@@ -1872,10 +1812,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             elif suffix_match and suffix_match['verb']=='hissed':
                 if not attached or CAPITALIZED_DETERMINER.match(suffix_match['actor']):
                     suffix_match = None
-            if (suffix_match is None and attached and split_vocal_reports and seam==following
+            if (suffix_match is None and attached and (revision >= 124) and seam==following
                     and index+1<len(outer) and text[quote.start]==text[following]):
                 suffix_match = reporting_actor(split_vocal.match(suffix))
-            if (suffix_match is None and derisive_reports and attached and quote_words.endswith(',')
+            if (suffix_match is None and (revision >= 152) and attached and quote_words.endswith(',')
                     and not quote.continued_at and seam==following and index+1<len(outer)
                     and text[following] in ('"', '“') and text[outer[index+1].end-2] in '.!?…—–'
                     and PARAGRAPH_TAIL.match(text,outer[index+1].end)
@@ -1888,26 +1828,26 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if (suffix_match is None and direct_vocal_witnesses and quote_words.endswith(',')
                         and not (quote.continued_at or quote.missing_opening)):
                     suffix_match = reporting_actor(NAMED_REMINDER_REPORT.match(suffix))
-                if (suffix_match is None and named_outcry_reports and quote_words.endswith('!')
+                if (suffix_match is None and (revision >= 251) and quote_words.endswith('!')
                         and (candidate:=NAMED_OUTCRY_REPORT.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS):
                     suffix_match = candidate
-                if suffix_match is None and named_drawled and quote_words.endswith(('!','?',',')):
+                if suffix_match is None and (revision >= 205) and quote_words.endswith(('!','?',',')):
                     suffix_match = next((tag for pattern in DRAWLED_REPORTS
                                          if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
-                if suffix_match is None and named_purred_reports and quote_words.endswith(','):
+                if suffix_match is None and (revision >= 267) and quote_words.endswith(','):
                     suffix_match = next((tag for pattern in PURRED_REPORTS
                                          if (tag:=pattern.match(suffix)) and person_name(tag['actor'])),None)
-                if suffix_match is None and rumbled_reports and quote_words.endswith(','):
+                if suffix_match is None and (revision >= 229) and quote_words.endswith(','):
                     suffix_match = next((tag for pattern in RUMBLED_REPORTS
                                          if (tag:=pattern.match(suffix))
                                          and person_name(tag['actor'].removeprefix('the '))),None)
-                if (suffix_match is None and named_spat and quote_words.endswith(('!','?',','))
+                if (suffix_match is None and (revision >= 203) and quote_words.endswith(('!','?',','))
                         and (candidate:=NAMED_SPAT_REPORT.match(suffix))
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
                         and re.fullmatch(r'[ \t]*\.[ \t]*',suffix[candidate.end():])):
                     suffix_match = candidate
-                if suffix_match is None and apostrophized_reports and quote_words.endswith((',', '?', '!')):
+                if suffix_match is None and (revision >= 261) and quote_words.endswith((',', '?', '!')):
                     suffix_match = next((tag for pattern in APOSTROPHIZED_VOCAL_REPORTS
                                          if (tag:=pattern.match(suffix))),None)
                 if (suffix_match is None and delivery_asides and quote_words.endswith(',')
@@ -1915,10 +1855,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and person_name(candidate['actor']) and candidate['actor'] not in DAYS
                         and re.fullmatch(r'[ 	]*\.[ 	]*',suffix[candidate.end():])):
                     suffix_match = candidate
-                if (suffix_match is None and named_insistence and (candidate:=NAMED_INSISTENCE.fullmatch(suffix))
+                if (suffix_match is None and (revision >= 188) and (candidate:=NAMED_INSISTENCE.fullmatch(suffix))
                         and candidate['actor'] not in DAYS and person_name(candidate['actor'])):
                     suffix_match = candidate
-                if (suffix_match is None and effortful_completion and quote_words.endswith(',')
+                if (suffix_match is None and (revision >= 166) and quote_words.endswith(',')
                         and text[quote.start] in ('"','“')
                         and (candidate:=reporting_actor(NAMED_EFFORTFUL_COMPLETION.match(suffix)))):
                     suffix_match = candidate
@@ -1926,7 +1866,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and person_name(candidate['actor'])
                         and re.fullmatch(r'[ \t]*\.[ \t]*',suffix[candidate.end():])):
                     suffix_match = candidate
-                if suffix_match is None and responsive_delivery and text[quote.start] in ('"','“'):
+                if suffix_match is None and (revision >= 295) and text[quote.start] in ('"','“'):
                     if quote_words.endswith(','):
                         candidate = CONFIRMING_REPLY_REPORT.match(suffix)
                     else:
@@ -1938,7 +1878,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 if suffix_match is None and leading_reporting_manner:
                     manner_suffix = suffix
                     seam = quote.end+len(suffix)
-                    if wrapped_leading_manner and seam in native_report_wraps and seam<following:
+                    if revision >= 70 and seam in native_report_wraps and seam<following:
                         # Preserve source offsets across a verified native line wrap.
                         manner_suffix += '  '+text[seam+2:following].split('\n\n',1)[0]
                     if ((candidate:=reporting_actor(manner_inversion.match(manner_suffix)))
@@ -1952,7 +1892,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         suffix_match = neuter_inverted.match(suffix)
                     if suffix_match is None and quote_words.endswith(',') and (continuation:=went_on.match(suffix)):
                         subject = continuation['actor']
-                        account_resumption = (pronoun_resumptions and index>=3
+                        account_resumption = ((revision >= 84) and index>=3
                                   and index+1<len(outer) and text[following+1:following+2].islower()
                                   and re.fullmatch(r'[ \t]*,[ \t]*',suffix[continuation.end():])
                                   and account_aside(text,outer[index-2].end,outer[index-1].start,
@@ -1973,7 +1913,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         candidate = went.match(suffix)
                         if candidate and vocal_inversion(candidate['actor']):
                             suffix_match = candidate
-        if suffix_match is None and quoted_onset:
+        if suffix_match is None and (revision >= 2):
             suffix_match = first_person_onset.match(suffix)
         new_report = (repeated_words and index+1<len(outer) and seam==following
                       and repeated_words.fullmatch(suffix.lstrip()))
@@ -2003,7 +1943,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 prior_paragraph = True
                 prefix_match = candidate
                 prefix = previous_paragraph+'\n\n'+prefix
-        if final_adjunct_reports:
+        if revision >= 408:
             adjunct_report = PRONOUN_DELIVERY_AFTER_FINAL_ADJUNCT.search(prefix)
             if adjunct_report is not None:
                 prefix_match = adjunct_report
@@ -2054,7 +1994,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and (complement := REPORTING_COMPLEMENT_SUBJECT.fullmatch(actor))):
             first += complement.start('subject')
             actor = complement['subject']
-        if fronted_report and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
+        if revision >= 62 and suffix_match and (fronted:=FRONTED_REPORT_SUBJECT.fullmatch(actor)):
             first += fronted.start('subject')
             actor = fronted['subject']
         if (continued_turn_reports and ' '.join(match['verb'].split())=='went on'
@@ -2070,7 +2010,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
             # An internal capital is part of the printed name, as in McBryde.
             actor += tail[0]
             last = tail.end()
-        if vocal_manners and (manner_cue:=VOCAL_MANNER.search(actor)):
+        if revision >= 12 and (manner_cue:=VOCAL_MANNER.search(actor)):
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
         if keep_reporting_subject is not None and not titled_name:
@@ -2110,9 +2050,9 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                         and text[outer[index+1].end-2] in '.!?'
                         and PARAGRAPH_TAIL.match(text,outer[index+1].end)):
                     attachment = FACIAL_REPORTING_MANNER.fullmatch(suffix,report_last)
-                    if not attachment and affective_reporting_manner:
+                    if not attachment and revision >= 250:
                         attachment = AFFECTIVE_REPORTING_MANNER.fullmatch(suffix,report_last)
-                if comparative_reporting_manner and not (attachment or voice_source or speaking_form):
+                if revision >= 55 and not (attachment or voice_source or speaking_form):
                     start = offset+report_last
                     if manner_attachment:=COMPARATIVE_REPORTING_MANNER.fullmatch(text,start,following):
                         separators = [match.start() for match in PARAGRAPH_SEPARATOR.finditer(text,start,following)]
@@ -2130,7 +2070,7 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *,
                 and actor.casefold() in ('he','she') and not quote.continued_at
                 and not quote.mixed_delimiters and text[quote.end:offset+report_first].strip(' ,\t')==''
                 and (subject:=introduced_subject(text,quote.start,previous,actor.casefold(),
-                                                passive_subjects=passive_speaker_introductions))):
+                                                passive_subjects=(revision >= 437)))):
             introduced = {'introduced_subject':subject}
         isolated = match.re is SIMPLE_VOCAL_BEFORE or match.re in SIMPLE_VOCAL_AFTER
         destination = isolated_vocal_tags if isolated else found
@@ -2204,13 +2144,8 @@ def named_voice_restart_reports(text, quotes, reports):
                    'basis':'explicit_reporting_clause'}
 
 
-def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_continuations=False,
-                           gestural_continuations=False, native_order=None, viewpoint_asides=False,
-                           resumed_asides=False, action_continuations=False, participial_continuations=False,
-                           parenthetical_roles=None, mixed_closing=False, split_report=None,
-                           effortful_completion=False,witnessed_restarts=False,named_report_beats=False,
-                           scene_cutoffs=False,completed_delivery_beats=False,witnessed_delivery_cutoffs=False,
-                           coordinated_report_beats=False):
+def reported_continuations(scenes, reports, blocks, antecedents, *, revision,
+                           native_order=None, parenthetical_roles=None, split_report=None):
     """Fill an unowned final quote after a same-paragraph postposed report."""
     from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SHORT_REPLY, compatible,
                                    continues_native_paragraph, protected_ownership)
@@ -2225,25 +2160,25 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             narrated = first['id'] in antecedents
             report = reports.get(first['id'])
             following = reports.get(second['id'])
-            viewpoint = (viewpoint_asides and first.get('basis')=='first_person_viewpoint'
+            viewpoint = ((revision >= 59) and first.get('basis')=='first_person_viewpoint'
                          and report and report['actor']=='I')
             mixed_head = (split_report and first['mixed_delimiters']
                           and len(first['parts'])==len(second['parts'])==1
                           and first['parts'][0]['block']==second['parts'][0]['block'] and not following
                           and text[left['start']]=='"' and text[left['end']-1]=='”'
                           and (boundary:=split_report.match(text,left['end'])) and boundary.end()==right['end'])
-            mixed_tail = (mixed_closing and second['mixed_delimiters'] and not first['mixed_delimiters']
+            mixed_tail = ((revision >= 124) and second['mixed_delimiters'] and not first['mixed_delimiters']
                           and first['parts'][-1]['block']==second['parts'][0]['block']
                           and text[right['start']]=='"' and text[right['end']-1]=='”'
                           and len(second['parts'])==1 and not following)
-            resumed_mixed = (witnessed_restarts and not following and report
+            resumed_mixed = ((revision >= 283) and not following and report
                              and first.get('basis')=='explicit_reporting_clause'
                              and person_name(report['actor'])
                              and (first['mixed_delimiters'] or second['mixed_delimiters'])
                              and len(first['parts'])==len(second['parts'])==1
                              and first['parts'][0]['block']==second['parts'][0]['block']
                              and CONTINUING_RESTART_BEAT.fullmatch(text,left['end'],right['end']))
-            if (scene_cutoffs and not following and report and first.get('basis')=='explicit_reporting_clause'
+            if ((revision >= 306) and not following and report and first.get('basis')=='explicit_reporting_clause'
                     and first['speaker'] and not second['speaker'] and not second.get('narrative_use')
                     and not second.get('spoken_form') and len(first['parts'])==len(second['parts'])==1
                     and first['parts'][0]['block']==second['parts'][0]['block']
@@ -2256,12 +2191,12 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']} for part in exact]
                 yield second,first,{**report,'continuation_witness':proof}
                 continue
-            if completed_delivery_beats:
+            if revision >= 324:
                 next_quote = context[index+2] if index+2<len(context) else None
                 later = next_quote['start'] if next_quote else len(text)
                 if proof:=continued_delivery_witness(left,right,following,report,text,locations,blocks,
                                                      parenthetical_roles or {},later,
-                                                     witnessed_cutoff=witnessed_delivery_cutoffs):
+                                                     witnessed_cutoff=(revision >= 335)):
                     yield second,first,{**report,'continuation_witness':proof}
                     continue
             if (not (first.get('basis')=='explicit_reporting_clause' or narrated or viewpoint)
@@ -2276,7 +2211,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 if not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
                     yield second,first,report
                 continue
-            resumed = resumed_asides and narrated and (
+            resumed = revision >= 66 and narrated and (
                 report['verb'] in ('continued','resumed') or report.get('account_resumption'))
             stop = report['reporting_end']
             punctuation = text[stop-1]
@@ -2285,7 +2220,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
             next_quote = context[index+2] if index+2<len(context) else None
             later = next_quote['start'] if next_quote else len(text)
             after_quote = text[right['end']:later]
-            if (named_report_beats and not following and first.get('basis')=='explicit_reporting_clause'
+            if ((revision >= 302) and not following and first.get('basis')=='explicit_reporting_clause'
                     and person_name(report['actor']) and len(first['parts'])==len(second['parts'])==1
                     and first['parts'][0]['block']==second['parts'][0]['block']
                     and not (first['mixed_delimiters'] or second['mixed_delimiters'])
@@ -2295,7 +2230,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     and after_quote.split('\n\n',1)[0].strip() in ('','.','!','?')):
                 eye = REPORTING_EYE_REACTION.fullmatch(gap) if punctuation in '.;' else None
                 role = (parenthetical_roles or {}).get(first['speaker'])
-                step = REPORTING_COORDINATED_STEP.fullmatch(gap) if coordinated_report_beats and punctuation==',' else None
+                step = REPORTING_COORDINATED_STEP.fullmatch(gap) if revision >= 442 and punctuation==',' else None
                 # A repeated first-person opening corroborates continuity across
                 # the named speaker's coordinated movement, not a new turn.
                 opening = re.match(r'I [A-Za-z]+\b',text[left['start']+1:left['end']-1]) if step else None
@@ -2323,10 +2258,10 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                     for (a,_,_),(b,_,_) in pairwise(locations[first_line:last_line]))
             action = None
             if native_order and first.get('basis')=='explicit_reporting_clause' and not following:
-                if (action_continuations and punctuation==',' and FIRST_PERSON_WORD.search(words)
+                if ((revision >= 78) and punctuation==',' and FIRST_PERSON_WORD.search(words)
                         and CONTINUING_ACTION.fullmatch(gap)):
                     action = CONTINUING_ACTION
-                elif (participial_continuations and words[:1].islower() and text[left['end']-2] in ',?!'
+                elif ((revision >= 83) and words[:1].islower() and text[left['end']-2] in ',?!'
                       and (attached:=ATTACHED_REPORT_ACTION.fullmatch(gap))
                       and (punctuation==',' or attached['departure'])):
                     action = ATTACHED_REPORT_ACTION
@@ -2356,12 +2291,12 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                 continue
             bridge = text[left['end']:right['start']]
             tail = after_quote.split('\n\n',1)[0].strip()
-            effort_tail = effortful_completion and report['verb']=='got out' and STRAINED_VOICE_TAIL.fullmatch(tail)
+            effort_tail = revision >= 166 and report['verb']=='got out' and STRAINED_VOICE_TAIL.fullmatch(tail)
             ordered_aside = (report.get('ordered_subject') and punctuation in ',;'
                              and text[left['end']-2]==',')
             resumed = resumed and punctuation==','
             resumed_aside = resumed and RESUMED_REPORT_ASIDE.fullmatch(gap)
-            gesture = (gestural_continuations and not following and punctuation==','
+            gesture = ((revision >= 53) and not following and punctuation==','
                        and FIRST_PERSON_WORD.search(text[left['start']+1:left['end']-1])
                        and FIRST_PERSON_WORD.match(words) and REPORTING_GESTURE.fullmatch(gap))
             aside = False
@@ -2382,7 +2317,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, semicolon_co
                             or same_subject_action and action is ATTACHED_REPORT_ACTION
                             or native_title and native_resume
                             or narrated and punctuation==',' and words[0].islower()
-                            or semicolon_continuations and punctuation==';' and words[0].islower())
+                            or (revision >= 51) and punctuation==';' and words[0].islower())
                     or not (before_note or mixed_head or effort_tail) and tail not in ('','.','!','?')):
                 continue
             if any(protected_ownership(blocks[part['block']],part) for part in second['parts']):
@@ -2730,64 +2665,12 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                   if source_positions[right.id]==source_positions[left.id]+1
                                   and wrapped_report_label(left,right)}
         scene_vocal_tags = []
-        direct = direct_evidence(text,scan.quotations,cue_pattern,actor_pattern,
-                                 quoted_onset=identity_revision>=2,exclaimed=identity_revision>=3,
-                                 spoken_forms=identity_revision>=5,reporting_cues=identity_revision>=7,
-                                 extended_reporting=identity_revision>=9,vocal_manners=identity_revision>=12,
-                                 voice_sources=identity_revision>=13,named_onsets=identity_revision>=21,
-                                 standalone_report=identity_revision>=25,reporting_names=identity_revision>=26,
-                                 kinship_reports=identity_revision>=36,named_relatives=identity_revision>=37,
-                                 interjection_reports=identity_revision>=40,complete_reporting=identity_revision>=41,
-                                 reported_turn_onset=identity_revision>=43,named_speech_opening=identity_revision>=44,
-                                 continued_turn_reports=identity_revision>=50,
-                                 comparative_reporting_manner=identity_revision>=55,
-                                 native_report_wraps=native_report_wraps,
-                                 extended_neuter=identity_revision>=57,
-                                 attached_speech_verbs=identity_revision>=59,
-                                 fronted_report=identity_revision>=62,
-                                 voice_origins=identity_revision>=64,
-                                 coordinated_voice_origins=identity_revision>=65,
-                                 leading_reporting_manner=identity_revision>=69,
-                                 wrapped_leading_manner=identity_revision>=70,
-                                 native_label_wraps=native_label_wraps,descriptive_onsets=identity_revision>=78,
-                                 pronoun_resumptions=identity_revision>=84,
-                                 keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
-                                 rejoinder_reports=identity_revision>=89,
-                                 wrapped_pronoun_reports=identity_revision>=92,
-                                 vocal_outcry_reports=identity_revision>=98,
-                                 titled_epithets=identity_revision>=99,native_title_wraps=native_title_wraps,
-                                 wrapped_preposed_reports=identity_revision>=101,inline_title_wraps=identity_revision>=105,
-                                 action_reports=identity_revision>=107,interposed_reports=identity_revision>=108,
-                                 repeated_word_reports=identity_revision>=109,
-                                 named_speech_cues=identity_revision>=117,
-                                 split_vocal_reports=identity_revision>=124, introduced_speakers=identity_revision>=127,
-                                 addressed_reports=identity_revision>=130, announcements=identity_revision>=131,
-                                 addressed_assurances=identity_revision>=325,
-                                 revealed_speakers=identity_revision>=131,strained_reports=identity_revision>=137,
-                                 croaked_reports=identity_revision>=140, hesitant_questions=identity_revision>=143,
-                                 grumbled_reports=identity_revision>=145,vocal_effort_reports=identity_revision>=146,
-                                 deliberative_questions=identity_revision>=149,derisive_reports=identity_revision>=152,
-                                 effortful_completion=identity_revision>=166,
-                                 interposed_comparatives=identity_revision>=167,
-                                 clarification_reports=identity_revision>=167,possessive_voice_beats=identity_revision>=188,
-                                 named_insistence=identity_revision>=188,addressed_resumption=identity_revision>=197,
-                                 delivery_asides=identity_revision>=199,named_spat=identity_revision>=203,
-                                 named_drawled=identity_revision>=205,visual_speaker_reveals=identity_revision>=225,
-                                 rumbled_reports=identity_revision>=229,
-                                 coordinated_reporting_subjects=identity_revision>=233,
-                                 affective_reporting_manner=identity_revision>=250,
-                                 named_outcry_reports=identity_revision>=251,
-                                 apostrophized_reports=identity_revision>=261,
-                                 relative_object_reports=identity_revision>=262,
-                                 named_purred_reports=identity_revision>=267,
-                                 responsive_delivery=identity_revision>=295,
-                                 narrated_vocal_leads=identity_revision>=296,named_question_leads=identity_revision>=305,
-                                 adjacent_named_reports=identity_revision>=327,results_announcements=identity_revision>=334,
-                                 direct_vocal_witnesses=identity_revision>=339,
-                                 final_adjunct_reports=identity_revision>=408,
-                                 prepared_self_introductions=identity_revision>=416,
-                                 passive_speaker_introductions=identity_revision>=437,
-                                 isolated_vocal_tags=scene_vocal_tags if identity_revision>=445 else None)
+        direct = direct_evidence(
+            text, scan.quotations, cue_pattern, actor_pattern, revision=identity_revision,
+            native_report_wraps=native_report_wraps, native_label_wraps=native_label_wraps,
+            native_title_wraps=native_title_wraps,
+            keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
+            isolated_vocal_tags=scene_vocal_tags if identity_revision>=445 else None)
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
@@ -3287,6 +3170,11 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             fragment['identity_evidence'] = {'kind':'spoken_self_name','source':claim['source']}
             mentions.append({**claim['source'],'entity':identifier})
 
+    def attribute_exchange(fragment, speaker, proof, report=None):
+        attribute(fragment, speaker, 'verified_cast_report', report)
+        fragment.pop('candidates', None)
+        fragment['attribution_witness'] = {'kind': 'exchange', 'parts': proof}
+
     def remove_owned_span(fragment, observed=None):
         turn = fragment['id']
         for block in {part['block'] for part in fragment['parts']}:
@@ -3370,7 +3258,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         continuations = ()
         if source_blocks is not None and anonymous:
             continuations = {fragment['id'] for fragment,_,report in reported_continuations(
-                (scene,),context_reports,source_blocks,(),semicolon_continuations=True)
+                (scene,),context_reports,source_blocks,(),revision=51)
                 if text[report['reporting_end']-1:report['reporting_end']]==';'}
         ranked = resolve_scene(text,context,locations,context_roles,context_reports,
                                performer_context=identity_revision>=6,action_context=identity_revision>=8,
@@ -3771,9 +3659,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             continue
                         if fragment['speaker'] is not None:
                             remove_owned_span(fragment,report)
-                        attribute(fragment,speaker,'verified_cast_report',report)
-                        fragment.pop('candidates',None)
-                        fragment['attribution_witness'] = {'kind':'exchange','parts':parts}
+                        attribute_exchange(fragment, speaker, parts, report)
                         if report:
                             antecedents.add(fragment['id'])
         if visits:
@@ -3924,19 +3810,9 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity_revision>=14:
         blocks = {block.id:block for block in document.blocks}
         for fragment,anchor,report in reported_continuations(
-            scenes,reports,blocks,antecedents,semicolon_continuations=identity_revision>=51,
-            gestural_continuations=identity_revision>=53,
+            scenes, reports, blocks, antecedents, revision=identity_revision, split_report=split_report,
             native_order=block_order if identity_revision>=57 else None,
-            viewpoint_asides=identity_revision>=59,
-            resumed_asides=identity_revision>=66,
-            action_continuations=identity_revision>=78,
-            participial_continuations=identity_revision>=83,
             parenthetical_roles=roles if identity_revision>=108 else None,
-            mixed_closing=identity_revision>=124,split_report=split_report,effortful_completion=identity_revision>=166,
-            witnessed_restarts=identity_revision>=283,named_report_beats=identity_revision>=302,
-            scene_cutoffs=identity_revision>=306,completed_delivery_beats=identity_revision>=324,
-            witnessed_delivery_cutoffs=identity_revision>=335,
-            coordinated_report_beats=identity_revision>=442,
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
@@ -4073,9 +3949,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     reported_exchanges=identity_revision>=122,returning_exchanges=identity_revision>=123,
                     displayed_questions=identity_revision>=134,silent_resumptions=identity_revision>=135,
                     group_questions=identity_revision>=139):
-                attribute(fragment,owner,'verified_cast_report',report)
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, owner, proof, report)
     if identity_revision>=116:
         from .dialogue_exchange import exchange_witnesses
 
@@ -4091,24 +3965,18 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     continue
                 proof = exchange_witnesses(text,locations,offsets,block_order,first['start'],current['start']+1)
                 if proof:
-                    attribute(fragment,prior['speaker'],'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                    attribute_exchange(fragment, prior['speaker'], proof)
     if identity_revision>=161:
         from .dialogue_actions import voiced_reaction_pairs
 
         for first,second,speaker,proof in voiced_reaction_pairs(scenes,reports,roles):
             for fragment in (first,second):
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':[proof]}
+                attribute_exchange(fragment, speaker, [proof])
     if identity_revision>=162:
         from .dialogue_actions import isolated_outcries
 
         for fragment,speaker,proof in isolated_outcries(scenes,reports,roles,block_order):
-            attribute(fragment,speaker,'verified_cast_report')
-            fragment.pop('candidates',None)
-            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            attribute_exchange(fragment, speaker, proof)
     if identity_revision>=164:
         from .dialogue_anonymous import continuing_descriptions
 
@@ -4120,9 +3988,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 list(turns.values()),roles,document.blocks,block_order,attributed_name,fixed=initial_roles):
             report = reports[fragment['id']]
             remove_owned_span(fragment,report)
-            attribute(fragment,speaker,'verified_cast_report',report)
-            fragment.pop('candidates',None)
-            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            attribute_exchange(fragment, speaker, proof, report)
     if identity_revision>=165:
         from .dialogue_actions import possessive_reaction_followups
         from .dialogue_anonymous import admitted_voice_exchanges, introduced_voice_exchanges
@@ -4131,9 +3997,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         for fragment,speaker,proof in possessive_reaction_followups(
                 list(turns.values()),roles,document.blocks,block_order,attributed_name):
             if fragment['id'] not in reports:
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
         voice_introductions = (((first,second),second,label,source,proof) for first,second,label,source,proof
                          in introduced_voice_exchanges(scenes,reports,block_order))
         if identity_revision>=215:
@@ -4159,9 +4023,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 continue
             for fragment in spoken:
                 if fragment['speaker'] is None:
-                    attribute(fragment,speaker,'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                    attribute_exchange(fragment, speaker, proof)
             introduction['identity_evidence'] = {'kind':'spoken_self_name','source':source}
             mentions.append({**source,'entity':speaker})
     if identity_revision>=166:
@@ -4171,9 +4033,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           companion_identity_questions(scenes,reports,roles,block_order))
         for fragment,speaker,proof in exchanges:
             if speaker not in fragment.get('excluded_speakers',()):
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     if identity_revision>=167:
         from .dialogue_exchange import (continued_conversation_after_puzzlement, questions_repeated_after_silence,
                                         reaffirmed_direction_warnings)
@@ -4189,26 +4049,20 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           reaffirmed_direction_warnings(scenes,reports,roles,block_order))
         for fragment,speaker,proof in exchanges:
             if speaker not in fragment.get('excluded_speakers',()):
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     if identity_revision>=168:
         from .dialogue_exchange import followed_guidance
 
         for fragment,speaker,proof in followed_guidance(scenes,reports,roles,block_order):
             if speaker not in fragment.get('excluded_speakers',()):
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     if identity_revision>=169:
         from .dialogue_exchange import accepted_offers
 
         for fragments,speaker,proof in accepted_offers(list(turns.values()),roles,document.blocks,block_order,attributed_name):
             for fragment in fragments:
                 if fragment['id'] not in reports and speaker not in fragment.get('excluded_speakers',()):
-                    attribute(fragment,speaker,'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                    attribute_exchange(fragment, speaker, proof)
     if identity_revision>=171:
         from .dialogue_actions import demonstrated_continuations
 
@@ -4216,99 +4070,24 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 list(turns.values()),roles,document.blocks,block_order,attributed_name):
             for fragment in pair:
                 if attributed_name(fragment) is None:
-                    attribute(fragment,speaker,'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                    attribute_exchange(fragment, speaker, proof)
     if identity_revision>=172:
         from .dialogue_exchange import contrasted_ability_replies
 
         for fragment,speaker,proof in contrasted_ability_replies(
                 list(turns.values()),roles,document.blocks,block_order,attributed_name):
             if attributed_name(fragment) is None and fragment['id'] not in reports:
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     if identity_revision>=173:
-        from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
-                                            witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer,
-                                            witnessed_rephrased_request, witnessed_repeated_instruction,
-                                            witnessed_question_after_display, witnessed_display_amount,
-                                            witnessed_exchange_after_exit, witnessed_altered_form_dialogue,
-                                            witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent,
-                                            witnessed_rescue_warning, witnessed_fainting_dialogue,
-                                            witnessed_recovery_exchange, witnessed_prompted_repetition,
-                                            witnessed_perception_exchange, witnessed_difficulty_question,
-                                            witnessed_difficulty_followup, witnessed_clarified_expectation,
-                                            witnessed_considered_reply, witnessed_echoed_term_questions,
-                                            witnessed_capability_exchange, witnessed_membership_request,
-                                            witnessed_object_instruction, witnessed_negotiation_dialogue,
-                                            witnessed_commissioned_report_resumption, witnessed_named_report_after_pause)
+        from .dialogue_explanations import witnessed_exchanges
 
-        recoveries = (witnessed_explanations,)
-        if identity_revision>=174:
-            recoveries += (witnessed_conditions,)
-        if identity_revision>=175:
-            recoveries += (witnessed_action_exchange,witnessed_named_resumption)
-        if identity_revision>=176:
-            recoveries += (witnessed_renewed_offer,)
-        if identity_revision>=177:
-            recoveries += (witnessed_rephrased_request,)
-        if identity_revision>=178:
-            recoveries += (witnessed_repeated_instruction,witnessed_question_after_display)
-        if identity_revision>=179:
-            recoveries += (witnessed_display_amount,)
-        if identity_revision>=180:
-            recoveries += (witnessed_exchange_after_exit,)
-        if identity_revision>=181:
-            recoveries += (witnessed_altered_form_dialogue,)
-        if identity_revision>=182:
-            recoveries += (witnessed_recalled_outcome,)
-        if identity_revision>=183:
-            recoveries += (witnessed_search_realization,)
-        if identity_revision>=184:
-            recoveries += (witnessed_guided_descent,)
-        if identity_revision>=185:
-            recoveries += (witnessed_rescue_warning,)
-        if identity_revision>=186:
-            recoveries += (witnessed_fainting_dialogue,)
-        if identity_revision>=187:
-            recoveries += (witnessed_recovery_exchange,)
-        if identity_revision>=188:
-            recoveries += (witnessed_prompted_repetition,)
-        if identity_revision>=189:
-            recoveries += (witnessed_perception_exchange,)
-        if identity_revision>=190:
-            recoveries += (witnessed_difficulty_question,)
-        if identity_revision>=191:
-            recoveries += (witnessed_difficulty_followup,witnessed_clarified_expectation)
-        if identity_revision>=192:
-            recoveries += (witnessed_considered_reply,witnessed_echoed_term_questions)
-        if identity_revision>=193:
-            recoveries += (witnessed_capability_exchange,witnessed_membership_request)
-        if identity_revision>=194:
-            recoveries += (witnessed_object_instruction,)
-        if identity_revision>=197:
-            recoveries += (witnessed_negotiation_dialogue,)
-        if identity_revision>=214:
-            recoveries += (witnessed_commissioned_report_resumption,witnessed_named_report_after_pause)
-        for recover in recoveries:
-            allow_pronoun_tags = recover in (witnessed_action_exchange,witnessed_named_resumption,
-                                             witnessed_renewed_offer,witnessed_rephrased_request,
-                                             witnessed_repeated_instruction,witnessed_question_after_display,
-                                             witnessed_exchange_after_exit,witnessed_altered_form_dialogue,
-                                             witnessed_search_realization,witnessed_guided_descent,witnessed_rescue_warning,
-                                             witnessed_fainting_dialogue,witnessed_perception_exchange,
-                                             witnessed_difficulty_followup,witnessed_clarified_expectation,witnessed_capability_exchange,
-                                             witnessed_object_instruction, witnessed_negotiation_dialogue,
-                                             witnessed_named_report_after_pause)
-            for assignments,proof in recover(list(turns.values()),roles,document.blocks,block_order,attributed_name):
-                observations = [reports.get(q['id']) for q,_ in assignments]
-                pronouns = ('he','she','it') if recover is witnessed_altered_form_dialogue else ('he','she')
-                if all(not row or allow_pronoun_tags and row['actor'].casefold() in pronouns for row in observations):
-                    for (fragment,speaker),observed in zip(assignments,observations,strict=True):
-                        attribute(fragment,speaker,'verified_cast_report',observed)
-                        fragment.pop('candidates',None)
-                        fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+        for pronouns, proofs in witnessed_exchanges(
+                turns.values(), roles, document.blocks, block_order, attributed_name, identity_revision):
+            for assignments, proof in proofs:
+                observations = [reports.get(fragment['id']) for fragment, _ in assignments]
+                if all(not report or report['actor'].casefold() in pronouns for report in observations):
+                    for (fragment, speaker), report in zip(assignments, observations, strict=True):
+                        attribute_exchange(fragment, speaker, proof, report)
     if identity_revision>=216:
         from .cast_analysis import combined_source_proof
         from .dialogue_callbacks import recorded_quote_links, uncredited_recorded_reply_owner
@@ -4321,7 +4100,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             origin_evidence = origin.get('attribution_witness', {}).get('parts', ())
             if not speaker and identity_revision>=420 and playback['speaker'] is None:
                 if recording_source is None:
-                    from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
+                    from .cast_sequence import SourceSequence
 
                     recording_source = SourceSequence(document.blocks, block_order, block_scenes, roles,
                                                       list(turns.values()))
@@ -4341,9 +4120,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if fragment['id'] not in reports and speaker not in fragment.get('excluded_speakers',()):
                 if fragment['speaker'] is not None:
                     remove_owned_span(fragment)
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     if identity_revision>=218:
         from .dialogue_exchange import questions_after_addressed_interruption
 
@@ -4356,9 +4133,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if fragment['speaker'] is None or fragment.get('basis')=='contextual_speaker':
                     if fragment['speaker'] is not None:
                         remove_owned_span(fragment)
-                    attribute(fragment,speaker,'verified_cast_report')
-                    fragment.pop('candidates',None)
-                    fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                    attribute_exchange(fragment, speaker, proof)
     if identity_revision>=221:
         from .dialogue_replay import retold_start_signals
 
@@ -4369,9 +4144,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 continue
             if fragment['speaker'] is not None:
                 remove_owned_span(fragment)
-            attribute(fragment,speaker,'verified_cast_report')
-            fragment.pop('candidates',None)
-            fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+            attribute_exchange(fragment, speaker, proof)
     if identity_revision>=222:
         from .dialogue_interjections import self_interrupted_questions
 
@@ -4383,9 +4156,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             for fragment in fragments:
                 if fragment['speaker'] is not None:
                     remove_owned_span(fragment)
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     reassigned_titles = set()
     if identity_revision>=223:
         from .dialogue_handoffs import named_source_handoffs
@@ -4662,9 +4433,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         replaced_roles.add(current)
                         if fragment['id'] in title_fragments:
                             reassigned_titles.add(current)
-                attribute(fragment,speaker,'verified_cast_report',report)
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof, report)
                 if caption_owners.get(fragment['id'])==speaker:
                     fragment['attribution_witness']['identity'] = 'screen_caption'
         if identity_revision>=439:
@@ -4681,9 +4450,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     continue
                 if fragment['speaker'] is not None:
                     remove_owned_span(fragment,reports.get(fragment['id']))
-                attribute(fragment,speaker,'verified_cast_report')
-                fragment.pop('candidates',None)
-                fragment['attribution_witness'] = {'kind':'exchange','parts':proof}
+                attribute_exchange(fragment, speaker, proof)
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe

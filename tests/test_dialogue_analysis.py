@@ -452,7 +452,7 @@ def test_repeated_words_are_the_object_of_the_report():
 
     source = '“We’re beat.” I stared. He repeated\nhis words, “We’re beat.”'
     report, = direct_evidence(source,quotations(source).quotations,'repeated','He|his words',
-                              repeated_word_reports=True)
+                              revision=109)
     assert report['quote'].start==source.rindex('“')
     assert source[report['mention_start']:report['mention_end']]=='He'
     assert source[report['reporting_start']:report['reporting_end']]=='He repeated\nhis words, '

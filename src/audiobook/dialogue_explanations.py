@@ -1,5 +1,6 @@
 """Attribute an explanation between independently established conversational partners."""
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from itertools import groupby, pairwise
 import re
@@ -690,11 +691,10 @@ def _uninterrupted_proof(blocks, manual, *, dialogue_parts=None):
     return _paragraph_proof(Paragraph(block,text,()) for block,text in context)
 
 
-def witnessed_commissioned_report_resumption(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_commissioned_report_resumption(groups, roles, blocks, order, speaker, *, manual=None):
     """Continue a named person’s report after the chair briefly acknowledges it."""
     from .dialogue_context import narration_index
 
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for call,initial,approval,supplement,closing in zip(groups,groups[1:],groups[2:],groups[3:],groups[4:]):
         if len(call)!=2 or not 1<=len(initial)<=3 or tuple(map(len,(approval,supplement,closing)))!=(1,1,1):
             continue
@@ -738,9 +738,8 @@ def witnessed_commissioned_report_resumption(fragments, roles, blocks, order, sp
             yield [(supplement[0],reporter)],proof
 
 
-def witnessed_named_report_after_pause(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_named_report_after_pause(groups, roles, blocks, order, speaker, *, manual=None):
     """Resume a source-identified speaker after their named pause and a matching pronoun tag."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for opening,next_turn in pairwise(groups):
         if len(opening) not in (1,2) or len(next_turn)!=1:
             continue
@@ -965,9 +964,8 @@ def witnessed_acknowledged_warnings(sequence, reports):
             yield [(first,owner)],proof,()
 
 
-def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_conditions(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep an invitation's conditions with the inviter through a glance at the listener."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for invitation,question,conditions,reply in zip(groups,groups[1:],groups[2:],groups[3:]):
         if len(invitation) not in (1,2) or tuple(map(len,(question,conditions,reply)))!=(1,3,1):
             continue
@@ -1012,9 +1010,8 @@ def witnessed_conditions(fragments, roles, blocks, order, speaker, *, manual=Non
         yield [(q,inviter) for q in conditions if speaker(q) is None],_paragraph_proof(paragraphs)
 
 
-def witnessed_action_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_action_exchange(groups, roles, blocks, order, speaker, *, manual=None):
     """Follow a reciprocal instruction and its immediate outcry using printed subjects."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(2,len(groups)-1):
         opening,question,answer = groups[i-1:i+2]
         if tuple(map(len,(opening,question,answer)))!=(1,2,2) or not (requester:=speaker(opening[0])):
@@ -1083,10 +1080,9 @@ def witnessed_action_exchange(fragments, roles, blocks, order, speaker, *, manua
             yield [(quote,requester)],proof+_paragraph_proof((Paragraph(blocks[c+1],action,()),outcry))
 
 
-def witnessed_named_resumption(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_named_resumption(groups, roles, blocks, order, speaker, *, manual=None):
     """Carry a named speaker through their own repeated physical reaction and resumed speech."""
-    for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block']):
-        quotes = tuple(group)
+    for quotes in groups:
         if len(quotes)!=3 or not (owner:=speaker(quotes[0])) or quotes[0].get('basis')!='explicit_reporting_clause':
             continue
         scene = quotes[0]['scene']
@@ -1123,9 +1119,8 @@ def _attached_pronoun(row):
         return names.pop()
 
 
-def witnessed_renewed_offer(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_renewed_offer(groups, roles, blocks, order, speaker, *, manual=None):
     """Link a renewed offer and its refusal through written actions and two known voices."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i,group in enumerate(groups):
         if len(group)!=3 or not (proposer:=speaker(group[-1])):
             continue
@@ -1197,9 +1192,8 @@ def witnessed_renewed_offer(fragments, roles, blocks, order, speaker, *, manual=
             break
 
 
-def witnessed_rephrased_request(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_rephrased_request(groups, roles, blocks, order, speaker, *, manual=None):
     """Assign a paired exchange when a demand is explicitly clarified and repeated."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(2,len(groups)-3):
         before,other,urging,demand,response,agreement = groups[i-2:i+4]
         if tuple(map(len,(urging,demand,response,agreement)))!=(2,1,1,2):
@@ -1257,9 +1251,8 @@ def witnessed_rephrased_request(fragments, roles, blocks, order, speaker, *, man
                 yield assignments,proof
 
 
-def witnessed_repeated_instruction(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_repeated_instruction(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep repeated instructions with the established requester when both actors are witnessed."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-4):
         request,first,extra,repeated,reaction = groups[i:i+5]
         if tuple(map(len,(first,extra,repeated,reaction)))!=(1,1,1,1):
@@ -1303,9 +1296,8 @@ def witnessed_repeated_instruction(fragments, roles, blocks, order, speaker, *, 
             yield [(q,requester) for q in quotes if speaker(q) is None],proof
 
 
-def witnessed_question_after_display(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_question_after_display(groups, roles, blocks, order, speaker, *, manual=None):
     """Identify a listener’s follow-up question after the other speaker's printed display."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-4):
         lead,question,apology,followup,interest = groups[i:i+5]
         if tuple(map(len,(lead,question,apology,followup,interest)))!=(1,1,2,1,1):
@@ -1348,9 +1340,8 @@ def witnessed_question_after_display(fragments, roles, blocks, order, speaker, *
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
-def witnessed_display_amount(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_display_amount(groups, roles, blocks, order, speaker, *, manual=None):
     """Attribute a quantified answer to the listener when the demonstrator acts on it."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for opening,question,answer in zip(groups,groups[1:],groups[2:]):
         if any(len(group)!=1 for group in (opening,question,answer)):
             continue
@@ -1383,9 +1374,8 @@ def witnessed_display_amount(fragments, roles, blocks, order, speaker, *, manual
             yield [(answer[0],listener)],proof
 
 
-def witnessed_exchange_after_exit(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_exchange_after_exit(groups, roles, blocks, order, speaker, *, manual=None):
     """Follow a named onlooker’s comment and the exiting character’s response."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for remark,response,agreement in zip(groups,groups[1:],groups[2:]):
         if tuple(map(len,(remark,response,agreement)))!=(1,2,1):
             continue
@@ -1426,9 +1416,8 @@ def witnessed_exchange_after_exit(fragments, roles, blocks, order, speaker, *, m
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
-def witnessed_altered_form_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_altered_form_dialogue(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep a character’s voice through a witnessed change of appearance and return."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(1,len(groups)-4):
         prior,opening,performed,response,additional,reverted = groups[i-1:i+5]
         if tuple(map(len,(performed,response,additional,reverted)))!=(2,1,1,1):
@@ -1483,9 +1472,8 @@ def witnessed_altered_form_dialogue(fragments, roles, blocks, order, speaker, *,
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
-def witnessed_recalled_outcome(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_recalled_outcome(groups, roles, blocks, order, speaker, *, manual=None):
     """Connect a recalled first-person outcome to the named speaker who compares it."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-3):
         prompt,answer,comparison = groups[i:i+3]
         if len(prompt)!=1 or len(answer)!=1 or len(comparison) not in (1,2):
@@ -1561,9 +1549,8 @@ def _realization_exchange(reproach, inference, answer, actor, partner):
             and EXCHANGES_A_LOOK.match(answer.after))
 
 
-def witnessed_search_realization(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_search_realization(groups, roles, blocks, order, speaker, *, manual=None):
     """Follow a searcher’s self-correction and the partner’s interrupted inference."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-4):
         other,opening,search,correction,realization = groups[i:i+5]
         if tuple(map(len,(other,opening,search,correction,realization)))!=(1,1,1,1,2):
@@ -1622,9 +1609,8 @@ def witnessed_search_realization(fragments, roles, blocks, order, speaker, *, ma
             yield [(q,owner) for q,owner in assignments if speaker(q) is None],proof
 
 
-def witnessed_guided_descent(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_guided_descent(groups, roles, blocks, order, speaker, *, manual=None):
     """Use the named inspector and carrier to route a guide’s instructions and a distance exchange."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i,group in enumerate(groups):
         if len(group)!=1:
             continue
@@ -1706,9 +1692,8 @@ def _protects_recipient(text, protector, recipient):
             and shield['possessive'].casefold()==POSSESSIVE[protector])
 
 
-def witnessed_rescue_warning(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_rescue_warning(groups, roles, blocks, order, speaker, *, manual=None):
     """Resolve a warning through the named recipient and the other character’s account of rescuing them."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(1,len(groups)-1):
         previous,current = groups[i-1:i+1]
         if len(previous)!=1 or len(current)!=1 or speaker(current[0]) is not None:
@@ -1768,9 +1753,8 @@ def witnessed_rescue_warning(fragments, roles, blocks, order, speaker, *, manual
                 break
 
 
-def witnessed_fainting_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_fainting_dialogue(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep a named character’s dialogue through a printed collapse and recovery."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i,group in enumerate(groups):
         if len(group)!=2:
             continue
@@ -1836,9 +1820,8 @@ def witnessed_fainting_dialogue(fragments, roles, blocks, order, speaker, *, man
             yield [(q,owner) for q in waking.quotes if speaker(q) is None],proof
 
 
-def witnessed_recovery_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_recovery_exchange(groups, roles, blocks, order, speaker, *, manual=None):
     """Resolve a rebuff and a later assent using the established parties to a rescue."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i,(earlier,helped,rebuff) in enumerate(zip(groups,groups[1:],groups[2:]),2):
         if tuple(map(len,(earlier,helped,rebuff)))!=(2,2,2):
             continue
@@ -1912,9 +1895,8 @@ def witnessed_recovery_exchange(fragments, roles, blocks, order, speaker, *, man
             break
 
 
-def witnessed_prompted_repetition(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_prompted_repetition(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep a reaction to an exact prompted echo with the named prompter."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for opener,prompt,echo,reaction in zip(groups,groups[1:],groups[2:],groups[3:]):
         if tuple(map(len,(opener,prompt,echo,reaction)))!=(2,1,1,1):
             continue
@@ -1955,9 +1937,8 @@ def witnessed_prompted_repetition(fragments, roles, blocks, order, speaker, *, m
             yield [(reaction[0],owner)],proof
 
 
-def witnessed_perception_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_perception_exchange(groups, roles, blocks, order, speaker, *, manual=None):
     """Track a reported observation and its question through two named participants."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for index in range(len(groups)-5):
         exchange = groups[index:index+6]
         if tuple(map(len,exchange[:5]))!=(2,1,2,1,1) or len(exchange[-1]) not in (1,2):
@@ -2014,9 +1995,8 @@ def witnessed_perception_exchange(fragments, roles, blocks, order, speaker, *, m
             yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
 
 
-def witnessed_difficulty_question(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_difficulty_question(groups, roles, blocks, order, speaker, *, manual=None):
     """Identify a comparative challenge and its confirmation from the surrounding speakers."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-4):
         exchange = groups[i:i+5]
         if tuple(map(len,exchange))!=(2,1,1,1,2):
@@ -2082,9 +2062,8 @@ def witnessed_difficulty_question(fragments, roles, blocks, order, speaker, *, m
                 break
 
 
-def witnessed_difficulty_followup(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_difficulty_followup(groups, roles, blocks, order, speaker, *, manual=None):
     """Preserve an immediate continuation and a called question across a silent beat."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-2):
         question,answer,closing = groups[i:i+3]
         if tuple(map(len,(question,answer,closing)))!=(1,1,2):
@@ -2140,9 +2119,8 @@ def witnessed_difficulty_followup(fragments, roles, blocks, order, speaker, *, m
                    if q['speaker'] is None and speaker(q) is None],proof
 
 
-def witnessed_clarified_expectation(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_clarified_expectation(groups, roles, blocks, order, speaker, *, manual=None):
     """Identify a recognition and its clarification from the named people in the same scene."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-3):
         lead,question,expanded = groups[i:i+3]
         if tuple(map(len,(lead,question,expanded)))!=(1,1,2):
@@ -2201,9 +2179,8 @@ def witnessed_clarified_expectation(fragments, roles, blocks, order, speaker, *,
             break
 
 
-def witnessed_considered_reply(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_considered_reply(groups, roles, blocks, order, speaker, *, manual=None):
     """Identify a considered reply and a discovery during the same speaker’s action."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i,(question,rebuttal) in enumerate(pairwise(groups)):
         if (len(question),len(rebuttal))!=(2,2):
             continue
@@ -2252,9 +2229,8 @@ def witnessed_considered_reply(fragments, roles, blocks, order, speaker, *, manu
             yield [(found,owner)],proof
 
 
-def witnessed_echoed_term_questions(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_echoed_term_questions(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep a repeated printed term and the question it prompts with the named speaker."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for previous,questions,response in zip(groups,groups[1:],groups[2:]):
         if tuple(map(len,(previous,questions,response)))!=(1,2,1):
             continue
@@ -2299,9 +2275,8 @@ def witnessed_echoed_term_questions(fragments, roles, blocks, order, speaker, *,
                 break
 
 
-def witnessed_capability_exchange(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_capability_exchange(groups, roles, blocks, order, speaker, *, manual=None):
     """Keep the answer to a capability question with the previously named pair."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(len(groups)-3):
         questions,explanation,followup,answer = groups[i:i+4]
         if tuple(map(len,(questions,explanation,followup,answer)))!=(2,1,2,1):
@@ -2346,9 +2321,8 @@ def witnessed_capability_exchange(fragments, roles, blocks, order, speaker, *, m
             yield [(q,owner) for q,owner in assignments if speaker(q) is None and q['speaker'] is None],proof
 
 
-def witnessed_membership_request(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_membership_request(groups, roles, blocks, order, speaker, *, manual=None):
     """Link an announced request and celebration using matching printed membership records."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for earlier,joining,celebrating in zip(groups,groups[1:],groups[2:]):
         if tuple(map(len,(earlier,joining,celebrating)))!=(1,2,2) or not (owner:=speaker(earlier[0])):
             continue
@@ -2436,9 +2410,8 @@ def _continued_inspection_proof(blocks, start, stop, inspection, actor, manual):
     return None
 
 
-def witnessed_object_instruction(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_object_instruction(groups, roles, blocks, order, speaker, *, manual=None):
     """Track a named adviser and the observer asking what to do with an object."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for i in range(1,len(groups)-5):
         exchange = groups[i:i+6]
         if tuple(map(len,exchange))!=(2,1,1,1,1,1):
@@ -2533,9 +2506,8 @@ def witnessed_object_instruction(fragments, roles, blocks, order, speaker, *, ma
             break
 
 
-def witnessed_negotiation_dialogue(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_negotiation_dialogue(groups, roles, blocks, order, speaker, *, manual=None):
     """Use named reports and observed reactions to resolve the turns of an offer."""
-    groups = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
     for before,current,after in zip(groups,groups[1:],groups[2:]):
         scene = current[0]['scene']
         lead,turn,reply = [_source_paragraph(group,scene,blocks,order,manual) for group in (before,current,after)]
@@ -2613,9 +2585,8 @@ def witnessed_negotiation_dialogue(fragments, roles, blocks, order, speaker, *, 
                 yield [(current[0],proposer)],proof
 
 
-def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=None):
+def witnessed_explanations(groups, roles, blocks, order, speaker, *, manual=None):
     """Use complementary speech tags and confirmed questions to constrain a local exchange."""
-    rows = [tuple(group) for _,group in groupby(fragments,key=lambda q:q['parts'][0]['block'])]
 
     def load(group, scene):
         row = _source_paragraph(group,scene,blocks,order,manual)
@@ -2624,7 +2595,7 @@ def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=N
                 return None
         return row
 
-    for i,(question,opening) in enumerate(pairwise(rows)):
+    for i,(question,opening) in enumerate(pairwise(groups)):
         if len(question)!=1 or len(opening)!=1:
             continue
         asker,answerer = speaker(question[0]),speaker(opening[0])
@@ -2649,8 +2620,8 @@ def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=N
         assignments = []
         tags = set()
         confirmed = 0
-        for j in range(i+2,len(rows)):
-            group = rows[j]
+        for j in range(i+2,len(groups)):
+            group = groups[j]
             row = load(group,scene)
             if not row or order[row.block.id]!=order[blocks_seen[-1].block.id]+1:
                 break
@@ -2674,3 +2645,61 @@ def witnessed_explanations(fragments, roles, blocks, order, speaker, *, manual=N
                     yield assignments[confirmed:],_paragraph_proof(blocks_seen)
                     confirmed = len(assignments)
             previous_kind = kind
+
+
+def group_fragments(fragments):
+    """Group consecutive quotes without crossing their original paragraph boundaries."""
+    return [tuple(group) for _, group in groupby(fragments, key=lambda quote: quote['parts'][0]['block'])]
+
+
+@dataclass(frozen=True)
+class ExchangeRule:
+    since: int
+    detect: Callable
+    pronouns: tuple[str, ...] = ()
+    source_only: bool = False
+
+
+SUBJECT_PRONOUNS = ('he', 'she')
+# Order is observable. The consumer can assign a speaker before the next
+# proof checks the same fragments. Keep each caller's ownership policy there.
+EXCHANGE_RULES = (
+    ExchangeRule(173, witnessed_explanations),
+    ExchangeRule(174, witnessed_conditions),
+    ExchangeRule(175, witnessed_action_exchange, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(175, witnessed_named_resumption, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(176, witnessed_renewed_offer, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(177, witnessed_rephrased_request, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(178, witnessed_repeated_instruction, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(178, witnessed_question_after_display, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(179, witnessed_display_amount),
+    ExchangeRule(180, witnessed_exchange_after_exit, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(181, witnessed_altered_form_dialogue, pronouns=(*SUBJECT_PRONOUNS, 'it')),
+    ExchangeRule(182, witnessed_recalled_outcome),
+    ExchangeRule(183, witnessed_search_realization, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(184, witnessed_guided_descent, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(185, witnessed_rescue_warning, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(186, witnessed_fainting_dialogue, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(187, witnessed_recovery_exchange),
+    ExchangeRule(188, witnessed_prompted_repetition),
+    ExchangeRule(189, witnessed_perception_exchange, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(190, witnessed_difficulty_question),
+    ExchangeRule(191, witnessed_difficulty_followup, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(191, witnessed_clarified_expectation, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(192, witnessed_considered_reply),
+    ExchangeRule(192, witnessed_echoed_term_questions),
+    ExchangeRule(193, witnessed_capability_exchange, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(193, witnessed_membership_request),
+    ExchangeRule(194, witnessed_object_instruction, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(197, witnessed_negotiation_dialogue, pronouns=SUBJECT_PRONOUNS),
+    ExchangeRule(214, witnessed_commissioned_report_resumption, source_only=True),
+    ExchangeRule(214, witnessed_named_report_after_pause, pronouns=SUBJECT_PRONOUNS, source_only=True),
+)
+
+
+def witnessed_exchanges(fragments, roles, blocks, order, speaker, revision, *, manual=None, saved_analysis=False):
+    """Share paragraph grouping and expose each rule's lazy proofs in order."""
+    groups = group_fragments(fragments)
+    for rule in EXCHANGE_RULES:
+        if revision >= rule.since and not (saved_analysis and rule.source_only):
+            yield rule.pronouns, rule.detect(groups, roles, blocks, order, speaker, manual=manual)

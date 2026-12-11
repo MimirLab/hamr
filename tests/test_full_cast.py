@@ -16850,7 +16850,7 @@ def test_final_adjunct_does_not_become_a_speaker_label(clause, actor):
     text = f'The room went quiet. {clause} “We can begin.”'
     reports = direct_evidence(
         text, quotations(text).quotations, 'said|replied',
-        r'he|she|Lina|the(?: [a-z]+){1,3}', final_adjunct_reports=True)
+        r'he|she|Lina|the(?: [a-z]+){1,3}', revision=408)
     report, = reports
     assert report['actor'] == actor
     assert text[report['mention_start']:report['mention_end']] == actor

@@ -873,7 +873,7 @@ def wellbeing_reply_witnesses(analysis, fragments, speaker, conflicts):
                 or not re.search(rf'\b{pronoun}\b',bridge,re.I) or re.search(rf'\b{opposite}\b',bridge,re.I)
                 or any(owner not in (asker,respondent) for _,_,owner in narration_index(prose,(),names))):
             continue
-        yield reply,respondent,{'kind':'exchange','parts':proof}
+        yield (reply,),respondent,{'kind':'exchange','parts':proof}
 
 
 def directed_rejoinder_witnesses(analysis, fragments, speaker, conflicts):
@@ -919,7 +919,7 @@ def directed_rejoinder_witnesses(analysis, fragments, speaker, conflicts):
                 or any(owner not in (actor,listener) for _,_,owner in narration_index(opening.before,(),names))):
             continue
         if proof:=_uninterrupted_proof(blocks[a:a+4],analysis.manual):
-            yield reply,actor,{'kind':'exchange','parts':proof}
+            yield (reply,),actor,{'kind':'exchange','parts':proof}
 
 
 def narrated_pronoun_anchor(blocks, names, partner, subject, manual):
@@ -1940,6 +1940,13 @@ def apply(analysis, receipt=None):
                 resolved.update(identifiers)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
     source_resolved = set()
+
+    def finish_recovery(resolved):
+        nonlocal flagged
+        source_resolved.update(resolved)
+        unavailable.difference_update(resolved)
+        flagged = [row for row in flagged if row['fragment'] not in resolved]
+
     if analysis.discovery['identity_revision']>=171:
         from .dialogue_actions import demonstrated_continuations
 
@@ -1970,122 +1977,38 @@ def apply(analysis, receipt=None):
         flagged = [row for row in flagged if row['fragment'] not in resolved]
         unavailable.difference_update(resolved)
     if analysis.discovery['identity_revision']>=173:
-        from .dialogue_explanations import (witnessed_action_exchange, witnessed_conditions,
-                                            witnessed_explanations, witnessed_named_resumption, witnessed_renewed_offer,
-                                            witnessed_rephrased_request, witnessed_repeated_instruction,
-                                            witnessed_question_after_display, witnessed_display_amount,
-                                            witnessed_exchange_after_exit, witnessed_altered_form_dialogue,
-                                            witnessed_recalled_outcome, witnessed_search_realization, witnessed_guided_descent,
-                                            witnessed_rescue_warning, witnessed_fainting_dialogue,
-                                            witnessed_recovery_exchange, witnessed_prompted_repetition,
-                                            witnessed_perception_exchange, witnessed_difficulty_question,
-                                            witnessed_difficulty_followup, witnessed_clarified_expectation,
-                                            witnessed_considered_reply, witnessed_echoed_term_questions,
-                                            witnessed_capability_exchange, witnessed_membership_request,
-                                            witnessed_object_instruction, witnessed_negotiation_dialogue)
+        from .dialogue_explanations import witnessed_exchanges
 
-        recoveries = (witnessed_explanations,)
-        if analysis.discovery['identity_revision']>=174:
-            recoveries += (witnessed_conditions,)
-        if analysis.discovery['identity_revision']>=175:
-            recoveries += (witnessed_action_exchange,witnessed_named_resumption)
-        if analysis.discovery['identity_revision']>=176:
-            recoveries += (witnessed_renewed_offer,)
-        if analysis.discovery['identity_revision']>=177:
-            recoveries += (witnessed_rephrased_request,)
-        if analysis.discovery['identity_revision']>=178:
-            recoveries += (witnessed_repeated_instruction,witnessed_question_after_display)
-        if analysis.discovery['identity_revision']>=179:
-            recoveries += (witnessed_display_amount,)
-        if analysis.discovery['identity_revision']>=180:
-            recoveries += (witnessed_exchange_after_exit,)
-        if analysis.discovery['identity_revision']>=181:
-            recoveries += (witnessed_altered_form_dialogue,)
-        if analysis.discovery['identity_revision']>=182:
-            recoveries += (witnessed_recalled_outcome,)
-        if analysis.discovery['identity_revision']>=183:
-            recoveries += (witnessed_search_realization,)
-        if analysis.discovery['identity_revision']>=184:
-            recoveries += (witnessed_guided_descent,)
-        if analysis.discovery['identity_revision']>=185:
-            recoveries += (witnessed_rescue_warning,)
-        if analysis.discovery['identity_revision']>=186:
-            recoveries += (witnessed_fainting_dialogue,)
-        if analysis.discovery['identity_revision']>=187:
-            recoveries += (witnessed_recovery_exchange,)
-        if analysis.discovery['identity_revision']>=188:
-            recoveries += (witnessed_prompted_repetition,)
-        if analysis.discovery['identity_revision']>=189:
-            recoveries += (witnessed_perception_exchange,)
-        if analysis.discovery['identity_revision']>=190:
-            recoveries += (witnessed_difficulty_question,)
-        if analysis.discovery['identity_revision']>=191:
-            recoveries += (witnessed_difficulty_followup,witnessed_clarified_expectation)
-        if analysis.discovery['identity_revision']>=192:
-            recoveries += (witnessed_considered_reply,witnessed_echoed_term_questions)
-        if analysis.discovery['identity_revision']>=193:
-            recoveries += (witnessed_capability_exchange,witnessed_membership_request)
-        if analysis.discovery['identity_revision']>=194:
-            recoveries += (witnessed_object_instruction,)
-        if analysis.discovery['identity_revision']>=197:
-            recoveries += (witnessed_negotiation_dialogue,)
         resolved = set()
-        for recover in recoveries:
-            for assignments,proof in recover(
-                    list(fragments.values()),analysis.roles,analysis.document.blocks,analysis.block_order,
-                    attributed_name,manual=analysis.manual):
-                witness = {'kind':'exchange','parts':proof}
-                if all(supports_recovery(q['id'],speaker,witness) for q,speaker in assignments):
-                    for q,speaker in assignments:
-                        verified[q['id']] = speaker,witness
-                        resolved.add(q['id'])
+        for _, proofs in witnessed_exchanges(
+                fragments.values(), analysis.roles, analysis.document.blocks, analysis.block_order,
+                attributed_name, analysis.discovery['identity_revision'], manual=analysis.manual, saved_analysis=True):
+            for assignments, proof in proofs:
+                witness = {'kind': 'exchange', 'parts': proof}
+                if all(supports_recovery(fragment['id'], speaker, witness) for fragment, speaker in assignments):
+                    for fragment, speaker in assignments:
+                        verified[fragment['id']] = speaker, witness
+                        resolved.add(fragment['id'])
             unavailable.difference_update(resolved)
         source_resolved.update(resolved)
         flagged = [row for row in flagged if row['fragment'] not in resolved]
     if analysis.discovery['identity_revision']>=207 and conflicts:
-        recovered = set()
-        for fragment,speaker,witness in wellbeing_reply_witnesses(
-                analysis,list(fragments.values()),attributed_name,conflicts):
-            identifier = fragment['id']
-            if supports_recovery(identifier,speaker,witness):
-                verified[identifier] = speaker,witness
-                recovered.add(identifier)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
-    if analysis.discovery['identity_revision']>=208 and conflicts:
-        recovered = set()
-        for fragment,speaker,witness in directed_rejoinder_witnesses(
-                analysis,list(fragments.values()),attributed_name,conflicts):
-            identifier = fragment['id']
-            if supports_recovery(identifier,speaker,witness):
-                verified[identifier] = speaker,witness
-                recovered.add(identifier)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
-    if analysis.discovery['identity_revision']>=209 and conflicts:
-        recovered = set()
-        for exchange,speaker,witness in narrated_exchange_witnesses(
-                analysis,list(fragments.values()),attributed_name,conflicts):
-            identifiers = [row['id'] for row in exchange]
-            if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
-                verified.update((identifier,(speaker,witness)) for identifier in identifiers)
-                recovered.update(identifiers)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
-    if analysis.discovery['identity_revision']>=210 and conflicts:
-        recovered = set()
-        for exchange,speaker,witness in directed_reaction_witnesses(
-                analysis,list(fragments.values()),attributed_name,verified,conflicts):
-            identifiers = [row['id'] for row in exchange]
-            if all(supports_recovery(identifier,speaker,witness) for identifier in identifiers):
-                verified.update((identifier,(speaker,witness)) for identifier in identifiers)
-                recovered.update(identifiers)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        witnesses = (
+            (207, wellbeing_reply_witnesses, (conflicts,)),
+            (208, directed_rejoinder_witnesses, (conflicts,)),
+            (209, narrated_exchange_witnesses, (conflicts,)),
+            (210, directed_reaction_witnesses, (verified, conflicts)),
+        )
+        for since, detect, arguments in witnesses:
+            if analysis.discovery['identity_revision'] < since:
+                break
+            recovered = set()
+            for exchange, speaker, witness in detect(analysis, list(fragments.values()), attributed_name, *arguments):
+                identifiers = [fragment['id'] for fragment in exchange]
+                if all(supports_recovery(identifier, speaker, witness) for identifier in identifiers):
+                    verified.update((identifier, (speaker, witness)) for identifier in identifiers)
+                    recovered.update(identifiers)
+            finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=211:
         def supports_witnessed_change(fragment, owner, other, local_proof):
             identifier = fragment['id']
@@ -2118,8 +2041,7 @@ def apply(analysis, receipt=None):
                         verified[q['id']] = owner,witness
                         recovered.add(q['id'])
             unavailable.difference_update(recovered)
-        source_resolved.update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=216:
         from .dialogue_callbacks import recorded_quote_links
 
@@ -2148,9 +2070,7 @@ def apply(analysis, receipt=None):
                     continue
             verified[identifier] = owner,combined_source_proof(analysis.block_order,source,(original,),proof)
             recovered.add(identifier)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=217 and conflicts:
         from .dialogue_exchange import elaboration_questions
 
@@ -2163,9 +2083,7 @@ def apply(analysis, receipt=None):
             if set(conflicts.get(identifier,()))=={speaker,partner} and supports_recovery(identifier,speaker,witness):
                 verified[identifier] = speaker,witness
                 recovered.add(identifier)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=218 and conflicts:
         from .dialogue_exchange import questions_after_addressed_interruption
 
@@ -2184,9 +2102,7 @@ def apply(analysis, receipt=None):
                 continue
             verified.update((identifier,(speaker,witness)) for identifier,speaker in pending)
             recovered.update(identifier for identifier,_ in pending)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=219 and conflicts:
         from .cast_conversation import witnessed_pronoun_conversation
 
@@ -2214,9 +2130,7 @@ def apply(analysis, receipt=None):
                 continue
             verified.update((identifier,(speaker,witness)) for identifier,speaker in pending)
             recovered.update(identifier for identifier,_ in pending)
-        source_resolved.update(recovered)
-        unavailable.difference_update(recovered)
-        flagged = [row for row in flagged if row['fragment'] not in recovered]
+        finish_recovery(recovered)
     if analysis.discovery['identity_revision']>=220:
         from .cast_sequence import source_sequences
 
