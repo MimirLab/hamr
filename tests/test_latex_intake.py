@@ -1,6 +1,8 @@
 from pathlib import Path
 from zipfile import ZipFile
 
+import pytest
+
 from audiobook.intake import inspect_source, inspect_saved
 from audiobook.planner import plan
 from audiobook.source_bundle import capture
@@ -446,7 +448,8 @@ The next sentence is still present.
     assert example.locator['source_control'] is True
 
 
-def test_verified_example_reads_output_and_keeps_code_and_formatting_separate(tmp_path, monkeypatch):
+@pytest.mark.parametrize('newline',['\n','\r\n'])
+def test_verified_example_reads_output_and_keeps_code_and_formatting_separate(tmp_path, monkeypatch, newline):
     from hashlib import sha256
     from audiobook import latex_examples
 
@@ -489,13 +492,14 @@ Hold later output.
 \end{example}
 \end{document}
 """
-    main.write_text(authored,encoding='utf-8')
+    authored = authored.replace('\n',newline)
+    main.write_bytes(authored.encode())
     assert not any(block.locator.get('example_role') for block in inspect_source(main).blocks)
     monkeypatch.setattr(latex_examples,'LSHORT_EXAMPLE',sha256(style).hexdigest())
     document = inspect_source(main)
     pieces = [block for block in document.blocks if block.locator.get('example_role')]
     assert [block.role for block in pieces]==['code','body']*3
-    assert pieces[0].source=='Shown command only%!show\nKeep \\emph{this} line.'
+    assert pieces[0].source=='Shown command only%!show'+newline+r'Keep \emph{this} line.'
     assert pieces[1].source=='Keep this line.'
     assert pieces[2].source==r'Read \emph{this} aloud.'
     assert pieces[3].source=='Read this aloud.'

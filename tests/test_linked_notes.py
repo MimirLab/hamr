@@ -22,7 +22,7 @@ def book(root, text):
     chapter = root/'src/harbor.md'
     chapter.parent.mkdir(parents=True)
     (chapter.parent/'SUMMARY.md').write_text('# Summary\n\n- [Harbor](harbor.md)\n')
-    chapter.write_text(text)
+    chapter.write_bytes(text.encode())
     return root
 
 
@@ -49,8 +49,10 @@ def test_linked_notes_keep_text_and_destinations_across_supported_readers(tmp_pa
     assert 'A warm wind came in from the west.' in wind.locator['exact']
 
 
-def test_dialect_uses_authoring_engine_precedence_and_keeps_conflicting_alternative(tmp_path):
+@pytest.mark.parametrize('newline',['\n','\r\n'])
+def test_dialect_uses_authoring_engine_precedence_and_keeps_conflicting_alternative(tmp_path,newline):
     raw = 'The harbor was busy.[^tide]\n\n[^tide]: The tide was low.\n\n[^tide]: The tide was high.\n'
+    raw = raw.replace('\n',newline)
     standalone = plan(markdown(raw.encode()))
     assert 'conflicting definitions' in standalone['issues'][0]['reason']
     document = inspect_source(book(tmp_path/'book',raw))
@@ -60,7 +62,7 @@ def test_dialect_uses_authoring_engine_precedence_and_keeps_conflicting_alternat
     body,first,alternative = document.blocks
     assert body.links[0]['destination']=='source.html#'+first.id
     assert body.links[0]['destinations']==['source.html#'+first.id,'source.html#'+alternative.id]
-    assert alternative.locator['exact']=='[^tide]: The tide was high.\n'
+    assert alternative.locator['exact']=='[^tide]: The tide was high.'+newline
 
 
 def test_identical_definitions_and_cyclic_references_read_once():
