@@ -2,6 +2,7 @@
 from contextlib import ExitStack, contextmanager
 import json
 import math
+from types import SimpleNamespace
 
 import pytest
 
@@ -101,7 +102,28 @@ def host(gib):
             'ram_total_bytes':gib*1024**3,'gpus':[]}
 
 
-def test_advice_and_profile_binding_are_task_and_hardware_specific(tmp_path):
+@pytest.fixture
+def profile_disk(monkeypatch):
+    """Control capacity alongside the simulated CPU, RAM and GPU."""
+    disk = SimpleNamespace(free=32*1024**3)
+    monkeypatch.setattr(cast_profiles, 'shutil', SimpleNamespace(disk_usage=lambda path: disk))
+    return disk
+
+
+def test_cpu_ladder_respects_disk_headroom(tmp_path, profile_disk):
+    store = Store(tmp_path/'state')
+    profile_disk.free = 5*1024**3
+    advice = cast_setup.advise(store,host(32),8192)
+    large = next(row for row in advice['profiles'] if row['profile']=='bonsai-27b-cpu')
+    assert not large['fits'] and 'disk' in large['reason'].lower()
+    assert advice['recommended']['profile']=='bonsai-9b-cpu'
+    profile_disk.free = 1024**3
+    advice = cast_setup.advise(store,host(32),8192)
+    assert advice['recommended'] is None and advice['comparison_profile'] is None
+    assert not advice['speaker_passes']
+
+
+def test_advice_and_profile_binding_are_task_and_hardware_specific(tmp_path, profile_disk):
     store = Store(tmp_path/'state')
     choices = cast_setup.advise(store,host(32),8192)
     plain,adapter = (next(x for x in choices['profiles'] if x['profile']=='bonsai-9b-cpu'+suffix)
@@ -118,7 +140,7 @@ def test_advice_and_profile_binding_are_task_and_hardware_specific(tmp_path):
     assert cast_profiles.decision_route({**identity,'archives':identity['archives'][:2]+['other']},
                                          comparison=True)['comparisons']==['grouped']
 
-def test_limited_device_profiles_do_not_claim_a_gpu_or_a_specialist(tmp_path):
+def test_limited_device_profiles_do_not_claim_a_gpu_or_a_specialist(tmp_path, profile_disk):
     store = Store(tmp_path/'state')
     gpu = {'name':'Budget','available_vram_bytes':3*1024**3,'memory_kind':'dedicated','vulkan_device':'Vulkan0'}
     device = {**host(32),'gpus':[gpu],'vulkan':{'status':'available'}}
@@ -131,7 +153,7 @@ def test_limited_device_profiles_do_not_claim_a_gpu_or_a_specialist(tmp_path):
     assert cast_analysis.mode(store,{'full_cast':{'speaker_comparison':True}},'code') is None
 
 
-def test_pass_ranking_separates_verified_utility_from_installation_and_residency(tmp_path):
+def test_pass_ranking_separates_verified_utility_from_installation_and_residency(tmp_path, profile_disk):
     rows = cast_profiles.candidates(Store(tmp_path/'state'),host(32),8192)
     base,other = (next(r for r in rows if r['profile']==f'bonsai-{t}-cpu') for t in ('27b','9b'))
     large,small = map(cast_setup.identity,(base,other))
@@ -153,7 +175,7 @@ def test_pass_ranking_separates_verified_utility_from_installation_and_residency
         assert not cast_profiles.speaker_passes(cast_profiles.candidates(Store(tmp_path/'s'),busy))
 
 
-def test_context_is_explicit_not_limited_to_automatic_sizes(tmp_path):
+def test_context_is_explicit_not_limited_to_automatic_sizes(tmp_path, profile_disk):
     rows = cast_profiles.candidates(Store(tmp_path/'state'),host(64),131072)
     large = next(r for r in rows if r['profile']=='bonsai-27b-cpu')
     assert large['context']==131072 and large['fits']
