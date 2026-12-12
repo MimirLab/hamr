@@ -798,17 +798,33 @@ def stamp(info):
     return info.st_dev,info.st_ino,info.st_size,info.st_mtime_ns,info.st_ctime_ns
 
 
+@contextmanager
+def checked_source(path, before):
+    """Check both the named file and the open stream across the read."""
+    with path.open('rb') as stream:
+        opened = stamp(os.fstat(stream.fileno()))
+        # Windows path and descriptor metadata can use different representations.
+        # Verify identity with a second handle, keeping both full stamps intact.
+        if os.name == 'nt':
+            with path.open('rb') as current:
+                expected = stamp(os.fstat(current.fileno()))
+        else:
+            expected = before
+        if opened != expected or stamp(path.stat()) != before:
+            raise Error('source_changed', f'Source changed before reading {path.name}.')
+        try:
+            yield stream
+        finally:
+            if stamp(os.fstat(stream.fileno())) != opened or stamp(path.stat()) != before:
+                raise Error('source_changed', f'Source changed while reading {path.name}.')
+
+
 def copy_stream(source, destination):
-    before = stamp(source.stat())
-    with source.open('rb') as stream:
-        if stamp(os.fstat(stream.fileno()))!=before:
-            raise Error('source_changed', f'Source changed while capturing {source.name}.')
+    with checked_source(source, stamp(source.stat())) as stream:
         checksum = hashlib.sha256()
         while chunk := stream.read(CHUNK):
             destination.write(chunk)
             checksum.update(chunk)
-        if stamp(os.fstat(stream.fileno()))!=before or stamp(source.stat())!=before:
-            raise Error('source_changed', f'Source changed while capturing {source.name}.')
     return checksum.hexdigest()
 
 

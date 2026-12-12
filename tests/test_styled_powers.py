@@ -58,7 +58,7 @@ def write_odf(source,styles,paragraphs):
     media = 'application/vnd.oasis.opendocument.text'
     body = f'<office:body><office:text>{paragraphs}</office:text></office:body>'
     if source.suffix=='.fodt':
-        source.write_text(f'<office:document{ns} office:mimetype="{media}">{styles}{body}</office:document>')
+        source.write_text(f'<office:document{ns} office:mimetype="{media}">{styles}{body}</office:document>',encoding='utf-8')
     else:
         with ZipFile(source,'w') as archive:
             archive.writestr('mimetype',media)

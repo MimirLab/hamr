@@ -44,7 +44,7 @@ def test_saved_reading_defaults_and_aliases_still_apply(tmp_path, capsys):
 def test_plain_and_technical_defaults_apply_until_overridden(tmp_path,capsys):
     a=['--home',str(tmp_path/'state')]
     source=tmp_path/'book.md'
-    source.write_text('“Stay close,” she whispered.')
+    source.write_text('“Stay close,” she whispered.',encoding='utf-8')
     assert cli.main([*a,'settings','--json'])==0
     assert json.loads(capsys.readouterr().out)['reading']=={'mode':'listen','performance':'auto'}
     assert cli.main([*a,'settings','--mode','study','--performance','off'])==0

@@ -19,12 +19,32 @@ def test_windows_archive_rejects_unsafe_paths_before_extracting(tmp_path, name):
     archive = tmp_path / 'runtime.zip'
     with zipfile.ZipFile(archive, 'w') as output:
         output.writestr('engine/breeze-server.exe', b'test')
-        output.writestr(name, b'unsafe')
+        # Preserve the literal backslash in the ZIP even on Windows.
+        entry = zipfile.ZipInfo(name)
+        entry.filename = name
+        output.writestr(entry, b'unsafe')
     target = tmp_path / 'runtime'
     target.mkdir()
     with pytest.raises(core.Error, match='Unsafe path'):
         extract_hoppou(archive, target, 'windows_x86_64')
     assert not list(target.iterdir())
+
+
+def test_source_copy_detects_a_change_during_the_read(tmp_path):
+    from audiobook.source_bundle import copy_stream
+
+    source = tmp_path / 'story.txt'
+    source.write_bytes(b'Opening chapter.')
+
+    class ChangingDestination(io.BytesIO):
+        def write(self, data):
+            if not self.tell():
+                with source.open('ab') as writer:
+                    writer.write(b' A late edit.')
+            return super().write(data)
+
+    with pytest.raises(core.Error, match='Source changed'):
+        copy_stream(source, ChangingDestination())
 
 
 def test_windows_setup_binds_the_windows_zip_and_dll(tmp_path, monkeypatch):

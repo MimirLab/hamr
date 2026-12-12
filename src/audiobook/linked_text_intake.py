@@ -2,7 +2,6 @@
 
 from collections import defaultdict
 from dataclasses import replace
-import os
 from pathlib import PurePosixPath
 import posixpath
 import re
@@ -11,7 +10,7 @@ from .archive_intake import containers
 from .core import Error, key
 from .document_intake import MAX_STRUCTURE, bounded_read
 from .publication_package import capture_folder, member_bytes, member_location
-from .source_bundle import relative_file, safe_name, stamp
+from .source_bundle import checked_source, relative_file, safe_name, stamp
 
 # The parser determines which directives actually read files. The hint skips
 # the dependency pass for documents without even a possible directive.
@@ -48,14 +47,14 @@ def include_path(current,reference,error):
 
 
 def read_local(path,stamps,name):
-    with path.open('rb') as stream:
-        version = stamp(os.fstat(stream.fileno()))
-        if stamps.get(name,version)!=version or stamp(path.stat())!=version:
-            raise Error('source_changed',f'Source changed while reading {name}.')
+    version = stamp(path.stat())
+    if stamps.get(name,version)!=version:
+        raise Error('source_changed',f'Source changed while reading {name}.')
+    with checked_source(path,version) as stream:
         if version[2]>MAX_STRUCTURE:
             raise Error('source_structure_size',f'This structured reader cannot buffer {name} within its memory budget.')
         data = stream.read(MAX_STRUCTURE+1)
-        if stamp(os.fstat(stream.fileno()))!=version or stamp(path.stat())!=version or len(data)!=version[2]:
+        if len(data)!=version[2]:
             raise Error('source_changed',f'Source changed while reading {name}.')
     stamps[name] = version
     return data

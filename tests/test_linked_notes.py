@@ -174,7 +174,7 @@ def test_rendered_mdbook_uses_exact_main_and_note_targets(tmp_path):
       <li id="footnote-tide"><p>The early tide was low.<sup class="footnote-reference" id="fr-wind-1"><a href="#footnote-wind">2</a></sup> <a href="#fr-tide-1">↩</a></p></li>
       <li id="footnote-wind"><p>A warm wind came in from the west. <a href="#fr-wind-1">↩</a></p></li>
       </ol>
-      </main></div></body></html>''')
+      </main></div></body></html>''',encoding='utf-8')
     document = inspect_source(source)
     outcome = plan(document)
     assert not outcome['issues']

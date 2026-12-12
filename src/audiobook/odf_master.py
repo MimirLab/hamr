@@ -4,7 +4,6 @@ from . import scratch as runtime_scratch
 from collections import defaultdict
 from contextlib import contextmanager
 from dataclasses import replace
-import os
 from pathlib import PurePosixPath
 import shutil
 import tempfile
@@ -17,7 +16,7 @@ from .odf_package import MASTER_TYPES, WRITER_MEDIA, PackageParts, archive_books
 from .odf_sections import saved_content, section_target
 from .openoffice_xml import legacy_document
 from .publication_package import capture_folder, folder_files, member_location
-from .source_bundle import CHUNK, NATIVE, relative_file, relative_path, stamp
+from .source_bundle import CHUNK, NATIVE, checked_source, relative_file, relative_path, stamp
 
 
 MAX_LINK_DEPTH = 32
@@ -73,15 +72,9 @@ class LocalDocuments:
         before = stamp(path.stat())
         if self.stamps.get(name,before)!=before:
             raise Error('source_changed',f'Writer source changed while reading {name}.')
-        with path.open('rb') as stream:
-            if stamp(os.fstat(stream.fileno()))!=before:
-                raise Error('source_changed',f'Writer source changed before reading {name}.')
+        with checked_source(path,before) as stream:
             self.stamps[name] = before
-            try:
-                yield stream,None
-            finally:
-                if stamp(os.fstat(stream.fileno()))!=before or stamp(path.stat())!=before:
-                    raise Error('source_changed',f'Writer source changed while reading {name}.')
+            yield stream,None
 
 
 class ArchivedDocuments:

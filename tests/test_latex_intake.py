@@ -221,7 +221,7 @@ Then read $\pair{x'}$.
 Finally read $\pair[C]{y}$ and $\pair{z}$.
 \end{document}
 """
-    main.write_text(source,encoding='utf-8')
+    main.write_bytes(source.encode())
     doc = inspect_source(main)
     result = plan(doc)
     assert not result['issues']
@@ -377,7 +377,7 @@ The \begin{spellout}\mintinline{latex}|\begin|\end{spellout} marker is literal.
 The harbor lights come on.
 \end{document}
 """
-    main.write_text(source,encoding='utf-8')
+    main.write_bytes(source.encode())
     style = r"""\newmintinline[texsnippet]{latex}{}
 \NewDocumentEnvironment{spellout}{}{}{}
 \newenvironment{chapterintro}{\sffamily}{\vspace{2em minus 1em}}
@@ -387,7 +387,7 @@ The harbor lights come on.
 }{\\\hline\end{tabular}\end{trivlist}}
 \verb|\RequirePackage{ignored}|
 """
-    (tmp_path/'sample.sty').write_text(style,encoding='utf-8')
+    (tmp_path/'sample.sty').write_bytes(style.encode())
     (tmp_path/'ignored.sty').write_text(r'\newcommand{\marker}{Secret}',encoding='utf-8')
     archive = tmp_path/'edition.zip'
     with ZipFile(archive,'w') as target:

@@ -38,10 +38,10 @@ def extract_hoppou(archive, target, variant):
         if len(members) > 1000:
             raise Error('runtime_layout', 'Runtime ZIP has too many entries.')
         for entry in members:
-            name = entry.filename
+            name = entry.orig_filename
             path = PurePosixPath(name)
             mode = entry.external_attr >> 16
-            if (not path.parts or path.is_absolute() or '..' in path.parts
+            if (name != entry.filename or not path.parts or path.is_absolute() or '..' in path.parts
                     or any(ch in name for ch in '\\:<>"|?*') or stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR)
                     or any(part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved() for part in path.parts)):
                 raise Error('runtime_layout', f'Unsafe path in the runtime ZIP: {name!r}')
