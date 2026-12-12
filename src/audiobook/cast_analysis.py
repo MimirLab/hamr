@@ -2311,7 +2311,8 @@ class Passages:
             return set()
         listener = addressed_role(line,names,greeting=True,
                                   leading_greeting=self.analysis.discovery['identity_revision']>=46,
-                                  interior_commands=self.analysis.discovery['identity_revision']>=447)
+                                  interior_commands=self.analysis.discovery['identity_revision']>=447,
+                                  interior_sentence=self.analysis.discovery['identity_revision']>=449)
         return {listener} if listener else set()
 
     def request(self,batch,padding,context,*,bounds=None):

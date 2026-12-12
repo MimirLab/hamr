@@ -7,7 +7,7 @@ import json
 import re
 
 from .core import digest, key
-from .dialogue_identity import (KINSHIP_HEADS, PERSON_TOKEN, TITLES, address, normalize_name,
+from .dialogue_identity import (KINSHIP_HEADS, PERSON_TOKEN, TITLES, address, bare_name_candidates, normalize_name,
                                 person_name, source_at)
 
 
@@ -116,6 +116,39 @@ def question(kind, pair, evidence, passages, **details):
 def witness(locations, offsets, text, start, end):
     source = source_at(locations,offsets,start,end)
     return {**source,'sha256':digest(text[start:end].encode())} if source else None
+
+
+DIRECT_RECIPIENT = re.compile(r'[ \t]*to[ \t]+(?P<listener>[^.!?;:,“”"\r\n]+)[.!?](?=[ \t]|$)', re.I)
+
+
+def directed_alias_conflict(sequence, reports, proof, scene, first, second):
+    """Veto a local identity link when its own proof reports one role speaking to the other."""
+    for witness in proof:
+        block = witness['block']
+        pos = sequence.order[block]
+        group = sequence.turns.get(pos)
+        if not group or not (row := sequence.row(pos, scene, len(group))):
+            continue
+        for quote, part in zip(row.quotes, row.parts):
+            speaker = sequence.speaker(quote)
+            if (speaker not in (first, second) or quote.get('basis') != 'explicit_reporting_clause'
+                    or quote.get('mixed_delimiters') or not (report := reports.get(quote['id']))
+                    or report['quote'].depth or len(report['reporting_parts']) != 1):
+                continue
+            tag, = report['reporting_parts']
+            if (tag['block'] != block or not witness['start'] <= part['start'] < part['end'] <= tag['start']
+                    or row.text[part['end']:tag['start']].strip()):
+                continue
+            actor, verb = report['actor'].casefold(), report['verb'].casefold()
+            clause = ' '.join(row.text[tag['start']:tag['end']].casefold().split())
+            if clause not in (f'{actor} {verb}', f'{verb} {actor}'):
+                continue
+            target = DIRECT_RECIPIENT.match(row.text, tag['end'], witness['end'])
+            other = second if speaker == first else first
+            if (target and bare_name_candidates(actor, sequence.roles, scene) == {speaker: True}
+                    and bare_name_candidates(target['listener'], sequence.roles, scene) == {other: True}):
+                return True
+    return False
 
 
 def merge_alias(bindings, roles, fixed, short, long, evidence, *, basis=None, redirected=None, scope=None,
@@ -1151,7 +1184,21 @@ def named_call_replies(scenes, reports, names, block_order):
     return {short:next(iter(forms.values())) for short,forms in candidates.items() if len(forms)==1}
 
 
-def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):
+def shared_surname(text, short, titled):
+    """A surname alone cannot disambiguate a title when the text distinguishes bearers."""
+    words = normalize_name(titled).split()
+    if len(words)!=2 or words[0] not in TITLES or words[1]!=short:
+        return False
+    surname = re.escape(short)
+    title = rf"\b{re.escape(words[0])}\.?\s+{surname}\b"
+    coordination = r"\s*[,;]?\s+and\s+"
+    if re.search(rf"{title}{coordination}{surname}\b",text,re.I):
+        return True
+    return any(not re.search(rf"\b{re.escape(words[0])}\.?\s+$",text[:m.start()],re.I)
+               for m in re.finditer(rf"\b{surname}{coordination}{title}",text,re.I))
+
+
+def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None, check_family=False):
     families = defaultdict(list)
     for (folded,scope),label in names.items():
         if scope is None:
@@ -1168,6 +1215,9 @@ def name_questions(names, reports, scenes, bindings, fixed, *, distinct=None):
         a,b = bindings.get((short,None)),bindings.get((full,None))
         if a and b and a!=b and not (a in fixed and b in fixed or distinct and distinct(a,b)):
             pairs[short] = (full,label)
+    if check_family:
+        pairs = {short:pair for short,pair in pairs.items()
+                 if not any(shared_surname(text,short,pair[1]) for _,text,_,_ in scenes)}
     watched = set(pairs)|{full for full,_ in pairs.values()}
     options = {}
     for _,text,quotes,locations in scenes:

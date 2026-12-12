@@ -217,8 +217,16 @@ def named_roles(roles, scene):
     return {label:next(iter(owners)) for label,owners in labels.items() if len(owners)==1}
 
 
-def addressed_role(line, names, *, greeting=False, leading_greeting=False, interior_commands=False):
+def addressed_role(line, names, *, greeting=False, leading_greeting=False, interior_commands=False,
+                   interior_sentence=False):
     """Resolve a printed form when the complete or titled name has one owner."""
+    if interior_sentence and not re.search(r'["“”‘:;]|(?<!\w)\x27|\b(?:said|called|named|signed|asked|wrote|told|replied)\b',line,re.I):
+        # A first-person statement with an explicit object can end in a
+        # vocative even when another sentence follows inside the same turn.
+        match = re.match(r"^[^.!?,]*\bI\s+(?:[a-z’']+\s+){1,5}(?:him|her|them|it|you|that|this),\s*"
+                         r"([^,.!?]+)[.!?]\s+(?=[A-Z])",line)
+        if match and not address(line[match.end():]):
+            return unique_named_role(match[1],names)
     if not (named:=address(line,greeting=greeting,leading_greeting=leading_greeting,
                            command=COMMAND if interior_commands else None)):
         return None
@@ -864,7 +872,8 @@ def attached_reaction_subject(prose, sentences, names, pronoun, verb, quoted):
 def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_order, *,
                                 communicative_report=False, continued_speech=False, neuter_context=False,
                                 neuter_reactions=False, neuter_self_actions=False, reflected_subject=False,
-                                observed_reactions=False,named_laughter=False,attached_reactions=False):
+                                observed_reactions=False,named_laughter=False,attached_reactions=False,
+                                directed_response=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -959,6 +968,28 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
             continue
         if names is None:
             continue
+        # A pronoun tag between a named turn toward someone and that same
+        # listener reacting distinguishes the speaker from the nearest name.
+        if (directed_response and finished and first>end and not fragment['continued'] and not fragment['mixed_delimiters']
+                and report['verb'] in ('said','asked','ordered') and not report.get('voice_source')
+                and (motion:=TURN_TO_LISTENER.search(prose))
+                and (listener:=scene_names.get(' '.join(motion['listener'].split())))
+                and (response:=re.match(r'[\s,;.]*and\s+(' + PERSON_WORDS + r')\s+'
+                                        r'(?:stood up|rose|nodded|obeyed|bowed|left|turned away)\b',
+                                        text[report['reporting_end']:block_end]))
+                and scene_names.get(' '.join(response[1].split()))==listener):
+            actor = next((m for m in names.finditer(prose,0,motion.end('actor'))
+                          if m.end()==motion.end('actor')),None)
+            if (actor and re.search(r'(?:^|[.!?;]\s*(?:and\s+)?)\Z',prose[:actor.start()])
+                    and (owner:=scene_names.get(' '.join(actor[0].split()))) and owner!=listener
+                    and fragment['speaker'] in (None,owner) and compatible(roles[owner],pronoun)
+                    and addressed_role(text[first+1:last-1],scene_names) in (None,listener)):
+                prior = paragraph_report_witness(text,locations,offsets,start+actor.start(),end,block_order)
+                reaction = paragraph_report_witness(text,locations,offsets,report['reporting_end'],
+                                                    report['reporting_end']+response.end(),block_order)
+                if prior and reaction:
+                    yield fragment,owner,prior+reaction
+                    continue
         sentences = list(sentence_spans(prose))
         if not sentences:
             continue
@@ -1240,11 +1271,34 @@ def continues_native_paragraph(left, right):
     return left.source.rstrip()[-1:] not in '.?!…' and right.source.lstrip()[:1].islower()
 
 
+def requested_restatement(text, group):
+    """Require the same clause after a request to repeat, allowing a change of addressee."""
+    if any(text[a['end']:b['start']]!='\n\n' for a,b in pairwise(group)):
+        return False
+    if any(q['fragment'].get(kind) for q in group for kind in (
+            'continued','mixed_delimiters','narrative_use','spoken_form','first_person_report','shared_dialogue')):
+        return False
+    statement,request,answer = (text[q['start']+1:q['end']-1] for q in group[:3])
+    if not re.fullmatch(r'(?:(?:say|repeat) (?:it|that)|what did you say)'
+                        r'(?: to me| again)?[?!.](?:\s+Not to [^.!?]+[.!])?',request,re.I):
+        return False
+    previous = re.findall(r"[\w']+",statement.casefold().replace('’',"'"))
+    repeat = re.findall(r"[\w']+",answer.casefold().replace('’',"'"))
+    if repeat[:2]!=['i','said'] or len(repeat)<6 or answer.rstrip().endswith('?'):
+        return False
+    if previous==repeat[2:]:
+        return True
+    if previous[:2] in (['i','think'],['i','believe']):
+        previous = previous[2:]
+    return (len(repeat)>=7 and previous[1:]==repeat[3:] and previous[0] in ("he'll","she'll","they'll")
+            and repeat[2] in ("you'll","you'd"))
+
+
 def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=False,
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
-                  anonymous_continuations=(), targets=None):
+                  anonymous_continuations=(), targets=None, restatements=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1364,6 +1418,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         votes = defaultdict(dict)
 
         def add(speaker, kind, evidence, attenuation=0):
+            # A resolved viewpoint can own a printed tag but be deliberately
+            # absent from the independent contextual candidate pool.
+            if speaker not in roles:
+                return
             role = roles[speaker]
             # A description identifies its printed occurrence. Reusing that
             # role in later dialogue requires an independent source witness.
@@ -1458,12 +1516,27 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     expected = next(iter(pair-{speaker})) if distance%2 else speaker
                     edge = 'before' if near<index else 'after'
                     evidence = {'turn':quotes[near]['fragment']['id'],'side':edge}
-                    if expected==addressee or anonymous_pair and expected=='narrator':
+                    if expected not in roles or expected==addressee or anonymous_pair and expected=='narrator':
                         continue
                     by_side = votes[expected].setdefault('alternation',{})
                     score = max(1,weights['alternating_turn']-int(distance>2))
                     if edge not in by_side or by_side[edge]['weight']<score:
                         by_side[edge] = {'kind':'alternating_turn','weight':score,**evidence,**proof}
+                if (restatements and not anonymous_pair and index>=2 and index+1<len(quotes)
+                        and not confirmed[index-1] and quotes[index-1]['bare']
+                        and not reports.get(quotes[index-1]['fragment']['id'])
+                        and quotes[index+1]['fragment'].get('basis')=='explicit_reporting_clause'
+                        and requested_restatement(text,quotes[index-2:index+2])):
+                    for near,owner,distance in neighbors:
+                        if (near>=index or distance!=2 or logical_positions[near]!=logical_positions[index-2]
+                                or owner==confirmed[index+1] or owner not in votes
+                                or quotes[near]['fragment'].get('basis')!='explicit_reporting_clause'):
+                            continue
+                        sides = votes[owner].get('alternation',{})
+                        if (set(sides)=={'before','after'} and sides['before']['turn']==quotes[near]['fragment']['id']
+                                and sides['after']['turn']==quotes[index+1]['fragment']['id']):
+                            sides['before'].update(kind='requested_restatement',
+                                statement=quotes[index-2]['fragment']['id'],request=quotes[index-1]['fragment']['id'])
                 for evidence in votes.values():
                     for side,value in evidence.pop('alternation',{}).items():
                         evidence['alternation_'+side] = value
@@ -1496,7 +1569,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                 if links[previous] and same_report_paragraph(anchor,row,previous_report):
                     if continues_report(anchor,row,previous_report):
                         add(confirmed[previous],'continued_after_report',witness)
-                elif (action_context and gap.strip() and not votes
+                elif (action_context and confirmed[previous] in roles and gap.strip() and not votes
                         and (text[start-1:start]=='.' or addressees)
                         and anchor['fragment'].get('basis')=='explicit_reporting_clause'):
                     action_start = first-len(gap.lstrip())

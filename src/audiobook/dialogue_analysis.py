@@ -276,6 +276,11 @@ REPORTING_GESTURE = re.compile(
     r'(?:mo?ustache|beard|chin|whiskers)\.\s*')
 REPORTING_BREATH_OR_GAZE = re.compile(
     r'[ \t]+(?:panting(?: (?:hard|heavily|softly))?|watching (?:him|her|them))\.[ \t]*')
+# A dependent handling action has the subject of the reporting clause.
+# It needs an independent, distinct vocative in the resumed speech.
+HANDLING_BEAT = re.compile(
+    r'\s+(?:setting|putting|laying|taking|picking)\s+(?:down|aside|away|up|out)'
+    r'\s+(?P<owner>his|her|their)\s+[a-z]+\.\s*')
 REPORTING_EYE_REACTION = re.compile(
     r'[ \t]+(?P<owner>his|her) eyes (?:fluttered|(?:started|began) (?:misting|watering)'
     r'(?: a little)?)\.[ \t]*',re.I)
@@ -1196,12 +1201,43 @@ def reporting_subject(actor, inverted):
     return 0,len(actor)
 
 
+REPORTED_ACTION = re.compile(r'\s+[a-z]+ing\s+(?:it|them)\s+(?:up|down|away|out|off|back|aside)[.!?]')
+
+
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
-                             *, household_roles=False, known_forms=False, manner_phrases=False, plain_manner=False):
+                             *, household_roles=False, known_forms=False, manner_phrases=False, plain_manner=False,
+                             reported_actions=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
-    def subject_end(text, established):
+    # A broad nominal report can absorb a participle and its object. Only
+    # shorten a title already independently reported in this same scene.
+    actions = {}
+    if reported_actions:
+        seen = set()
+        for turn in turns.values():
+            if turn.get('basis')!='explicit_reporting_clause' or not (part:=turn.get('mention')):
+                continue
+            block,start,end = part['block'],part['start'],part['end']
+            text = blocks[block].source
+            title = ' '.join(text[start:end].split())
+            scene = turn['scene']
+            if match:=re.fullmatch(r'(the(?: [A-Z][\w-]*){1,3}) [a-z]+ing (?:it|them)',title):
+                subject = match[1]
+                owner = bindings.get((subject.casefold(),scene))
+                if ((title,scene) not in actions and owner in seen and owner in roles and owner not in fixed
+                        and roles[owner].get('scope_scene')==scene
+                        and not any(r!=owner and item.get('scope_scene',scene)==scene and
+                                    subject in (item['label'],*item.get('aliases',())) for r,item in roles.items())
+                        and REPORTED_ACTION.match(title[len(subject):]+text[end:])):
+                    actions[title,scene] = subject
+                else:
+                    actions[title,scene] = None
+            seen.add(turn['speaker'])
+
+    def subject_end(text, established, scene):
+        if name:=actions.get((' '.join(text.split()),scene)):
+            return re.match(r'\s+'.join(map(re.escape,name.split())),text).end()
         end = nominal_report_end(text,household_roles=household_roles,established=established,
                                  plain_manner=plain_manner)
         if manner_phrases and (phrase:=REPORTING_MANNER_PHRASE.search(text[:end])):
@@ -1218,7 +1254,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
         if role in fixed or scene is None:
             continue
         established = names_by_scene.get(scene,())
-        end = subject_end(label,established)
+        end = subject_end(label,established,scene)
         if end==len(label):
             continue
         name = label[:end]
@@ -1240,7 +1276,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
             if part:=fragment.get('mention'):
                 block,start,end = part['block'],part['start'],part['end']
                 raw = blocks[block].source[start:end]
-                limit = subject_end(raw,established)
+                limit = subject_end(raw,established,fragment['scene'])
                 if ' '.join(raw[:limit].split()).casefold()==name.casefold():
                     shortened[block,start,end] = start+limit
                     fragment['mention'] = {**part,'end':start+limit}
@@ -1919,6 +1955,12 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, revision=1,
                       and repeated_words.fullmatch(suffix.lstrip()))
         if suffix_match and (new_report or indirect.match(suffix,suffix_match.end())):
             suffix_match = None
+        # An inverted tag can stop inside a possessive or adverb ("said he[r]",
+        # "said we[arily]"). That false report also splits a word at projection.
+        if (revision >= 451 and suffix_match and (suffix_match['actor'] or '').casefold() in ('he','she','they','i','we')
+                and suffix_match.end('actor')==suffix_match.end()
+                and suffix[suffix_match.end():suffix_match.end()+1].isalnum()):
+            suffix_match = None
         prior_paragraph = False
         if standalone_report and not (prefix_match or suffix_match or prefix.strip()) and '\n\n' in intervening:
             previous_paragraph = intervening.rsplit('\n\n',2)[-2]
@@ -2237,9 +2279,17 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, revision,
                 stepped = (step and role and compatible(role,step['actor'].casefold()) and opening
                            and words.startswith(opening[0])
                            and (len(words)==len(opening[0]) or not words[len(opening[0])].isalpha()))
+                addressed = False
+                if (revision>=453 and role and punctuation==',' and not second.get('excluded_speakers')
+                        and (beat:=HANDLING_BEAT.fullmatch(gap))
+                        and compatible(role,{'his':'he','her':'she','their':'they'}[beat['owner']])
+                        and (call:=re.match(r"[^.!?]+,\s+([^,.!?]+)[.!?](?:\s|$)",words))):
+                    from .dialogue_context import named_roles, unique_named_role
+                    listener = unique_named_role(call[1],named_roles(parenthetical_roles,second['scene']))
+                    addressed = listener is not None and listener!=first['speaker']
                 if (punctuation==',' and REPORTING_BREATH_OR_GAZE.fullmatch(gap)
                         or eye and role and compatible(role,'he' if eye['owner'].casefold()=='his' else 'she')
-                        or stepped):
+                        or stepped or addressed):
                     if not protected_ownership(blocks[second['parts'][0]['block']],second['parts'][0]):
                         exact = source_parts(text,locations,(left['start'],right['end']))
                         proof = [{**{k:v for k,v in part.items() if k!='sha256'},'visible_sha256':part['sha256']}
@@ -3099,7 +3149,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
-        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct)
+        identity_questions = name_questions(names,reports,scenes,bindings,initial_roles,distinct=distinct,
+                                            check_family=identity_revision>=452)
         identity_questions = [row for row in identity_questions if tuple(row['names']) not in source_aliases
                               and tuple(row['names']) not in contractions]
         identity_questions.extend(viewpoint_questions(scenes,reports,viewpoint_evidence,names))
@@ -3266,7 +3317,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                report_modifiers=identity_revision>=11,trace_alternation=identity_revision>=17,
                                count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42,
                                anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,
-                               semicolon_continuations=identity_revision==62,anonymous_continuations=continuations)
+                               semicolon_continuations=identity_revision==62,anonymous_continuations=continuations,
+                               restatements=identity_revision>=450)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue
@@ -3290,7 +3342,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
                         neuter_self_actions=identity_revision>=57,reflected_subject=identity_revision>=137,
                         observed_reactions=identity_revision>=138,named_laughter=identity_revision>=160,
-                        attached_reactions=identity_revision>=329)
+                        attached_reactions=identity_revision>=329,directed_response=identity_revision>=450)
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))
@@ -3565,7 +3617,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                             narrated_subjects[turn] = link['role']
         if identity_revision>=226:
             from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
-            from .character_review import merge_alias
+            from .character_review import directed_alias_conflict, merge_alias
             from .dialogue_continuity import visitors_traveling_to_same_place
 
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()),
@@ -3590,6 +3642,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 label,canonical = roles[earlier]['label'],roles[later]['label']
                 form,name = normalize_name(label),normalize_name(canonical)
                 if bindings.get((form,scope))!=earlier or bindings.get((name,None))!=later:
+                    continue
+                if identity_revision >= 448 and directed_alias_conflict(sequence, identity_reports, proof, scope, earlier, later):
                     continue
                 evidence = [{**part,'sha256':part['visible_sha256']} for part in proof]
                 if link:=merge_alias(bindings,roles,fixed,name,form,evidence,scope=scope,
@@ -3850,7 +3904,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         separate_reporting_manner(turns,roles,spans,mentions,bindings,blocks,
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51,
-                                  manner_phrases=identity_revision>=90,plain_manner=identity_revision>=201)
+                                  manner_phrases=identity_revision>=90,plain_manner=identity_revision>=201,
+                                  reported_actions=identity_revision>=454)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
