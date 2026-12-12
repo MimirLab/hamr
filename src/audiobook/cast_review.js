@@ -281,10 +281,37 @@ function render() {
   element('matches').textContent = rows.length + (rows.length === 1 ? ' line' : ' lines');
   element('more').hidden = rows.length <= visible;
   const passages = new Map(data.passages.map((row, index) => [row.id, index]));
+  const groups = new Map();
   for (const row of rows.slice(0, visible)) {
-    const card = add(content, 'article', undefined, 'card');
+    const lead = row.speaker_challenge;
+    let cards = content;
+    if (lead) {
+      const pair = JSON.stringify([lead.incumbent, lead.alternative]);
+      if (!groups.has(pair)) {
+        const group = add(content, 'details');
+        const header = add(group, 'summary');
+        groups.set(pair, {group, header, count: 0});
+      }
+      const entry = groups.get(pair);
+      cards = entry.group;
+      entry.count++;
+      entry.header.textContent = byId(lead.incumbent) + ' → ' + byId(lead.alternative) +
+        ' · review only · ' + entry.count + (entry.count === 1 ? ' line' : ' lines');
+    }
+    const card = add(cards, 'article', undefined, 'card');
     add(card, 'h3', (row.mixed ? 'Multiple speakers' : byId(row.speaker)) + ' · ' + row.parts[0].chapter);
     add(card, 'blockquote', row.parts.map(part => part.text).join(' '));
+    if (row.speaker_challenge) {
+      const lead = row.speaker_challenge;
+      add(card, 'p', 'The single-line and exchange readings agree on this alternative. ' +
+        (lead.witness ? 'Checked source link · ' + lead.witness.relation.replaceAll('_', ' ') + '. ' :
+          'No corroborated source link. ') + 'The current reader is unchanged.', 'small');
+    }
+    if (row.suggested_speaker) {
+      add(card, 'p', 'Review suggestion · ' + byId(row.suggested_speaker));
+      add(card, 'p', 'The decision pass agrees with the text reviewer. The original proposal differed. ' +
+        'Listen in context before assigning this line.', 'small');
+    }
     if (row.shared_surname) {
       add(card, 'p', 'Shared surname in “' + row.shared_surname.words.trim() + '”. Possible speakers include ' +
         row.shared_surname.roles.map(byId).join(' or ') + '.', 'small');

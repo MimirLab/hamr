@@ -1800,6 +1800,14 @@ def apply(analysis, receipt=None):
     verified = {}
     source_fallbacks = {}
     receipt_aliases = analysis.discovery.get('receipt_role_aliases',{})
+    suggestions = {}
+    challenges = []
+    if receipt.get('speaker_comparison',{}).get('complete'):
+        from .cast_decision import review_suggestions
+        from .cast_exchange import challenges as review_challenges
+        passages = Passages(analysis)
+        suggestions = review_suggestions(passages,eligible,receipt,altered_windows)
+        challenges = list(review_challenges(passages,eligible,receipt))
     for identifier,choice in choices.items():
         target = eligible.get(identifier)
         if isinstance(choice,dict):
@@ -1821,6 +1829,8 @@ def apply(analysis, receipt=None):
         if analysis.discovery['identity_revision']>=9 and (review:=choice.get('attribution_review')):
             if review['verdict'] not in ('supported','recovered'):
                 flagged.append({'fragment':identifier,'parts':target['proof'],**review})
+                if identifier in suggestions:
+                    flagged[-1]['suggested_speaker'] = suggestions[identifier]
             if (reported:=review.get('family_report')) and (
                 reported!=family_report(analysis,target) or speaker is not None and speaker not in reported['roles']
             ):
@@ -2241,8 +2251,14 @@ def apply(analysis, receipt=None):
     if analysis.discovery['identity_revision']>=128:
         reviewed = choices.keys()-set(stale)
         pending = sorted(eligible.keys()-reviewed-set(receipt['oversized'])-inherited.keys()-source_resolved)
+    if challenges:
+        current = set(applied)-set(stale)-set(context_changed)
+        challenges = [flag for flag in challenges if flag['fragment'] in current
+                      and fragments[flag['fragment']]['speaker']==flag['incumbent']]
     return {'profile':receipt['profile'],'receipt_sha256':receipt['sha256'],
+            **({'speaker_challenges':challenges} if challenges else {}),
             'reviewed':len(choices),'applied':applied,'stale':stale,
+            **({'speaker_comparison':receipt['speaker_comparison']} if 'speaker_comparison' in receipt else {}),
             **({'pending_attributions':pending} if pending else {}),
             'context_changed':context_changed,
             **({'inherited_continuations':inherited} if inherited else {}),
@@ -2315,7 +2331,7 @@ class Passages:
                                   interior_sentence=self.analysis.discovery['identity_revision']>=449)
         return {listener} if listener else set()
 
-    def request(self,batch,padding,context,*,bounds=None):
+    def evidence(self,batch,padding,context,*,bounds=None):
         ranges = [self.range(target) for target in batch]
         if bounds is None:
             budget = max(0,3*context-(ranges[-1][1]-ranges[0][0]))
@@ -2399,8 +2415,7 @@ class Passages:
             guidance += ADDRESSEE_GUIDANCE
         if ambiguous:
             guidance += AMBIGUOUS_ADDRESSEE_GUIDANCE
-        messages = [{'role':'system','content':SYSTEM+guidance+speaker_context(viewpoint,performed)},
-                    {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
+        system = SYSTEM+guidance+speaker_context(viewpoint,performed)
         limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
                   *(['viewpoint'] if row['scene'] in self.viewpoint_scenes and slot not in contrasts else [])]}
                   for slot,row in requested.items()}
@@ -2409,6 +2424,12 @@ class Passages:
                    'visible_sha256':digest(self.text[max(start,a):min(end,b)].encode())}
                   for a,b,block in self.blocks[max(0,bisect_right(self.edges,start)-1):bisect_right(self.edges,end)]
                   if a<b and a<end and start<b]
+        return system,payload,schema,requested,roles,source
+
+    def request(self,batch,padding,context,*,bounds=None):
+        system,payload,schema,requested,roles,source = self.evidence(batch,padding,context,bounds=bounds)
+        messages = [{'role':'system','content':system},
+                    {'role':'user','content':json.dumps(payload,ensure_ascii=False)}]
         return messages,schema,requested,roles,source
 
 
@@ -2580,11 +2601,18 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
     config.pop('analysis',None)
     config.pop('analysis_fallback',None)
     identity_revision = IDENTITY_REVISION if identity_revision is None else identity_revision
+    comparison = config.get('speaker_comparison')
+    if comparison is not None:
+        from .cast_decision import comparison_settings
+        comparison = comparison_settings(comparison)
     embedding = embedding_setup.active(store)
     identity_config={k:v for k,v in config.items() if k not in ('narration_requests','speech_requests')}
     binding = key([REVISION,identity_revision,doc.json(),identity_config,*(
         [cast_embeddings.REVISION,embedding['identity']] if embedding else []),
         *(['shared_dialogue'] if shared_speech else [])])
+    if comparison:
+        record = active(store)
+        binding = key([binding,comparison,record and record['identity']])
     saved = {}
     if checkpoint and checkpoint.is_file():
         try:
@@ -2742,6 +2770,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         if source_identification:
             receipt['proposals'] = partial.get('proposals',{})
             receipt['attribution_runs'] = partial.get('attribution_runs',[])
+            if comparison:
+                receipt['speaker_comparison'] = partial.get('speaker_comparison',{})
         if evidence_revision:
             receipt['role_evidence_revision'] = evidence_revision
         progress_state = {}
@@ -2779,7 +2809,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
         def open_runtime():
             nonlocal recipe
             configured,selected = verified_recipe(store)
-            if recipe is not None and selected!=receipt['profile']:
+            if ((recipe is not None or comparison and receipt.get('profile'))
+                    and selected!=receipt['profile']):
                 raise Error('cast_analysis_profile_changed','The analysis profile changed during a retry.',
                             'Restore the original cast analysis profile and resume the job.')
             recipe,receipt['profile'] = configured,selected
@@ -2799,6 +2830,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     # An incomplete checkpoint from before identity review
                     # may contain answers against a different role roster.
                     receipt.update(decisions={},runs=[],oversized=[])
+                    if comparison:
+                        receipt['speaker_comparison'] = {}
                     timeout_splits.clear()
                     receipt.pop('timeout_splits',None)
                     if source_identification:
@@ -2887,6 +2920,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                             continue
                         verify_attributions(acquire(),passages,batch,recipe.context,receipt)
                         save('after_cast_source_identification')
+
+            if source_identification and comparison:
+                from .cast_decision import compare
+                compare(runtime,Passages(analysis),pending,receipt,comparison,save)
 
             if (not actors.get('complete') or not scenes.get('complete')
                     or not cast_scene.objectives_complete(analysis,receipt['scenes'])

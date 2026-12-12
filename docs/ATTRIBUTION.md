@@ -54,3 +54,15 @@ Mechanical changes require exact full-manifest and utterance parity independentl
 Optional research backends remain outside the application dependencies. A paired 48-gap GPU pilot produced 30 correct selections, four wrong selections and 14 abstentions for a closed-choice managed candidate. The incumbent proposal/verification path produced 34 correct, four known wrong, five unmapped selections and five abstentions. The native candidate produced 14 correct, two unmapped selections, 24 abstentions and eight missing candidates. These are bounded research results, not a release threshold or a general accuracy claim. No new backend is automatically enabled. Gold identity maps grade outputs only; oracle-roster results must remain separate from operational candidate retrieval.
 
 Keep private books, annotation corpora, research programs, recordings and model weights outside the source package. Before automatic promotion, require at least 200 issued decisions across at least six independently selected books, an out-of-series HAMR-domain book, unchanged protected owners, and a one-sided precision lower bound of at least 95%. Report abstention, candidate misses, identity collisions and failures separately; coverage cannot disappear from the denominator. Human casting and listening review remain separate.
+
+## Repeated reporting actions
+
+Reading 585 keeps a repeated, corroborated action with its previously reported title in the same scene. A conflicting observation disqualifies that form for the scene. A competing alias, a fixed role or a manual assignment retains its protection. Saved readings through 584 keep the original interpretation.
+
+## Optional speaker review
+
+For a fresh enhanced preparation, include `"speaker_comparison": {"selective": true}` in the Full Cast configuration. The existing worker considers eligible assigned lines individually. A disagreement can trigger one more reading with neighboring turns. This costs extra inference. Both readings must agree on the alternative before it can appear. They share a model and are fallible.
+
+Studio shows the number of reader pairs on the review page. Open the detailed cast editor, expand a pair, listen in context and preview a single speaker change before applying it. A pair collects similar suggestions for browsing. It never authorizes changing other occurrences. Rebuilding after a source, speaker or manual edit can remove stale suggestions. Omitting the option keeps the ordinary preparation schedule. Code-only planning does not run a model.
+
+The optional setup profiles `speaker-pass` and `speaker-comparison` select a fitting ordinary pass and an experimental comparison environment respectively. A loaded adapter is disabled for ordinary generation. The review uses the ordinary resident model. No alternate reader enters a book without an editor decision. Use the original research version to regenerate historical multi-arm experiments.

@@ -574,3 +574,25 @@ def test_browser_preview_apply_and_stale_audio_are_bound_to_the_job(saved_cast):
         httpd.shutdown()
         httpd.server_close()
         thread.join(timeout=5)
+
+
+def test_studio_counts_repeated_reader_pair_without_binding_or_bulk_edit(saved_cast):
+    from audiobook import studio_server
+
+    store,job = saved_cast
+    fc = job['plan']['full_cast']
+    roles = {r['label']:r['id'] for r in fc['roles']}
+    leads = [{'fragment':row['id'],'incumbent':roles['Ada'],'alternative':roles['Ben'],
+              'parts':[{k:p[k] for k in ('block','start','end','sha256')} for p in row['parts']]}
+             for row in cast_review.targets(job) if row['speaker']==roles['Ada']]
+    assert len(leads)==2
+    fc.setdefault('analysis',{})['speaker_challenges'] = leads
+    before = key(job)
+    studio = studio_server.reading(store,job)
+    assert (studio['reader_pairs'],studio['reader_lines'])==(1,2)
+    assert len([x for x in cast_review.snapshot(store,job)['occurrences'] if 'speaker_challenge' in x])==2
+    assert key(job)==before
+    leads[0]['parts'][0]['sha256'] = 'old'
+    assert studio_server.reading(store,job)['reader_lines']==1
+    leads[1]['alternative']='retired'
+    assert 'reader_pairs' not in studio_server.reading(store,job)

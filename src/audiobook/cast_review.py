@@ -148,6 +148,14 @@ def targets(job):
     discovered = []
     attribution = cast.get('analysis',{}).get('attribution_flags',())
     changed = {flag['fragment'] for flag in attribution if flag['verdict']=='witness_changed'}
+    roles = {row['id'] for row in cast.get('roles',())}
+    challenges = {span_id(c['parts']):c for c in cast.get('analysis',{}).get('speaker_challenges',())
+                  if c['alternative'] in roles and c['incumbent'] in roles and c['fragment'] not in changed
+                  and not redirects.keys() & {c['incumbent'], c['alternative']}
+                  and c['parts'] == [{k:p[k] for k in ('block','start','end','sha256')}
+                                     for p in source_parts(c['parts'],blocks)]}
+    suggestions = {span_id(flag['parts']):flag['suggested_speaker'] for flag in attribution
+                   if flag.get('suggested_speaker') in roles and flag['fragment'] not in changed}
     shared_names = {span_id(flag['parts']):flag['family_report'] for flag in attribution
                     if 'family_report' in flag and flag['fragment'] not in changed}
     for fragment in cast.get('quotation_fragments',[]):
@@ -224,7 +232,12 @@ def targets(job):
                     hits.update(uid for first,last,uid in reading_ranges[block]
                                 if first<offset+span[1] and offset+span[0]<last)
         yield {'id':identity,'parts':parts,'speaker':speaker,'basis':basis,'candidates':candidates,
+               **({'speaker_challenge':lead} if (lead:=challenges.get(identity))
+                  and lead['incumbent']==speaker==provisional and len(actual)<=1
+                  and basis!='manual' else {}),
                **({'shared_surname':family} if (family:=shared_names.get(identity)) else {}),
+               **({'suggested_speaker':suggestions[identity]}
+                  if identity in suggestions and not actual and speaker is None else {}),
                'mixed':len(actual)>1,'utterances':sorted(hits)}
 
 
@@ -299,7 +312,8 @@ def snapshot(store, job):
     inventory.extend({'id':name,'label':name} for name in saved)
     rows = [passage(job, unit) for unit in job['plan']['utterances']]
     disputes = list(targets(job))
-    disputes.sort(key=lambda row:(row['speaker'] not in (None,NARRATOR),-len(row['candidates'])))
+    disputes.sort(key=lambda row:('speaker_challenge' not in row and 'suggested_speaker' not in row,
+                                  row['speaker'] not in (None,NARRATOR),-len(row['candidates'])))
     return {**envelope,'plan_sha256':job['plan']['plan_sha256'],'inventory':inventory,
             'passages':rows,'occurrences':disputes,'allocation':cast.get('voice_allocation'),
             'resume':command(store.root,'resume',job['id'])}

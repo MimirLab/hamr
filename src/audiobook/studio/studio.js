@@ -313,6 +313,7 @@ function bookPage(id, focus) {
     ['Passages',book.lines.length],['Saved clips',book.lines.filter(l=>l.audio).length],['For review',holds]]);
   const issues = `<h2>Review</h2><p>${plural(book.issues.length,'source issue')} · ${plural(book.holds,'speech check')} on hold</p>
     ${book.issues.map(i=>`<p>${escape(i.reason || i.message || i.issue || 'Check the reading plan.')}</p>`).join('')}
+    ${book.reader_pairs ? `<p>${plural(book.reader_pairs,'reader comparison')} across ${plural(book.reader_lines,'line')}. Open the cast editor to listen. Each line keeps its current reader until you change it.</p>` : ''}
     <p>Open the detailed review to listen and record decisions about exact takes. Use the cast editor to correct a speaker.</p>
     <div class="actions">${advanced('speech')}${book.full ? advanced('cast') : ''}</div>`;
   const edition = `<h2>Edition ${book.revision}</h2><p>${book.status==='ready'?'Your chaptered audiobook is saved here.':'HAMR will save the finished M4B and companion together on this computer.'}</p>

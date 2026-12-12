@@ -159,4 +159,3 @@ def test_context_is_explicit_not_limited_to_automatic_sizes(tmp_path):
     assert large['context']==131072 and large['fits']
     with pytest.raises(Error):
         cast_profiles.allocated_context(262145)
-

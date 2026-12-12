@@ -93,9 +93,16 @@ def reading(store, job):
                       'role': unit.get('cast', {}).get('speaker', 'narrator'), 'blocks': unit['sources'],
                       'delivery': performance.get('recipe'), 'direction': performance.get('instruction'),
                       'audio': base + 'take/' + unit['id'] if unit['id'] in job.get('clips', {}) else None})
+    # Expose only the same current, per-occurrence leads as the detailed editor.
+    suggestions = {}
+    if full and script['full_cast'].get('analysis', {}).get('speaker_challenges'):
+        leads = [lead for row in cast_review.targets(job) if (lead := row.get('speaker_challenge'))]
+        if leads:
+            suggestions = {'reader_pairs': len({(x['incumbent'], x['alternative']) for x in leads}),
+                           'reader_lines': len(leads)}
     title = job.get('metadata_overrides', {}).get('title') or document['title']
     return {'id': job['id'], 'title': title, 'revision': job['revision'], 'status': job['status'],
-            'format': document['format'], 'narrator': narrator.get('name'), 'full': full, 'roles': characters,
+            'format': document['format'], 'narrator': narrator.get('name'), 'full': full, 'roles': characters, **suggestions,
             'blocks': [{k: b[k] for k in ('id', 'chapter', 'source', 'role')} for b in document['blocks']],
             'lines': lines, 'minutes': script['estimated_minutes'], 'chapters': script['chapters'],
             'issues': script['issues'], 'holds': len(job.get('audio_review', [])), 'error': job.get('error'),

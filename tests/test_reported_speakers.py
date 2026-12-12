@@ -261,3 +261,33 @@ def test_no_inherited_title_for_another_scene_or_different_subject(boundary):
     q=report_plan(lines)['full_cast']['quotation_fragments']
     assert q[0]['speaker']!=q[-1]['speaker']
     assert q==report_plan(lines,'faithful-584')['full_cast']['quotation_fragments']
+
+
+def test_title_recovery_keeps_a_manual_line_and_its_report_separate():
+    from audiobook.core import digest
+
+    lines = ['“Here,” said the Grey Knight.', '“Take it,” said the Grey Knight folding it up.',
+             '“Go,” said the Grey Knight folding it up.']
+    doc = Document('Visit','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    cfg = {'roles':{'other':{'label':'Alden'}},'source_sha256':'edition',
+           'spans':[{'block':'1','start':0,'end':10,'speaker':'other','reason':'Editor decision',
+                     'expected_source_sha256':digest(lines[1][:10].encode())}]}
+    current = plan(doc,{'full_cast':cfg})
+    owners = [u['cast']['speaker'] for u in current['utterances']]
+    assert owners == [owners[0],'narrator','other','narrator',owners[0],'narrator']
+    assert owners[0] not in ('other','narrator')
+
+
+def test_competing_alias_blocks_repeated_title_recovery():
+    from audiobook.dialogue_analysis import separate_reporting_manner
+
+    subject = 'the Amber Knight'
+    title = subject+' folding it'
+    roles = {'a':{'label':subject,'scope_scene':1}, 'b':{'label':title,'scope_scene':1},
+             'c':{'label':'Alden','aliases':[subject],'scope_scene':1}}
+    blocks = {i:Block(i,label,{}) for i,label in enumerate((subject,title+' up.',title+' down.'))}
+    turns = {i:{'scene':1,'speaker':'b' if i else 'a','basis':'explicit_reporting_clause',
+                'mention':{'block':i,'start':0,'end':len(title if i else subject)}} for i in blocks}
+    separate_reporting_manner(turns,roles,{},[],{(subject.casefold(),1):'a'},blocks,set(),'edition',
+                              reported_actions=True,consistent_reports=True)
+    assert [row['speaker'] for row in turns.values()]==['a','b','b']
