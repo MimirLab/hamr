@@ -204,3 +204,60 @@ def test_title_collision_does_not_strip_unverified_descriptions(lines):
     doc = Document('Visit','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
     previous = plan(doc,{'full_cast':True},rule_revision='faithful-583')
     assert plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']==previous['full_cast']['quotation_fragments']
+
+
+def report_plan(lines,version=None,roles=None):
+    doc=Document('Visit','text','edition',[Block(str(i),text,{}) for i,text in enumerate(lines)])
+    return plan(doc,{'full_cast':{'roles':roles} if roles else True},**({'rule_revision':version} if version else {}))
+
+
+@pytest.mark.parametrize('actions',[
+    ['folding it up']*2, ['folding it up','folding it down','folding it up'],
+    ['folding it up','putting it away','folding it up'],['setting them aside']*3,
+    ['folding it up','folding it\ndown'],
+])
+def test_consistent_action_reports_keep_the_established_owner(actions):
+    title='the Grey Knight'
+    lines=[f'“Here,” said {title}.',*(f'“Now,” said {title} {a}.' for a in actions)]
+    old=report_plan(lines,'faithful-584')
+    current=report_plan(lines)
+    turns=current['full_cast']['quotation_fragments']
+    assert len({x['speaker']for x in old['full_cast']['quotation_fragments']})>1
+    assert len(turns)==len(lines) and {v['speaker']for v in turns}=={turns[0]['speaker']}
+    for line,v in zip(lines,turns,strict=True):
+        m=v['mention']
+        assert line[m['start']:m['end']]==title
+    assert [x['text'] for x in old['utterances']]==[x['text'] for x in current['utterances']]
+    for u in current['utterances']:
+        assert u['cast']['speaker']==('narrator' if 'said' in u['text'] else turns[0]['speaker'])
+
+
+@pytest.mark.parametrize('conflict',[0,1,2])
+def test_conflicting_manner_is_sticky_in_every_order(conflict):
+    actions=['folding it up','folding it down']
+    actions.insert(conflict,'folding it slowly')
+    lines=['“Here,” said the Amber Knight.',*(f'“Now,” said the Amber Knight {a}.' for a in actions)]
+    turns=report_plan(lines)['full_cast']['quotation_fragments']
+    assert turns==report_plan(lines,'faithful-584')['full_cast']['quotation_fragments']
+    assert all(t['speaker']!=turns[0]['speaker'] for t in turns[1:])
+
+
+def test_repeated_actions_distinguish_two_titles_and_never_take_a_fixed_label():
+    lines=[f'“Come,” said the {title} Knight.' for title in ('Grey','Gold')]
+    lines.extend(f'“Wait,” said the {title} Knight folding it up.' for title in ['Gold','Grey']*2)
+    a,b,c,d,e,f=report_plan(lines)['full_cast']['quotation_fragments']
+    assert a['speaker']==d['speaker']==f['speaker']!=b['speaker']==c['speaker']==e['speaker']
+    roles={'held':{'label':'the Grey Knight folding it'}}
+    held = report_plan(lines,roles=roles)["full_cast"]["quotation_fragments"]
+    prior = report_plan(lines,"faithful-584",roles)["full_cast"]["quotation_fragments"]
+    assert [held[i] for i in (0,3,5)] == [prior[i] for i in (0,3,5)]
+    assert held[1]["speaker"] == held[2]["speaker"] == held[4]["speaker"]
+
+
+@pytest.mark.parametrize('boundary',['***','“Wait,” said the Red Knight.'])
+def test_no_inherited_title_for_another_scene_or_different_subject(boundary):
+    subject='Grey' if boundary=='***' else 'Blue'
+    lines=['“Come,” said the Grey Knight.',boundary]+[f'“Now,” said the {subject} Knight folding it up.']*2
+    q=report_plan(lines)['full_cast']['quotation_fragments']
+    assert q[0]['speaker']!=q[-1]['speaker']
+    assert q==report_plan(lines,'faithful-584')['full_cast']['quotation_fragments']

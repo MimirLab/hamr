@@ -1206,7 +1206,7 @@ REPORTED_ACTION = re.compile(r'\s+[a-z]+ing\s+(?:it|them)\s+(?:up|down|away|out|
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
                              *, household_roles=False, known_forms=False, manner_phrases=False, plain_manner=False,
-                             reported_actions=False):
+                             reported_actions=False, consistent_reports=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
@@ -1225,7 +1225,11 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
             if match:=re.fullmatch(r'(the(?: [A-Z][\w-]*){1,3}) [a-z]+ing (?:it|them)',title):
                 subject = match[1]
                 owner = bindings.get((subject.casefold(),scene))
-                if ((title,scene) not in actions and owner in seen and owner in roles and owner not in fixed
+                # A failed observation vetoes this form for the scene. Replaying
+                # identity 454 still requires a single observation.
+                prior = actions.get((title,scene),subject)
+                if (prior==subject and (consistent_reports or (title,scene) not in actions)
+                        and owner in seen and owner in roles and owner not in fixed
                         and roles[owner].get('scope_scene')==scene
                         and not any(r!=owner and item.get('scope_scene',scene)==scene and
                                     subject in (item['label'],*item.get('aliases',())) for r,item in roles.items())
@@ -3905,7 +3909,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51,
                                   manner_phrases=identity_revision>=90,plain_manner=identity_revision>=201,
-                                  reported_actions=identity_revision>=454)
+                                  reported_actions=identity_revision>=454,consistent_reports=identity_revision>=455)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
