@@ -4,7 +4,7 @@ from pathlib import Path
 from io import BytesIO
 import httpx,numpy as np
 from .core import Error,RATE,atomic,digest,filehash,key,loadjson,run,writejson
-from . import cuda_speech
+from . import cuda_speech, scratch
 from .deadlines import wall_budget
 from .setup_progress import size_text
 from .platform_support import spawn_owned,close_windows_job,stop_owned
@@ -380,6 +380,7 @@ class ResidentEngineSession:
     """Lazily retain one owned engine across render batches and CPU review."""
     def __init__(self,store,factory=None):
         self.store=store;self.factory=factory or Engine;self.engine=None;self.identity=None;self.starts=0;self.closed=False
+        self.workspace=scratch.Workspace(store.root if store is not None else None,'resident')
     def __enter__(self):return self
     def __exit__(self,*exc):
         self.closed=True
@@ -388,7 +389,10 @@ class ResidentEngineSession:
         """Release the current process while keeping the pinned session reusable."""
         engine=self.engine;self.engine=None
         if not exc:exc=(None,None,None)
-        if engine is not None:engine.__exit__(*exc)
+        try:
+            if engine is not None:engine.__exit__(*exc)
+        finally:
+            self.workspace.close()
     def speech(self,*args,**kwargs):
         if self.engine is None:raise Error('resident_closed','The resident engine is closed; explicitly restart the pipeline.')
         return self.engine.speech(*args,**kwargs)
@@ -399,8 +403,16 @@ class ResidentEngineSession:
         if self.identity is not None and self.identity!=identity_key:
             raise Error('resident_identity_changed','The resident backend configuration changed; stop and explicitly restart the pipeline.')
         if self.engine is None:
-            engine=self.factory(self.store,identity)
-            engine.__enter__();self.engine=engine;self.identity=identity_key;self.starts+=1
+            # Later multipart uploads can spill to disk after the launch batch
+            # has cleaned up. Keep the child's TMPDIR until the process exits.
+            try:
+                with self.workspace.active():
+                    engine=self.factory(self.store,identity)
+                    engine.__enter__()
+            except BaseException:
+                self.workspace.close()
+                raise
+            self.engine=engine;self.identity=identity_key;self.starts+=1
         # Batch exit deliberately retains model, client and process. The outer
         # pipeline owns cleanup on completion, cancellation or failure.
         # generate_takes aborts its engine explicitly on a failed request. Route

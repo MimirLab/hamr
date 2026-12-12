@@ -146,3 +146,41 @@ def test_cuda_timing_reuses_the_resident_model_only_while_cpu_observers_fit(
 @pytest.mark.parametrize('kwargs',[{'batch_rest_seconds':1},{'resident':True,'batch_rest_seconds':float('nan')},{'resident':True,'batch_rest_seconds':-1}])
 def test_invalid_resident_budget_is_rejected_before_state_access(kwargs):
     with pytest.raises(Error):pipeline.run(None,'unused',Path('/unused'),Path('/unused'),**kwargs)
+
+
+@pytest.mark.parametrize('fail_start',[False, True])
+def test_resident_child_scratch_lives_until_engine_exit_across_render_scopes(tmp_path,fail_start):
+    from audiobook import scratch
+    from types import SimpleNamespace
+    store=SimpleNamespace(root=tmp_path/'state')
+    started=[]
+
+    class Child:
+        def __init__(self,*args):pass
+        def __enter__(self):
+            started.append(Path(scratch.environment()['TMPDIR']))
+            if fail_start:raise RuntimeError('startup failure')
+            return self
+        def __exit__(self,*args):
+            assert started[-1].is_dir()
+
+    with ResidentEngineSession(store,factory=Child) as session:
+        with scratch.command_scope(store.root,'render'):
+            batch=scratch.directory()
+            if fail_start:
+                with pytest.raises(RuntimeError,match='startup failure'):
+                    with session.use({}):pass
+                assert not started[-1].exists()
+                assert scratch.directory()==batch and batch.is_dir()
+                return
+            with session.use({}):pass
+            assert scratch.directory()==batch
+        assert not batch.exists()
+        with scratch.command_scope(store.root,'render'), session.use({}):
+            # A later multipart upload can spill to disk after batch 1 has exited.
+            (started[0]/'later-upload').write_bytes(b'payload')
+        assert len(started)==1
+        session.release()
+        assert not started[0].exists()
+        with session.use({}):assert len(started)==2 and started[-1].is_dir()
+    assert not started[-1].exists()

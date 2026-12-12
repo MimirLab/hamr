@@ -115,6 +115,13 @@ class Workspace:
                 write_owner(self.path,self.pid)
             return self.path
 
+    @contextmanager
+    def active(self):
+        """Use this workspace while launching a child without transferring lifetime."""
+        token=_current.set(self)
+        try: yield self
+        finally: _current.reset(token)
+
     def close(self):
         with _lock:
             if self.path and (owner:=marker(self.path)) and owner.get('pid')==os.getpid()==self.pid:
@@ -140,10 +147,9 @@ def command_scope(root=None,label='command'):
             workspace.root=path.parents[2]
             workspace.path=path
             write_owner(path,os.getpid())
-    token=_current.set(workspace)
-    try: yield workspace
+    try:
+        with workspace.active(): yield workspace
     finally:
-        _current.reset(token)
         workspace.close()
 
 
