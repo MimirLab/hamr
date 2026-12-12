@@ -166,8 +166,8 @@ dd {font-weight:560}
 #track span {font-size:.91em;color:#eedcbd;margin-top:.15em}
 .timeline {gap:1.15rem;flex:1;min-width:125px}
 #time {font-variant-numeric:tabular-nums;font-size:.97rem;white-space:nowrap}
-input[type=range] {appearance:none;height:6px;margin:0;min-width:0;border-radius:6px;
-  background:linear-gradient(to right,#dd8c40 0 var(--filled,0%),#7b7567 var(--filled,0%) 100%)}
+input[type=range] {appearance:none;height:32px;margin:0;min-width:0;border:solid transparent;border-width:13px 0;
+  background:linear-gradient(to right,#dd8c40 0 var(--filled,0%),#7b7567 var(--filled,0%) 100%) padding-box}
 input[type=range]::-webkit-slider-thumb {appearance:none;width:1.1em;height:1.1em;background:#bd621c;box-shadow:0 0 0 1px #ffda9e;border-radius:50%}
 input[type=range]::-moz-range-thumb {background:#bd621c;border:1px solid #ffda9e;border-radius:50%}
 #seek {flex:1}
@@ -205,7 +205,8 @@ textarea {resize:vertical}
 .dropzone input {position:absolute;inset:0;opacity:0;cursor:pointer}
 .dropzone small {font-weight:400}
 #formats {font-size:.9rem;color:var(--muted);text-align:center}
-#audition {margin-top:.5em}
+.audition:empty {display:none}
+#edit-form .audition {margin-top:.5em}
 dialog {width:min(540px,94vw);color:inherit;max-height:88dvh;box-shadow:0 16px 68px #090e15a8}
 dialog::backdrop {background:#061b25a6;backdrop-filter:blur(3px)}
 dialog h2 {max-width:84%}
@@ -301,7 +302,6 @@ code {display:block;white-space:pre-wrap;background-color:#e9d5b67a;font-size:.8
   #mute {display:none}
   .timeline {grid-column:1/-1;grid-row:2;padding:0 .35rem;gap:.82rem}
   #time {font-size:.84rem}
-  input[type=range] {height:7px}
   #character {scroll-margin-top:.5em}
 }
 @media(prefers-reduced-motion:reduce) {*{transition:none!important}}

@@ -19,6 +19,8 @@ const pages = ['books','series','voices','jobs','system'];
 const tabs = ['overview','source','cast','performance','review','editions'];
 let catalog, book, role, passage, tab, view, generation = 0, messageTimer, refreshTimer;
 let queue = [], index = 0, lastPreview, activeTask = '', narrator = '';
+// Keep a book in this tab while its reader browses voices. Never persist draft manuscripts.
+let draft = {};
 const demo = () => book?.id === 'sample';
 const ready = () => catalog.engine && catalog.checks;
 const status = b => ({rendering:'Recording checkpoint',assembling:'Assembly checkpoint'})[b.status] || titleCase(b.status);
@@ -88,6 +90,7 @@ function syncPlayer() {
   for (const btn of all('[data-audio]')) {
     const active = playing && btn.dataset.audio === track?.src;
     btn.classList.toggle('playing',active);
+    btn.ariaLabel = (active ? 'Pause' : btn.dataset.label) + ' · ' + btn.dataset.title;
     btn.innerHTML = icon(active?'pause':'play')+(active ? 'Pause' : escape(btn.dataset.label));
   }
 }
@@ -106,7 +109,7 @@ function listen(tracks, at=0, start=true) {
   const track = tracks[at];
   if (changed) {
     audio.src = track.src;
-    audio.playbackRate = Number($('#speed').value);
+    audio.defaultPlaybackRate = audio.playbackRate = Number($('#speed').value);
   }
   $('#track b').textContent = track.title;
   $('#track span').textContent = track.subtitle;
@@ -131,7 +134,7 @@ $('#play').onclick = () => listen(queue,index);
 $('#back').onclick = () => audio.currentTime = Math.max(0,audio.currentTime-10);
 $('#next').onclick = () => listen(queue,(index+1)%queue.length);
 $('#seek').oninput = event => audio.currentTime = Number(event.target.value);
-$('#speed').onchange = event => audio.playbackRate = Number(event.target.value);
+$('#speed').onchange = event => audio.defaultPlaybackRate = audio.playbackRate = Number(event.target.value);
 $('#mute').onclick = () => { if (!audio.volume) audio.volume=1; else audio.muted=!audio.muted; };
 $('#volume').oninput = event => { audio.volume=Number(event.target.value); audio.muted=false; };
 function volume() {
@@ -220,11 +223,14 @@ function editCasting() {
   dialog('Edit casting', `<form id="edit-form">
     <p>${escape(role.name)} · ${escape(book.title)}</p>
     <label>Voice<select id="voice"><option value="">Automatic</option><option value="narrator">Use narrator</option>${voiceOptions()}</select></label>
+    <div class="audition"></div>
     <label>Character brief<textarea id="brief" rows="4" maxlength="900">${escape(role.brief)}</textarea></label>
     <p class="muted">A brief records your direction. Changing the voice can replace recordings. You’ll see which passages are affected first.</p>
     <button class="primary">Preview changes ${icon('arrow')}</button></form>`);
   if (role.choice && ![...$('#voice').options].some(o=>o.value===role.choice)) $('#voice').add(new Option('Keep current voice',role.choice));
   $('#voice').value = role.choice || '';
+  $('#voice').onchange = () => audition($('#voice').value, 'Hear voice');
+  $('#voice').onchange();
   $('#edit-form').onsubmit = event => {
     event.preventDefault();
     const operation = {action:'role', role:role.id};
@@ -346,6 +352,14 @@ function voiceOptions() {
   return catalog.voices.map(v=>`<option value="${escape(v.id)}">${escape(v.name)}</option>`).join('');
 }
 const voiceTrack = v => ({src:v.audio,title:v.name,subtitle:v.id.startsWith('cast:')?'Voice introduction':'Saved narrator'});
+function audition(id, label) {
+  const voice = catalog.voices.find(v=>v.id===id);
+  const track = id==='narrator' && book ? book.roles.find(r=>r.id==='narrator') : null;
+  const preview = track?.reference ? {src:track.reference,title:book.narrator,subtitle:book.title}
+    : voice?.audio ? voiceTrack(voice) : null;
+  $('.audition').innerHTML=preview?playButton(preview,label,'text-link'):'';
+  syncPlayer();
+}
 function voices() {
   header('Voices','Listen before you choose your narrator.');
   main.innerHTML = `<section class="panel library" data-playlist><div class="row"><h2>Voice library <span class="count">${catalog.voices.length}</span></h2>
@@ -394,23 +408,28 @@ function createBook() {
     <label id="title-field" hidden>Book title<input id="title" maxlength="90" placeholder="My story"></label></section>
     <section class="panel"><h2>2. Choose a reading</h2>
     <label>Narrator<select id="voice" required><option value="">Choose a voice</option>${voiceOptions()}</select></label>
-    <div id="audition"></div>
+    <div class="actions"><div class="audition"></div><a class="text-link" href="#voices">Browse voices</a></div>
     <label>Cast<select id="mode"><option value="solo">One narrator</option><option value="roles">Full Cast · manual voices</option>
       ${catalog.analysis?'<option value="enhanced">Full Cast · design original voices</option>':''}</select></label>
     <p id="mode-info" class="muted"></p>
     <label>Delivery<select id="style"><option value="auto">Expressive</option><option value="off">Plain</option></select></label>
     <p id="form-error" role="alert" class="error"></p>
-    <div class="actions"><button class="primary">${icon('books')}Preview reading plan</button><a class="text-link" href="#books">Cancel</a></div>
+    <div class="actions"><button class="primary">${icon('books')}Preview reading plan</button><a class="text-link" data-act="discard" href="#books">Cancel</a></div>
     </section></div></form>`;
   const file = $('#file'), writing = $('#writing'), form = $('#create');
   const voice = $('#voice'), mode = $('#mode');
   let chosen;
+  function remember() {
+    draft={file:chosen,text:writing.value,title:$('#title').value,mode:mode.value,style:$('#style').value};
+  }
+  form.oninput = remember;
   function chooseFile(item) {
     if (!item) return;
     chosen = item;
     writing.value=''; $('#title-field').hidden=false;
     $('#title').value=''; $('#title').placeholder='Use title from file';
     $('#filename').textContent = item.name;
+    remember();
   }
   file.onchange = () => chooseFile(file.files[0]);
   $('#drop').ondragover = e => {e.preventDefault(); $('#drop').classList.add('over');};
@@ -422,6 +441,13 @@ function createBook() {
     $('#title').placeholder='My story';
     $('#filename').textContent='Choose a book or drop it here';
   };
+  const saved = draft;
+  if (saved.file) chooseFile(saved.file);
+  if (saved.text) { writing.value=saved.text; writing.oninput(); }
+  $('#title').value=saved.title || '';
+  if (saved.mode && [...mode.options].some(o=>o.value===saved.mode)) mode.value=saved.mode;
+  $('#style').value=saved.style || 'auto';
+  remember();
   mode.onchange = () => $('#mode-info').textContent = {
     solo:'One voice reads the entire story, including dialogue.',
     roles:'HAMR finds speakers. Everyone uses your narrator until you assign voices in Cast.',
@@ -430,9 +456,7 @@ function createBook() {
   mode.onchange();
   voice.onchange = () => {
     narrator=voice.value;
-    const v=catalog.voices.find(v=>v.id===narrator);
-    $('#audition').innerHTML=v?.audio?playButton(voiceTrack(v),'Hear narrator','text-link'):'';
-    syncPlayer();
+    audition(narrator,'Hear narrator');
   };
   voice.value=narrator || catalog.default || '';
   voice.onchange();
@@ -460,7 +484,7 @@ function createBook() {
         <div class="actions"><button id="save" class="primary">${icon('plus')}Add to queue</button>${button('dismiss',null,'Back')}</div>`);
       $('#save').onclick=event=>busy(event.currentTarget,'Saving…',async()=>{
         const result = await send('queue',data.sha);
-        modal.close(); location.hash=result.id+'/overview';
+        draft={}; modal.close(); location.hash=result.id+'/overview';
       });
     });
   };
@@ -502,6 +526,7 @@ function showTask() {
 }
 const actions = {
   listen:playFrom, dismiss:()=>modal.close(), refresh:()=>navigate(true), edit:editCasting,
+  discard:()=>{draft={};},
   choose:btn=>{narrator=btn.dataset.value;location.hash='new';},
   prevLine:()=>move(-1), nextLine:()=>move(1),
   apply:btn=>busy(btn,'Applying…',async()=>{

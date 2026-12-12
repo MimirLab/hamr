@@ -5,7 +5,7 @@
 <p align="center">Turn ebooks, manuscripts and scans into English audiobooks on your computer.<br>Choose a narrator or let <strong>Full Cast</strong> design original voices from the characters’ biographies.</p>
 
 <p align="center">
-  <a href="docs/USAGE.md#open-hamr-studio">Open Studio</a> · <a href="#listen">Hear a scene</a> ·
+  <a href="#open-hamr-studio">Open Studio</a> · <a href="#listen">Hear a scene</a> ·
   <a href="#a-voice-for-each-character">Inside Full Cast</a> ·
   <a href="#scans-and-archives">Find your format</a> ·
   <a href="#install-on-linux">Install</a> ·
@@ -16,7 +16,11 @@
   <img src="docs/art/hamr-storyforge.png" width="840" alt="An illuminated book sends golden ink into the shapes of a raven, a wolf and a sound wave. A raven in headphones listens beside a brass microphone." />
 </p>
 
+## Open HAMR Studio
+
 Run **`hamr studio`** to open the audiobook studio in your browser. Try the illustrated sample, hear the same scene read two ways, or choose **New book** and bring your own manuscript. The studio and the command line share your local books, voices and review decisions.
+
+[![HAMR Studio showing Mara Vale, her casting direction, the source passage and two readings of the lantern scene](docs/art/hamr-studio.jpg)](docs/USAGE.md#open-hamr-studio)
 
 A finished edition includes a **chaptered M4B**, the original document, a timed companion and a report. [Make your first book in Studio](docs/USAGE.md#open-hamr-studio).
 
@@ -171,6 +175,7 @@ uv build --wheel
 ./install.sh
 export PATH="$HOME/.local/bin:$PATH"
 hamr --version
+hamr studio
 ```
 
 Run `man hamr` for help. From the checkout, `uv run hamr` runs the source directly. After updating the checkout, rebuild and reinstall the wheel to update the separate command on your PATH.

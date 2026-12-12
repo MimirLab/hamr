@@ -31,6 +31,7 @@ jobs:
           cd "$run_dir"
           hamr --version
           hamr setup --help
+          hamr studio --help
           man -w 1 hamr
           man -w 1 audiobook
           groff -ww -Tutf8 -man "$run_dir/share/man/man1/hamr.1" > hamr.txt
@@ -52,11 +53,13 @@ jobs:
           uv sync --frozen --python 3.12 --extra test
           uv run --no-sync python -m pytest -q tests/test_runtime_portability.py tests/test_profile_dispatch.py tests/test_org_intake.py tests/test_asciidoc_intake.py tests/test_textile_intake.py tests/test_indesign_intake.py tests/test_scribus_intake.py tests/test_mif_intake.py tests/test_pagemaker_intake.py tests/test_quark_intake.py tests/test_latex_intake.py tests/test_authored_math.py tests/test_linked_notes.py tests/test_styled_powers.py tests/test_technical_intake.py tests/test_wordstar_intake.py tests/test_pages_intake.py
           uv run --no-sync python -m pytest -q tests/test_intake_formats.py -k "heif or avif"
+          uv run --no-sync python -m pytest -q tests/test_studio.py -k "studio_sample or story_preview or epub_import"
           uv build --wheel
           ./install.ps1
           $hamr = Join-Path $env:LOCALAPPDATA 'hamr-app\venv\Scripts\hamr.exe'
           Set-Location $env:RUNNER_TEMP
           & $hamr --version
+          & $hamr studio --help
           & $hamr --home 'preview state' voice sample nigel-thornberry --json
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Render and recover Windows CPU controls

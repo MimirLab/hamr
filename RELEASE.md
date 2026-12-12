@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev190 — Less repetition in listening review
+# hamr 0.4.9.dev191 — HAMR Studio
+
+Run `hamr studio` to open the illustrated local audiobook studio. Start with *The Lantern at the Ford* to hear two readings of the same scene, or bring your own manuscript. Browse voices, preview a reading plan, direct your cast, record chapters and save the finished M4B. Studio shares the command line’s local library and listening decisions.
+
+Studio includes its artwork, fonts and sample recordings. Use `hamr studio --no-browser` to print the private address. [Make your first book](docs/USAGE.md#open-hamr-studio).
+
+Windows preview also checks source files consistently across opened handles and validates original ZIP names before extracting a runtime.
+
+## Previous update — Less repetition in listening review
 
 Speech review groups repeated source words across different recognizer spellings and passages with several edits. Browser and CLI acceptance record each reviewed word site on its exact recording. A passage clears only after all its residual edits are accepted; missing clauses, altered values and listening findings retain their holds.
 
