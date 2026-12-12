@@ -1,6 +1,13 @@
 {
   "schema_version": 1,
   "prism_release": "https://github.com/PrismML-Eng/llama.cpp/releases/tag/prism-b12178-03ec600",
+  "decision_adapter": {
+    "path": "TernaryDecider-v1-Ternary-Bonsai-2-9B-LoRA-F16.gguf",
+    "url": "https://huggingface.co/adriandj3/TernaryDecider-v1-Decision-LoRA/resolve/f86e801f937f421340491735e4d49615e1bdc64e/TernaryDecider-v1-Ternary-Bonsai-2-9B-LoRA-F16.gguf",
+    "sha256": "07bd18bbba4dcdcd796bf56ef3ef4e8613e199693a7e735db2a08825391ecebe",
+    "bytes": 240675680,
+    "base_sha256": "7a89ab48f5038c704480f60781f9b8d4035351f5f6beb7d11fad80001fde23f9"
+  },
   "models": {
     "2b": {
       "repository": "prism-ml/Ternary-Bonsai-2-2B-gguf",

@@ -11,7 +11,8 @@ import time
 import zipfile
 
 from .backend import acquire, remaining_bytes, runtime_tree, verified_runtime
-from .cast_profiles import DEFAULT_CONTEXT, asset_path, candidates, files, fit, route_fingerprint
+from .cast_profiles import (DEFAULT_CONTEXT, asset_path, candidates, comparison_candidates,
+                            decision_route, files, fit, route_fingerprint, speaker_passes)
 from .core import Error, filehash, key, loadjson, writejson
 from .hardware import GIB, inspect_host
 from .installation import command
@@ -78,6 +79,8 @@ def installed_assets(store,record,row):
         draft = recipe['draft']
         if (receipt_file(draft) if draft is not None else None)!=(asset_path(store,row['draft']) if row['draft'] else None):
             return False
+        if row.get('adapter') and receipt_file(recipe['adapter'])!=asset_path(store,row['adapter']):
+            return False
         if not receipt_file(recipe['executable']).is_relative_to(asset_path(store,row['runtime']).parent):
             return False
         for artifact in files(row)[1:]:
@@ -115,7 +118,10 @@ def verified_recipe(store):
         executable = pinned_executable(recipe['executable'],archive_directory,record['runtime_tree_sha256'])
         targets = {field:asset_path(store,row[pin]) if row[pin] else None
                    for field,pin in (('model','target'),('draft','draft'))}
-        for field,pin in (('model','target'),('draft','draft')):
+        if row.get('adapter'):
+            targets['adapter'] = asset_path(store,row['adapter'])
+        for field in targets:
+            pin = 'target' if field=='model' else field
             if (path:=targets[field]) and (
                 path.parent.is_symlink() or path.parent.is_junction() or filehash(path)!=row[pin]['sha256']
             ):
@@ -123,7 +129,7 @@ def verified_recipe(store):
         device = None if row['backend']=='cpu' else record['measurement']['placement']['device']
         result = LocalTextRecipe(executable,targets['model'],context,row['cache_key'],row['cache_value'],
                                  row['threads'],device,row['pci_bus'],targets['draft'],
-                                 microbatch=row.get('microbatch'))
+                                 microbatch=row.get('microbatch'),adapter=targets.get('adapter'))
     except (OSError,KeyError,IndexError,ValueError,TypeError) as error:
         raise Error('cast_analysis_integrity','A cast analysis model or runtime failed its pinned integrity check.',install) from error
     return result, saved
@@ -154,7 +160,11 @@ def advise(store,host,context=None):
     if selected and (measured:=selected.get('comparison')):
         reason += (f' On this GPU and driver, ROCm completed a matched casting test in '
                    f'{measured["rocm_seconds"]:.2f} seconds versus {measured["vulkan_seconds"]:.2f} on Vulkan.')
+    studies = comparison_candidates(rows,installed and installed['identity'])
     return {'active':installed,'ready':ready,'recommended':selected,'profiles':rows,'reason':reason,
+            'speaker_policy':decision_route(installed['identity'] if ready else None),
+            'speaker_passes':speaker_passes(rows,installed=installed['identity'] if ready else None),
+            'comparison_profile':studies[0]['profile'] if studies else None,
             'setup_command':command(store.root,'setup','--cast-analysis') if selected or installed else None}
 
 
@@ -239,7 +249,9 @@ def configure(store,row,cache,progress):
                for artifact,path in pending)+row['runtime']['expanded_budget_bytes']+GIB
     if shutil.disk_usage(store.root).free<need:
         raise Error('disk_space','Not enough space to finish this analysis profile with extraction headroom.')
-    archive,target,*draft = [get_asset(store,artifact,cache,progress) for artifact,_ in pending]
+    assets = {artifact['sha256']:get_asset(store,artifact,cache,progress) for artifact,_ in pending}
+    archive,target = (assets[row[part]['sha256']] for part in ('runtime','target'))
+    draft,adapter = (assets[row[part]['sha256']] if row.get(part) else None for part in ('draft','adapter'))
     shipping = row['runtime']
     check_archive(archive,shipping['expanded_budget_bytes'])
     variant = 'windows_x86_64' if archive.suffix=='.zip' else 'linux_x86_64'
@@ -252,13 +264,20 @@ def configure(store,row,cache,progress):
     if progress:
         progress.stage(f'Checking {row["profile"]} on an attributed repeated-line control')
     recipe = LocalTextRecipe(executable,target,row['context'],row['cache_key'],row['cache_value'],
-                             row['threads'],device_name(row,executable),row['pci_bus'],draft[0] if draft else None,
-                             microbatch=row.get('microbatch'))
+                             row['threads'],device_name(row,executable),row['pci_bus'],draft,
+                             microbatch=row.get('microbatch'),adapter=adapter)
     start = time.monotonic()
     with LocalTextRuntime(recipe,store.root/'runtime') as runtime:
         opened = time.monotonic()
         verify_cache(runtime,recipe)
         result,probe = runtime.decide(CONTROL,SCHEMA,40)
+        if adapter:
+            selected,control = runtime.score_options({'source':'<q>“Yes,”</q> Mira said.'},
+                'Who speaks the words inside <q> in the source? Choose none if the speaker is absent or unclear.',
+                {'mira':'Mira','jon':'Jon'},adapted=True)
+            restored,_ = runtime.decide(CONTROL,SCHEMA,40)
+            if selected!='mira' or restored!=EXPECTED:
+                raise Error('cast_control','The option control or subsequent ordinary text control failed.')
         finished = time.monotonic()
         if result!=EXPECTED or (row['draft'] and not probe['timings'].get('draft_n_accepted')):
             raise Error('cast_control','The local runtime did not pass the repeated-line casting control.')
@@ -267,7 +286,10 @@ def configure(store,row,cache,progress):
                 'placement':runtime.placement,'allocation':runtime.allocation,'control':result,
                 'usage':probe['usage'],'timings':probe['timings'],'control_sha256':key(CONTROL),
                 'peak_process_rss_bytes':rss}
+    if adapter:
+        measured['adapter_control'] = control
     return {'identity':identity(row),'recipe':{
+                **({'adapter':str(adapter)} if adapter else {}),
                 'executable':str(recipe.executable),'model':str(recipe.model),'context':recipe.context,
                 'cache_key':recipe.cache_key,'cache_value':recipe.cache_value,'threads':recipe.threads,
                 'device':recipe.device,'pci_bus':recipe.pci_bus,'draft':str(recipe.draft) if recipe.draft else None,
@@ -287,7 +309,15 @@ def process_peak_rss(pid):
 
 def provision(store,progress,cache=None,profile=None,context=None):
     rows = candidates(store,inspect_host(),context)
-    if profile:
+    experiment = profile in ('speaker-comparison','speaker-pass')
+    if profile=='speaker-pass':
+        ordered = speaker_passes(rows)
+        candidates_by_profile = {row['profile']:row for row in rows}
+        rows = [candidates_by_profile[item['profile']] for item in ordered]
+    elif experiment:
+        installed = active(store)
+        rows = comparison_candidates(rows,installed and installed['identity'])
+    elif profile:
         rows = [row for row in rows if row['profile']==profile]
         if not rows:
             raise Error('cast_profile',f'Unknown or unavailable cast analysis profile {profile!r}.',
@@ -301,7 +331,7 @@ def provision(store,progress,cache=None,profile=None,context=None):
         try:
             qualified = configure(store,row,cache,progress)
         except Error as error:
-            if profile or not (error.code.startswith('local_text_') or error.code.startswith('cast_')):
+            if (profile and not experiment) or not (error.code.startswith('local_text_') or error.code.startswith('cast_')):
                 raise
             failures.append({'profile':row['profile'],'code':error.code,'message':error.message})
             if progress:

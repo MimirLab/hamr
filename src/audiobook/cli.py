@@ -345,7 +345,7 @@ def parser():
     scope.add_argument('--ocr-only',action='store_true',help='Set up offline OCR for scanned PDFs')
     scope.add_argument('--wash-only',action='store_true',help='Set up local preparation of custom voice references')
     scope.add_argument('--cast-analysis',action='store_true',help='Set up local Full Cast character retrieval and analysis')
-    q.add_argument('--cast-profile',help='Select an exact local analysis profile from hamr doctor --json')
+    q.add_argument('--cast-profile',help='Select a profile from hamr doctor --json or speaker-pass for a complete ordinary pass or speaker-comparison for experimental scoring')
     q.add_argument('--embedding-profile',help='Select an exact Full Cast embedding profile from hamr doctor --json')
     q.add_argument('--cast-context',type=int,help='Analysis context tokens. By default, setup chooses a window that fits.')
     q.add_argument('--wash-profile',help='Voice preparation profile from hamr doctor (default: auto)')

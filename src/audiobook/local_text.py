@@ -14,7 +14,7 @@ import time
 
 import httpx
 
-from .core import Error
+from .core import Error, digest
 from .deadlines import wall_budget
 from .platform_support import spawn_owned, stop_owned
 
@@ -142,12 +142,18 @@ class DecisionSession:
         return self.consecutive_timeouts >= 3
 
     def decide(self, messages, schema, max_tokens, *, retry_timeout=True, cache_prompt=False):
-        previous = None
         options = {'cache_prompt':True} if cache_prompt else {}
+        return self._request(lambda rt:rt.decide(messages,schema,max_tokens,**options),max_tokens,retry_timeout)
+
+    def score_options(self,state,question,options,*,adapted=False):
+        return self._request(lambda rt:rt.score_options(state,question,options,adapted=adapted),1,True)
+
+    def _request(self,send,max_tokens,retry_timeout):
+        previous = None
         while True:
             self.start()
             try:
-                value, observed = self.runtime.decide(messages,schema,max_tokens,**options)
+                value, observed = send(self.runtime)
             except DecisionTimeout as error:
                 self.release()
                 self.consecutive_timeouts += 1
@@ -179,6 +185,7 @@ class LocalTextRecipe:
     embedding_dimensions: int | None = None
     embedding_normalize: int = 2
     embedding_bidirectional: bool = False
+    adapter: Path | None = None
 
     def argv(self, port):
         args = [str(self.executable.resolve()),'-m',str(self.model.resolve()),
@@ -209,6 +216,10 @@ class LocalTextRecipe:
             args.extend(('-md',str(self.draft.resolve()),'-ngld','999','--spec-draft-device',self.device,
                          '--spec-type','draft-dflash','--spec-draft-n-max','8','--spec-draft-n-min','1',
                          '-ctkd',self.draft_cache_key,'-ctvd',self.draft_cache_value))
+        if self.adapter is not None:
+            if self.draft or self.pooling:
+                raise Error('local_text_adapter','Decision adapters require ordinary text decoding.')
+            args.extend(('--lora-scaled',str(self.adapter.resolve())+':0'))
         return args
 
 
@@ -289,6 +300,8 @@ class LocalTextRuntime:
         self.state_runtime = Path(state_runtime)
         self.process = self._windows_job = self._directory = self._native_log = self.client = None
         self._lock = threading.Lock()
+        self._slot = threading.Lock()
+        self._forms = []
 
     def __enter__(self):
         with socket.socket() as port:
@@ -409,7 +422,65 @@ class LocalTextRuntime:
         except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,RecursionError) as error:
             raise Error('embedding_reply','The local runtime did not return complete compatible embeddings.') from error
 
+    def score_options(self,state,question,options,*,adapted=False):
+        """One authenticated first-token readout on the existing owned worker."""
+        from .local_judgment import option_bounds, option_prompt
+
+        if type(adapted) is not bool or adapted and self.recipe.adapter is None:
+            raise Error('local_text_adapter','The matched adapter is unavailable.')
+        prompt = option_prompt(state,question,options)
+        ids = [*options,None]
+        count = None
+        try:
+            with self._slot, wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
+                                         'Local option scoring timed out.'):
+                while len(self._forms)<len(ids):
+                    letter = chr(65+len(self._forms))
+                    pair = []
+                    for form in (letter,' '+letter):
+                        tokens = self._post('/tokenize',{'content':form,'add_special':False,'parse_special':False})['tokens']
+                        if (not isinstance(tokens,list) or len(tokens)!=1 or type(tokens[0]) is not int
+                                or tokens[0]<0 or tokens[0] in pair or any(tokens[0] in g for g in self._forms)):
+                            raise ValueError('Invalid or colliding label token.')
+                        pair.append(tokens[0])
+                    self._forms.append(pair)
+                groups = self._forms[:len(ids)]
+                tokens = self._post('/tokenize',{'content':prompt,'add_special':True,'parse_special':True})['tokens']
+                if not isinstance(tokens,list) or not tokens or any(type(t) is not int or t<0 for t in tokens):
+                    raise ValueError('Invalid tokenization.')
+                count = len(tokens)
+                if count+2>self.recipe.context:
+                    raise ContextLimit('The full decision prompt and label do not fit.')
+                payload = {'prompt':prompt,'n_predict':1,'n_probs':400,'temperature':0,'seed':42,'cache_prompt':False}
+                if self.recipe.adapter:
+                    payload['lora'] = [{'id':0,'scale':float(adapted)}]
+                reply = self._post('/completion',payload)
+                if (reply['truncated'] is not False or reply['tokens_evaluated']!=count
+                        or reply['tokens_predicted']!=1 or len(reply['completion_probabilities'])!=1):
+                    raise ValueError('Incomplete option readout.')
+                rows = reply['completion_probabilities'][0]['top_logprobs']
+                if len(rows)!=payload['n_probs']:
+                    raise ValueError('Incomplete distribution.')
+                choice,result = option_bounds(rows,groups,ids)
+                return choice,{**result,'option_ids':ids,'label_tokens':groups,'adapted':adapted,
+                               'prompt_sha256':digest(prompt.encode()),'preflight_tokens':count,
+                               'usage':{'prompt_tokens':count,'total_tokens':count+1},
+                               'timings':reply.get('timings',{}),'completion_budget':1}
+        except Error as error:
+            if error.code!='local_text_timeout':
+                raise
+            raise DecisionTimeout(count,error.message) from error
+        except httpx.ReadTimeout as error:
+            self._stop()
+            raise DecisionTimeout(count) from error
+        except (httpx.HTTPError,KeyError,IndexError,TypeError,ValueError,OverflowError,RecursionError) as error:
+            raise Error('local_text_reply','Invalid local option readout.') from error
+
     def decide(self,messages,schema,max_tokens,*,cache_prompt=False):
+        with self._slot:
+            return self._chat(messages,schema,max_tokens,cache_prompt=cache_prompt)
+
+    def _chat(self,messages,schema,max_tokens,*,cache_prompt):
         if type(max_tokens) is not int or not 0<max_tokens<self.recipe.context:
             raise ContextLimit('The requested decision cannot fit in the selected context.')
         template = {'messages':messages,'chat_template_kwargs':{'enable_thinking':False}}
@@ -417,6 +488,8 @@ class LocalTextRuntime:
                    'cache_prompt':cache_prompt,'max_tokens':max_tokens,
                    'response_format':{'type':'json_schema','json_schema':{
                        'name':'source_decision','strict':True,'schema':schema}}}
+        if self.recipe.adapter:
+            payload.update(lora=[{'id':0,'scale':0.0}],cache_prompt=False)
         prompt_tokens = None
         try:
             with wall_budget(self.REQUEST_SECONDS,self._stop,'local_text_timeout',
