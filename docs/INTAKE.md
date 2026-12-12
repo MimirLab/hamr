@@ -1,5 +1,9 @@
 # From documents and scans to audiobooks
 
+Start with the file, folder or archive you already have. Run `hamr plan "My book.epub" --json` with your source path to inspect the planned words, chapter order and review findings before rendering. Use `hamr open` to start a book.
+
+[Reader list](#source-readers) · [EPUB listening](USAGE.md#epub-listening-and-image-descriptions) · [PDF and OCR](USAGE.md#pdf-and-ocr) · [Reading order](#page-order-recovery-and-originals) · [Notes](#linked-notes) · [Full Cast](CAST.md#a-cast-inside-one-book)
+
 ```sh
 hamr open ~/Scans/MyBook --voice cast:nigel-thornberry --output ~/Audiobooks
 hamr open ~/Downloads/novel.zip --voice cast:nigel-thornberry --output ~/Audiobooks
@@ -21,9 +25,12 @@ Word follows tracked paragraph joins, deleted rows and cells, and supported vert
 
 ## Source readers
 
+Some formats contain an entire project. A chapter, a footnote and an image can come from different files. Hamr preserves the original material and keeps a link from the reading back to its source. Check the reader below for supported variants, platform requirements and any additional tools.
+
 | Source | How Hamr reads it |
 | --- | --- |
 | PDF, EPUB, Markdown and plain text | The ordinary Hamr readers preserve the original source, planned narration and companion. Searchable PDFs retain native structure. Plain text honors legacy Project Gutenberg headers that declare Latin-1 or Windows-1252 when the bytes do not decode as UTF-8. Matched book markers keep the publisher's wrapper in the companion. A printed chapter list with matching headings supplies navigation. For other known legacy encodings, pass `--encoding windows-1252` or the actual encoding of the file. |
+| XPS and OpenXPS | Read the declared pages and story order of a fixed layout. [XPS packages](#xps-and-openxps) |
 | Loose scans, individual images, TIFF and CBZ | The shared raster reader handles JPEG, PNG, TIFF, HEIC/HEIF still photos and AVIF, preserves crops and ordering, and expands TIFF frames. English OCR and its runtime are in the Linux x86-64 and Windows x64 packages. |
 | Supplied OCR and ordered archives | Local hOCR, ALTO, PAGE XML, TSV and selected ABBYY XML sidecars can supply text for a scan. ABBYY XML uses one text page with original unrotated coordinates. A physical METS map or a local IIIF Presentation 3 sequence can name the pages. Binding and dimensions are checked before reuse. |
 | HTML, OpenDocument and RTF | Resident readers preserve supported paragraphs, headings, visible revisions, notes and simple tables. Writer text opens from `.odt`, `.ott`, `.oth`, `.fodt`, and expanded packages in folders or ZIPs. The same reader handles the OpenOffice.org 1.x Writer dialect (`.sxw`). [Writer packages](#writer-packages) · [Writer master documents](#writer-master-documents) |
@@ -72,7 +79,11 @@ Word follows tracked paragraph joins, deleted rows and cells, and supported vert
 
 Authored equations in EPUB, HTML, Word and OpenDocument share a reading for powers, subscripts, fractions and roots. Hamr preserves each equation in the original and marks ambiguous layouts for source review. Inline equations, ordinary table cells and linked notes can use the same reading.
 
+## XPS and OpenXPS
+
 Open an `.xps` or `.oxps` file, its extracted package, or a ZIP containing it. Hamr follows the declared pages and authored stories. It preserves the original glyph runs, including words split across print runs. Named story cells use the shared table reader. Recovery can return an exact FixedPage member. On x86-64 Linux with glibc 2.36 or newer and Bubblewrap, the bundled renderer sends pages with no extractable text through the built-in OCR and compares readings at multiple resolutions. Source review names doubtful words, pages the renderer cannot read, and Unicode gaps on pages with mixed glyphs. [OpenXPS specification](https://ecma-international.org/publications-and-standards/standards/ecma-388/)
+
+## Reading text boxes, tables and equations
 
 In Word, each editable text box keeps its exact XML location. Unresolved links between boxes and drawings without a readable text story or description may need source review.
 

@@ -1,5 +1,7 @@
 # Using hamr
 
+[First book](#make-your-first-book) · [Full Cast](#choose-a-cast) · [Document formats](INTAKE.md#source-readers) · [Expression](#expressive-narration) · [Review](#review-saved-speech) · [Repairs](#recovery-and-repair)
+
 ## Make your first book
 
 [Install hamr](../README.md#install-on-linux), then run these commands with a terminal. Replace the EPUB path with your file. PDF, Markdown and plain-text files work with the same command.
@@ -20,6 +22,19 @@ Accept the suggested profile during setup and enter `y` after checking the book 
 | **Contextual readings** | Nearby words and document structure guide the reading of dates, abbreviations, amounts, and similar text. `hamr plan DOCUMENT --json` shows the selection and its evidence. [Contextual readings](#tune-readings-that-depend-on-context) |
 | **Scanned and mixed PDF** | With the English OCR assets installed, `hamr open` reads scanned pages and supported scan regions. `hamr doctor` reports OCR readiness. [PDF and OCR](#pdf-and-ocr) |
 | **Offline speech checks** | `hamr open` checks speech before publishing. `hamr status JOB --json` reports which verifier ran and whether the check passed. [Speech verifier presets](#speech-verifier-presets) |
+
+## Choose a cast
+
+For one narrator, pick a voice with `--voice`. For an ensemble, add `--full-cast`. The narrator keeps the prose, including tags such as *she asked*, while characters perform their dialogue. You can [see a small plan](CAST.md#try-the-locksmith-scene) before installing any models.
+
+| I want to… | Where to start |
+| --- | --- |
+| See how the source assigns dialogue | `hamr plan DOCUMENT --full-cast --cast-analysis code --json` |
+| Have local models develop biographies and design actors | [Set up enhanced casting and make a book](../README.md#make-a-full-cast-book) |
+| See the evidence behind an actor | `hamr cast dossier JOB` can reveal details from later chapters. |
+| Correct a speaker, audition a character or request a recast | [Open the book’s cast review](CAST.md#review-the-cast) with `hamr cast review JOB --serve`. |
+| Check a recording flagged for missing or changed words | [Open speech review](#review-saved-speech) with `hamr review JOB --serve`. |
+| Reuse a voice in the next book | [Link series actor](CAST.md#carry-a-voice-into-another-book) preserves the selected reference and transcript. |
 
 ## Install and setup
 
