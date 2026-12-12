@@ -38,7 +38,7 @@ def document(j):
 @job_scope
 def create(store,source,voice=None,policy=None,output=None,aliases=None,label=None,parallel=1,*,
            context_reviewer=None,mastering_mode=mastering.DEFAULT,source_options=None,announce=False,
-           preview_sha=None,cast_analysis=None):
+           preview_sha=None,cast_analysis=None,metadata=None):
     from .intake import inspect_saved
 
     if mastering_mode not in mastering.MODES:
@@ -71,6 +71,9 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
              'continued_dialogue_contract':continued_dialogue.REVISION,
              'speech_text_revision':speech_text.REVISION,
              'audio_gate':True,'mastering':mastering_mode,'mastering_contract':3}
+        if metadata is not None:
+            from .media import merge_overrides
+            j['metadata_overrides'] = merge_overrides({},metadata)
         expanded = selection.kind!='file' or selection.route not in ('epub','pdf','markdown','text') or selection.route_override
         if expanded or cast_analysis:
             pending = {'issues':[],'utterances':[],'aliases':aliases or {},'policy':policy or {},

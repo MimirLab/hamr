@@ -5,7 +5,7 @@
 <p align="center">Turn ebooks, manuscripts and scans into English audiobooks on your computer.<br>Choose a narrator or let <strong>Full Cast</strong> design original voices from the characters’ biographies.</p>
 
 <p align="center">
-  <a href="#listen">Hear a scene</a> ·
+  <a href="docs/USAGE.md#open-hamr-studio">Open Studio</a> · <a href="#listen">Hear a scene</a> ·
   <a href="#a-voice-for-each-character">Inside Full Cast</a> ·
   <a href="#scans-and-archives">Find your format</a> ·
   <a href="#install-on-linux">Install</a> ·
@@ -16,7 +16,9 @@
   <img src="docs/art/hamr-storyforge.png" width="840" alt="An illuminated book sends golden ink into the shapes of a raven, a wolf and a sound wave. A raven in headphones listens beside a brass microphone." />
 </p>
 
-Hamr is a local audiobook studio you run from the terminal. Get a **chaptered M4B** alongside the original document, a timed companion and a report. Open a local browser to follow a line back to the page, audition a voice or recast one character.
+Run **`hamr studio`** to open the audiobook studio in your browser. Try the illustrated sample, hear the same scene read two ways, or choose **New book** and bring your own manuscript. The studio and the command line share your local books, voices and review decisions.
+
+A finished edition includes a **chaptered M4B**, the original document, a timed companion and a report. [Make your first book in Studio](docs/USAGE.md#open-hamr-studio).
 
 [Install from `main`](#install-on-linux) for the Full Cast features described here. [Tagged releases](https://github.com/MimirLab/hamr/releases) may have fewer features.
 

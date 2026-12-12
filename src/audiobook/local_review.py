@@ -59,8 +59,8 @@ class Server(ThreadingHTTPServer):
             super().handle_error(request,address)
 
 
-def server(store,request):
-    httpd = Server(('127.0.0.1',0),request)
+def server(store,request, *, server_class=Server):
+    httpd = server_class(('127.0.0.1',0),request)
     httpd.state_root = store.root
     httpd.address = f'127.0.0.1:{httpd.server_port}'
     httpd.prefix = '/'+secrets.token_urlsafe(24)+'/'

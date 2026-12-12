@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#092531">
+  <title>hamr · Audiobook studio</title>
+  <link rel="icon" href="hamr-listener.png">
+  <link rel="stylesheet" href="studio.css">
+  <script type="module" src="studio.js"></script>
+</head>
+<body>
+  <a class="skip" href="#content">Skip to workspace</a>
+  <aside id="rail">
+    <a href="#books" class="brand" aria-label="hamr bookshelf">
+      hamr
+      <svg viewBox="0 0 120 17" aria-hidden="true"><path d="M2 11C44-14 70 19 118 2 85 30 40-6 2 11M25 12C52 6 69 18 94 12 67 24 49 11 25 12"/></svg>
+      <i>Let your books change shape.</i>
+    </a>
+    <nav id="main-nav" aria-label="Studio"></nav>
+    <img class="raven" src="hamr-listener.png" alt="">
+  </aside>
+  <div id="workspace">
+    <header id="head"></header>
+    <main id="content" tabindex="-1"></main>
+  </div>
+  <footer id="player" aria-label="Audio player" hidden>
+    <audio id="audio" preload="metadata"></audio>
+    <button id="play" class="round" aria-label="Play"></button>
+    <button id="back" class="icon" title="Back 10 seconds" aria-label="Back 10 seconds"></button>
+    <div id="track"><b></b><span></span></div>
+    <div class="timeline">
+      <input id="seek" type="range" min="0" max="1" step=".05" value="0" aria-label="Playback position">
+      <span id="time"></span>
+    </div>
+    <select id="speed" aria-label="Playback speed">
+      <option value=".75">0.75×</option><option value="1" selected>1×</option>
+      <option value="1.25">1.25×</option><option value="1.5">1.5×</option>
+      <option value="2">2×</option><option value="2.5">2.5×</option>
+    </select>
+    <button id="mute" class="icon" aria-label="Mute"></button>
+    <input id="volume" type="range" min="0" max="1" value="1" step=".01" aria-label="Volume">
+    <button id="next" class="icon" aria-label="Next recording" title="Next recording"></button>
+    <button id="close" class="icon" aria-label="Close player" title="Close player"></button>
+  </footer>
+  <dialog id="modal" aria-labelledby="modal-title"></dialog>
+  <div role="status" id="notice" hidden></div>
+</body>
+</html>

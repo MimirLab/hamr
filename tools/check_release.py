@@ -38,6 +38,12 @@ ROOT_FILES = {'README.md', 'RELEASE.md', 'LICENSE', 'pyproject.toml', 'uv.lock',
 TIMING_NAME_ASSETS = {'audiobook/timing_name_spellings.json', 'audiobook/timing_name_spellings_LICENSE.txt'}
 SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in ('html', 'css', 'js')}
 CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
+STUDIO_ASSETS = {f'audiobook/studio/{name}' for name in (
+    'index.html', 'studio.css', 'studio.js', 'icons.svg', 'sample.js', 'paper.svg', 'portraits.png',
+    'source-serif-4-LICENSE.txt', 'source-sans-3-LICENSE.txt', 'source-serif-4-latin-wght-normal.woff2',
+    'source-serif-4-latin-wght-italic.woff2', 'source-sans-3-latin-wght-normal.woff2')}
+STUDIO_MEDIA = {f'audiobook/studio/{name}' for name in (
+    'hamr-storyforge.png', 'hamr-listener.png', 'lantern-expressive.mp3', 'lantern-plain.mp3')}
 CAST_NAME_ASSET = 'audiobook/cast_name_usage.json'
 CAST_CREATURE_ASSET = 'audiobook/cast_creature_frames.json'
 CUDA_SETUP_ASSETS = {'audiobook/cuda-runtime-assets.json', 'audiobook/cuda-runtime.lock',
@@ -114,6 +120,7 @@ def audit(path, version):
                                        or re.fullmatch(r'docs/listen/[a-z0-9-]+\.mp3', name)
                                        or name == 'fixtures/technical.md')
         if not (allowed_runtime or runtime in TIMING_NAME_ASSETS or runtime in SPEECH_REVIEW_ASSETS
+                or runtime in STUDIO_ASSETS or (wheel and runtime in STUDIO_MEDIA)
                 or runtime in CAST_REVIEW_ASSETS or runtime in CUDA_SETUP_ASSETS
                 or runtime in (CAST_NAME_ASSET, CAST_CREATURE_ASSET)
                 or allowed_metadata or allowed_source
@@ -123,6 +130,10 @@ def audit(path, version):
             for pattern in PRIVATE_TEXT:
                 if pattern.search(data):
                     raise ReleaseError(f'Private path or key pattern found in {name}')
+    if package+'audiobook/studio_server.py' in files:
+        required = STUDIO_ASSETS | (STUDIO_MEDIA if wheel else set())
+        if not {package+name for name in required} <= files.keys():
+            raise ReleaseError('Missing Studio assets.')
     if package+'audiobook/source_bundle.py' in files:
         if not {package+name for name in INTAKE_NOTICES} <= files.keys():
             raise ReleaseError('Missing a resident intake notice.')

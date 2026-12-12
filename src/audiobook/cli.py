@@ -322,6 +322,8 @@ def parser():
     subs=p.add_subparsers(dest='command',required=True,metavar='COMMAND')
     def sub(name,help):
         q=subs.add_parser(name,help=help); q.add_argument('--json',action='store_true',default=argparse.SUPPRESS); return q
+    q=sub('studio','Open the local audiobook studio in a browser')
+    q.add_argument('--no-browser',action='store_true',help='Print the private URL without opening it')
     sub('doctor','Inspect host and dependencies without downloading')
     q=sub('settings','Show or change the default reading style for new books')
     q.add_argument('--performance',choices=('auto','off'),help='Set expressive (auto) or plain (off) delivery')
@@ -594,6 +596,10 @@ def dispatch(argv=None):
             emit(result,True)
             return 0
         s=Store(a.home)
+        if a.command=='studio':
+            from .studio_server import serve
+            serve(s,open_browser=not a.no_browser)
+            return 0
         if a.command in ('plan','queue','open'):
             a.reading_defaults=preference(s).get('reading',{})
         if getattr(a,'listening_profile',None):

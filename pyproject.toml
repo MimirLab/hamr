@@ -73,6 +73,10 @@ artifacts = [
 
 [tool.hatch.build.targets.wheel.force-include]
 "docs/listen" = "audiobook/cast_previews"
+"docs/art/hamr-storyforge.png" = "audiobook/studio/hamr-storyforge.png"
+"docs/art/hamr-listener.png" = "audiobook/studio/hamr-listener.png"
+"docs/demo/lantern-expressive.mp3" = "audiobook/studio/lantern-expressive.mp3"
+"docs/demo/lantern-plain.mp3" = "audiobook/studio/lantern-plain.mp3"
 
 [tool.hatch.build.targets.wheel.shared-data]
 "docs/man" = "share/man/man1"

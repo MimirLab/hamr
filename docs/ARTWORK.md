@@ -18,7 +18,7 @@ These images were made for hamr using OpenAI's built-in image-generation tool. T
 | [hamr-storyforge.png](art/hamr-storyforge.png) | Wide, opaque storybook illustration at the top of the README. |
 | [hamr-listener.png](art/hamr-listener.png) | Transparent raven vignette at the end of the page. |
 
-The art belongs to the documentation. These illustrations ship with the source archive and the repository. The application wheel includes the separate audio previews and voice references.
+The documentation and Studio share these illustrations. The wheel includes both images, the sample cast, the two lantern readings, voice previews and references. Studio also ships local Latin subsets of Source Serif 4 and Source Sans 3 from Fontsource with their SIL Open Font License files.
 
 ## Generation prompts
 
@@ -29,3 +29,9 @@ Use case: illustration-story. Asset type: original wide hero illustration for th
 ### The listener
 
 Use case: illustration-story. Asset type: original small mascot illustration for the GitHub README of hamr, a local audiobook project inspired by Old Norse shapeshifting. Primary request: a wonderfully characterful raven listener, sitting on a closed well-loved book and wearing slightly oversized comfortable headphones. It tilts its head with the pleased, conspiratorial expression of a bird that has just heard a very good story. One feather lifts as a subtle sound-wave flourish. Keep its posture birdlike rather than humanoid. Style: hand-cut woodblock print blended with Nordic folk-tale book illustration, tactile confident feather shapes, warm and witty, handmade imperfect ink edges, finely chosen details that read beautifully small. Palette: deep midnight blue feathers, copper-gold headphones and book details, parchment and muted teal accents. Composition: one centered complete raven and book with comfortable margins, attractive compact silhouette, designed to display at 200 to 250 pixels wide. Constraints: genuinely transparent background, no lettering or words, no background scene, no watermark, no real person or known fictional character, no fake runes, no glossy 3D or corporate clip art.
+
+### Studio sample cast
+
+The built-in OpenAI image generator made [the Studio portrait sheet](../src/audiobook/studio/portraits.png) with this prompt.
+
+Use case: illustration-story. A square, precisely divided 2 by 2 sprite sheet of four beautifully hand-engraved character portraits, for a Norse folk tale audiobook called The Lantern at the Ford. Exactly four full-bleed equal square tiles, edge to edge with no gutters, no letters, no text, no border or decoration. Each tile has a close-up bust centered exactly within its own quadrant, clear silhouettes, expressive faces large enough for tiny circular avatar crops. Luminous gold on deep teal and dark navy woodcut outlines, copper, faded sage, warm ivory, subtle parchment grain, antique storybook etching with vivid flat gouache colors and bold fine hatching. Top left: the narrator, a knowing black raven in profile, with a large gold moon behind its head, deep midnight blue background. Top right: Mara, a playful, clever young adult ferryman's daughter with freckles, flowing auburn braided hair, green hooded cloak, a mischievous smile, windblown wisps, turquoise background. Bottom left: Ivo, a thoughtful young adult male traveler with dark brown skin, black curls, a russet scarf and navy coat, warm ochre sky behind. Bottom right: the ferryman, a burly older man with weathered features, silver beard, blue woolen watch cap, rough coat, dark sea green background. Keep these four portraits exactly the same size with eyes and faces centered in each square, no elements crossing the midlines.
