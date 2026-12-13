@@ -1,4 +1,4 @@
-"""Private two-reader conflict experiments. Only ordinary delivered IDs can corroborate a fill.
+"""Offline two-reader conflict experiments. Only ordinary delivered IDs can corroborate a fill.
 
 Input: exact frozen native quote projections from the ordinary and source-only plans,
 plus the corresponding managed decisions. Output: proposals for an isolated replan.

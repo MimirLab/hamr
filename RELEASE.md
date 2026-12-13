@@ -1,4 +1,14 @@
-# hamr 0.4.9.dev191 — HAMR Studio
+# hamr 0.4.9.dev192 — Listening and repair
+
+- **Studio** shows source covers, keeps a shortlist while you audition narrators and lets you compare the sample readings one sentence at a time.
+- **Full Cast** recognizes more speaker names and recurring reporting cues. [Optional speaker review](docs/ATTRIBUTION.md#optional-speaker-review) presents possible alternatives one line at a time. The current reader stays in place until you choose a change.
+- **Casting** keeps compatible feedback across recasts. A temporary stammer or pitch change can inform a scene without defining an actor for the rest of a series.
+- **Review** follows the printed occurrence through earlier edits. Inspect one passage with `hamr show JOB --passage ID`. Restoring a rejected script or take brings back its unresolved complaint.
+- **Mastering** checks decoded speech for loss, including individual voices missing from shared replies. Very quiet or similar voices can still leave the comparison inconclusive.
+
+New plans use reading revision 586. Existing jobs retain their saved rules. See [review and repair](docs/USAGE.md#review-saved-speech) before upgrading a book.
+
+## Previous update — HAMR Studio
 
 Run `hamr studio` to open the illustrated local audiobook studio. Start with *The Lantern at the Ford* to hear two readings of the same scene, or bring your own manuscript. Browse voices, preview a reading plan, direct your cast, record chapters and save the finished M4B. Studio shares the command line’s local library and listening decisions.
 

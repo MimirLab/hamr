@@ -65,4 +65,8 @@ For a fresh enhanced preparation, include `"speaker_comparison": {"selective": t
 
 Studio shows the number of reader pairs on the review page. Open the detailed cast editor, expand a pair, listen in context and preview a single speaker change before applying it. A pair collects similar suggestions for browsing. It never authorizes changing other occurrences. Rebuilding after a source, speaker or manual edit can remove stale suggestions. Omitting the option keeps the ordinary preparation schedule. Code-only planning does not run a model.
 
-The optional setup profiles `speaker-pass` and `speaker-comparison` select a fitting ordinary pass and an experimental comparison environment respectively. A loaded adapter is disabled for ordinary generation. The review uses the ordinary resident model. No alternate reader enters a book without an editor decision. Use the original research version to regenerate historical multi-arm experiments.
+The optional setup profiles `speaker-pass` and `speaker-comparison` select a fitting ordinary pass and an experimental comparison environment respectively. A loaded adapter is disabled for ordinary generation. The review uses the ordinary resident model. No alternate reader enters a book without an editor decision.
+
+## Offline comparison for contributors
+
+The Git checkout includes an [offline attribution comparison](../tools/decision_replay.md). Start with a local plain-text manuscript and a matching checkpoint from enhanced preparation. The tool compares alternative readers only for intact, unresolved turns with conflicting evidence. It checks that the other readers, spoken text and cast survive the comparison. It writes no job changes. Keep the manuscript and checkpoint private.

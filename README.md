@@ -18,7 +18,7 @@
 
 ## Open HAMR Studio
 
-Run **`hamr studio`** to open the audiobook studio in your browser. Try the illustrated sample, hear the same scene read two ways, or choose **New book** and bring your own manuscript. The studio and the command line share your local books, voices and review decisions.
+Run **`hamr studio`** to open the audiobook studio in your browser. Try the illustrated sample, hear the same scene read two ways, or choose **New book** and bring your own manuscript. Select a sentence to compare the two performances at the same point. Star favorite narrators to keep a shortlist while you explore. Studio and the command line share your local books, voices and review decisions.
 
 [![HAMR Studio showing Mara Vale, her casting direction, the source passage and two readings of the lantern scene](docs/art/hamr-studio.jpg)](docs/USAGE.md#open-hamr-studio)
 
@@ -137,6 +137,8 @@ Here Nigel narrates the prose. `enhanced` requires the configured analysis model
 
 Use the printed job ID in place of `JOB`. In `hamr cast review JOB --serve`, hear a voice beside a line from the book, correct who speaks, or request a new actor for one role. See which recordings will change. [Link a returning actor](docs/CAST.md#carry-a-voice-into-another-book) to carry the exact voice into a sequel, or [build a series dossier](docs/CAST.md#build-a-series-dossier) to carry their history forward.
 
+When two characters sound equally plausible on the page, [optional speaker review](docs/ATTRIBUTION.md#optional-speaker-review) checks the line again with nearby dialogue. Studio groups the suggestions by pair. Listen in context and decide on each line individually.
+
 ### Bring your own narrator
 
 Import a clean 2–30 second recording you have permission to use, with an exact transcript.
@@ -155,14 +157,15 @@ Open `hamr review JOB --serve` to compare the source, intended reading, transcri
 
 ### Resume and repair
 
-After an interruption, `hamr resume JOB` verifies saved takes and continues. To give a single line another take, substitute your job and passage IDs below.
+After an interruption, `hamr resume JOB` verifies saved takes and continues. To check one line, compare the planned words with the source blocks. If the script is right and the delivery needs work, give just that line another take.
 
 ```sh
+hamr show JOB --passage u00042
 hamr repair JOB --retake u00042
 hamr resume JOB
 ```
 
-Hamr reuses unchanged recordings, balances voices while preserving dynamics, and checks the exported levels. A repair publishes a new edition and keeps the old one. [Recovery and repair](docs/USAGE.md#recovery-and-repair) · [Audio mastering](docs/USAGE.md#audio-mastering)
+Hamr tracks the printed words through edits and reuses unchanged recordings. During mastering it checks the decoded audio for speech lost during export. For a shared line it compares the finished recording with the full mix and with a version missing each actor in turn. A repair publishes a new edition and keeps the old one. [Recovery and repair](docs/USAGE.md#recovery-and-repair) · [Audio mastering](docs/USAGE.md#audio-mastering)
 
 ## Install on Linux
 

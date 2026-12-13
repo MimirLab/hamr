@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-12-12" "hamr 0.4.9.dev191" "User Commands"
+.TH HAMR 1 "2026-12-13" "hamr 0.4.9.dev192" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -199,6 +199,9 @@ opens a local browser review with the source, intended reading,
 verifier transcripts, and recordings.
 .B "hamr review JOB --report FILE"
 writes the full report. Use a .json extension for structured output.
+.B "hamr show JOB --passage PASSAGE [--expect-revision N]"
+prints the intended reading and contributing source blocks for one passage as JSON.
+A block repair replaces the entire block, which may contain several passages.
 .B "hamr review JOB --play PASSAGE"
 plays a committed take.
 .B "hamr review JOB --accept-group GROUP --expect-revision N --reason NOTE"

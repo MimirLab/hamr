@@ -587,8 +587,10 @@ def test_studio_counts_repeated_reader_pair_without_binding_or_bulk_edit(saved_c
              for row in cast_review.targets(job) if row['speaker']==roles['Ada']]
     assert len(leads)==2
     fc.setdefault('analysis',{})['speaker_challenges'] = leads
+    job['document'].setdefault('metadata', {})['cover'] = {'href':'source.jpg'}
     before = key(job)
     studio = studio_server.reading(store,job)
+    assert studio['cover']
     assert (studio['reader_pairs'],studio['reader_lines'])==(1,2)
     assert len([x for x in cast_review.snapshot(store,job)['occurrences'] if 'speaker_challenge' in x])==2
     assert key(job)==before

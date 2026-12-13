@@ -1,4 +1,4 @@
-"""Private offline comparison on source-bound HAMR attribution conflicts.
+"""Offline comparison on source-bound HAMR attribution conflicts.
 
 Run against replay projections, never a user's live role map. This module has
 no write path or model loader. The caller obtains two proposed role IDs, the
