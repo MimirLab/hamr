@@ -715,16 +715,22 @@ def test_pipeline_recovers_real_word_disagreement_without_replacing_source_speec
     current=store.get(job['id'])
     assert all(current['clips'][uid]==key for uid,key in spoken.items())
     history=current['automatic_retakes']
-    if outcome=='uncertain':
-        assert result['status']=='needs_review' and not history and not current.get('reaction_omissions')
-        return
     assert result['status']=='ready'
-    assert len(history)==(2 if outcome=='omitted' else 1)
-    assert all(row['reaction_disagreement']['matched_words']==['dang','my'] and row['utterance']==jon['id']
-               for row in history)
     publication=Path(result['output'])
     companion=loadjson(publication/'companion.json')
     reactions=[u['cast']['label'] for u in companion['segments'] if u.get('reaction')]
+    if outcome=='uncertain':
+        assert not history and not current.get('reaction_omissions') and not current.get('audio_acceptances')
+        assert reactions==['Mira','Jon'] and 'reaction_omissions' not in companion
+        assert result['metrics']['semantic_qa']=='checked_with_alerts'
+        alert, = current['audio_review']
+        assert alert['utterance']==jon['id'] and alert['clip_key']==jobs.clip_key(jon,job)
+        assert alert['pcm_sha256']==jobs.valid_clip(store,alert['clip_key'])['sha256']
+        assert jobs.verify_publication(publication,current)
+        return
+    assert len(history)==(2 if outcome=='omitted' else 1)
+    assert all(row['reaction_disagreement']['matched_words']==['dang','my'] and row['utterance']==jon['id']
+               for row in history)
     if outcome=='recovered':
         assert reactions==['Mira','Jon'] and 'reaction_omissions' not in companion
         return
