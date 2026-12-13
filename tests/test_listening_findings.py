@@ -22,16 +22,22 @@ def matching_observations(monkeypatch):
     monkeypatch.setattr('audiobook.qa_cache.observe',observe)
 
 
-def test_flag_survives_perfect_asr_and_unrelated_repair_and_blocks_publication(tmp_path,monkeypatch):
+def test_flag_survives_perfect_asr_unrelated_repair_and_export(tmp_path,monkeypatch):
     source=tmp_path/'book.md';source.write_text('The visible words may match while a voice adds a sound.')
     s,j=prepared(tmp_path,source);matching_observations(monkeypatch);u=j['plan']['utterances'][0]
     check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)
     flag(s,j['id'],u['id'],'An unwanted nonverbal sound interrupts the sentence.')
     repair(s,j['id'],metadata={'title':'A new display title'})
     result=check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)
-    assert result['wer']==0 and result['status']=='needs_review' and result['flagged_passages']==1
+    assert result['wer']==0 and result['status']=='queued' and result['flagged_passages']==1
     assert s.get(j['id'])['listening_findings'][0]['status']=='open'
-    assert render(s,j['id'],allow_synthesis=False)['status']=='needs_review'
+    ready=render(s,j['id'],allow_synthesis=False)
+    assert ready['status']=='ready' and len(ready['speech_alerts'])==1
+    assert ready['listening_findings'][0]['status']=='open'
+    report=json.loads((Path(ready['output'])/'report.json').read_text())
+    assert report['metrics']['semantic_qa']=='checked_with_alerts'
+    assert 'optional listening alerts' in report['qa']
+    assert not s.get(j['id']).get('audio_acceptances')
 
 
 def test_reflag_revokes_prior_exact_pcm_approval_and_explicit_listening_can_resolve_it(tmp_path,monkeypatch):
@@ -44,7 +50,7 @@ def test_reflag_revokes_prior_exact_pcm_approval_and_explicit_listening_can_reso
     assert s.get(j['id'])['listening_findings'][0]['status']=='accepted'
     flag(s,j['id'],u['id'],'New listening observation for this exact PCM.')
     assert not s.get(j['id'])['audio_acceptances'] and s.get(j['id'])['revoked_audio_acceptances']
-    assert check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)['status']=='needs_review'
+    assert check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)['status']=='queued'
 
 
 def test_real_cli_records_bound_finding_and_invalid_target_does_not_mutate(tmp_path):
@@ -52,7 +58,8 @@ def test_real_cli_records_bound_finding_and_invalid_target_does_not_mutate(tmp_p
     s,j=prepared(tmp_path,source);u=j['plan']['utterances'][0]
     command=[sys.executable,'-m','audiobook','--home',str(s.root),'review',j['id'],'--flag',u['id'],'--reason','Heard an added sound.','--json']
     result=subprocess.run(command,capture_output=True,text=True,check=True)
-    assert json.loads(result.stdout)['status']=='needs_review'
+    assert json.loads(result.stdout)['status']==j['status']
+    assert json.loads(result.stdout)['speech_alerts'][0]['utterance']==u['id']
     record=s.get(j['id'])['listening_findings'][0]
     assert record['pcm_sha256']==valid_clip(s,clip_key(u,j))['sha256']
     before=s.db.execute('select payload from jobs where id=?',(j['id'],)).fetchone()[0]
@@ -86,7 +93,7 @@ def test_replacement_supersedes_old_finding_without_inheriting_human_approval(tm
         atomic(folder/'audio.pcm',saved[0])
         atomic(folder/'receipt.json',saved[1])
         restored=check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)
-        assert restored['flagged_passages']==1 and restored['status']=='needs_review'
+        assert restored['flagged_passages']==1 and restored['status']=='queued'
         assert s.get(j['id'])['listening_findings'][0]['status']=='open'
 
 

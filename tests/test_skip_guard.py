@@ -75,7 +75,7 @@ def test_tail_review_abstains_for_recovered_endings_short_losses_and_unrelated_a
     (False,None,False),(True,None,True),('stray ending',None,True),
     ('stray ending','breath',True),(False,'breath',False),('stray ending','authored_sound',False),
 ])
-def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_and_stop_at_budget(
+def test_low_wer_truncation_stays_visible_and_automatic_retakes_need_corroboration_and_stop_at_budget(
         tmp_path,monkeypatch,corroborated,directed,retaken):
     prefix='The observer followed the animals through the forest during a quiet summer afternoon and watched their progress from a sheltered station beside the familiar clearing. '+PREFIX
     expected=prefix+' '+ENDING
@@ -123,7 +123,8 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
     monkeypatch.setattr(jobs,'Engine',Engine)
     result=pipeline.run(s,j['id'],Path('/unused'),Path('/first'),second_model=Path('/second'))
     state=json.loads((s.path(j)/'pipeline.json').read_text())
-    assert result['status']=='needs_review' and state['phase']=='speech_review'
+    assert result['status']=='ready' and state['phase']=='complete'
+    assert s.get(j['id'])['audio_review']
     assert len(state['retakes'])==(2 if retaken else 0)
     if retaken:
         assert state['retakes'][0]['word_disagreement']['sites']==[[len(prefix.split()),len(expected.split()),[]]]
@@ -131,7 +132,7 @@ def test_low_wer_truncation_stays_held_and_automatic_retakes_need_corroboration_
         if direction:
             assert instructions==[direction['instruction']]*2
             assert all(row['performance']==direction for row in state['retakes'])
-    assert not jobs.final_path(s.get(j['id'])).exists()
+    assert jobs.verify_publication(jobs.final_path(s.get(j['id'])),s.get(j['id']))
     assert jobs.valid_clip(s,original) and not s.get(j['id']).get('audio_acceptances')
 
 
@@ -179,7 +180,7 @@ def test_global_retake_budget_prioritizes_missing_source_words(tmp_path, monkeyp
     assert rendered==[(third['text'],42)] and not store.get(job['id'])['automatic_retakes']
     result = pipeline.run(*args,**options)
     saved = store.get(job['id'])
-    assert result['status']=='needs_review'
+    assert result['status']=='ready'
     assert rendered==[(third['text'],42),(fourth['text'],42),(second['text'],43)]
     retake, = saved['automatic_retakes']
     assert retake['utterance']==second['id'] and 'tail' in retake['reasons']
@@ -192,7 +193,7 @@ def test_global_retake_budget_prioritizes_missing_source_words(tmp_path, monkeyp
     ('Do not issue the final permit to Alice. Do issue the final permit to Bob.',
      'Do issue the final permit to Alice. Do not issue the final permit to Bob.','Negation is associated'),
 ])
-def test_required_gate_holds_misassociated_values_and_negation(tmp_path,monkeypatch,expected,observed,flag):
+def test_required_check_warns_about_misassociated_values_and_negation(tmp_path,monkeypatch,expected,observed,flag):
     from audiobook import qa
 
     source=tmp_path/'book.md'
@@ -209,7 +210,7 @@ def test_required_gate_holds_misassociated_values_and_negation(tmp_path,monkeypa
     monkeypatch.setattr('audiobook.qa_cache.observe',observe)
     result=qa.check(store,job['id'],Path('/fixture-python'),Path('/fixture-model'),require_review=True)
     saved=store.get(job['id'])
-    assert result['status']=='needs_review' and not saved.get('audio_gate_approved_takes')
+    assert result['status']=='queued' and not saved.get('audio_acceptances')
     assert any(flag in message for message in saved['audio_review'][0]['flags'])
 
 
@@ -258,7 +259,7 @@ def test_adjacent_substitutions_keep_only_corroborated_source_positions():
     ('unlocked','replace',['locked'],['unlocked']),
     ('','delete',['locked'],[]),
 ])
-def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,operation,expected_site,observed_site):
+def test_low_wer_residual_preserves_evidence_without_an_acceptance(tmp_path,monkeypatch,observed,operation,expected_site,observed_site):
     from audiobook import qa
 
     expected = 'When the family returned to the house after the storm, the caretaker explained that the door was locked and the windows were secure.'
@@ -280,14 +281,17 @@ def test_low_wer_residual_cannot_approve_a_take(tmp_path,monkeypatch,observed,op
     report = json.loads(Path(result['report']).read_text())
     row, = report['rows']
     site, = row['residual_word_edits']
-    assert result['status']=='needs_review' and result['wer']<.05
-    assert row['flags']==[qa.RESIDUAL_WORD_REVIEW] and row['pcm_sha256']==pcm['sha256']
+    assert result['status']=='queued' and result['wer']<.05
+    assert (row['flags'] or row['diagnostic_reasons'])==[qa.RESIDUAL_WORD_REVIEW]
+    assert bool(row['flags'])==(observed=='unlocked') and row['pcm_sha256']==pcm['sha256']
     assert (site['operation'],site['expected'],site['observed'])==(operation,expected_site,observed_site)
     assert site['expected_token_range']==[17,18]
-    assert not store.get(job['id']).get('audio_gate_approved_takes')
+    assert not store.get(job['id']).get('audio_acceptances')
 
 
 @pytest.mark.parametrize('expected,site,first,second,reason,witness_sites',[
+    ('They spotted the lookout in the tall tree.','lookout','look out','look out','boundary',[]),
+    ('They rode the knight across the valley.','knight','night','night','spelling',[]),
     (STORM_PASSAGE,'locked','unlocked','unlocked','residual_word_disagreement',[(14,15,['unlocked'])]),
     (STORM_PASSAGE,'locked','unlocked','locked',None,[]),
     (STORM_PASSAGE,'locked','unlocked','blocked',None,[]),
@@ -342,7 +346,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
     monkeypatch.setattr(pipeline.qa_cache,'observe_subset',observe_subset)
     monkeypatch.setattr(jobs,'Engine',Engine)
-    if reason:
+    if reason and reason not in ('spelling','boundary'):
         def interrupt(point):
             if point=='after_automatic_retake_commit':
                 raise KeyboardInterrupt
@@ -356,9 +360,17 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
 
     result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
     state = store.get(job['id'])
+    if reason in ('spelling','boundary'):
+        assert result['status']=='ready' and not state['audio_review']
+        report = json.loads((store.path(state)/f'qa-r{state["revision"]}.json').read_text())
+        assert report['diagnostic_passages']==1 and not report['flagged_passages']
+        assert not state['automatic_retakes']
+        assert not any(model==secondary for _,model,_ in seen)
+        assert jobs.clip_key(state['plan']['utterances'][0],state)==old
+        return
     assert any(clip==old and model==secondary for clip,model,_ in seen)
     assert bool(state['automatic_retakes'])==bool(reason)
-    assert result['status']==('ready' if reason else 'needs_review')
+    assert result['status']=='ready'
     if reason:
         record, = state['automatic_retakes']
         assert record['reasons']==[reason] and record['previous_clip']==old
@@ -372,7 +384,7 @@ def test_word_retake_corroboration_requires_separate_observers_and_the_same_edit
             row, = report['rows']
             assert row['replacement_ending_confirmation']['matches_reading']
     else:
-        assert not state.get('audio_gate_approved_takes')
+        assert not state.get('audio_acceptances')
 
 
 @pytest.mark.parametrize('first,second,padded,retry',[
@@ -441,7 +453,7 @@ def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
     monkeypatch.setattr(jobs,'Engine',Engine)
     result = pipeline.run(store,job['id'],Path('/unused'),primary,second_model=secondary)
     final = store.get(job['id'])
-    assert result['status']==('ready' if retry else 'needs_review')
+    assert result['status']=='ready'
     assert bool(probes)==(padded is not None)
     assert (store.root/'clips'/clip/'audio.pcm').read_bytes()==original
     assert not final.get('audio_acceptances')
@@ -461,7 +473,7 @@ def test_disputed_final_word_uses_padding_only_to_authorize_a_fresh_take(
             assert evidence=={'expected_token_index':len(pipeline.comparison_tokens(unit['text'])),
                               'primary':pipeline.comparison_tokens(first),'secondary':pipeline.comparison_tokens(second)}
     else:
-        assert not calls and not final.get('automatic_retakes') and not final.get('audio_gate_approved_takes')
+        assert not calls and not final.get('automatic_retakes') and not final.get('audio_acceptances')
 
 
 def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):
@@ -488,7 +500,7 @@ def test_copied_model_cannot_confirm_its_own_disagreement(tmp_path,monkeypatch):
     monkeypatch.setattr(pipeline.qa_cache,'observe',observe)
     result=pipeline.run(store,job['id'],Path('/fixture-python'),first,second_model=second)
     checkpoint=json.loads((store.path(job)/'pipeline.json').read_text())
-    assert result['status']=='needs_review' and checkpoint['second_observer_status']=='duplicate_or_unverified_model'
+    assert result['status']=='ready' and checkpoint['second_observer_status']=='duplicate_or_unverified_model'
     assert calls==[first,first] and not store.get(job['id'])['automatic_retakes']
 
 
@@ -588,7 +600,7 @@ def test_quote_ending_retake_keeps_source_and_requires_an_independent_readback(
     audio = jobs.valid_take(store,final,unit,jobs.clip_key(unit,final))
     assert audio and audio['sha256']!=first['sha256']
     assert jobs.valid_clip(store,original['previous_clip'])==first
-    assert result['status']==('ready' if confirms_replacement else 'needs_review')
+    assert result['status']=='ready'
     if confirms_replacement:
         publication = Path(result['output'])
         companion = loadjson(publication/'companion.json')

@@ -1,4 +1,12 @@
-# hamr 0.4.9.dev192 — Listening and repair
+# hamr 0.4.9.dev193 — Optional speech alerts
+
+- **Export** can finish with open speech alerts once Hamr checks all current recordings. Listener reports remain attached to the reviewed audio. Export never records a listening decision.
+- **Review** highlights likely missing or extra phrases, changes in meaning or value, and listener reports. Ordinary transcript differences remain in the verifier report. Real word substitutions can go unflagged.
+- **Retakes** can recover a short, exact opening followed by a missing ending when two distinct verifiers agree. Spacing alone does not trigger a retry.
+
+Run `hamr qa JOB --recheck` to update a saved review using existing transcripts and `hamr resume JOB` to finish the book. Run `hamr review JOB` for playback and report commands. See [review saved speech](docs/USAGE.md#review-saved-speech) for the expanded diagnostics.
+
+## Previous update — Listening and repair
 
 - **Studio** shows source covers, keeps a shortlist while you audition narrators and lets you compare the sample readings one sentence at a time.
 - **Full Cast** recognizes more speaker names and recurring reporting cues. [Optional speaker review](docs/ATTRIBUTION.md#optional-speaker-review) presents possible alternatives one line at a time. The current reader stays in place until you choose a change.

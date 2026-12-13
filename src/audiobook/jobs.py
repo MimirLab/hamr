@@ -606,8 +606,22 @@ def final_path(j): return Path(j['output_parent'])/(j['id']+f'-r{j["revision"]}'
 
 def speech_check_pending(jid):
     return {'code':'speech_qa_pending',
-            'message':'The narration is saved. Hamr will check it automatically before writing the audiobook. You only need to listen if it flags a passage.',
+            'message':'The narration is saved. Hamr will check it automatically before writing the audiobook. Listening to speech alerts is optional.',
             'action':f'Run hamr resume {jid} to check the saved audio and finish the book.'}
+
+
+def checked_signature(job):
+    """A completed current speech check permits export even with advisory findings."""
+    from .speech_compare import POLICY
+
+    for state in ('checked', 'approved'):
+        prefix = 'audio_gate_' + state
+        current = job.get(prefix+'_comparison_policy') == POLICY
+        legacy = state=='approved' and job.get('speech_contract',1)<2
+        if (current or legacy) and job.get(prefix+'_plan')==job['plan']['plan_sha256']:
+            if signature:=job.get(prefix+'_takes'):
+                return signature
+    return None
 
 
 def speech_check_status(job):
@@ -615,7 +629,9 @@ def speech_check_status(job):
         return 'not_required'
     if job.get('audio_gate_approved_plan')==job['plan']['plan_sha256'] and job.get('audio_gate_approved_takes'):
         return 'passed'
-    return 'needs_review' if job.get('audio_review') else 'pending'
+    if checked_signature(job):
+        return 'checked_with_alerts'
+    return 'pending'
 
 
 def review_error(store,j):
@@ -624,10 +640,10 @@ def review_error(store,j):
         return error
     code=(error or {}).get('code')
     jid=j['id']
-    if code in ('speech_qa_review','listening_review') or (not code and j.get('audio_review')):
-        return {'code':code or 'speech_qa_review',
-                'message':'Flagged audio needs a listening check before publication. The saved narration is retained.',
-                'action':'Open the local listening review with:\n'+command(store.root,'review',jid,'--serve')}
+    if code in ('speech_qa_review','listening_review') and not j['plan']['issues']:
+        return {'code':'speech_qa_pending',
+                'message':'Refresh the saved speech check. Listening is optional.',
+                'action':command(store.root,'qa',jid,'--recheck')}
     if code=='source_review' or (code in (None,'speech_qa_pending') and j['plan']['issues']):
         return {'code':'source_review',
                 'message':'Some source passages need to be resolved before Hamr can finish the audiobook.',
@@ -706,9 +722,10 @@ def summary(store,j):
         j['status']='failed'; j['error']={'code':'publication_corrupt','message':f'The published audiobook is missing or damaged at {final}.','action':'Choose another existing output directory and pass it with --output when resuming.'}
         if not store.save_if_current(j,j['updated']): return summary(store,store.get(j['id']))
     reviews=list(j['plan']['issues'])
+    alerts=[]
     from .qa import planned_reviews
     reported_readings,unattached=planned_reviews(store,j)
-    reviews.extend({'reason':'Unmapped planned reading: '+f['reason'],'sources':f['sources'],
+    alerts.extend({'reason':'Unmapped planned reading: '+f['reason'],'sources':f['sources'],
                     'repair':command(store.root,'show',j['id'],'--content')} for f in unattached)
     locators={b['id']:b['locator'] for b in j['document']['blocks']}
     for r in j.get('audio_review',[]):
@@ -716,7 +733,7 @@ def summary(store,j):
         planned=r.get('kind')=='planned_reading' or r['utterance'] in reported_readings
         repair_command = (command(store.root,'show',j['id'],'--content') if planned
                           else command(store.root,'repair',j['id'],'--retake',r['utterance']))
-        reviews.append({'utterance':r['utterance'],'location':locations,'reason':' '.join(r['flags']),'report':r['report'],'repair':repair_command,
+        alerts.append({'utterance':r['utterance'],'location':locations,'reason':' '.join(r['flags']),'report':r['report'],'repair':repair_command,
                         **({'residual_word_edits':r['residual_word_edits']} if r.get('residual_word_edits') else {})})
     qa_progress=None
     try:
@@ -772,6 +789,8 @@ def summary(store,j):
             error={**error,'action':action}
     metrics = {**j.get('metrics', {}), 'semantic_qa':speech_check_status(j)}
     result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j.get('metadata_overrides',{}).get('title') or j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(units),'verified_clips':len(current_pcm),'total_unique_takes':total_unique_takes,'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':render_progress(store.path(j),j),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
+    if alerts:
+        result['speech_alerts']=alerts
     if j.get('audio_review'):
         jid=j['id']; rev=j['revision']
         first=[r['utterance'] for r in j['audio_review'][:3]]
@@ -983,7 +1002,7 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
         if verify_publication(final,j):
             if record_run_metrics:
                 record_run_metrics(j)
-            if j.get('audio_gate') and j.get('audio_gate_approved_plan')!=j['plan']['plan_sha256']:
+            if j.get('audio_gate') and not checked_signature(j):
                 j['status']='needs_review'; store.save(j); return summary(store,j)
             j['status']='ready'; j['error']=None; store.save(j); return summary(store,j)
         if final.exists(): raise Error('output_collision',f'An existing folder at {final} does not match this audiobook job.','Choose another existing output directory and pass it with --output when resuming.')
@@ -1108,17 +1127,11 @@ def render(store,jid,output=None,allow_synthesis=True,max_new_takes=None,engine_
                 store.save(j)
                 if scratch.exists():store.safe_remove(scratch)
                 return summary(store,j)
-            from .speech_compare import POLICY as comparison_policy
-            current_comparison=j.get('speech_contract',1)<2 or j.get('audio_gate_approved_comparison_policy')==comparison_policy
             if j.get('audio_gate'):
-                plan_hash=j['plan']['plan_sha256']
-                approved=current_comparison and j.get('audio_gate_approved_plan')==plan_hash
-                takes=take_signature(store,j) if approved or j.get('audio_review') else None
-                if not approved or j.get('audio_gate_approved_takes')!=takes:
-                    checked=(takes is not None and j.get('audio_gate_checked_plan')==plan_hash and j.get('audio_gate_checked_takes')==takes
-                             and (j.get('speech_contract',1)<2 or j.get('audio_gate_checked_comparison_policy')==comparison_policy))
+                signature = checked_signature(j)
+                if not signature or signature != take_signature(store,j):
                     j['status']='needs_review'
-                    j['error']=review_error(store,j) if checked and j.get('audio_review') else speech_check_pending(jid)
+                    j['error']=speech_check_pending(jid)
                     store.save(j); return summary(store,j)
             if j['plan']['issues']:
                 j['status']='needs_review'; store.save(j); return summary(store,j)
@@ -1458,8 +1471,11 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     if record_run_metrics:
         record_run_metrics(j)
     metrics = {**j['metrics'], 'semantic_qa':speech_check_status(j)}
-    qa_message = ('Container and required offline speech checks passed.' if metrics['semantic_qa']=='passed'
-                  else 'Container checks passed. Offline speech checking was not required for this publication.')
+    qa_message = {
+        'passed': 'Container and required offline speech checks passed.',
+        'checked_with_alerts': 'Container checks passed. Speech checks completed with optional listening alerts.',
+        'not_required': 'Container checks passed. Offline speech checking was not required for this publication.',
+    }[metrics['semantic_qa']]
     timing = [{'utterance':unit['id'],**receipt['quote_timing']}
               for unit,receipt in zip(units,receipts,strict=True) if receipt.get('quote_timing')]
     continued = [{'utterance':unit['id'],**receipt['continued_dialogue']}

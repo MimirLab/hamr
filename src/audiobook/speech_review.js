@@ -1,9 +1,9 @@
 'use strict';
 
 const get = id => document.getElementById(id);
-const filters = ['reason', 'chapter', 'pattern', 'search'];
+const filters = ['queue', 'reason', 'chapter', 'word', 'pattern', 'search'];
 const pageSize = 12;
-let review, page = 0, sampled = false, visibleDecisions = 12;
+let review, page = 0, sampled = true, visibleDecisions = 12;
 
 function element(tag, text) {
   const node = document.createElement(tag);
@@ -123,35 +123,86 @@ function passage(row) {
   return article;
 }
 
+function samples(rows) {
+  const remaining = [...new Map(rows.map(row => [row.pcm_sha256, row])).values()];
+  const chosen = [];
+  // Prefer different voices and chapters, then longer takes for context.
+  while (remaining.length && chosen.length < 3) {
+    const novelty = row => Number(!chosen.some(r => r.speaker === row.speaker)) * 2
+      + Number(!chosen.some(r => r.chapter === row.chapter));
+    remaining.sort((a, b) => novelty(b) - novelty(a) || b.audio_seconds - a.audio_seconds);
+    chosen.push(remaining.shift());
+  }
+  return chosen;
+}
+
+function patternCard(rows, group) {
+  const panel = element('article');
+  panel.append(element('h3', rows[0].review_pattern + ' ×' + rows.length),
+    element('p', 'The same transcript difference can have different causes. Check each voice and listen for a repeated pronunciation problem.'));
+  for (const row of samples(rows)) panel.append(passage(row));
+  panel.append(button(`Show all ${rows.length} matching passages`, () => {
+    get('pattern').value = rows[0].review_pattern;
+    sampled = false;
+    page = 0;
+    renderFlags();
+  }));
+  if (group) panel.append(notes({group: group.id}, [[`Accept this word in all ${rows.length} passages`, 'accept_group']]));
+  return panel;
+}
+
+function wordReview(group, rows) {
+  const panel = element('article');
+  const scope = new Set(rows.map(row => row.utterance));
+  const complete = group.members.every(m => scope.has(m.utterance));
+  const variants = group.variants.map(words => words.join(' ')).join(' / ');
+  panel.append(element('h3', group.label), element('p', 'All reported variants · ' + variants));
+  if (complete) {
+    panel.append(element('p', 'Check each variant and voice below. A group decision covers this word across every listed passage. Other disputes stay open.'),
+      notes({group: group.id}, [[`Accept this word in all ${group.count} passages`, 'accept_group']]));
+  } else {
+    panel.append(element('p', 'Other filters hide some passages. Only individual decisions are available.'));
+  }
+  return panel;
+}
+
 function renderFlags() {
   const query = get('search').value.trim().toLowerCase();
-  const rows = passages().filter(row => ['reason', 'chapter', 'pattern'].every(field => !get(field).value || row[field] === get(field).value)
+  const word = review.word_groups.find(group => group.id === get('word').value);
+  const scope = word && new Set(word.members.map(member => member.utterance));
+  const rows = passages().filter(row => (!scope || scope.has(row.utterance)) && ['queue', 'reason', 'chapter', 'pattern'].every(field =>
+    !get(field).value || (field === 'pattern' ? row.review_pattern || row.pattern : row[field]) === get(field).value)
     && (!query || [row.utterance, row.intended, row.transcript, row.second_transcript, ...row.source.map(b => b.text)]
       .some(value => value && value.toLowerCase().includes(query))));
-  const patterns = new Map();
+  get('word-review').replaceChildren(...(word ? [wordReview(word, rows)] : []));
+  const items = new Map();
   for (const row of rows) {
-    const id = row.reason + '\n' + row.pattern;
-    if (!patterns.has(id)) patterns.set(id, row);
+    const id = sampled && row.review_pattern || row.utterance;
+    if (!items.has(id)) items.set(id, []);
+    items.get(id).push(row);
   }
-  const displayed = sampled ? [...patterns.values()] : rows;
+  const displayed = [...items.values()];
   const total = Math.max(1, Math.ceil(displayed.length / pageSize));
   page = Math.min(page, total - 1);
-  get('counts').textContent = `${rows.length} matching passages, ${patterns.size} patterns` + (sampled ? ' · one passage per pattern' : '');
-  get('sample').textContent = sampled ? 'Show all matching passages' : 'Sample each current pattern';
-  get('sample').disabled = !displayed.length && !sampled;
+  const minutes = rows.reduce((sum, row) => sum + (row.audio_seconds || 0), 0) / 60;
+  get('counts').textContent = `${rows.length} matching passages · ${minutes.toFixed(1)} known audio minutes · ${items.size} review items`
+    + (sampled ? ' · up to three samples per recurring difference' : '');
+  get('sample').textContent = sampled ? 'Show every passage' : 'Group recurring differences';
   const current = displayed.slice(page * pageSize, (page + 1) * pageSize);
-  const repeated = (review.word_groups || []).filter(group => group.members.some(member => current.some(row => row.utterance === member.utterance)));
-  const panels = repeated.map(group => {
-    const panel = element('article');
-    panel.append(element('h3', group.label), element('p', `Repeated mismatch: ${group.expected.join(' ')} → ${(group.variants || [group.observed]).map(words => words.join(' ')).join(' / ')}. Listen to samples before accepting these word disagreements across ${group.count} recordings. Passages clear when all their disagreements have been reviewed.`));
-    const samples = [...new Map(group.members.map(member => [member.utterance, member])).values()];
-    for (const member of samples.slice(0, 3)) {
-      panel.append(element('p', member.utterance), audio(member));
-    }
-    panel.append(notes({group: group.id}, [[`Accept this word in ${group.count} passages`, 'accept_group']]));
-    return panel;
+  // A word approval may span other variants, chapters or additional edits.
+  // Offer it here only when the displayed pattern is the complete exact group.
+  const approvals = new Map();
+  for (const group of review.word_groups || []) {
+    for (const member of group.members) approvals.set(member.utterance, group);
+  }
+  const cards = current.map(members => {
+    if (members.length === 1) return passage(members[0]);
+    const ids = new Set(members.map(row => row.utterance));
+    const group = approvals.get(members[0].utterance);
+    const complete = group && group.members.length === ids.size && group.members.every(m => ids.has(m.utterance));
+    return patternCard(members, complete && !word ? group : null);
   });
-  get('passages').replaceChildren(...panels, ...current.map(passage));
+  get('passages').replaceChildren(...cards);
   get('page').textContent = `${page + 1} / ${total}`;
   get('previous').disabled = page === 0;
   get('next').disabled = page + 1 >= total;
@@ -177,12 +228,14 @@ function renderHistory() {
 function display() {
   get('title').textContent = review.title;
   const holds = review.unmapped_readings.map(row => row.utterance + ' · ' + row.reason);
-  get('status').textContent = [review.job, 'revision ' + review.revision, review.count + ' passages awaiting review',
-    ...holds.map(detail => 'Publication held for unmapped reading ' + detail)].join(' · ');
+  get('status').textContent = [review.job, 'revision ' + review.revision, review.count + (review.all_differences ? ' diagnostic differences' : ' speech alerts'), 'Listening is optional',
+    ...holds.map(detail => 'Unmapped planned reading ' + detail)].join(' · ');
+  options('queue', Object.entries(review.workload.queues).map(([label, count]) => [label, `${label} (${count})`]));
   options('reason', review.groups.map(group => [group.reason, `${group.label} (${group.count})`]));
   const rows = passages();
   options('chapter', distinct(rows, 'chapter'));
-  options('pattern', distinct(rows, 'pattern'));
+  options('word', [...review.word_groups].sort((a, b) => b.count - a.count).map(group => [group.id, group.label]));
+  options('pattern', distinct(rows.map(row => ({pattern: row.review_pattern || row.pattern})), 'pattern'));
   get('commands').replaceChildren(element('p', 'Planned file: ' + review.planned_output),
     ...Object.entries(review.commands).map(([label, command]) => {
       const section = element('div');

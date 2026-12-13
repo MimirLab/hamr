@@ -80,9 +80,12 @@ def missing_short_final_word(expected, observed):
 
 def final_word_cut(reference, heard):
     """Locate a recovered prefix even with up to two stray words at the cutoff."""
-    if len(heard)<6 or len(reference)-len(heard)<4:
+    if len(heard)<5 or len(reference)-len(heard)<4:
         return None
-    if distance(reference[-6:], heard[-6:])<5:
+    # With a short exact prefix, compare equal-sized windows so a missing
+    # ending can be distinguished from a repeated phrase.
+    window = min(6, len(heard))
+    if distance(reference[-window:], heard[-window:])<window-1:
         return None
     if reference[:len(heard)]==heard:
         return len(heard)
@@ -215,12 +218,12 @@ def missing_parenthetical_counts(expected,observed,protected=None):
     return missing
 
 WORD_ERROR_REVIEW = 'WER above 20%; inspect this passage for drops/insertions.'
-RESIDUAL_WORD_REVIEW = 'ASR differs at a spoken-word site; verify the words before publication.'
-QUANTITY_REVIEW = 'Quantity disagreement requires inspection; raw numbers and cardinal spellings are compared by value.'
+RESIDUAL_WORD_REVIEW = 'ASR differs from the planned wording.'
+QUANTITY_REVIEW = 'Quantity disagreement after comparing numbers by value.'
 UNIT_REVIEW = 'A quantity is paired with a different unit or rate denominator; inspect the measurement.'
-NEGATION_REVIEW = 'Negation disagreement requires listening.'
+NEGATION_REVIEW = 'Negation disagreement between the plan and transcript.'
 NEGATION_SCOPE_REVIEW = 'Negation is associated with different neighboring words; inspect its scope.'
-MATH_REVIEW = 'Fraction, mathematical operator or physical-unit disagreement requires inspection.'
+MATH_REVIEW = 'Fraction, mathematical operator or physical-unit disagreement.'
 MEANING_REVIEWS = {QUANTITY_REVIEW,UNIT_REVIEW,NEGATION_REVIEW,NEGATION_SCOPE_REVIEW,MATH_REVIEW}
 GAP_REVIEW = 'ASR misses an internal source phrase between recovered anchors; inspect possible missing speech.'
 MEASUREMENT_REVIEW = 'ASR loses the opening verb of a measurement instruction; inspect the sentence boundary.'
@@ -233,6 +236,48 @@ RETAKEN_COUNT_REVIEW = 'An independent speech check has yet to confirm the repla
 RETAKEN_COPULA_REVIEW = 'An independent speech check has yet to confirm the replacement wording.'
 RETAKEN_INTERFACE_RARITY_REVIEW = 'An independent speech check has yet to confirm the replacement grade or rarity.'
 SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIEW, OPENING_REVIEW}
+
+
+def structural_risk(row):
+    """Look for a lost phrase, repetition or reversal at an aligned edit."""
+    if row.get('word_boundary_only') or row.get('observation_warnings'):
+        return None
+    reference = comparison_tokens(row['expected'])
+    for edit in row.get('residual_word_edits', ()):
+        planned, heard = edit['expected'], edit['observed']
+        left, right = edit['expected_token_range']
+        if (len(planned) >= 3 and len(heard) <= 1
+                or not heard and (len(planned) >= 2 or not row['comparison_text'].strip())):
+            return 'omission'
+        if len(heard) >= 3 and len(planned) <= 1:
+            return 'extra_audio'
+        if not planned and heard:
+            if (heard == reference[right:right+len(heard)]
+                    or left >= len(heard) and heard == reference[left-len(heard):left]):
+                return 'extra_audio'
+        if len(planned) == len(heard) == 1:
+            a, b = sorted((planned[0], heard[0]), key=len)
+            if (len(a) >= 3 and b in ('un'+a, 'non'+a, 'dis'+a)
+                    or {a, b} in ({'on', 'off'}, {'yes', 'no'}, {'before', 'after'}, {'more', 'less'})):
+                return 'meaning'
+
+
+def classify_alert(row):
+    """Keep weak evidence in the report without turning it into a listening task."""
+    if row.get('listening_findings') or row.get('cast_name_dispute', {}).get('different_cast_name'):
+        return
+    flags = set(row['flags'])
+    # A number inferred by the decoder from ordinary words is weak evidence
+    # by itself. Keep changes to planned values and independent unit checks.
+    if not row.get('comparison_quantities_expected'):
+        flags.discard(QUANTITY_REVIEW)
+    if flags - {WORD_ERROR_REVIEW, RESIDUAL_WORD_REVIEW, TAIL_REVIEW, OPENING_REVIEW}:
+        return
+    if risk := structural_risk(row):
+        row['speech_risk'] = risk
+    else:
+        row['diagnostic_reasons'] = row['flags']
+        row['flags'] = []
 
 
 def previous_report(store,j):
@@ -455,7 +500,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
 
 @job_scope
 @comparison_session()
-def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
+def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None,all_differences=False):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
         from . import passage_audition, performance
@@ -570,7 +615,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
             if checklists.intersection(u['sources']) and (
                     [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]):
-                flags.append('Checklist status disagreement requires listening.')
+                flags.append('Checklist status disagreement.')
             if mathematical_disagreement(u['text'],comparison_text):flags.append(MATH_REVIEW)
             if u.get('reaction') and hyp:
                 flags.append('ASR reports extra words in a planned wordless reaction.')
@@ -601,6 +646,12 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                    'word_edits':distance(ref,other),'agrees_with_primary':other==hyp}
             if residual:
                 rows[-1]['residual_word_edits'] = residual
+                # Spaces alone do not establish a bad recording. Stress can
+                # still change the meaning. Retain both readings for diagnosis.
+                if (flags in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW]) and not warnings
+                        and all(''.join(e['expected']).isalpha()
+                                and ''.join(e['expected'])==''.join(e['observed']) for e in residual)):
+                    rows[-1]['word_boundary_only'] = True
             if chapter_spelling:
                 rows[-1]['chapter_spelling_resolution'] = chapter_spelling
             if body_spelling:
@@ -620,12 +671,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 rows[-1]['authored_sound_observation']=sound
         disputes = [(u, row) for u, row in zip(utterances, rows)
                     if row['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])]
+        # Broad word and spelling readbacks belong to an explicit diagnostic pass.
+        # Keep source-bound name detection, which can identify a different actor.
         status_observer = check_statuses(store,j,disputes,displays,observer,python,second_model,
-                                        saved=saved_status_observer,recheck=recheck) if require_review else None
+                                        saved=saved_status_observer,recheck=recheck) if require_review and all_differences else None
         body_observer = check_spelling_variants(
             store,j,[(u,row) for u,row in disputes if 'display_status_resolution' not in row],
             story_spellings,title_joins,roles,observer,python,second_model,saved=saved_body_observer,recheck=recheck
-        ) if require_review else None
+        ) if require_review and all_differences else None
         for _, row in disputes:
             if any(field in row for field in ('display_status_resolution','body_spelling_resolution',
                                               'joined_title_spelling_resolution','joined_marked_name_spelling_resolution')):
@@ -634,7 +687,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 row.pop('residual_word_edits', None)
         disputes = [(u,row) for u,row in disputes if row['flags']]
         name_observer,name_challenger = check_spellings(
-            store,j,disputes,roles,observer,python,second_model,saved_observer=saved_name_observer,
+            store,j,disputes,roles,observer,python,second_model if all_differences else None,
+            saved_observer=saved_name_observer if all_differences else None,
             saved_challenger=saved_name_challenger,recheck=recheck)
         for _, row in disputes:
             if 'cast_name_resolution' in row:
@@ -643,6 +697,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                 row['cast_name_resolution']['original_comparison_text'] = row['comparison_text']
                 row['comparison_text'] = row['expected']
                 row.pop('residual_word_edits', None)
+        if not all_differences:
+            disputes = []
         retake_observer = check_retaken_boundaries(store,j,utterances,rows,roles,observer,python,second_model,
                                                   saved_retake_observer,recheck) if require_review else None
         word_observer = None
@@ -655,13 +711,13 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             from .qa_word_corroboration import check_internal_gaps, check_meaning, check_notation_confirmations, check_words
 
             word_observer = check_words(store,j,disputes,roles,observer,python,second_model,
-                                        saved=saved_word_observer,recheck=recheck)
+                                        saved=saved_word_observer,recheck=recheck) if all_differences else None
             for group in timing_history.values():
                 remaining = [(u,row) for u,row in disputes if 'word_timing_resolution' not in row]
                 qa_word_timing.check_words(store,j,remaining,roles,observer,None,None,group.get('coarse'),
                                            saved=group,recheck=True,compound_spellings=story_spellings)
             timing_observers = saved_word_timing
-            if not recheck:
+            if not recheck and disputes:
                 remaining = [(u,row) for u,row in disputes if 'word_timing_resolution' not in row]
                 latest = qa_word_timing.check_words(
                     store,j,remaining,roles,observer,python,second_model,word_observer or name_observer,
@@ -691,16 +747,21 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
                     row.pop('residual_word_edits',None)
         for unit,row in zip(utterances,rows,strict=True):
-            if row['flags'] and set(row['flags'])<={RESIDUAL_WORD_REVIEW,WORD_ERROR_REVIEW}:
+            if (j.get('word_edit_acceptances') and row['flags']
+                    and set(row['flags'])<={RESIDUAL_WORD_REVIEW,WORD_ERROR_REVIEW}):
                 pending = unaccepted_word_edits(j,unit,row['pcm_sha256'],row.get('residual_word_edits',[]))
                 if not pending and row.get('residual_word_edits'):
                     row['flags'] = []
                     row['word_edit_listening_accepted'] = True
-        report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'ASR disagreements are uncertain evidence. Recorded listening findings remain independent holds until the exact audio is accepted or replaced; a matching transcript cannot clear them.','rows':rows}
+            if row['flags'] and not all_differences:
+                classify_alert(row)
+        report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'Speech alerts are advisory. The report retains ordinary differences. A matching transcript cannot resolve a listener finding.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer
         if name_challenger is not None:
             report['cast_name_challenger'] = name_challenger
+        report['diagnostic_passages'] = sum(bool(r.get('diagnostic_reasons')) for r in rows)
+        report['all_differences'] = all_differences
         if word_observer is not None:
             report['word_site_observer'] = word_observer
             report['word_site_resolved_passages'] = sum('word_site_resolution' in row for row in rows)
@@ -763,24 +824,25 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                     for f in unattached]
             if unattached:
                 report['unmapped_readings']=j['unmapped_readings']
-            if j['audio_review'] or unattached:
-                j['audio_gate_approved_plan']=None;j['audio_gate_approved_takes']=None;j['audio_gate_approved_comparison_policy']=None; j['status']='needs_review'; j['error']={'code':'speech_qa_review','message':'Speech QA or recorded listening evidence requires review. Verified clips and unrelated jobs are retained.','action':command(store.root,'review',jid,'--serve')}
-            else:
-                j['audio_gate_approved_plan']=j['plan']['plan_sha256']; j['error']=None
-                j['audio_gate_approved_takes']=observed_signature
-                j['audio_gate_approved_comparison_policy']=POLICY
-                j['status']='needs_review' if j['plan']['issues'] else ('ready' if verify_publication(final_path(j),j) else 'queued')
+            # Publication requires a complete check of the current recordings.
+            # Neither this binding nor an advisory alert is a listener acceptance.
+            clean = not j['audio_review'] and not unattached
+            j['audio_gate_approved_plan']=j['plan']['plan_sha256'] if clean else None
+            j['audio_gate_approved_takes']=observed_signature if clean else None
+            j['audio_gate_approved_comparison_policy']=POLICY if clean else None
+            j['error']=None
+            j['status']='needs_review' if j['plan']['issues'] else ('ready' if verify_publication(final_path(j),j) else 'queued')
             writejson(dest,report)
             store.save(j)
         phase = 'report_complete'
         if require_review:
-            phase = 'listening_review_required' if j['audio_review'] or unattached else 'checks_complete'
+            phase = 'checks_complete'
         write_verification_progress(store,j,phase)
         result={'schema_version':1,'status':j['status'],'job':jid,'clips_checked':len(rows),'wer':report['wer'],'flagged_passages':report['flagged_passages'],'report':str(dest),'primary_profile':report['primary_profile'],'device':report['device'],'prompt':None,'planned_output':str(final_path(j)/'book.m4b'),'observation_checkpoints':checkpoint}
+        result['diagnostic_passages']=report['diagnostic_passages']
         if require_review and (j.get('audio_review') or unattached):
-            result.update(message='Flagged audio needs a listening check before publication.',
-                          action=command(store.root,'review',jid,'--serve'))
-        elif require_review and j['plan']['issues']:
+            result['review']=command(store.root,'review',jid,'--serve')
+        if require_review and j['plan']['issues']:
             result.update(message='The speech check finished. Source passages still need review.',
                           action=command(store.root,'status',jid))
         elif j['status']!='ready':
@@ -824,7 +886,7 @@ def _accept_review(store,j,utterance,reason,expected_take=None):
     remaining=[r for r in j['audio_review'] if (r['clip_key'],r.get('pcm_sha256'))!=take
                or r['utterance']!=utterance and (r['utterance'] in planned or r.get('kind')=='planned_reading')]
     # Browser decisions validate their one recording. Recheck the full set
-    # before the last decision opens the publication gate.
+    # before marking the entire set clear of alerts.
     if not j.get('audio_gate_checked_takes') or (expected_take is not None and not remaining
             and j['audio_gate_checked_takes']!=take_signature(store,j)):
         raise Error('review_changed','The physical takes changed since required QA.',
@@ -930,7 +992,6 @@ def flag(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
             pending.update(kind='planned_reading',reading_sha256=reading)
         j['audio_review']=[r for r in j.get('audio_review',[]) if r['utterance']!=utterance]
         j['audio_review'].append(pending)
-        j['audio_gate']=True;j['audio_gate_approved_plan']=None;j['audio_gate_approved_takes']=None;j['status']='needs_review'
-        j['error']={'code':'listening_review','message':'Reported audio needs review independently of ASR.','action':command(store.root,'review',jid,'--serve')}
+        j.update(audio_gate_approved_plan=None,audio_gate_approved_takes=None,audio_gate_approved_comparison_policy=None)
         store.save(j)
         return summary(store,j) if include_summary else None

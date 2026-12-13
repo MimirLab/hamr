@@ -23,6 +23,7 @@ REASONS = {
     'omission': (3, 'Possible missing phrase'),
     'meaning': (4, 'Possible change in value or meaning'),
     'extra_audio': (5, 'Possible extra speech'),
+    'boundary': (9, 'Same letters with different word boundaries'),
     'notation': (8, 'Same values with a notation disagreement'),
     'name': (7, 'Name pronunciation or transcription'),
     'words': (6, 'Other word disagreement'),
@@ -46,6 +47,8 @@ def category(flags, findings, edits, intended, row, ending=()):
                 and (earlier_edits <= min(2, first//2)
                      or end-first>=max(8,length//2) and earlier_edits<=max(3,first))):
             return 'cutoff'
+    if row.get('speech_risk'):
+        return row['speech_risk']
     if any(term in flags for term in ('internal source phrase','opening verb','opening words')):
         return 'omission'
     if any(term in flags for term in ('quantity', 'negation', 'count not recovered', 'operator', 'checklist status')):
@@ -103,13 +106,48 @@ def inspect_passage(store, job, uid):
             'chapter': unit.get('chapter'), 'intended': unit['text'], 'source': sources}
 
 
+def workload(groups, word_groups=()):
+    """Count each pending passage once. Word approval groups can overlap."""
+    recurring = {member['utterance'] for word in word_groups for member in word['members']}
+    queues = {'Listen first':0, 'Recurring words':0, 'Other differences':0}
+    durations = []
+    patterns = defaultdict(list)
+    for group in groups:
+        for row in group['passages']:
+            queue = ('Listen first' if row.get('priority') else
+                     'Recurring words' if row['utterance'] in recurring else 'Other differences')
+            row['queue'] = queue
+            queues[queue] += 1
+            durations.append(row['audio_seconds'])
+            if row.get('review_pattern'):
+                patterns[row['review_pattern']].append(row)
+    repeated = sorted((members for members in patterns.values() if len(members)>1),
+                      key=lambda members: -len(members))
+    return {'items':len(durations)-sum(len(members)-1 for members in repeated),
+            'audio_seconds':sum(seconds or 0 for seconds in durations),
+            'unknown_durations':durations.count(None), 'queues':queues,
+            'patterns':[{'label':members[0]['review_pattern'], 'count':len(members),
+                         'first':members[0]['utterance']} for members in repeated]}
+
+
+def workload_summary(data):
+    work = data['workload']
+    coverage = ' with known durations' if work['unknown_durations'] else ''
+    queues = ' · '.join(f'{label} ({count})' for label,count in work['queues'].items())
+    return (f"{queues}\n{work['items']} review items including {len(work['patterns'])} recurring patterns. "
+            f"{work['audio_seconds']/60:.1f} minutes of review audio{coverage}. "
+            "Sampling leaves every decision open.")
+
+
 def snapshot(store, job):
-    from .qa import planned_reviews, reading_identity, unaccepted_word_edits
+    from .qa import RESIDUAL_WORD_REVIEW, WORD_ERROR_REVIEW, planned_reviews, reading_identity, unaccepted_word_edits
     planned,unattached=planned_reviews(store,job)
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
     report_path = directory / f'qa-r{rev}.json'
     reports = {}
+    diagnostics = 0
+    detailed = False
     verifier = None
     secondary = None
     try:
@@ -118,6 +156,8 @@ def snapshot(store, job):
             if (report['job'], report['revision'], report['plan_sha256']) == (jid, rev, job['plan']['plan_sha256']):
                 reports = {row['utterance']: row for row in report['rows']}
                 verifier = report.get('primary_profile')
+                diagnostics = report.get('diagnostic_passages',0)
+                detailed = report.get('all_differences',False)
                 if isinstance(report.get('observer'),dict):
                     secondary = second_observer(directory,jid,report['plan_sha256'],report['observer'])
     except (OSError, ValueError, TypeError, KeyError):
@@ -212,15 +252,17 @@ def snapshot(store, job):
             mentioned = mentioned_name_sites(u, row, blocks, cast_names)
             if mentioned:
                 reason = 'name'
+        if reason=='words' and row.get('word_boundary_only'):
+            reason = 'boundary'
         pattern = REASONS[reason][1]
-        if reason == 'words' and len(edits) == 1:
+        if reason in ('words','boundary') and len(edits) == 1:
             edit = edits[0]
             if 0 < len(edit['expected']) + len(edit['observed']) <= 4:
                 pattern = (' '.join(edit['expected']) or 'No planned words') + ' → ' + (' '.join(edit['observed']) or 'Omitted')
         elif reason == 'extra_audio' and ending:
             pattern = 'Words after the planned ending'
             listen_for = [' '.join(ending)]
-        elif reason == 'meaning':
+        elif reason == 'meaning' and not row.get('speech_risk'):
             pattern = pending['flags'][0]
         if reason=='name':
             listen_for = mentioned or list(dict.fromkeys(site['printed'] for site in name.get('sites',[name])))
@@ -233,11 +275,18 @@ def snapshot(store, job):
                   or row.get('roman_rank_readback') or row.get('brief_negation_readback') or {}).get('text')
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
+        conflict = row.get('untimed_word_conflict')
+        if conflict:
+            second = conflict['observation']['text']
         if second is None and row and secondary and clip_key(u,job)==clip:
             receipt = valid_take(store,job,u,clip)
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
         warnings = list(row.get('observation_warnings',[]))
+        if row.get('word_boundary_only'):
+            warnings.append('Listen for a pause or change in stress at the word boundary. Spacing alone cannot settle it.')
+        if conflict:
+            warnings.append('The transcripts disagree and neither verifier supplied usable timings.')
         if 'internal_gap_resolution' in row:
             warnings.append('An independent speech check recovered the phrase previously flagged as missing.')
         if mentioned:
@@ -251,18 +300,28 @@ def snapshot(store, job):
             'source': [{'id': b['id'], 'text': b['source']} for b in source],
             'intended': intended, 'transcript': row.get('text'), 'observer': verifier if row else None,
             'play': command(store.root, 'review', jid, '--play', uid),
-            'pattern': pattern,
+            'pattern': pattern, 'audio_seconds':row.get('audio_seconds'),
+            'priority':bool(reason in ('planned_reading','recording','cutoff','omission','meaning','extra_audio')
+                            or conflict or row.get('observation_warnings') or name.get('different_cast_name')
+                            or any(edit['operation'] in ('insert','delete') for edit in edits)),
+            'speaker':(u.get('cast') or {}).get('speaker'),
             'comparison_text': row.get('comparison_text'), 'listen_for': listen_for,
             'second_transcript': second,
             'flags': pending['flags'], 'warnings': warnings,
             'export': export, 'repair': repair,
         })
-        if reason in ('words','name') and not any(finding['status']=='open' for finding in findings):
+        if (reason in ('words','name','boundary') and not conflict and not row.get('observation_warnings')
+                and pending['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])
+                and not name.get('different_cast_name')
+                and not any(finding['status']=='open' for finding in findings)):
             for edit in edits:
                 if (edit['operation']=='replace' and edit['expected'] and edit['observed']
                         and len(edit['expected'])+len(edit['observed'])<=4
                         and not any(token.startswith('#') or token in ('not','never','no')
                                     for token in edit['expected']+edit['observed'])):
+                    if len(edits)==1 and row:
+                        pair = ' '.join(edit['expected']) + ' → ' + ' '.join(edit['observed'])
+                        groups[reason][-1]['review_pattern'] = REASONS[reason][1] + ' · ' + pair
                     repeated[tuple(edit['expected'])].append({
                         'utterance':uid,'clip_key':clip,'pcm_sha256':pcm,
                         'reading_sha256':reading,'edit':edit})
@@ -286,7 +345,7 @@ def snapshot(store, job):
     return {
         'schema_version': 1, 'job': jid, 'revision': rev, 'title': job.get('metadata_overrides',{}).get('title') or job['document']['title'],
         'status': job['status'], 'count': sum(group['count'] for group in ordered), 'groups': ordered,
-        'word_groups':word_groups,
+        'word_groups':word_groups, 'workload':workload(ordered, word_groups), 'diagnostic_passages':diagnostics, 'all_differences':detailed,
         'unmapped_readings':[{'utterance':f['utterance'],'sources':f['sources'],'reason':f['reason']} for f in unattached],
         'history': sorted(history, key=lambda row: row['at'], reverse=True),
         'report': str(report_path) if reports else None, 'planned_output': str(final_path(job) / 'book.m4b'),
@@ -303,24 +362,31 @@ def snapshot(store, job):
 
 def print_summary(data):
     print(f'{data["job"]} · revision {data["revision"]} · {data["title"]}')
-    print(f'{data["count"]} passages awaiting speech review.')
+    label = 'diagnostic differences' if data.get('all_differences') else 'speech alerts'
+    print(f"{data['count']} {label}. Listening is optional.")
     if data.get('unmapped_readings'):
-        print(f"{len(data['unmapped_readings'])} planned reading findings have incomplete source coverage. Publication is held.")
+        print(f"{len(data['unmapped_readings'])} planned reading findings have incomplete source coverage.")
     if data['report']:
         print(f'Verifier report: {data["report"]}')
     for group in data['groups']:
         first = group['passages'][0]['utterance']
         print(f'  {group["count"]:>4}  {group["label"]} · first {first}')
-    for group in data.get('word_groups',[]):
-        print(f'  {group["label"]} · sample recordings, then accept the exact group:\n{group["accept"]}')
+    if data.get('diagnostic_passages'):
+        print(f"Other transcript differences are in the report only ({data['diagnostic_passages']} passages).")
+    if data.get('workload') and data['count']:
+        print(workload_summary(data))
+        for pattern in data['workload']['patterns'][:3]:
+            print(f"  {pattern['count']:>4}  {pattern['label']} · first {pattern['first']}")
     commands = data['commands']
     if data['count']:
         first = data['groups'][0]['passages'][0]
-        print(f'Publication is on hold. Planned file: {data["planned_output"]}')
+        print(f'Audiobook · {data["planned_output"]}')
         print(f'Play {first["utterance"]}:\n{first["play"]}')
         print(f'Export it as a WAV:\n{first["export"]}')
         print(f'Write the full review report:\n{commands["report"]}')
-        print(f'Next, open the local listening review:\n{commands["review"]}')
+        print(f'Optional listening review\n{commands["review"]}')
+        if data.get('status')=='queued':
+            print(f'Finish the audiobook\n{commands["resume"]}')
     elif data.get('unmapped_readings'):
         print(f'Write the full review report:\n{commands["report"]}')
         print(f'Next, inspect the source locations:\n{commands["status"]}')
@@ -331,12 +397,18 @@ def print_summary(data):
 
 def markdown(data):
     lines = [f'# Speech review · {data["title"]}', '',
-             f'Job {data["job"]} · revision {data["revision"]} · {data["count"]} pending passages', '',
+             f'Job {data["job"]} · revision {data["revision"]} · {data["count"]} optional listening checks', '',
              'Verifier transcripts are uncertain. Listen to the recording before deciding.',
              'A decision applies to the recording identified by its PCM checksum.', '']
+    if data.get('workload'):
+        lines.extend([workload_summary(data), '',
+                      f"Other passages retained for diagnosis · {data['diagnostic_passages']}", ''])
+        for pattern in data['workload']['patterns']:
+            lines.append(f"- {pattern['label']} ×{pattern['count']} · first {pattern['first']}")
+        lines.append('')
     for group in data.get('word_groups',[]):
         lines.extend([f'## {group["label"]}', '',
-                      'Observed: '+ ' '.join(group['observed']),
+                      'Observed variants · '+' / '.join(' '.join(words) for words in group['variants']),
                       'Listen to several recordings before accepting every member of this exact group.',
                       '', '```sh', group['accept'], '```', ''])
     if data['report']:
@@ -356,7 +428,7 @@ def markdown(data):
                           ('Correct the planned reading before generating a replacement' if group['reason']=='planned_reading'
                            else 'Retake if listening confirms a recording defect'), '', f'    {row["repair"]}', ''))
     if data.get('unmapped_readings'):
-        lines.extend(('## Unmapped planned readings holding publication',''))
+        lines.extend(('## Unmapped planned readings',''))
         lines.extend(f"- {r['utterance']} · {r['reason']}" for r in data['unmapped_readings'])
     if data['history']:
         lines.extend(('## Decision history', ''))

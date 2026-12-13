@@ -234,6 +234,9 @@ def check_words(store, job, disputes, roles, primary, python, model, *, saved=No
                 != [word for word in other if word in ('checked', 'unchecked')]):
             continue
         if evidence := local_word_evidence(reference, comparison_tokens(row['comparison_text']), other, names):
+            if not row['segments'] and not raw['segments']:
+                row['untimed_word_conflict'] = {**evidence, 'observer_sha256':key(identity), 'observation':raw}
+                continue
             row['word_site_resolution'] = {**evidence, 'observer_sha256': key(identity),
                                            'observation': raw}
             row['flags'] = []

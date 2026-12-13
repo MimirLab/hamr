@@ -101,7 +101,7 @@ def test_real_qa_gate_flags_plausible_bad_content_even_below_wer_threshold(tmp_p
         return rows,{'model_files':{'control':'Unprompted recognizer result substitute; no real speech claim.'}},{}
     monkeypatch.setattr(cache,'observe',observations)
     result=check(s,j['id'],Path('/unused'),Path('/unused'),all_clips=True,require_review=True)
-    assert result['status']=='needs_review' and result['flagged_passages']==1
+    assert result['status']=='queued' and result['flagged_passages']==1
     report=json.loads((s.path(j)/'qa-r1.json').read_text());row=report['rows'][0]
     assert row['wer']<.2 and row['flags']
     assert s.get(j['id']).get('audio_gate_approved_plan') is None

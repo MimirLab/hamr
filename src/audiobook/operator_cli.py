@@ -174,7 +174,7 @@ def snapshot(root, job, *, content=False, verify=False):
         reviews.append({'kind': 'source', **source})
     for issue in job.get('audio_review', []):
         uid = issue['utterance']
-        reviews.append({'kind': 'speech', 'utterance': uid, 'sources': issue['sources'],
+        reviews.append({'kind': 'speech', 'advisory': True, 'utterance': uid, 'sources': issue['sources'],
                         'pcm_sha256': issue.get('pcm_sha256'),
                         'reading_argv': [*prefix, 'show', jid, '--passage', uid,
                                          '--expect-revision', str(revision), '--json'],

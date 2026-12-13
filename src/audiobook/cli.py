@@ -107,8 +107,8 @@ def emit(value,json_mode=False):
             names=', '.join(detail['first_passages'])
             if names:
                 suffix=f' and {detail["count"]-len(detail["first_passages"])} more' if detail['count']>len(detail['first_passages']) else ''
-                print(f'Flagged passages: {names}{suffix}')
-                print(f'Export a flagged passage as a WAV:\n{detail["export"]}')
+                print(f'Optional speech alerts · {names}{suffix}')
+                print(f'Export the first clip as a WAV:\n{detail["export"]}')
             print(f'For grouped counts, report and WAV export commands:\n{detail["command"]}')
     elif isinstance(value,dict) and 'jobs' in value:
         if not value['jobs']: print('No audiobook jobs yet. Run hamr open DOCUMENT.')
@@ -400,7 +400,8 @@ def parser():
     q.add_argument('--kind',choices=('recording','planned_reading'),help='Type of finding with --flag')
     q.add_argument('--expect-pcm',metavar='SHA256',help='Save a decision only for the specified PCM checksum')
     q.add_argument('--expect-revision',type=int,help='Apply only to the specified job revision')
-    q=sub('qa','Check saved narration locally; resume normally to check and publish'); q.add_argument('job'); q.add_argument('--asr-python',type=Path,help='Optional Python executable for a custom checker'); q.add_argument('--asr-model',type=Path,help='Optional local model directory for a custom checker'); q.add_argument('--all',action='store_true'); q.add_argument('--require-review',action='store_true',help='Save the check as evidence for publication and hold flagged passages')
+    q=sub('qa','Check saved narration locally; resume normally to check and publish'); q.add_argument('job'); q.add_argument('--asr-python',type=Path,help='Optional Python executable for a custom checker'); q.add_argument('--asr-model',type=Path,help='Optional local model directory for a custom checker'); q.add_argument('--all',action='store_true'); q.add_argument('--require-review',action='store_true',help='Check all takes and save nonblocking speech alerts')
+    q.add_argument('--all-differences', action='store_true', help='Include ordinary transcript differences and additional word checks for diagnosis')
     q.add_argument('--recheck',action='store_true',help='Recompare existing exact-audio transcripts without speech generation or recognition')
     q=sub('transcribe','Compare unprompted local transcripts without changing audio or job state')
     q.add_argument('input',help='Local audio file, or a job ID with --utterance')
@@ -1141,10 +1142,10 @@ def dispatch(argv=None):
                 if a.asr_python or a.asr_model:
                     raise Error('qa_recheck_options','Recheck uses the previous verifier’s saved transcripts.',
                                 'Run qa without --recheck to use a different verifier.')
-                result=check(s,a.job,None,None,recheck=True)
+                result=check(s,a.job,None,None,recheck=True,all_differences=a.all_differences)
             else:
                 python,model,second=observer(s,a.asr_python,a.asr_model,use_second=a.require_review)
-                result=check(s,a.job,python,model,a.all,a.require_review,second_model=second)
+                result=check(s,a.job,python,model,a.all,a.require_review,second_model=second,all_differences=a.all_differences)
             if jm:
                 emit(result,True)
             else:

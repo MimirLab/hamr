@@ -153,7 +153,9 @@ Use `--voice my-narrator` for a book. [Prepare a reference and check its transcr
 
 “Do open the hatch” and “Do **not** open the hatch” are different instructions. Local recognizers check the recording against the plan for missing words, wrong numbers, repetitions and early endings. Hamr can retry a cutoff or try different punctuation when an aside keeps disappearing.
 
-Open `hamr review JOB --serve` to compare the source, intended reading, transcript and playable take. Listen to a few instances of a recurring name and accept the reviewed group together. A passage with another unresolved error stays in review. [Speech checks](docs/USAGE.md#speech-verifier-presets) · [Review a saved book](docs/USAGE.md#review-saved-speech)
+**Speech alerts are optional.** Once the current recordings have been checked, Hamr can write the M4B with open alerts. The default review highlights likely omissions, repetitions, changes to values or meaning, and listener reports. Ordinary transcript differences stay in the diagnostic evidence. Some real substitutions can go unflagged.
+
+Run `hamr review JOB` for counts and playback commands, or `hamr review JOB --serve` to compare the source, intended reading, transcript and playable take. Run `hamr qa JOB --recheck` to apply updated rules to existing transcripts. [Speech checks](docs/USAGE.md#speech-verifier-presets) · [Review a saved book](docs/USAGE.md#review-saved-speech)
 
 ### Resume and repair
 

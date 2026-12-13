@@ -122,7 +122,7 @@ def test_short_actor_opening_runs_through_retake_and_required_publication_checks
         row = next(row for row in report['rows'] if row['utterance']==reply)
         assert row['replacement_opening_confirmation']['matches_reading']
     else:
-        assert result['status']=='needs_review' and not saved['automatic_retakes']
+        assert result['status']=='ready' and not saved['automatic_retakes']
 
 
 @pytest.mark.parametrize('case',['verified','rejected_cut','one_reader','scene_boundary','name_dispute'])
@@ -237,16 +237,16 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
             report = loadjson(jobs.final_path(saved)/'report.json')
             assert report['narration_context_retakes']==[{'utterance':target['id'],**context}]
         else:
-            assert result['status']=='needs_review' and 'narration_context' not in receipt
+            assert result['status']=='ready' and 'narration_context' not in receipt
             assert (short,43) in requests
     elif case=='name_dispute':
         report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
         row = next(row for row in report['rows'] if row['utterance']==target['id'])
         assert row['cast_name_dispute']['printed']=='Reina'
-        assert saved['status']=='needs_review' and not saved.get('narration_retake_contexts')
+        assert saved['status']=='ready' and not saved.get('narration_retake_contexts')
         assert all('\n\n' not in text for text,_ in requests)
     else:
-        assert saved['status']=='needs_review' and not saved.get('automatic_retakes')
+        assert saved['status']=='ready' and not saved.get('automatic_retakes')
         assert all('\n\n' not in text for text,_ in requests)
 
 
@@ -263,7 +263,8 @@ def check_replacement_replay(store,jid,report,unit,monkeypatch):
     assert qa.check(store,jid,None,None,recheck=True)['status']=='ready'
     path = qa_cache.observation_path(store,clip,receipt['sha256'],report['replacement_observer'])
     path.unlink()
-    assert qa.check(store,jid,None,None,recheck=True)['status']=='needs_review'
+    again = qa.check(store,jid,None,None,recheck=True)
+    assert again['status']=='ready' and again['flagged_passages']>0
 
 
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
@@ -342,7 +343,7 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
     report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
     row = next(row for row in report['rows'] if row['utterance']==unit['id'])
     if case=='bad_replacement':
-        assert result['status']=='needs_review' and qa.RETAKEN_COPULA_REVIEW in row['flags']
+        assert result['status']=='ready' and qa.RETAKEN_COPULA_REVIEW in row['flags']
     else:
         assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
         assert row['replacement_copula_confirmation']['matches_reading']
@@ -434,7 +435,7 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
     report = loadjson(store.path(saved)/f'qa-r{saved["revision"]}.json')
     row = next(row for row in report['rows'] if row['utterance']==unit['id'])
     if case=='bad_replacement':
-        assert result['status']=='needs_review' and qa.RETAKEN_INTERFACE_RARITY_REVIEW in row['flags']
+        assert result['status']=='ready' and qa.RETAKEN_INTERFACE_RARITY_REVIEW in row['flags']
     else:
         assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
         assert row['replacement_interface_rarity_confirmation']['matches_reading']
@@ -529,7 +530,7 @@ def test_epub_count_recovery_checks_the_same_value_and_both_new_readings(tmp_pat
     assert next(unit['text'] for unit in saved['plan']['utterances'] if unit['id']==target['id'])==target['text']
     assert (target['text'],42) in requests
     if case=='one_reader':
-        assert result['status']=='needs_review' and not saved['automatic_retakes']
+        assert result['status']=='ready' and not saved['automatic_retakes']
         assert all(seed==42 for _,seed in requests)
         return
     retake = saved['automatic_retakes'][0]
@@ -548,7 +549,7 @@ def test_epub_count_recovery_checks_the_same_value_and_both_new_readings(tmp_pat
         if case=='uncertain_retry':
             assert saved['automatic_retakes'][1]['reasons']==['count_replacement_unconfirmed']
     else:
-        assert result['status']=='needs_review' and qa.RETAKEN_COUNT_REVIEW in row['flags']
+        assert result['status']=='ready' and qa.RETAKEN_COUNT_REVIEW in row['flags']
 
 
 @pytest.mark.parametrize('max_new_takes',[None,0])
@@ -785,7 +786,7 @@ def test_zero_new_takes_queues_corroborated_speech_faults_with_evidence(tmp_path
 def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_path,monkeypatch,case):
     from audiobook import qa_cache
 
-    passages = [f'The {color} flag remained clear in the daylight.' for color in
+    passages = [f'The {color} gate remained locked in the daylight.' for color in
                 ('red','pink','white','green','blue')]
     if case in ('later source loss','unconfirmed priority'):
         passages[-1] = 'At sunrise Nora drew a line in the ledger.'
@@ -823,7 +824,7 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
                 (case=='second batch' and unit['id'] in earlier) or
                 (case in ('unconfirmed priority','unconfirmed quantity') and unit['id']==last))
             if unit.get('seed',42) == 42 and not agrees_with_source:
-                heard = heard.removeprefix('At sunrise ').replace('remained','looked').replace('did not','did')
+                heard = heard.removeprefix('At sunrise ').replace('locked','unlocked').replace('did not','did')
                 if case=='downgraded quantity':
                     heard = heard.replace('gray birds','blue birds')
                 if case!='downgraded quantity' or model==primary:
@@ -868,7 +869,7 @@ def test_final_secondary_observations_stop_after_filling_the_retake_budget(tmp_p
             expected_calls[:0] = [[last]]
     assert generated == [selected['text']]
     assert calls == expected_calls
-    assert result['status']=='needs_review'
+    assert result['status']=='ready'
     saved = store.get(job['id'])
     assert len(saved['audio_review'])==len(units)-1 and not saved.get('audio_acceptances')
     assert saved['automatic_retakes'][0]['identity']==jobs.take_selection(selected)
@@ -887,8 +888,9 @@ def test_perfect_substitute_asr_does_not_clear_a_recorded_listening_finding(tmp_
     source=tmp_path/'book.md';source.write_text('The words can match despite an added sound.')
     s,j=prepared(tmp_path,source);observer(monkeypatch);flag(s,j['id'],j['plan']['utterances'][0]['id'],'Reported a nonverbal artifact.')
     result=pipeline.run(s,j['id'],Path('/unused'),Path('/unused'))
-    assert result['status']=='needs_review' and s.get(j['id'])['listening_findings'][0]['status']=='open'
-    assert not jobs.final_path(s.get(j['id'])).exists()
+    assert result['status']=='ready' and s.get(j['id'])['listening_findings'][0]['status']=='open'
+    assert not s.get(j['id']).get('audio_acceptances')
+    assert jobs.verify_publication(jobs.final_path(s.get(j['id'])),s.get(j['id']))
 
 
 def test_model_configuration_change_invalidates_partial_observation_bookkeeping(tmp_path,monkeypatch):
@@ -1005,7 +1007,7 @@ def test_parenthetical_retake_ladder_preserves_source_and_uses_existing_budget(t
         assert requests==[(text,42),(text,43),(text.replace(' (a French Tommy)',', a French Tommy,'),44)]
         assert len(saved['automatic_retakes'])==2
         assert saved['automatic_retakes'][1]['parenthetical_spans']
-        assert result['status']==('ready' if case=='recovered' else 'needs_review')
+        assert result['status']=='ready'
         # Exhausted occurrence budgets survive an ordinary resume.
         pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2)
         assert len(requests)==3

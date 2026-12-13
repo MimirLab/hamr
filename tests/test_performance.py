@@ -1457,7 +1457,7 @@ def test_single_observer_cannot_remove_whisper_direction(tmp_path,monkeypatch):
 
     monkeypatch.setattr(pipeline.qa_cache,'observe',check)
     result=pipeline.run(store,job['id'],Path('/fixture'),Path('/fixture'))
-    assert result['status']=='needs_review' and result['performance']['fallbacks']==0
+    assert result['status']=='ready' and result['performance']['fallbacks']==0
     assert result['performance']['instruction_only_retries']==0
     current=store.get(job['id'])
     recovered=current['plan']['utterances'][0]
@@ -1467,30 +1467,29 @@ def test_single_observer_cannot_remove_whisper_direction(tmp_path,monkeypatch):
     assert jobs.valid_clip(store,jobs.clip_key(recovered,current))
 
 
-@pytest.mark.parametrize(('prefix','status','assessment'),[
-    ('Sigh. ','ready','ambiguous_vocalization'),
-    ('Ah. ','ready','ambiguous_vocalization'),
-    ('I suppose. ','needs_review',None),
+@pytest.mark.parametrize(('prefix','flagged','assessment'),[
+    ('Sigh. ',False,'ambiguous_vocalization'),
+    ('Ah. ',False,'ambiguous_vocalization'),
+    ('I suppose. ',True,None),
 ])
-def test_pipeline_preserves_directed_takes_at_authored_sound(tmp_path,monkeypatch,prefix,status,assessment):
+def test_pipeline_preserves_directed_takes_at_authored_sound(tmp_path,monkeypatch,prefix,flagged,assessment):
     store,job=queued(tmp_path)
     monkeypatch.setattr(jobs,'Engine',FakeEngine)
     monkeypatch.setattr(pipeline.qa_cache,'observer_identity',lambda *args:{'model_files':{}})
     monkeypatch.setattr(pipeline.qa_cache,'observe',lambda *args:observation(*args,prefix=prefix))
     result=pipeline.run(store,job['id'],Path('/fixture'),Path('/fixture'))
     current=store.get(job['id'])
-    assert result['status']==status
+    assert result['status']=='ready'
     assert not current.get('performance_fallbacks') and current['revision']==1
     unit=current['plan']['utterances'][0]
     assert unit['performance_state']=='experimental' and performance.request(unit)[0].startswith('(sigh) ')
     previous=loadjson(store.path(job)/'qa-r1.json')['rows'][0]
     assert previous['expected_intentional_event']=={'kind':'sigh','position':'before'}
     assert previous.get('authored_sound_observation',{}).get('status')==assessment
-    assert bool(previous['flags'])==(status=='needs_review')
-    if status=='ready':
-        companion=loadjson(Path(result['output'])/'companion.json')
-        assert companion['segments'][0]['text']==unit['text']
-        assert companion['decisions'][0]['source']==SIGH
+    assert bool(previous['flags'])==flagged
+    companion=loadjson(Path(result['output'])/'companion.json')
+    assert companion['segments'][0]['text']==unit['text']
+    assert companion['decisions'][0]['source']==SIGH
     jobs.cleanup(store,apply=True)
     assert jobs.valid_clip(store,jobs.clip_key(unit,current))
 
@@ -1809,7 +1808,7 @@ def test_adopt_audition_keeps_the_exact_cross_backend_take_through_qa(tmp_path,m
     with monkeypatch.context() as changed:
         changed.setattr(pipeline.qa_cache,'observe',disagreement)
         checked = pipeline.run(store,job['id'],Path('/unused'),Path('/unused'),max_new_takes=0)
-    assert checked['status']=='needs_review'
+    assert checked['status']=='ready'
     assert jobs.clip_key(unit,store.get(job['id']))==clip
     assert not store.get(job['id']).get('automatic_retakes')
 
@@ -1985,7 +1984,7 @@ def test_optional_diagnostic_is_cached_and_cannot_vote_on_publication(tmp_path,m
     report = loadjson(store.path(job)/'qa-r1.json')
     assert report['rows'][0]['challenger_observation']['word_edits']==0
     assert report['speech_diagnostic']['reused']==len(requests)==1
-    assert store.get(job['id'])['status']=='needs_review'
+    assert store.get(job['id'])['status']=='queued'
 
 
 def test_interrupted_directed_take_is_preserved_after_resume(tmp_path,monkeypatch):

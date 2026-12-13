@@ -610,14 +610,16 @@ def test_repair_pins_old_rule_until_explicit_upgrade(job):
     from audiobook.planner import RULES
     repair(s,j['id'],upgrade_rules=True); assert s.get(j['id'])['plan']['rule_revision']==RULES
 
-def test_required_speech_review_is_durable_and_resume_does_not_clear_it(job):
+def test_advisory_speech_review_is_durable_and_resume_does_not_clear_it(job):
     s,j,_=job; render(s,j['id']); j=s.get(j['id']); j.update(audio_gate=True,audio_gate_approved_plan=None,audio_gate_checked_plan=j['plan']['plan_sha256'],audio_gate_checked_takes=take_signature(s,j),audio_review=[{'utterance':'u00001','clip_key':j['clips']['u00001'],'pcm_sha256':valid_clip(s,j['clips']['u00001'])['sha256'],'sources':j['plan']['utterances'][0]['sources'],'flags':['Negation disagreement requires listening.'],'report':'qa.json'}]); s.save(j)
     from audiobook.qa import accept
     from audiobook.speech_compare import POLICY
     with pytest.raises(Error,match='comparison policy changed'):accept(s,j['id'],'u00001','A stale comparison cannot approve this signal fixture.')
     j=s.get(j['id']);j['audio_gate_checked_comparison_policy']=POLICY;s.save(j)
-    held=render(s,j['id']); assert held['status']=='needs_review' and held['needs_review'][0]['utterance']=='u00001'
-    assert 'exact' not in held['needs_review'][0]['location'][0]
+    ready=render(s,j['id'])
+    assert ready['status']=='ready' and ready['speech_review']['first_passages']==['u00001']
+    assert not s.get(j['id']).get('audio_acceptances')
+    assert 'exact' not in ready['speech_alerts'][0]['location'][0]
     from audiobook.qa import accept
     approved=accept(s,j['id'],'u00001','Synthetic control-flow test approval, not human release evidence.'); assert approved['status']=='ready'
 

@@ -102,7 +102,7 @@ To silence one resource for a particular book, use its exact `image_resource` fr
 
 Pass that file to `hamr plan BOOK --document-policy POLICY.json`, or to `hamr repair JOB --document-policy POLICY.json` before resuming. This affects only that resource's description; neighboring prose and other images remain intact.
 
-Speech comparison normalizes supported British/American spellings, including productive verb inflections and prefixes, `-our` forms and learnt/learned. Exact compound joins and splits use recovered neighboring words; source-bound title alternatives keep their existing independent readback checks. Saint/St and other ambiguous abbreviations still need context. Missing clauses, negation and changed values remain separate findings. Likely early stops, including short prefixes at opening quotes or brackets, enter the existing bounded retake process when independently corroborated. A repeatedly omitted bracketed aside first gets a new seed, then comma boundaries in the second request. The source text and spoken words remain intact; exhausting the budget leaves a review hold.
+Speech comparison normalizes supported British/American spellings, including productive verb inflections and prefixes, `-our` forms and learnt/learned. Exact compound joins and splits use recovered neighboring words; source-bound title alternatives keep their existing independent readback checks. Saint/St and other ambiguous abbreviations still need context. Missing clauses, negation and changed values remain separate findings. Likely early stops, including short prefixes at opening quotes or brackets, enter the existing bounded retake process when independently corroborated. A repeatedly omitted bracketed aside first gets a new seed, then comma boundaries in the second request. The source text and spoken words remain intact. After the retry budget runs out, Hamr can export with unresolved alerts.
 
 In `hamr review JOB --serve`, repeated short substitutions have a group card with sample playback and **Accept all**. Sample the pronunciation before accepting the group. The JSON/Markdown review includes the same exact group ID and CLI command:
 
@@ -372,7 +372,7 @@ To apply recipe-specific guidance or sampling to a book, put the settings in its
 
 Set `source_sha256` to the file hash from `hamr plan`. Guidance accepts 1, 2, 2.5, or 3. Sampling ranges are 0.1–2 for `temperature`, 1–256 for `top_k`, 0.05–1 for `top_p`, and 0.8–1.4 for `repetition_penalty`. The controls change how Breeze generates a take. They can affect word fidelity and performance, so listen to matched takes before applying a tuned policy to a whole book.
 
-Hamr keeps a directed take when speech recognition flags it. A possible wording error can hold publication for listening review. When the surrounding words match, a short interjection or recognized cue label at the position of an authored sound is recorded as uncertain. A recognizer can transcribe an actual chuckle as “mm-hmm.” The raw transcript stays in the QA report.
+Hamr keeps a directed take when speech recognition flags it. You can listen to high-risk differences after export. When the surrounding words match, a short interjection or recognized cue label at the position of an authored sound is recorded as uncertain. A recognizer can transcribe an actual chuckle as “mm-hmm.” The raw transcript stays in the QA report.
 
 The timing check can recognize the same pronunciation at a printed name, such as hearing “Rachael” and transcribing “Rachel.” Hamr keeps the book’s spelling in its narration request and companion files. The spelling table uses the CMU Pronouncing Dictionary and Mark Kantrowitz and Bill Ross’s Names Corpus, with credits included in the package.
 
@@ -390,11 +390,11 @@ Compare two unprompted readings of the same committed take with `hamr transcribe
 
 The verifier uses system RAM and runs in a separate process. When memory is tight during synthesis, Hamr defers the heavier check until the synthesis process releases its resources. Each recognizer exits before the next starts. Fluid keeps the raw words, including fillers and repeats, and reports its segment timing as unavailable. Hamr keeps directed takes for review when a recognizer flags them. [Fluid Speech Pro ONNX model and license](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-onnx)
 
-When a wording check holds ordinary narration and both checkers identify a replacement at the same source word, Hamr can retake that passage automatically. The replacement goes through the normal publication checks, and the disputed original stays available for comparison.
+When both checkers identify a consequential change at the same place in ordinary narration, Hamr can retake that passage automatically. The replacement goes through the normal publication checks, and the disputed original stays available for comparison.
 
 When both checkers agree on a word substitution in a short narrator sentence, Hamr can synthesize it with an adjacent sentence by the same narrator. Timing checks must verify both parts and find a quiet cut before Hamr uses the recovered sentence. The neighboring recording stays in place. If the cut fails verification, Hamr tries the ordinary retake. This route requires the installed timing observers.
 
-When both checkers miss a contracted `is` in the same clear predicate, Hamr can retry with the expanded wording using the same voice. It keeps the printed text and requires two matching checks of the replacement recording before publication.
+When both checkers miss a contracted `is` in the same clear predicate, Hamr can retry with the expanded wording using the same voice. It keeps the printed text and reports an alert if the replacement lacks independent confirmation.
 
 Hamr can also retry a disputed extra word at the end of a passage. When the independent checker reads the complete source and the extra word changes after a brief silence is added for checking, Hamr can try one fresh recording. The original audio stays intact. The new take has to pass the regular speech check.
 
@@ -509,7 +509,7 @@ hamr run JOB --asr-python ~/.local/share/audiobook-tools/asr/bin/python \
   --second-model ~/.local/share/audiobook-tools/asr-model --json
 ```
 
-The explicit Python and model paths must refer to an installed local checker. The low-level `run` default is one new take per engine session. `--max-new-takes 1` limits one invocation. Repeat the same command to continue. `--prepare-clear` prepares accounted speech while unresolved source regions remain publication holds. The optional second observer can corroborate critical-content discrepancies for bounded seed retakes. The default allows two retakes per exact text and source range and eight across the job. When both checkers recover an otherwise exact short passage but miss its final word, Hamr can retry that take and requires independent confirmation of the replacement. A matching transcript cannot clear a recorded listening finding.
+The explicit Python and model paths must refer to an installed local checker. The low-level `run` default is one new take per engine session. `--max-new-takes 1` limits one invocation. Repeat the same command to continue. `--prepare-clear` prepares accounted speech while unresolved source regions remain publication holds. The optional second observer can corroborate critical-content discrepancies for bounded seed retakes. The default allows two retakes per exact text and source range and eight across the job. When both checkers recover an otherwise exact short passage but miss its final word, Hamr can retry that take and check the replacement independently. A matching transcript cannot clear a recorded listening finding.
 
 Set `word_timing_model` in the state directory’s `speech-checks.json` to the absolute path of an installed third faster-whisper model. Hamr checks a bounded set of passages with unreliable or missing timing evidence and passages where a saved independent readback already recovered the printed words. Two different models must recover every printed word on the same recording within the audio’s duration, with a quarter-second alignment allowance. The report preserves the original transcript and both confirming observations. Recorded listening findings stay in review.
 
@@ -531,7 +531,7 @@ The render ETA uses the number of distinct recordings still required and carries
 
 Natural mastering uses an oversampled scan for long programme inputs and for decoded AAC. Peaks near the output ceiling receive a full loudnorm measurement before the book is accepted or re-encoded at a lower gain. The mastering report records the meters used for the input and the delivered file.
 
-Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Source review and speech review are separate publication gates.
+Source locations, planned speech and committed takes remain inspectable through `show --content`, `excerpt` and offline `qa`. Unresolved source issues can stop publication. Speech alerts remain open for optional listening after export.
 
 Speech QA can reconcile a chapter-attested name that the recognizer splits into two words. In body text it checks the exact printed occurrence and every surrounding word. A competing printed phrase keeps the split reviewable unless a matching hyphenated prefix identifies the name.
 
@@ -594,7 +594,7 @@ Ordinary passage previews use the book's render path for timing, continued dialo
 
 ## Recovery and repair
 
-When publication is on hold, `hamr status JOB` shows the planned M4B path and the next step. **Speech check pending** means saved narration still needs the automatic check. Run `hamr resume JOB` to check it and finish the book. If the checker is missing, run `hamr setup --checks-only` first. **Listening review needed** means Hamr flagged specific recordings. The status shows the first few passage IDs, a WAV export command, and how to open the grouped review. **Source review needed** means a passage in the original document must be resolved before publication.
+When publication is on hold, `hamr status JOB` shows the planned M4B path and the next step. **Speech check pending** means saved narration still needs the automatic check. Run `hamr resume JOB` to check it and finish the book. If the checker is missing, run `hamr setup --checks-only` first. **Optional speech alerts** identify recordings worth checking. The status shows the first few passage IDs, a WAV export command, and how to open the grouped review. **Source review needed** means a passage in the original document must be resolved before publication.
 
 ### Review saved speech
 
@@ -604,13 +604,19 @@ hamr review JOB --serve
 hamr review JOB --report speech-review.md
 ```
 
-The first command shows grouped counts and retrieves the playback and export commands. The second prints a browser link on your computer. Review possible cutoffs, omissions, and changed values first. Filter by chapter or reason, or sample one passage per recurring pattern. Each passage shows the source, intended reading, saved verifier transcript, words to listen for, and a playable WAV. Check the recording before saving a decision. Reopen an acceptance from the decision history if you hear a problem on another listen. The report includes all flagged passages and the decision history. Use a `.json` filename for structured output.
+The first command shows grouped counts and retrieves the playback and export commands. The second prints a browser link on your computer. In **Queue**, choose **Listen first** for listener findings, possible cutoffs, additions, omissions, changed values and conflicting evidence. The expanded diagnostic view also includes recurring words and smaller differences. Speech alerts never require a decision to export the book. Filter by chapter, reason or recurring word. A repeated single substitution appears once with up to three distinct recordings, favoring different speakers and chapters. Select **Show every passage** to expand the list. Each passage shows the source, intended reading, saved verifier transcript, words to listen for, and a playable WAV. Check the recording before saving a decision. Reopen an acceptance from the decision history if you hear a problem on another listen. The report includes all flagged passages and the decision history. Use a `.json` filename for structured output.
+
+A review item may represent many passages. Minutes count the full pending passages with known durations. Playing a sample leaves all decisions open. Use **Recurring word** to compare all reported variants of one word. Check each variant and voice. A group decision covers every listed occurrence of the disputed word, including later pages. Other disagreements remain open. If a filter hides any member, the page offers individual decisions only.
+
+Run `hamr qa JOB --recheck` after a comparison update to reuse saved transcripts on unchanged recordings. Run `hamr resume JOB` to finish an unpublished book. The normal check keeps spelling, spacing and ordinary word differences in the verifier JSON under `diagnostic_reasons`. It preserves the original transcript, edits and raw error counts. A space alone cannot trigger a word retake. A real one-word substitution or a change in stress can escape detection. Export and an empty alert list both leave listener decisions untouched.
+
+For an investigation, use `hamr qa JOB --recheck --all-differences` to include smaller differences in the review, or `hamr qa JOB --require-review --all-differences` for additional word checks with the installed verifiers. Both update the saved review. Run `hamr qa JOB --recheck` to restore the default view. The older option name `--require-review` means Hamr saves a check covering every recording. Listening is optional.
 
 If the plan is right and the audio is faulty, use the displayed retake command. If the intended reading is wrong, report a planned reading problem and run `hamr show JOB --passage u00042` with the ID you heard. The output includes the line, each contributing source block and its repair command. A block can span several passages. Supply the verified reading of the entire block when replacing it. Review links include `--expect-revision` so they stop working if the plan has changed. Apply a verified reading with `hamr repair JOB --block BLOCK --text-file corrected.txt` or use a scoped pronunciation correction with `hamr repair JOB --pronounce 'SOURCE=SPOKEN'`. The changed passage gets new audio when you resume. Check the replacement recording before clearing it.
 
 Review history keeps the original passage ID. When a line moves, the browser can show the new ID and reopen the exact take. Older decisions that identify only a unique recording can reopen a recording complaint. Reopening a script complaint also requires a match to the original source occurrence.
 
-When a line repeats, select the passage ID for the occurrence you heard. New plans track its printed words through changes to earlier lines. A retake follows the same source slice, speaker and performance. If that slice splits across new requests, Hamr keeps the original selection and leaves the new requests unseeded. An open script complaint follows every affected piece. Undoing a correction reopens a complaint when its original script or exact recording returns. An explicit listener acceptance stays recorded. Checking one piece leaves the others pending. If Hamr cannot locate the original words with confidence, the review report lists the unresolved finding and publication stays on hold.
+When a line repeats, select the passage ID for the occurrence you heard. New plans track its printed words through changes to earlier lines. A retake follows the same source slice, speaker and performance. If that slice splits across new requests, Hamr keeps the original selection and leaves the new requests unseeded. An open script complaint follows every affected piece. Undoing a correction reopens a complaint when its original script or exact recording returns. An explicit listener acceptance stays recorded. Checking one piece leaves the others pending. If Hamr cannot locate the original words with confidence, the review report keeps the unresolved finding visible after export.
 
 Run `hamr repair JOB --pronounce 'SOURCE='` to remove an override and restore the printed reading. On resume, Hamr reuses any saved take that still matches that reading.
 
@@ -697,7 +703,7 @@ uv build --wheel
 
 The distribution is `hamr`; the existing `audiobook` Python package is retained for compatible integrations and saved qualification launchers. The `hamr` module provides the canonical module entry point. Models, job formats and reference identities are independent of the product name.
 
-Signal fixtures verify recovery and packaging without certifying narration. ASR comparisons can identify missing words and quantities; a matching transcript cannot rule out honking, clipped delivery or other audible artifacts. Listener findings remain publication holds until the exact current take is checked. Record an issue with:
+Signal fixtures verify recovery and packaging without certifying narration. ASR comparisons can identify missing words and quantities; a matching transcript cannot rule out honking, clipped delivery or other audible artifacts. Listener findings remain visible independently of verifier agreement. They do not block export. Record an issue with:
 
 ```sh
 hamr review JOB --flag u00003 --reason 'Clipped ending at 01:03:52' --json

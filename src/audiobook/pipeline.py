@@ -301,7 +301,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 if flags in ([qa.RESIDUAL_WORD_REVIEW], [qa.WORD_ERROR_REVIEW]):
                     receipt = jobs.valid_take(store,j,u,clip)
                     timed = (receipt or {}).get('quote_timing',{})
-                    if timed.get('selected')=='directed':
+                    if timed.get('selected')=='directed' or row.get('word_boundary_only'):
                         residual = False
                     else:
                         if not directed:
@@ -700,22 +700,33 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 progress('required_QA')
                 wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True,
                                             second_model=second_model));j=current()
-                if j.get('unmapped_readings'):
+                if second_model and (len(state['retakes'])<max_retakes
+                                     or any(u.get('reaction') for u in j['plan']['utterances'])):
+                    report=loadjson(store.path(j)/f'qa-r{j["revision"]}.json')
+                    # Advisory filtering and automatic repair are separate. Preserve the
+                    # corroborated recovery paths for compact narration and lost words.
+                    candidates = []
+                    for unit,row in zip(j['plan']['utterances'],report['rows'],strict=True):
+                        if row['flags']:
+                            candidates.append(row)
+                        elif (row.get('diagnostic_reasons') and not row.get('word_boundary_only')
+                              and not row.get('cast_name_dispute')
+                              and (narration_retake.short_text(unit)
+                                   or jobs.counted_beat_retake(j,unit) or jobs.copula_retake(j,unit)
+                                   or jobs.interface_rarity_retake(j,unit)
+                                   or any(edit['operation']!='replace' or len(edit['expected'])==len(edit['observed'])>1
+                                          for edit in row.get('residual_word_edits',())))):
+                            candidates.append({**row,'flags':row['diagnostic_reasons']})
+                    if recover(retake_candidates(candidates,j,final=True)):
+                        continue
+                if engine_session is not None:
+                    engine_session.release()
+                progress('assembling')
+                result=wait_writer(lambda:jobs.render(store,jid,allow_synthesis=False,record_run_metrics=record_run_metrics))
+                progress('complete' if result['status']=='ready' else 'publication_held',output=result['output'],acceptances_added=0)
+                if result['status']!='ready':
                     return finish_without_publication()
-                if not j.get('audio_review'):
-                    if engine_session is not None:
-                        engine_session.release()
-                    progress('assembling')
-                    result=wait_writer(lambda:jobs.render(store,jid,allow_synthesis=False,record_run_metrics=record_run_metrics))
-                    progress('complete' if result['status']=='ready' else 'publication_held',output=result['output'],acceptances_added=0)
-                    if result['status']!='ready':
-                        return finish_without_publication()
-                    return jobs.summary(store,current())
-                pending={r['utterance'] for r in j['audio_review']};report=loadjson(store.path(j)/f'qa-r{j["revision"]}.json')
-                flagged=[r for r in report['rows'] if r['utterance'] in pending]
-                confirmed=retake_candidates(flagged,j,final=True)
-                if not recover(confirmed):
-                    progress('speech_review',speech_locations=len(j['audio_review']),acceptances_added=0);return finish_without_publication()
+                return jobs.summary(store,current())
         except BaseException as exc:
             progress('interrupted' if isinstance(exc,KeyboardInterrupt) else 'stopped',error=str(exc),automatic_boot_resume=False)
             if isinstance(exc,KeyboardInterrupt):

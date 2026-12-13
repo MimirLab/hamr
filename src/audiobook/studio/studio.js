@@ -389,7 +389,7 @@ function overview(holds) {
   const done=book.status==='ready';
   const guidance = done?'Your audiobook is ready. Play it here or save a chaptered M4B.':
     book.status==='cancelled'?'This recording was cancelled. Your reading plan is still here.':
-    book.status==='needs_review'?'Listen to the flagged passages before continuing.':
+    book.status==='needs_review'?'Check the source or resume the saved job to complete verification.':
     !ready()?'Your reading plan is saved. Set up speech on this computer to record it.':
     book.status==='queued'?'Your plan is saved. Check the voices or start recording.':
     'Review your saved work. HAMR can reuse matching recordings when you resume.';
@@ -452,7 +452,7 @@ function bookPage(id, focus) {
   if (tab==='overview') return overview(holds);
   const metrics = details([['Status',status(book)],['Chapters',book.chapters.length],['Reading time',duration(book.minutes)],
     ['Passages',book.lines.length],['Saved clips',book.lines.filter(l=>l.audio).length],['For review',holds]]);
-  const issues = `<h2>Review</h2><p>${plural(book.issues.length,'source issue')} · ${plural(book.holds,'speech check')} on hold</p>
+  const issues = `<h2>Review</h2><p>${plural(book.issues.length,'source issue')} · ${plural(book.holds,'optional speech alert')}</p>
     ${book.issues.map(i=>`<p>${escape(i.reason || i.message || i.issue || 'Check the reading plan.')}</p>`).join('')}
     ${book.reader_pairs ? `<p>${plural(book.reader_pairs,'reader comparison')} across ${plural(book.reader_lines,'line')}. Open the cast editor to listen. Each line keeps its current reader until you change it.</p>` : ''}
     <p>Open the detailed review to listen and record decisions about exact takes. Use the cast editor to correct a speaker.</p>

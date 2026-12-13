@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-12-13" "hamr 0.4.9.dev192" "User Commands"
+.TH HAMR 1 "2026-12-13" "hamr 0.4.9.dev193" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -8,7 +8,9 @@ hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .B hamr
 reads a document, renders narration using Breeze TTS2, checks the speech
 locally, and assembles a mastered, chaptered M4B with a source companion.
-An unresolved source or speech finding holds publication for review.
+Unresolved source issues can hold publication. Speech alerts are optional
+after the current recordings have been checked. Export leaves listener
+decisions unchanged.
 EPUB listening retains copyright, contents, bibliography and credit sections in
 the companion. Narrative introductions stay spoken. Placeholder image labels
 are decorative; section ornaments preserve pauses. Meaningful descriptions
@@ -211,7 +213,10 @@ recordings or group membership require a new review; cutoffs and changed
 values remain separate findings.
 .B "hamr qa JOB --recheck"
 uses saved transcripts to apply the current comparison rules without
-rerunning recognition or rendering.
+rerunning recognition or rendering. Use
+.B "hamr qa JOB --recheck --all-differences"
+to include ordinary transcript differences in the saved review.
+Recheck without that option to return to high-risk alerts.
 Use
 .B "hamr repair JOB --mastering natural"
 followed by

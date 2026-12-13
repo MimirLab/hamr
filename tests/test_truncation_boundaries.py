@@ -35,6 +35,15 @@ def test_exact_short_prefix_with_a_large_missing_tail_is_not_spelling_noise():
     assert 'tail' in pipeline.corroborated(expected,heard,heard)
 
 
+def test_two_exact_short_prefixes_can_confirm_a_lost_ending():
+    prefix = 'She looked at the road'
+    complete = prefix + ' before the rain began.'
+    assert 'tail' in pipeline.corroborated(complete, prefix, prefix)
+    for recovered in (complete, 'She looked at the boat', prefix+' before'):
+        assert 'tail' not in pipeline.corroborated(complete, prefix, recovered)
+    assert not qa.missing_final_words(prefix+' '+prefix, prefix)
+
+
 def test_printed_parenthetical_omission_uses_existing_internal_gap_retake():
     expected='They called him (a French Tommy) around the village.'
     heard='They called him around the village.'

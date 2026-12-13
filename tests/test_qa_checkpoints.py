@@ -37,9 +37,51 @@ def case(tmp_path,monkeypatch):
     monkeypatch.setattr(cache.subprocess,'run',run)
     return s,jid,profile,calls,run,clips
 
+def test_default_alerts_only_for_substantial_risks_and_recheck_without_inference(case,monkeypatch):
+    from audiobook.speech_review import snapshot
+    store,jid,observer,_,_,clips = case
+    job = store.get(jid)
+    pairs = [
+        ('They watched the knight emerge from the trees.', 'They watched the night emerge from the trees.'),
+        ('They spotted the lookout in the tall tree.', 'They spotted the look out in the tall tree.'),
+        ('Her wool coat kept the chill at bay.', 'Her wooll coat kept the chill at bay.'),
+        ('The switch stayed on through the night.', 'The switch stayed off through the night.'),
+        ('They counted fifty birds beside the field.', 'They counted fifteen birds beside the field.'),
+        ('The keeper returned to the valley after the sun had set.', 'The keeper returned to the valley.'),
+        ('He stopped at the gate.', 'He stopped stopped at the gate.'),
+    ]
+    template = job['plan']['utterances'][0]
+    units = job['plan']['utterances'] = [{**template,'id':f'u{i:05d}','text':text}
+                                        for i,(text,_) in enumerate(pairs,1)]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    clips()
+    for unit,(_,heard) in zip(units,pairs,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),observer,
+                                {'text':heard,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    def unexpected(*args,**kwargs):
+        pytest.fail('Unexpected recognition or broad word check')
+    monkeypatch.setattr(cache,'recognize',unexpected)
+    monkeypatch.setattr('audiobook.qa_word_corroboration.check_words',unexpected)
+    def verify(result):
+        rows = loadjson(Path(result['report']))['rows']
+        assert [(row['expected'],row['text']) for row in rows] == pairs
+        assert all(row.get('diagnostic_reasons') and row['residual_word_edits'] for row in rows[:3])
+        assert result['diagnostic_passages']==3
+        assert [bool(row['flags']) for row in rows] == [False]*3+[True]*4
+        current = store.get(jid)
+        assert current['status']=='queued' and not current.get('audio_acceptances')
+        assert not current.get('audio_gate_approved_takes')
+        assert {g['reason']:g['count'] for g in snapshot(store,current)['groups']} == {
+            'meaning':2,'cutoff':1,'extra_audio':1}
+    verify(check(store,jid,None,None,require_review=True))
+    verify(check(store,jid,None,None,recheck=True))
+
+
 def qa(case,**kwargs):
     s,jid,*_=case
-    return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,**kwargs)
+    return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,all_differences=True,**kwargs)
 
 
 @pytest.mark.parametrize(('stale','transport'), [(None,'api'),(None,'cli'),(None,'http'),
@@ -70,6 +112,12 @@ def test_repeated_word_review_is_exact_and_bulk_accept_is_atomic(case, stale, tr
     [group] = data['word_groups']
     assert group['count'] == 2
     assert group['label'] == 'caerphilly ×2'
+    assert data['workload']['items']==2 and data['count']==3
+    assert data['workload']['audio_seconds']==9
+    assert data['workload']['queues']=={'Listen first':1,'Recurring words':2,'Other differences':0}
+    assert data['workload']['patterns'][0]['count']==2
+    assert data['groups'][0]['reason']=='cutoff'
+    assert not data['groups'][0]['passages'][0].get('review_pattern')
     assert {member['utterance'] for member in group['members']} == {'u00001','u00002'}
     before = store.get(jid)
     if stale == 'recording':
@@ -160,7 +208,7 @@ def test_cast_name_spellings_keep_pcm_bound_evidence_and_other_word_holds(case, 
         pytest.fail('Recheck unexpectedly loaded an observer')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
     monkeypatch.setattr(cache,'recognize',unavailable)
-    assert check(s,jid,None,None,recheck=True)['flagged_passages'] == 3
+    assert check(s,jid,None,None,recheck=True,all_differences=True)['flagged_passages'] == 3
 
 
 def test_cast_name_spelling_does_not_merge_distinct_printed_roles():
@@ -591,7 +639,7 @@ def test_review_finds_mentioned_names_without_changing_saved_speech_evidence(cas
     before = store.get(jid)
     assert main(['--home', str(store.root), 'review', jid, '--json']) == 0
     data = json.loads(capsys.readouterr().out)
-    assert data['status'] == 'needs_review' and data['count'] == len(samples)
+    assert data['status'] == 'queued' and data['count'] == len(samples)
     groups = {group['reason']:group['passages'] for group in data['groups']}
     assert [entry['listen_for'] for entry in groups['name']] == [['Wulfric de Talbot', 'Jakin'], ['Wulfric de Talbot']]
     assert [entry['utterance'] for entry in groups['words']] == [row['id'] for row in units[2:]]
@@ -641,7 +689,7 @@ def test_review_prioritizes_an_exact_missing_opening_without_accepting_saved_aud
     assert omission['reason']=='omission' and other['reason']=='words'
     assert [row['listen_for'] for row in omission['passages']]==[['all'],['the'],['there']]
     assert other['passages'][0]['listen_for']==['long']
-    assert data['status']=='needs_review' and data['count']==4
+    assert data['status']=='queued' and data['count']==4
     assert store.get(jid)==saved and filehash(report)==before and not calls
 
 def test_interrupted_batch_resumes_completed_observations(case,monkeypatch):
@@ -717,7 +765,10 @@ def test_word_site_progress_survives_interruption_and_resumes_exact_saved_takes(
     interrupted = False
     result = qa(case,require_review=True,second_model=Path('/control-second'))
     assert asked==[first['id'],second['id'],second['id']]
-    assert result['flagged_passages']==0
+    # Checkpoint completion alone cannot settle two conflicting untimed readings.
+    assert result['flagged_passages']==2
+    disputed = [r for r in loadjson(Path(result['report']))['rows'] if r['flags']]
+    assert [r['untimed_word_conflict']['observation']['text'] for r in disputed] == [first['text'],second['text']]
     terminal = loadjson(path)
     assert terminal['phase']=='checks_complete' and 'supplemental' not in terminal
 
@@ -867,7 +918,7 @@ def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
         pytest.fail('Comparison-only recheck loaded a verifier')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
     monkeypatch.setattr(cache,'recognize',unavailable)
-    again = check(store,jid,None,None,recheck=True)
+    again = check(store,jid,None,None,recheck=True,all_differences=True)
     assert again['flagged_passages']==outcome['flagged_passages']
     assert loadjson(Path(again['report']))['rows'][0].get('word_site_resolution')==original.get('word_site_resolution')
 
@@ -932,7 +983,7 @@ def test_internal_gap_check_reuses_the_exact_recording(case, monkeypatch, case_k
         pytest.fail('Comparison-only recheck loaded a verifier')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
     monkeypatch.setattr(cache,'recognize',unavailable)
-    again = check(store,jid,None,None,recheck=True)
+    again = check(store,jid,None,None,recheck=True,all_differences=True)
     latest = loadjson(Path(again['report']))['rows'][0]
     assert latest['flags']==row['flags']
     assert latest.get('internal_gap_resolution')==row.get('internal_gap_resolution')
@@ -997,7 +1048,7 @@ def test_body_compound_qa_rechecks_exact_timed_reading(
         pytest.fail('Comparison-only reread loaded a verifier')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
     monkeypatch.setattr(cache,'recognize',unavailable)
-    rechecked = check(store,jid,None,None,recheck=True)
+    rechecked = check(store,jid,None,None,recheck=True,all_differences=True)
     assert rechecked['flagged_passages']==result['flagged_passages']
     reread = loadjson(Path(rechecked['report']))['rows'][0]
     assert reread.get('body_spelling_resolution')==row.get('body_spelling_resolution')
@@ -1436,7 +1487,7 @@ def test_italic_title_number_requires_source_mark_and_independent_agreement(
         assert saved['roman_rank_readback']['matches_reading']==clears
     else:
         assert 'roman_rank_observation' not in saved
-    assert check(store,jid,None,None,recheck=True)['flagged_passages']==int(not clears)
+    assert check(store,jid,None,None,recheck=True,all_differences=True)['flagged_passages']==int(not clears)
     assert calls==[]
 
 
@@ -1465,7 +1516,7 @@ def test_brief_negation_requires_complete_independent_readback(case,monkeypatch,
     assert saved['brief_negation_observation']['reductions'][0]['observed']=='Dunno'
     assert saved['brief_negation_readback']['text']==other
     assert saved['brief_negation_readback']['matches_reading'] is not check_needed
-    assert check(store,jid,None,None,recheck=True)['flagged_passages']==int(check_needed)
+    assert check(store,jid,None,None,recheck=True,all_differences=True)['flagged_passages']==int(check_needed)
     assert calls==[]
 
 
@@ -1747,13 +1798,13 @@ def test_multi_edit_groups_clear_only_reviewed_sites_and_keep_missing_clauses(ca
     assert len(store.get(jid)['audio_review'])==3
     assert not store.get(jid).get('audio_acceptances')
     # Rechecking retains partial listening decisions without trusting new PCM.
-    assert check(store,jid,None,None,recheck=True)['flagged_passages']==3
+    assert check(store,jid,None,None,recheck=True,all_differences=True)['flagged_passages']==3
     data=snapshot(store,store.get(jid))
     [remaining]=data['word_groups']
     assert remaining['expected']==['wensleydale']
     accept_sample(remaining)
     assert [row['utterance'] for row in store.get(jid)['audio_review']]==['u00003']
-    assert check(store,jid,None,None,recheck=True)['flagged_passages']==1
+    assert check(store,jid,None,None,recheck=True,all_differences=True)['flagged_passages']==1
     assert len(store.get(jid)['word_edit_acceptances'])==4
     current=store.get(jid)
     assert len([r for r in snapshot(store,current)['history'] if r['decision']=='Word accepted'])==4
@@ -1911,7 +1962,7 @@ def test_unattached_script_finding_survives_when_there_are_no_flagged_clips(case
     job['plan']['plan_sha256'] = key(job['plan'])
     store.save(job)
     result = qa(case,recheck=True)
-    assert result['status']=='needs_review' and result['flagged_passages']==0
+    assert result['status']=='queued' and result['flagged_passages']==0
     current = store.get(jid)
     assert not current['audio_gate_approved_plan']
     assert current['listening_findings'][0]['status']=='open'
@@ -1931,3 +1982,21 @@ def test_legacy_secondary_identity_requires_an_unambiguous_witness():
     report['rows'] = []
     report['replacement_interface_rarity_observer'] = secondary
     assert replacement_observer(report) is None
+
+
+def test_review_summary_caps_long_pattern_lists_and_keeps_commands(capsys):
+    from audiobook.speech_review import print_summary, workload
+
+    rows = [{'utterance':f'u{i:05d}', 'audio_seconds':3, 'review_pattern':f'word {i%50}',
+             'play':'play-this', 'export':'export-this'} for i in range(1000)]
+    groups = [{'label':'Words','count':len(rows),'passages':rows}]
+    data = {'job':'review-test','title':'Synthetic review','revision':1,'count':len(rows),
+            'report':'full-review.json','planned_output':'planned.m4b','groups':groups,
+            'word_groups':[{'label':'repeated','accept':'bulk-command'}]*50,
+            'workload':workload(groups),'commands':{'report':'write-report','review':'open-review'}}
+    print_summary(data)
+    output = capsys.readouterr().out
+    assert '50 review items' in output and '50.0 minutes' in output
+    assert len(output.splitlines())<25 and 'bulk-command' not in output
+    assert all(command in output for command in ('full-review.json','play-this','export-this','write-report'))
+    assert output.rstrip().endswith('open-review')
