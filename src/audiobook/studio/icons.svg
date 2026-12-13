@@ -25,4 +25,8 @@
  <symbol id="mute" viewBox="0 0 24 24"><path d="M3 8h4l5-5v18l-5-5H3zm13 1 6 6m0-6-6 6"/></symbol>
  <symbol id="listen" viewBox="0 0 24 24"><path d="M2 16v-4a10 10 0 0 1 20 0v4"/><rect x="2" y="12" width="5" height="9" rx="2"/><rect x="17" y="12" width="5" height="9" rx="2"/></symbol>
  <symbol id="knot" viewBox="0 0 116 22"><g stroke-width="1.8"><path d="M1 11Q12 1 24 11T48 11T72 11T96 11Q106 1 115 11Q106 21 96 11T72 11T48 11T24 11Q12 21 1 11Z"/><path d="M15 11Q27-2 40 11T64 11T88 11Q95 18 101 11Q95 4 88 11T64 11T40 11T15 11Z"/></g></symbol>
+ <symbol id="star" viewBox="0 0 24 24"><path d="M12 2 15 9 22 9.6 16.6 14.4 18.3 22 12 18 5.7 22 7.4 14.4 2 9.6 9 9Z"/></symbol>
+ <symbol id="cast" viewBox="0 0 24 24"><circle cx="9" cy="8" r="4"/><path d="M2 21a7 7 0 0 1 14 0M16 4a4 4 0 0 1 0 8m2 3a6 6 0 0 1 4 6"/></symbol>
+ <symbol id="grid" viewBox="0 0 24 24"><path d="M3 3h7v7H3zM14 3h7v7h-7zM3 14h7v7H3zM14 14h7v7h-7z"/></symbol>
+ <symbol id="list" viewBox="0 0 24 24"><path d="M3 5h2m4 0h12M3 12h2m4 0h12M3 19h2m4 0h12"/></symbol>
 </svg>

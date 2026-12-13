@@ -30,7 +30,8 @@
     <button id="back" class="icon" title="Back 10 seconds" aria-label="Back 10 seconds"></button>
     <div id="track"><b></b><span></span></div>
     <div class="timeline">
-      <input id="seek" type="range" min="0" max="1" step=".05" value="0" aria-label="Playback position">
+      <div class="scrub"><span aria-hidden="true" id="wave" hidden></span>
+        <input id="seek" type="range" min="0" max="1" step=".05" value="0" aria-label="Playback position"></div>
       <span id="time"></span>
     </div>
     <select id="speed" aria-label="Playback speed">

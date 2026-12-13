@@ -33,5 +33,7 @@ export const sample = {
   lines: script.map(([role,text,delivery], i) => ({role, text, delivery, chapter, blocks:[String(i)]}))
 };
 export const readings = ['Expressive', 'Plain'].map(style => ({
+  // Phrase starts in the two bundled recordings, in seconds.
+  cues: style==='Expressive' ? [0,5.58,8.20] : [0,4.80,6.82],
   src: 'lantern-' + style.toLowerCase() + '.mp3', title: chapter, subtitle: style + ' · ' + sample.narrator
 }));

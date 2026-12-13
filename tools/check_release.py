@@ -39,7 +39,7 @@ TIMING_NAME_ASSETS = {'audiobook/timing_name_spellings.json', 'audiobook/timing_
 SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in ('html', 'css', 'js')}
 CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
 STUDIO_ASSETS = {f'audiobook/studio/{name}' for name in (
-    'index.html', 'studio.css', 'studio.js', 'icons.svg', 'sample.js', 'paper.svg', 'portraits.png',
+    'index.html', 'studio.css', 'studio.js', 'icons.svg', 'sample.js', 'paper.svg', 'portraits.png', 'bookplates.png',
     'source-serif-4-LICENSE.txt', 'source-sans-3-LICENSE.txt', 'source-serif-4-latin-wght-normal.woff2',
     'source-serif-4-latin-wght-italic.woff2', 'source-sans-3-latin-wght-normal.woff2')}
 STUDIO_MEDIA = {f'audiobook/studio/{name}' for name in (

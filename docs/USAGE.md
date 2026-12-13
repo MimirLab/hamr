@@ -6,14 +6,19 @@
 
 After [installing hamr](../README.md#install-on-linux), run `hamr studio`. Leave the terminal open. Use `hamr studio --no-browser` to print the private address without opening a tab. The address works only on this computer and changes each time you launch. Press Ctrl+C in the terminal to close the studio after work finishes.
 
-Try **The Lantern at the Ford** on the bookshelf. The sample cast is an illustration of artistic direction. Both recordings use Nigel Thornberry for the same short excerpt. No models are needed for those recordings, the built-in voice introductions or an initial reading plan.
+On the bookshelf, open **The Lantern at the Ford** by selecting the title. Choose a line in **Overview**, then switch between **Expressive** and **Plain reading** to hear the same moment two ways. Both recordings use Nigel Thornberry. **Meet the cast** shows imagined character directions for the story. You can try the sample, hear voice introductions and preview a reading plan without installing speech models.
+
+Use the stars in **Voices** to build a **Shortlist**. You can compare the introductions and find the starred voices at the top of both narrator and casting menus. The shortlist and unsaved draft stay in the open tab until you reload or close it.
 
 1. Choose **New book**. Drop in a single EPUB, PDF, DOCX, ODT, RTF, FB2, HTML, Markdown or text file up to 256 MB, or paste a story and give it a title. Use [the command line](INTAKE.md) for larger books, folders and multi-file projects.
-2. Pick a narrator and listen. **Browse voices** lets you try other narrators while keeping the draft in this tab. Cancel, reloading the page or closing the tab clears an unsaved draft. For one voice throughout, choose **One narrator**. For a speaking cast, choose **Full Cast**. Manual casting starts with the narrator reading every part. **System** offers optional local analysis for designing original voices.
+2. Pick a narrator and listen. **Browse voices** lets you try other narrators while keeping the draft in this tab. Choose **Resume draft** to pick it up again or **Cancel** to discard it. For one voice throughout, choose **One narrator**. For a speaking cast, choose **Full Cast**. Manual casting starts with the narrator reading every part. With local analysis configured, you can also choose **Design original voices**. **System** offers optional local analysis for designing original voices.
 3. **Preview reading plan** gives an initial estimate and highlights source issues. **Add to queue** saves the original and reading plan. Enhanced analysis can revise the initial cast at this step. A separately running queue worker can pick up the book.
 4. On **Cast**, choose a role, read its source passage and listen to its saved voice if available. **Edit casting** lets you audition a replacement voice and preview affected passages before you apply a change. A brief records direction. Changing a brief alone does not replace the voice. The full editor lets you correct speakers, review references and request a recast.
 5. Choose **Create audiobook** in **Overview** to record and check the book. Follow **System** for first-time speech setup. Downloads and recording require explicit confirmation. Open **Jobs** to see the last saved checkpoint. After an interruption, open the book and choose **Resume recording**.
-6. **Review** links to the detailed listening tools. Use **Editions** to save the finished M4B or play it in a browser that supports AAC in MP4. The companion and source stay in the displayed edition folder.
+6. Pick a chapter in **Overview** to go to its first passage in **Performance**. **Play through this page** plays the available takes in order from the one you select. It stops at the end of the visible results page.
+7. **Review** links to the detailed listening tools. Use **Editions** to save the finished M4B or play it in a browser that supports AAC in MP4. The companion and source stay in the displayed edition folder.
+
+When you have several books, switch between **List** and **Covers** or search by title, voice or status. Studio uses the original EPUB cover when available. Decorative bindings for other books appear only in Studio.
 
 Studio uses the same state directory as the command line. Use `hamr --home DIRECTORY studio` to choose another library. The Series screen browses registered volumes. Use [series commands](CAST.md#build-a-series-dossier) to register books and link characters.
 
