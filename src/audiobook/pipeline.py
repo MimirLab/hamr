@@ -709,7 +709,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                     for unit,row in zip(j['plan']['utterances'],report['rows'],strict=True):
                         if row['flags']:
                             candidates.append(row)
-                        elif (row.get('diagnostic_reasons') and not row.get('word_boundary_only')
+                        elif (row.get('diagnostic_reasons') and not row.get('alert_readbacks')
+                              and not row.get('word_boundary_only')
                               and not row.get('cast_name_dispute')
                               and (narration_retake.short_text(unit)
                                    or jobs.counted_beat_retake(j,unit) or jobs.copula_retake(j,unit)

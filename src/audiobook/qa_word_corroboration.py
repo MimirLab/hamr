@@ -77,8 +77,8 @@ def check_notation_confirmations(store,job,targets,roles,primary,python,model,*,
     return identity
 
 
-def check_meaning(store,job,passages,roles,primary,python,secondary,*,saved=(),recheck=False):
-    """Require two exact full readbacks for a primary meaning disagreement."""
+def check_meaning(store,job,passages,roles,primary,python,secondary,*,saved=(),recheck=False,advisory=False):
+    """Escalate only surviving alerts. Meaning changes need two exact readbacks."""
     from . import qa, qa_cache
     from .checks_setup import configured
     from .full_cast import effective_voice
@@ -86,9 +86,13 @@ def check_meaning(store,job,passages,roles,primary,python,secondary,*,saved=(),r
 
     eligible = qa.MEANING_REVIEWS | {qa.WORD_ERROR_REVIEW,qa.RESIDUAL_WORD_REVIEW}
     required = qa.retaken_boundary_checks(job)
+    if advisory:
+        eligible |= {qa.OPENING_REVIEW,qa.TAIL_REVIEW,qa.CLAUSE_REVIEW}
     targets = [(unit,row) for unit,row in passages
-               if set(row['flags']) & qa.MEANING_REVIEWS and set(row['flags']) <= eligible
+               if row['flags'] and set(row['flags']) <= eligible
+               and (advisory or set(row['flags']) & qa.MEANING_REVIEWS)
                and not (row['observation_warnings'] or row.get('expected_intentional_event')
+                        or row.get('listening_findings') or row.get('cast_name_dispute')
                         or row.get('roman_rank_observation') or qa.boundary_confirmation(job,unit,required))]
     if not targets:
         return []
@@ -111,31 +115,48 @@ def check_meaning(store,job,passages,roles,primary,python,secondary,*,saved=(),r
             fingerprint = qa_cache.model_fingerprint(recipe[2])
             if fingerprint and fingerprint!=primary_fingerprint:
                 independent.setdefault(fingerprint,recipe)
-    if len(independent)<2:
-        return []
+    # Reuse any exact readback produced by automatic repair for structural
+    # disagreements. Only meaning checks can request new recognition.
+    def needed(row):
+        if set(row['flags']) & qa.MEANING_REVIEWS or row.get('speech_risk')=='meaning':
+            return 2
+        return 1
 
-    readbacks = []
+    targets = [(unit,row) for unit,row in targets if needed(row)<=len(independent)]
+    if not targets:
+        return []
     for executable,model,identity in independent.values():
+        if not targets:
+            break
         _, observed = qa_cache.observe_subset(
             store,job,targets,executable,model,{primary_fingerprint},
-            label='Speech QA meaning readbacks',saved=identity,recheck=recheck,stage='meaning_readbacks')
-        readbacks.append((identity,observed))
-    for unit,row in targets:
-        witnesses = []
-        for identity,observed in readbacks:
+            label='Speech QA alert readbacks',saved=identity,recheck=recheck,stage='meaning_readbacks',
+            cache_only={unit['id'] for unit,row in targets if needed(row)==1})
+        remaining = []
+        for unit,row in targets:
             if (raw := observed.get(unit['id'])) is None:
                 continue
             witness = qa_cache.reading(unit,row,raw,roles,identity)
-            if witness['matches_reading'] and not critical(
+            # Persist only the verifier output, never an enclosing review row.
+            observation = {k:raw[k] for k in ('text','segments','seconds','timing_kind') if k in raw}
+            witnesses = row.setdefault('alert_readbacks',[])
+            witnesses.append({**witness,'observation':observation})
+            if not witness['matches_reading'] or critical(
                     unit['text'],witness['text'],unit.get('protected_counts'),
                     (effective_voice(job,unit) or {}).get('transcript')):
-                witnesses.append({**witness,'observation':raw})
-        if len(witnesses)>=2:
-            row['meaning_readback_resolution'] = {
-                'original_flags':row['flags'],'original_comparison_text':row['comparison_text'],
-                'readbacks':witnesses[:2],
-            }
-    return [identity for identity,_ in readbacks]
+                continue
+            if len(witnesses)<needed(row):
+                remaining.append((unit,row))
+            elif advisory:
+                row['diagnostic_reasons'] = row['flags']
+                row['flags'] = []
+            else:
+                row['meaning_readback_resolution'] = {
+                    'original_flags':row['flags'],'original_comparison_text':row['comparison_text'],
+                    'readbacks':row.pop('alert_readbacks'),
+                }
+        targets = remaining
+    return [identity for _,_,identity in independent.values()]
 
 
 def check_internal_gaps(store, job, passages, roles, primary, python, model, *, saved=None, recheck=False):
@@ -174,7 +195,9 @@ def check_internal_gaps(store, job, passages, roles, primary, python, model, *, 
         matches = [step[1:3] for step in alignment if step[0]=='equal']
         gaps = ranges[unit['id']]
         for start, end in gaps:
-            left, right = start-qa.INTERNAL_GAP_ANCHOR, end+qa.INTERNAL_GAP_ANCHOR
+            # A bracketed label can start after just two words. At a clip
+            # boundary require the entire available context, never a negative slice.
+            left, right = max(0,start-qa.INTERNAL_GAP_ANCHOR), min(len(reference),end+qa.INTERNAL_GAP_ANCHOR)
             phrase = reference[left:right]
             if (spans(reference, phrase)!=[left] or len(spans(heard, phrase))!=1
                     or not any(first<=left and right<=last for first,last in matches)):

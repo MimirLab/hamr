@@ -84,6 +84,9 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
 
     cases = [
         ('Number twenty six, The River (II)','Number 26, The River two','Number 26, The River three'),
+        ('Number twenty six, The River (II)','Number 26, The River the second.','Number 26, The River the third.'),
+        ('Clear Water I [Epic] Damage doubles.', 'Clear Water 1 epic damage doubles.',
+         'Clear Water 2 epic damage doubles.'),
         ('17. At the Gate (III) They waited.','17. At the Gate 3, they waited.','17. At the Gate 2, they waited.'),
         ('Keen Aim I (Active) [Common] Range improves.','Keen Aim 1 active common range improves.',
          'Keen Aim 01 active common range improves.'),
@@ -105,6 +108,10 @@ def test_roman_part_transcriptions_keep_the_value_and_each_neighbor():
         'Iron Shield one, tier rare.')
     assert c(compare('Iron Shield II Tier: Rare', 'Iron Shield two tier common'))!=(
         c('Iron Shield II Tier: Rare'))
+    assert compare('The Room (II)','The Room the second')=='The Room the second'
+    for heard in ('Number 26, The Stream the second.', 'Number 26, The River a second.',
+                  'Number 26, The River the second time.'):
+        assert compare('Number twenty six, The River (II)',heard)==heard
     assert compare('The Room (I) was empty.','The Room one was empty.')=='The Room one was empty.'
     assert compare('At this stage I promise to wait.','At this stage one promise to wait.') == (
         'At this stage one promise to wait.')

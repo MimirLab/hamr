@@ -79,6 +79,119 @@ def test_default_alerts_only_for_substantial_risks_and_recheck_without_inference
     verify(check(store,jid,None,None,recheck=True))
 
 
+def test_advisory_alerts_check_the_disputed_site_and_preserve_label_samples(case,monkeypatch):
+    from audiobook.speech_review import snapshot
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    pairs = [
+        ('By noon it kind of settled down.', 'By noon kinda settled down.'),
+        ('It hit the white wall and bounced back.', 'It hit the wall and bounced back.'),
+        ('Level fifty. Healing Wind III restores twenty percent.', 'Level 50. Healing Wind 3 restores 20%.'),
+        ('Level fifty. Healing Wind III restores twenty percent.', 'Level 50. Healing Wind 2 restores 20%.'),
+        ('Level fifty. Healing Wind III restores twenty percent.', 'Level 50. Healing Wind 3 restores 10%.'),
+        ('On day four he waited in the pale light.', 'On day 4 he waited in the.'),
+        ('On day four he heard the sound of the sea.', 'On day 4 he heard the sound of the sea. Seven.'),
+        ('Keen Wind [Epic] protects everyone around you.', 'Keen Wind protects everyone around you.'),
+        ('Red Tide [Epic] protects everyone around you.', 'Red Tide protects everyone around you.'),
+        ('The keeper turned toward the far end of the valley.', 'The keeper turned toward the valley.'),
+        ('She spoke and raised her hand.', 'She spoke and turned aside and raised her hand.'),
+        ('He looked up. The lights failed.', 'He looked up. Lightning.'),
+        ('He looked up. The lights failed. She fled.', 'He looked up. Lightning. She fled.'),
+        ('Healing Wind III restores health.', 'Healing Wind 2 restores health.'),
+    ]
+    template = job['plan']['utterances'][0]
+    units = job['plan']['utterances'] = [{**template, 'id':f'u{i:05d}', 'text':text, 'seed':100+i}
+                                         for i,(text,_) in enumerate(pairs,1)]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    clips()
+    for unit,(_,heard) in zip(units,pairs,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),primary,
+                                {'text':heard,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(cache,'recognize',lambda *a,**k:pytest.fail('Unexpected inference'))
+    result = check(store,jid,None,None,require_review=True)
+    rows = loadjson(Path(result['report']))['rows']
+    assert [n for n,row in enumerate(rows) if not row['flags']]==[0,1,2]
+    assert all(row['diagnostic_reasons'] for row in rows[:3])
+    data = snapshot(store,store.get(jid))
+    assert data['word_groups']==[]
+    assert data['workload']['items']==data['count']-1
+    assert data['workload']['patterns']==[{'label':'Missing label · epic','count':2,'first':units[7]['id']}]
+    assert not store.get(jid).get('audio_acceptances')
+    assert check(store,jid,None,None,recheck=True,all_differences=True)['flagged_passages']==len(pairs)
+
+
+def test_alert_readbacks_use_only_exact_takes_and_stop_at_first_disagreement(case,monkeypatch):
+    from audiobook import checks_setup
+    from audiobook.qa import flag
+    from audiobook.speech_review import snapshot
+    store,jid,primary,_,_,clips = case
+    job = store.get(jid)
+    pairs = [
+        ('She watched the pale light flicker.', 'She watched the flicker.'),
+        ('They took fifty steps.', 'They took fifteen steps.'),
+        ('The birds did not return.', 'The birds did return.'),
+        ('The keeper walked into the woods as night fell.', 'The keeper walked into the woods.'),
+        ('His wool coat kept him warm.', 'His wooll coat kept him warm.'),
+    ]
+    template = job['plan']['utterances'][0]
+    units = job['plan']['utterances'] = [{**template, 'id':f'u{i:05d}', 'text':text}
+                                         for i,(text,_) in enumerate(pairs,1)]
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    clips()
+    for unit,(_,heard) in zip(units,pairs,strict=True):
+        clip = clip_key(unit,job)
+        cache.write_observation(store,clip,valid_clip(store,clip),primary,
+                                {'text':heard,'segments':[],'seconds':3,'timing_kind':'unavailable'})
+    monkeypatch.setattr(checks_setup,'configured',lambda _: {'python':'/local-python','model':'third'})
+    monkeypatch.setattr(cache,'observer_identity',lambda python,model,worker:
+                        primary if model=='first' else {'model_files':{'model.bin':model}})
+    clip = clip_key(units[0],job)
+    cache.write_observation(store,clip,valid_clip(store,clip),{'model_files':{'model.bin':'second'}},
+                            {'text':pairs[0][0],'seconds':3,'segments':[],'timing_kind':'unavailable'})
+    requested = []
+    def recognize(python,model,clips):
+        ids = [clip['utterance'] for clip in clips]
+        requested.append((model,ids))
+        # The third checker contradicts the second on the number. Both
+        # recover the missing negation. No extra model runs for the cutoff.
+        return [{'text':pairs[i][int(model=='third' and i==1)],
+                 'segments':[],'seconds':3,'timing_kind':'unavailable'}
+                for i,u in enumerate(units) if u['id'] in ids]
+    monkeypatch.setattr(cache,'recognize',recognize)
+    report = loadjson(Path(check(store,jid,'python','first',require_review=True,second_model='second')['report']))
+    assert requested==[('second',[u['id'] for u in units[1:3]]),('third',[u['id'] for u in units[1:3]])]
+    assert [bool(row['flags']) for row in report['rows']]==[False,True,False,True,False]
+    for i in (0,2):
+        row = report['rows'][i]
+        assert row['text']==pairs[i][1] and row['word_errors'] and row['diagnostic_reasons']
+        assert row['residual_word_edits'] and len(row['alert_readbacks'])==(1 if i==0 else 2)
+    data = snapshot(store,store.get(jid))
+    assert {r['second_transcript'] for g in data['groups'] for r in g['passages']}=={pairs[1][1],None}
+    monkeypatch.setattr(cache,'recognize',lambda *a,**k:pytest.fail('Unexpected inference'))
+    monkeypatch.setattr(cache,'observer_identity',lambda *a,**k:pytest.fail('Unexpected probe'))
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==2
+    flag(store,jid,units[0]['id'],'I heard missing speech.')
+    assert check(store,jid,None,None,recheck=True)['flagged_passages']==3
+    assert not store.get(jid).get('audio_acceptances')
+    # Changing the PCM invalidates both positive readbacks, even at the
+    # same clip key. Supply only the primary observation for the new take.
+    unit = units[2]
+    clip = clip_key(unit,job)
+    folder = store.root/'clips'/clip
+    data = (np.sin(np.arange(RATE*3)*2*np.pi*330/RATE)*10000).astype('<i2').tobytes()
+    _,receipt = validate_pcm(data)
+    receipt['key'] = clip
+    atomic(folder/'audio.pcm',data)
+    writejson(folder/'receipt.json',receipt)
+    cache.write_observation(store,clip,receipt,primary,{'text':pairs[2][1],'segments':[],
+                                                        'seconds':3,'timing_kind':'unavailable'})
+    changed = loadjson(Path(check(store,jid,None,None,recheck=True)['report']))['rows'][2]
+    assert changed['flags'] and 'alert_readbacks' not in changed
+
+
 def qa(case,**kwargs):
     s,jid,*_=case
     return check(s,jid,Path('/not-executed'),Path('/not-executed-model'),all_clips=True,all_differences=True,**kwargs)
@@ -1002,6 +1115,7 @@ def test_independent_word_site_checks_preserve_both_transcripts_and_recheck(
 
 @pytest.mark.parametrize(('case_kind','secondary_change','end','verdict'), [
     ('complete',None,2.8,'clear'),
+    ('short_left_anchor',None,2.8,'clear'),
     ('elsewhere',('before dawn','before lunch'),2.8,'word_review'),
     ('shared_gap',('past several tall cedars ',''),2.8,'gap_review'),
     ('unproven_anchor',('the old square','the narrow square'),2.8,'gap_review'),
@@ -1020,9 +1134,11 @@ def test_internal_gap_check_reuses_the_exact_recording(case, monkeypatch, case_k
     unit['text'] = ('Careful crews guided carts '+phrase+' the gates before dawn that morning.')
     if case_kind=='duplicate_anchor':
         unit['text'] += ' Later they went '+phrase+' the road.'
+    if case_kind=='short_left_anchor':
+        unit['text'] = 'Winter Mist [Epic] shields the entire party from harm.'
     store.save(job)
     clips()
-    initial = unit['text'].replace('past several tall cedars ','',1)
+    initial = unit['text'].replace('[Epic] ' if case_kind=='short_left_anchor' else 'past several tall cedars ','',1)
     readback = unit['text'].replace(*secondary_change,1) if secondary_change else unit['text']
     secondary = {'model_files':{'model.bin':'independent gap checker'}}
     take = clip_key(unit,job)
@@ -1042,7 +1158,7 @@ def test_internal_gap_check_reuses_the_exact_recording(case, monkeypatch, case_k
     else:
         evidence = row['internal_gap_resolution']
         assert evidence['original_comparison_text']==initial
-        assert evidence['recovered_source_ranges']==[[8,12]]
+        assert evidence['recovered_source_ranges']==([[2,3]] if case_kind=='short_left_anchor' else [[8,12]])
         assert evidence['observation']['text']==readback and evidence['observer_sha256']==key(secondary)
         assert row['comparison_text']==readback and row['word_errors']==(verdict=='word_review')
         if verdict=='clear':

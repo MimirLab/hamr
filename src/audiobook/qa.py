@@ -242,14 +242,21 @@ def structural_risk(row):
     """Look for a lost phrase, repetition or reversal at an aligned edit."""
     if row.get('word_boundary_only') or row.get('observation_warnings'):
         return None
+    from .boundaries import sentence_parts
     reference = comparison_tokens(row['expected'])
     for edit in row.get('residual_word_edits', ()):
         planned, heard = edit['expected'], edit['observed']
         left, right = edit['expected_token_range']
-        if (len(planned) >= 3 and len(heard) <= 1
-                or not heard and (len(planned) >= 2 or not row['comparison_text'].strip())):
+        # An interior three-to-one substitution can be a contraction or
+        # a joined name. Require a larger loss there than for a true gap.
+        if not heard and (len(planned) >= 2 or not row['comparison_text'].strip()):
             return 'omission'
-        if len(heard) >= 3 and len(planned) <= 1:
+        if len(heard) == 1 and len(planned) >= 3:
+            if len(planned) > 3 or right == len(reference):
+                return 'omission'
+            if any(comparison_tokens(s)==planned for s in sentence_parts(row['expected'])):
+                return 'omission'
+        if len(planned) <= 1 and len(heard) - len(planned) >= 3:
             return 'extra_audio'
         if not planned and heard:
             if (heard == reference[right:right+len(heard)]
@@ -262,6 +269,36 @@ def structural_risk(row):
                 return 'meaning'
 
 
+def disputed_value(row):
+    """An unrelated number elsewhere in a passage cannot validate an ASR guess."""
+    from .spoken_forms import roman
+
+    has_numbers = bool(row.get('comparison_quantities_expected'))
+    edits = row.get('residual_word_edits')
+    if not edits:
+        return has_numbers
+    for edit in edits:
+        planned = edit['expected']
+        if quantities(planned):
+            return True
+        values = quantities(edit['observed'])
+        if not values:
+            continue
+        # Keep added numbers and wrong rank values. A decimal spelling
+        # of the same rank is a diagnostic, with the literal edit intact.
+        ranks = [str(rank) for word in planned if (rank := roman(word.upper()))]
+        embedded = re.findall(r'\d+', ' '.join(planned))
+        if has_numbers and (not planned or embedded and embedded != values):
+            return True
+        if ranks and ranks != [value.removeprefix('ordinal:') for value in values]:
+            # Standalone I can be a pronoun. A printed multi-letter Roman
+            # numeral disputed by a single value is stronger evidence.
+            if has_numbers or (len(planned)==len(values)==1 and len(planned[0])>1
+                               and re.search(r'\b'+re.escape(planned[0].upper())+r'\b',row['expected'])):
+                return True
+    return False
+
+
 def classify_alert(row):
     """Keep weak evidence in the report without turning it into a listening task."""
     if row.get('listening_findings') or row.get('cast_name_dispute', {}).get('different_cast_name'):
@@ -269,7 +306,7 @@ def classify_alert(row):
     flags = set(row['flags'])
     # A number inferred by the decoder from ordinary words is weak evidence
     # by itself. Keep changes to planned values and independent unit checks.
-    if not row.get('comparison_quantities_expected'):
+    if QUANTITY_REVIEW in flags and not disputed_value(row):
         flags.discard(QUANTITY_REVIEW)
     if flags - {WORD_ERROR_REVIEW, RESIDUAL_WORD_REVIEW, TAIL_REVIEW, OPENING_REVIEW}:
         return
@@ -739,14 +776,6 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                                python,second_model,saved=saved_gap_observer,recheck=recheck)
             errors += sum(row['word_errors']-row['internal_gap_resolution']['original_word_errors']
                           for row in rows if 'internal_gap_resolution' in row)
-            meaning_observers = check_meaning(
-                store,j,zip(utterances,rows,strict=True),roles,observer,python,second_model,
-                saved=(previous or {}).get('meaning_observers',()),recheck=recheck)
-            for row in rows:
-                if 'meaning_readback_resolution' in row:
-                    errors -= row['word_errors']
-                    row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
-                    row.pop('residual_word_edits',None)
         for unit,row in zip(utterances,rows,strict=True):
             if (j.get('word_edit_acceptances') and row['flags']
                     and set(row['flags'])<={RESIDUAL_WORD_REVIEW,WORD_ERROR_REVIEW}):
@@ -756,6 +785,17 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                     row['word_edit_listening_accepted'] = True
             if row['flags'] and not all_differences:
                 classify_alert(row)
+        if require_review:
+            saved = (previous or {}).get('meaning_observers',())
+            meaning_observers = check_meaning(
+                store,j,zip(utterances,rows,strict=True),roles,observer,python,second_model,
+                saved=saved or (saved_word_observer or saved_gap_observer,),recheck=recheck,
+                advisory=not all_differences)
+            for row in rows:
+                if 'meaning_readback_resolution' in row:
+                    errors -= row['word_errors']
+                    row.update(flags=[],word_errors=0,wer=0,comparison_text=row['expected'])
+                    row.pop('residual_word_edits',None)
         report={'schema_version':1,'job':jid,'revision':j['revision'],'plan_sha256':j['plan']['plan_sha256'],'asr_model_files':observer['model_files'],'observer':observer,'observation_checkpoints':checkpoint,'comparison_policy':POLICY,'device':'cpu','compute_type':'int8','prompt':None,'clips_checked':len(rows),'reference_words':words,'word_errors':errors,'wer':errors/max(1,words),'raw_reference_words':raw_words,'raw_word_errors':raw_errors,'raw_wer':raw_errors/max(1,raw_words),'flagged_passages':sum(bool(r['flags']) for r in rows),'disposition':'Speech alerts are advisory. The report retains ordinary differences. A matching transcript cannot resolve a listener finding.','rows':rows}
         if name_observer is not None:
             report['cast_name_observer'] = name_observer

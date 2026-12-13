@@ -138,8 +138,8 @@ def write_verification_progress(store, job, phase, *, supplemental=None):
 
 
 def observe_subset(store, job, targets, python, model, existing, *, label, saved=None, recheck=False,
-                   stage=None, worker=None):
-    """Observe selected current takes with a distinct checker and cache each complete batch."""
+                   stage=None, worker=None, cache_only=()):
+    """Observe selected takes. IDs in cache_only never request fresh recognition."""
     if not targets or (model is None and saved is None):
         return None, {}
     try:
@@ -162,6 +162,8 @@ def observe_subset(store, job, targets, python, model, existing, *, label, saved
         if k not in observations and k not in pending:
             if raw := read_observation(store, k, receipt, identity):
                 observations[k] = raw
+            elif unit['id'] in cache_only:
+                continue
             elif not recheck:
                 pending[k] = ({'utterance': unit['id'], 'path': str(store.root/'clips'/k/'audio.pcm')}, receipt, unit)
         requested[unit['id']] = k

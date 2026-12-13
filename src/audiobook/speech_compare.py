@@ -21,7 +21,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='advisory-speech-evidence-v148'
+POLICY='advisory-speech-evidence-v149'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -36,7 +36,7 @@ RANK_PART = re.compile(rf"\b(?i:tier|phase|stage)[ \t]+{ROMAN_PART}"
 RANK_LEAD = re.compile(r"(?<![\w'’\-])([^\W\d_]+)[ \t,–—]+(tier|phase|stage)[ \t]+$",re.I)
 ABILITY_PART = re.compile(rf"\b{ROMAN_PART}(?=[ \t]+\((?:Active|Passive)\)[ \t]+\[[A-Z][a-z]+\])")
 RARITY_PART = re.compile(rf"\b(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
-                         rf"(?=[ \t]+\({ABILITY_RARITY}\)(?:[.,;:!?]|[ \t]+[A-Z]|$))")
+                         rf"(?=[ \t]+(?:\({ABILITY_RARITY}\)|\[{ABILITY_RARITY}\])(?:[.,;:!?]|[ \t]+[A-Z]|$))")
 TITLE_TIER_PART = re.compile(
     rf"^[ \t]*(?:[A-Z][a-z]+[ \t]+){{2,5}}{ROMAN_PART}"
     rf"(?=[ \t]+Tier[ \t]*:[ \t]*{ABILITY_RARITY}\b)",re.M)
@@ -406,6 +406,14 @@ def roman_part_observation(expected,observed):
             observed = observed[:start]+cardinal_words+observed[end:]
     intended = {}
     heading = HEADING_PART.match(expected)
+    # Only the final part of a numbered heading can be rendered as
+    # "the second" etc. Preserve the title, chapter number and any extra words.
+    if heading and heading.end()==len(expected.rstrip()):
+        suffix = re.search(r'\bthe[ \t]+([a-z]+)[.!? \t]*\Z',observed,re.I)
+        if (suffix and (value:=roman(heading['roman'])) and value<=20
+                and ORDINALS.get(suffix[1].casefold())==value
+                and word_context(expected,*heading.span('roman'))==word_context(observed,*suffix.span())):
+            observed = observed[:suffix.start()]+heading['roman']+observed[suffix.end(1):]
     ranks = tuple(RANK_PART.finditer(expected))
     for match in (*((heading,) if heading else ()),*ranks,
                   *ABILITY_PART.finditer(expected),*RARITY_PART.finditer(expected),

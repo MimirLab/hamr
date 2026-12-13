@@ -149,7 +149,7 @@ def workload_summary(data):
 
 
 def snapshot(store, job):
-    from .qa import RESIDUAL_WORD_REVIEW, WORD_ERROR_REVIEW, planned_reviews, reading_identity, unaccepted_word_edits
+    from .qa import GAP_REVIEW, RESIDUAL_WORD_REVIEW, WORD_ERROR_REVIEW, planned_reviews, reading_identity, unaccepted_word_edits
     planned,unattached=planned_reviews(store,job)
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
@@ -280,6 +280,8 @@ def snapshot(store, job):
                   or row.get('replacement_ending_confirmation')
                   or row.get('internal_gap_resolution')
                   or row.get('roman_rank_readback') or row.get('brief_negation_readback') or {}).get('text')
+        if second is None and row.get('alert_readbacks'):
+            second = row['alert_readbacks'][-1]['text']
         if second is None:
             second = (row.get('challenger_observation') or {}).get('text')
         conflict = row.get('untimed_word_conflict')
@@ -290,6 +292,8 @@ def snapshot(store, job):
             if receipt and receipt['sha256']==pcm:
                 second = saved_transcript(store,clip,pcm,secondary)
         warnings = list(row.get('observation_warnings',[]))
+        if len(row.get('alert_readbacks',()))>1:
+            warnings.append('Another verifier recovered the intended words. The readings conflict.')
         if row.get('word_boundary_only'):
             warnings.append('Listen for a pause or change in stress at the word boundary. Spacing alone cannot settle it.')
         if conflict:
@@ -317,6 +321,13 @@ def snapshot(store, job):
             'flags': pending['flags'], 'warnings': warnings,
             'repair': repair,
         })
+        # Repeated loss of an identical bracketed label is a sampling
+        # pattern only. It never enters the bulk word-approval groups.
+        if (pending['flags']==[GAP_REVIEW] and len(edits)==1 and not edits[0]['observed']
+                and len(edits[0]['expected'])==1 and not warnings and not findings):
+            word = edits[0]['expected'][0]
+            if word.isalpha():
+                groups[reason][-1]['review_pattern'] = 'Missing label · ' + word
         if (reason in ('words','name','boundary') and not conflict and not row.get('observation_warnings')
                 and pending['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])
                 and not name.get('different_cast_name')
