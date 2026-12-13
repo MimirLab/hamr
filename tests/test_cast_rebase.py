@@ -194,6 +194,7 @@ def test_retaking_one_repeated_dialogue_chunk_keeps_the_other_requests(tmp_path,
         assert part['block'] == block and compiled[part['start']:part['end']] == u['text']
     if legacy:
         for u in units:
+            u.pop('source_parts',None)
             u['cast'].pop('reading_parts')
             if 'performance_candidate' in u:
                 for field in ('performance_candidate','performance'):
@@ -223,3 +224,25 @@ def test_retaking_one_repeated_dialogue_chunk_keeps_the_other_requests(tmp_path,
     reimported = store.get(job['id'])
     assert [jobs.clip_key(u,reimported) for u in reimported['plan']['utterances']] == after
     assert all(p['block'].endswith('-new-import') for u in reimported['plan']['utterances'] for p in u['cast']['reading_parts'])
+
+
+@pytest.mark.parametrize('cast',[True,False])
+def test_rule_upgrade_keeps_existing_seed_on_the_same_unchanged_source(tmp_path,cast):
+    from audiobook import planner
+
+    store = setup_store(tmp_path)
+    source = tmp_path/'edition.txt'
+    source.write_text('“All done,” said Mira. “All done,” said Dawn.' if cast else 'The old mill.')
+    policy = {'full_cast':{}} if cast else {}
+    job = store.get(jobs.create(store,source,voice='cast:james-burke',policy=policy)['job'])
+    job['plan'] = planner.plan(jobs.document(job),policy,rule_revision='faithful-585')
+    old = job['plan']['utterances'][2 if cast else 0]
+    assert 'source_parts' not in old
+    old['seed'] = 44
+    job['retakes'] = {jobs.take_selection(old):44}
+    store.save(job)
+    jobs.repair(store,job['id'],upgrade_rules=True)
+    updated = store.get(job['id'])
+    retained, = [u for u in updated['plan']['utterances'] if u.get('seed')==44]
+    assert retained['id']==old['id'] and retained['source_parts']
+    assert jobs.take_selection(retained) in updated['retakes']

@@ -1599,6 +1599,17 @@ def test_review_rechecks_the_exact_replacement_boundary_with_two_observers(case,
         assert snapshot(store,store.get(jid))['groups'][0]['passages'][0]['second_transcript']==observed
     assert not store.get(jid).get('audio_acceptances')
 
+    diagnostic = qa(case)
+    assert Path(diagnostic['report']).name=='qa-diagnostic-r1.json'
+    assert loadjson(store.path(job)/'qa-r1.json')==report
+    if other_result!='unavailable':
+        assert report['replacement_observer']==secondary
+        # A pre-upgrade report can contain only the kind-specific field.
+        if edge=='ending':
+            legacy = dict(report)
+            legacy['replacement_ending_observer'] = legacy.pop('replacement_observer')
+            writejson(store.path(job)/'qa-r1.json',legacy)
+
     def unavailable(*args,**kwargs):
         pytest.fail('Rechecking a retake must reuse the exact saved observations')
     monkeypatch.setattr(cache,'observer_identity',unavailable)
@@ -1751,3 +1762,142 @@ def test_multi_edit_groups_clear_only_reviewed_sites_and_keep_missing_clauses(ca
     pcm=current['word_edit_acceptances'][0]['pcm_sha256']
     assert not decisions.unaccepted_word_edits(current,u,pcm,accepted)
     assert decisions.unaccepted_word_edits(current,{**u,'seed':u.get('seed',42)+1},pcm,accepted)==accepted
+
+
+def book_case(case, text, *, cast=True):
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    store,jid,*_,clips = case
+    job = store.get(jid)
+    doc = Document('Review','text','edition',[Block('line',text,{})])
+    job['document'] = doc.json()
+    job['plan'] = plan(doc,{'full_cast':True} if cast else {})
+    if cast:
+        job['voice'].update(reference_sha256='f'*64,transcript='Control reference.')
+        job['cast_voices'] = {r['id']:job['voice'] for r in job['plan']['full_cast']['roles']}
+    store.save(job)
+    clips()
+    return store,jid,job
+
+
+def test_reused_take_does_not_accept_another_speakers_script_in_the_same_block(case):
+    from audiobook.qa import flag
+
+    store,jid,job = book_case(case,'“Yes,” said Alice. “Yes,” said Bob.')
+    alice,_,bob,_ = job['plan']['utterances']
+    assert clip_key(alice,job)==clip_key(bob,job)
+    qa(case,require_review=True)
+    flag(store,jid,alice['id'],'Review the first line.',kind='planned_reading')
+    flag(store,jid,bob['id'],'Check delivery.')
+    accept(store,jid,bob['id'],'The second reading sounds right.')
+    for replay in (False, True):
+        if replay:
+            qa(case,recheck=True)
+        current = store.get(jid)
+        assert [r['utterance'] for r in current['audio_review']]==[alice['id']]
+        assert [r['status'] for r in current['listening_findings']]==['open','accepted']
+        assert not current['audio_gate_approved_plan']
+
+
+def test_split_script_finding_survives_partial_review_replay_and_undo(case):
+    from audiobook.qa import flag
+    from audiobook.planner import plan
+    from audiobook.jobs import document, take_selection
+
+    store,jid,job = book_case(case,'The DOJ called. “'+('Stay back. '*180)+'” whispered Bob.')
+    old = job['plan']['utterances'][2]
+    qa(case,require_review=True)
+    flag(store,jid,old['id'],'Check this whole passage.',kind='planned_reading')
+    for moved in (True,False):
+        current = store.get(jid)
+        current['revision'] += 1
+        current['plan'] = plan(document(current),{'full_cast':True},
+                               {'DOJ':'Department of Justice'} if moved else {})
+        store.save(current)
+        case[-1]()
+        qa(case,require_review=True)
+        current = store.get(jid)
+        # The old request contains sentences 59..118. Count spoken sentences
+        # independently of the source positions saved by the planner.
+        expected = []
+        count = 0
+        for unit in current['plan']['utterances']:
+            end = count+unit['text'].count('Stay back.')
+            if count<118 and end>58:
+                expected.append(unit)
+            count = end
+        assert len(expected)==(2 if moved else 1)
+        assert [r['utterance'] for r in current['audio_review']]==[u['id'] for u in expected]
+        assert all((take_selection(u)!=take_selection(old))==moved for u in expected)
+        if moved:
+            first,last = expected
+            accept(store,jid,first['id'],'First part reviewed.')
+            qa(case,recheck=True)
+            assert [r['utterance'] for r in store.get(jid)['audio_review']]==[last['id']]
+        assert store.get(jid)['listening_findings'][0]['status']=='open'
+
+
+def test_studio_resolves_verified_takes_even_after_positions_are_reset(case):
+    from audiobook.jobs import summary
+    from audiobook.studio_server import reading
+
+    store,jid,*_ = case
+    repair(store,jid,metadata={'title':'New title'})
+    current = store.get(jid)
+    view = reading(store,current)
+    assert view['title']==summary(store,current)['title']=='New title'
+    assert all(row['audio'] for row in view['lines'])
+    repair(store,jid,retake=view['lines'][0]['id'])
+    after = reading(store,store.get(jid))
+    assert [line['id'] for line in after['lines'] if not line['audio']]==[view['lines'][0]['id']]
+
+
+@pytest.mark.parametrize('heard', ['2 + 3 = 6','2 + 3 equals 6','two plus three equals six',
+                                  'two three equals six','2 × 3 equals 6','2 - 3 equals 6',
+                                  '3 + 2 = 6','2 + 3 = 5'])
+def test_required_check_preserves_authored_operands_and_operator(case,heard):
+    store,jid,job = book_case(case,'2 + 3 = 6',cast=False)
+    unit, = job['plan']['utterances']
+    clip = clip_key(unit,job)
+    cache.write_observation(store,clip,valid_clip(store,clip),case[2],
+                            {'text':heard,'timing_kind':'unavailable','segments':[],'seconds':1})
+    result = qa(case,require_review=True)
+    row, = loadjson(Path(result['report']))['rows']
+    assert row['text']==heard
+    assert bool(row['flags'])==(heard not in ('2 + 3 = 6','2 + 3 equals 6','two plus three equals six'))
+
+
+def test_unattached_script_finding_survives_when_there_are_no_flagged_clips(case):
+    from audiobook.qa import flag
+    from audiobook.speech_review import snapshot,markdown
+
+    store,jid,job = book_case(case,'“Wait,” said Ada. “Later,” said Bob.')
+    qa(case,require_review=True)
+    first,*others = job['plan']['utterances']
+    flag(store,jid,first['id'],'Keep the first line in review.',kind='planned_reading')
+    job = store.get(jid)
+    job['plan']['utterances'] = others
+    job['plan']['plan_sha256'] = key(job['plan'])
+    store.save(job)
+    result = qa(case,recheck=True)
+    assert result['status']=='needs_review' and result['flagged_passages']==0
+    current = store.get(jid)
+    assert not current['audio_gate_approved_plan']
+    assert current['listening_findings'][0]['status']=='open'
+    assert 'Keep the first line in review.' in markdown(snapshot(store,current))
+
+
+def test_legacy_secondary_identity_requires_an_unambiguous_witness():
+    from audiobook.qa import replacement_observer
+
+    secondary = {'model_files':{'model.bin':'checker'}}
+    other = {'model_files':{'model.bin':'other'}}
+    row = {'replacement_copula_confirmation':{'observer_sha256':key(secondary)}}
+    report = {'rows':[row],'word_site_observer':secondary,'replacement_ending_observer':other}
+    assert replacement_observer(report)==secondary
+    del report['word_site_observer']
+    assert replacement_observer(report) is None
+    report['rows'] = []
+    report['replacement_interface_rarity_observer'] = secondary
+    assert replacement_observer(report) is None

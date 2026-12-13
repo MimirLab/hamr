@@ -256,8 +256,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             flagged = {row['utterance'] for row in rows} if final else set()
             source=j['document']['source_sha256']
             open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
-            listening={r['clip_key'] for r in open_findings}
-            planned_readings={r['reading_sha256'] for r in open_findings if 'reading_sha256' in r}
+            listening={r['clip_key'] for r in open_findings if not r.get('reading_sha256')}
+            planned_readings,_=qa.planned_reviews(store,j)
             accepted={(r['clip_key'],r.get('pcm_sha256')) for r in j.get('audio_acceptances',[])
                       if r['source_sha256']==source}
             for row in rows:
@@ -265,7 +265,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 clip=jobs.clip_key(u,j)
                 directed = u.get('performance')
                 if (passage_audition.selected(j,u) or clip in listening or (clip,row['pcm_sha256']) in accepted
-                        or planned_readings and qa.reading_identity(j,u) in planned_readings):continue
+                        or u['id'] in planned_readings):continue
                 if directed and (directed.get('event') or u.get('reaction') or u.get('fragment_echo')
                                  or directed['synthesis']!=u['text']):
                     continue
@@ -701,6 +701,8 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 progress('required_QA')
                 wait_writer(lambda:qa.check(store,jid,python,model,all_clips=True,require_review=True,
                                             second_model=second_model));j=current()
+                if j.get('unmapped_readings'):
+                    return finish_without_publication()
                 if not j.get('audio_review'):
                     if engine_session is not None:
                         engine_session.release()

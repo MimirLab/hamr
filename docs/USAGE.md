@@ -601,6 +601,8 @@ The first command shows grouped counts and retrieves the playback and export com
 
 If the plan is right and the audio is faulty, use the displayed retake command. If the intended reading is wrong, report a planned reading problem and check the source block with `hamr show JOB --content`. Apply a verified reading with `hamr repair JOB --block BLOCK --text-file corrected.txt` or use a scoped pronunciation correction with `hamr repair JOB --pronounce 'SOURCE=SPOKEN'`. The changed passage gets new audio when you resume. Check the replacement recording before clearing it.
 
+When a line repeats, select the passage ID for the occurrence you heard. New plans track its printed words through changes to earlier lines. A retake follows the same source slice, speaker and performance. If that slice splits across new requests, Hamr keeps the original selection and leaves the new requests unseeded. An open script complaint follows every affected piece. Checking one piece leaves the others pending. If Hamr cannot locate the original words with confidence, the review report lists the unresolved finding and publication stays on hold.
+
 Run `hamr repair JOB --pronounce 'SOURCE='` to remove an override and restore the printed reading. On resume, Hamr reuses any saved take that still matches that reading.
 
 The speech check can match a known pronunciation to the name printed at that position, or match a standard spelling to supported phonetic spellings inside a line of dialogue. The narrator reads the original planned text, and the report keeps the verifier’s raw wording alongside the comparison.
@@ -616,6 +618,8 @@ In a Game Interface status panel, the checker can match a joined transcription o
 During independent speech checks, `hamr status JOB` shows the last saved stage and how many takes that stage has checked. The JSON output also retains the primary observation counts. The saved checkpoint can be inspected after an interruption.
 
 Speech QA can also match a recognizer's split spelling to a joined word in a navigation-confirmed EPUB chapter title or linked contents entry. Every other word has to agree. If the book also prints the divided spelling, the surrounding name must identify a different phrase. The report retains the original transcript and the chapter title used as evidence.
+
+To apply the new planning rules to a saved book, run `hamr repair JOB --upgrade-rules` followed by `hamr resume JOB`. Hamr reuses compatible takes. A diagnostic speech check writes its own report so that it cannot replace the verification record used for publication.
 
 After a comparison-rule fix, run `hamr qa JOB --recheck` to compare the full set of saved transcripts again without synthesis or recognition. If some transcripts are missing, `hamr qa JOB --all --require-review` fills them from the recordings using the installed checker. Existing listening decisions stay bound to the audio you reviewed. Once the flags are resolved, `hamr resume JOB` publishes the book.
 

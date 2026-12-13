@@ -17948,6 +17948,27 @@ def test_broadcast_continuity_respects_narrated_speaker_changes(event,continues)
     assert [r['speaker'] for r in update]==[first['speaker'] if continues else None]*2
 
 
+@pytest.mark.parametrize('cast',[False,True])
+def test_retake_follows_one_occurrence_through_earlier_alias_and_undo(tmp_path,cast):
+    store = Store(tmp_path/'state')
+    source = tmp_path/'story.txt'
+    source.write_text('The DOJ called. “Yes,” said Anna. “Yes,” said Bob.' if cast
+                      else 'Stay back stay back stay back stay back.')
+    jid = create(store,source,policy={'full_cast':True} if cast else {})['job']
+    units = store.get(jid)['plan']['utterances']
+    target = units[3 if cast else 2]
+    repair(store,jid,retake=target['id'])
+    for alias in (None,'DOJ=Department of Justice','DOJ='):
+        if alias:
+            repair(store,jid,alias=alias)
+        units = store.get(jid)['plan']['utterances']
+        chosen, = [u for u in units if u.get('seed',42)!=42]
+        assert chosen['source_parts']==target['source_parts']
+        assert chosen['seed']==43
+        if cast:
+            assert chosen['cast']['label']=='Bob'
+
+
 def test_unsupported_reporting_subject_is_not_explicitly_owned_by_a_substring():
     name = 'René Rémi Charles Émile Laurent'
     doc = Document('Names','text','edition',[Block('a',f'“Go,” said {name}.',{}),

@@ -85,7 +85,8 @@ def second_observer(directory, jid, plan, primary):
 
 
 def snapshot(store, job):
-    from .qa import unaccepted_word_edits
+    from .qa import planned_reviews, unaccepted_word_edits
+    planned,unattached=planned_reviews(store,job)
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
     report_path = directory / f'qa-r{rev}.json'
@@ -107,6 +108,7 @@ def snapshot(store, job):
     passages = {u['id']: u for u in job['plan']['utterances']}
     by_take = defaultdict(list)
     history = []
+    current_takes = {}
     for field, decision in (('audio_acceptances', 'Accepted'), ('word_edit_acceptances', 'Word accepted'),
                             ('revoked_audio_acceptances', 'Acceptance withdrawn'),
                             ('listening_findings', 'Reported')):
@@ -116,11 +118,15 @@ def snapshot(store, job):
                 continue
             u = passages.get(uid)
             current = u is not None and clip_key(u, job) == clip
+            if current:
+                if clip not in current_takes:
+                    current_takes[clip] = (valid_take(store,job,u,clip) or {}).get('sha256')
+                current = current_takes[clip] == pcm
             history.append({'utterance': uid, 'decision': decision, 'reason': row['reason'],
                             'kind': row.get('kind'), 'status': row.get('status'),
                             'at': row.get('at', row.get('created', 0)), 'current_key': current,
                             'clip_key': clip, 'pcm_sha256': pcm})
-            if field == 'listening_findings':
+            if field == 'listening_findings' and not row.get('reading_sha256') and row['status']=='open':
                 by_take[clip, pcm].append(row)
 
     groups = defaultdict(list)
@@ -136,10 +142,8 @@ def snapshot(store, job):
         if row.get('pcm_sha256') != pcm:
             row = {}
         intended = u['text']
-        findings = by_take[clip, pcm] + row.get('listening_findings', [])
+        findings = by_take[clip, pcm] + planned.get(uid,[])
         reading = pending.get('reading_sha256')
-        findings = [finding for finding in findings if not finding.get('reading_sha256')
-                    or finding.get('reading_sha256')==reading]
         edits = unaccepted_word_edits(job,u,pcm,
                                      row.get('residual_word_edits') or pending.get('residual_word_edits', []))
         compared = row.get('comparison_text')
@@ -235,9 +239,10 @@ def snapshot(store, job):
                                 '--expect-revision',str(rev),'--reason','Describe the sampled recordings you checked')
         word_groups.append(group)
     return {
-        'schema_version': 1, 'job': jid, 'revision': rev, 'title': job['document']['title'],
+        'schema_version': 1, 'job': jid, 'revision': rev, 'title': job.get('metadata_overrides',{}).get('title') or job['document']['title'],
         'status': job['status'], 'count': sum(group['count'] for group in ordered), 'groups': ordered,
         'word_groups':word_groups,
+        'unmapped_readings':[{'utterance':f['utterance'],'sources':f['sources'],'reason':f['reason']} for f in unattached],
         'history': sorted(history, key=lambda row: row['at'], reverse=True),
         'report': str(report_path) if reports else None, 'planned_output': str(final_path(job) / 'book.m4b'),
         'source_review_count': len(job['plan']['issues']),
@@ -254,6 +259,8 @@ def snapshot(store, job):
 def print_summary(data):
     print(f'{data["job"]} · revision {data["revision"]} · {data["title"]}')
     print(f'{data["count"]} passages awaiting speech review.')
+    if data.get('unmapped_readings'):
+        print(f"{len(data['unmapped_readings'])} planned reading findings have incomplete source coverage. Publication is held.")
     if data['report']:
         print(f'Verifier report: {data["report"]}')
     for group in data['groups']:
@@ -269,6 +276,9 @@ def print_summary(data):
         print(f'Export it as a WAV:\n{first["export"]}')
         print(f'Write the full review report:\n{commands["report"]}')
         print(f'Next, open the local listening review:\n{commands["review"]}')
+    elif data.get('unmapped_readings'):
+        print(f'Write the full review report:\n{commands["report"]}')
+        print(f'Next, inspect the source locations:\n{commands["status"]}')
     else:
         next_command = commands['status'] if data['source_review_count'] or data['status']=='ready' else commands['resume']
         print(f'Next, check publication or continue the job:\n{next_command}')
@@ -300,6 +310,9 @@ def markdown(data):
                           'Play or export the recording', '', f'    {row["play"]}', '', f'    {row["export"]}', '',
                           ('Correct the planned reading before generating a replacement' if group['reason']=='planned_reading'
                            else 'Retake if listening confirms a recording defect'), '', f'    {row["repair"]}', ''))
+    if data.get('unmapped_readings'):
+        lines.extend(('## Unmapped planned readings holding publication',''))
+        lines.extend(f"- {r['utterance']} · {r['reason']}" for r in data['unmapped_readings'])
     if data['history']:
         lines.extend(('## Decision history', ''))
         for row in data['history']:

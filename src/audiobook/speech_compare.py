@@ -5,6 +5,9 @@ canonicalized. Decimal/version strings and leading zeros remain distinct.
 Counts and negation retain their distinct comparison tokens.
 """
 from calendar import monthrange
+from contextlib import contextmanager
+from contextvars import ContextVar
+from functools import lru_cache
 from collections import Counter
 from difflib import SequenceMatcher
 import re,unicodedata
@@ -18,7 +21,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='bounded-english-spelling-compounds-v143'
+POLICY='bounded-english-spelling-compounds-v144'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -1058,6 +1061,8 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     if deduplicated!=expected and comparison_tokens(deduplicated)==comparison_tokens(observed):
         return expected
 
+    if 'equals' in expected.casefold().split():
+        observed=spoken_equation(observed)
     observed=compact_observation(expected,observed)
     if ISOLATED_HESITATION.fullmatch(expected) and ISOLATED_MM.fullmatch(observed):
         return expected
@@ -1366,7 +1371,27 @@ def extra_final_words(reference, observed):
     return ()
 
 
+_token_cache = ContextVar('comparison_tokens', default=None)
+
+
+@contextmanager
+def comparison_session():
+    """Reuse only immutable lexical work within this QA invocation."""
+    cache = lru_cache(maxsize=8)(lambda text: tuple(_comparison_tokens(text)))
+    token = _token_cache.set(cache)
+    try:
+        yield
+    finally:
+        _token_cache.reset(token)
+        cache.cache_clear()
+
+
 def comparison_tokens(text):
+    cache = _token_cache.get()
+    return list(cache(text)) if cache is not None else _comparison_tokens(text)
+
+
+def _comparison_tokens(text):
     from .abbreviations import ADDRESS, OBSERVED_TITLES, PROTECTED, expand
     from .linguistic import comparison_text
     def amendment(match):
@@ -1635,7 +1660,21 @@ def singular_voltage_units(tokens):
     return count
 
 
+EQUATION_SYMBOLS = {'+':'plus','-':'minus','−':'minus','×':'times','÷':'divided by','=':'equals'}
+OPERATION_WORDS = re.compile(r'\b(?:plus|minus|times|divided by|equals)\b',re.I)
+
+
+def spoken_equation(text):
+    return re.sub(r'(?<=\d)\s*([+−×÷=-])\s*(?=[+-]?\d)',
+                  lambda m:' '+EQUATION_SYMBOLS[m[1]]+' ',text)
+
+
 def mathematical_disagreement(expected, observed):
+    if 'equals' in expected.casefold().split():
+        observed=spoken_equation(observed)
+        if OPERATION_WORDS.findall(expected.casefold())!=OPERATION_WORDS.findall(observed.casefold()):
+            return True
+
     # A recognizer can write a standalone vocal sound as “Mm.”.
     # The printed vocalization supplies the context. Keep the word comparison independent.
     if ISOLATED_VOCALIZATION.fullmatch(expected) or QUOTED_MM.fullmatch(expected):

@@ -8,7 +8,7 @@ from .jobs import (clip_key,valid_take,summary,final_path,verify_publication,tak
 from .installation import command
 from .full_cast import effective_voice
 from .planner import count_words,SMALL,TENS,COUNT_RE
-from .speech_compare import (POLICY,comparison_tokens,quantities,negations,mathematical_disagreement,
+from .speech_compare import (POLICY,comparison_session,comparison_tokens,quantities,negations,mathematical_disagreement,
                              mathematical_markers,notation_observation,unit_sites,residual_edits)
 
 
@@ -237,12 +237,12 @@ SOURCE_LOSS_REVIEWS = {GAP_REVIEW, MEASUREMENT_REVIEW, CLAUSE_REVIEW, TAIL_REVIE
 
 def previous_report(store,j):
     directory=store.path(j)
-    revisions=sorted((int(match[1]) for path in directory.glob('qa-r*.json')
-                      if (match:=re.fullmatch(r'qa-r([1-9]\d*)\.json',path.name))
-                      and int(match[1])<=j['revision']), reverse=True)
+    reports=sorted((('diagnostic' not in path.name,int(match[1]),path)
+                    for path in directory.glob('qa-*json')
+                    if (match:=re.fullmatch(r'qa-(?:diagnostic-)?r([1-9]\d*)\.json',path.name))
+                    and int(match[1])<=j['revision']), reverse=True)
     fallback=None
-    for revision in revisions:
-        path=directory/f'qa-r{revision}.json'
+    for _,revision,path in reports:
         if path.is_symlink() or not path.is_file():
             continue
         try:
@@ -261,11 +261,121 @@ def previous_report(store,j):
                 'Check the existing recordings first.\n'+command(store.root,'qa',j['id'],'--all','--require-review'))
 
 
-def reading_identity(job, utterance):
+def replacement_observer(report):
+    """Replay only a verifier identified by the replacement-stage evidence."""
+    if isinstance(report.get('replacement_observer'),dict):
+        return report['replacement_observer']
+    # Older reports stored a subset of kind-specific profiles. A different
+    # stage's profile is usable only if the confirmation names its hash.
+    witnessed = {result['observer_sha256'] for row in report.get('rows',())
+                 for name,result in row.items() if name.startswith('replacement_')
+                 and name.endswith('_confirmation') and isinstance(result,dict)
+                 and isinstance(result.get('observer_sha256'),str)}
+    candidates = {key(value):value for name,value in report.items()
+                  if name.endswith('_observer') and isinstance(value,dict)
+                  and (key(value) in witnessed if witnessed else name.startswith('replacement_'))}
+    if len(candidates)==1 and len(witnessed)<=1:
+        return next(iter(candidates.values()))
+
+
+def reading_identity(job, utterance, *, legacy=False):
     values = [job['document']['source_sha256'],utterance['sources'],utterance['text']]
+    if not legacy:
+        if parts:=utterance.get('source_parts') or utterance.get('cast',{}).get('reading_parts') or utterance.get('reading_parts'):
+            values.append(parts)
+        else:
+            values.extend([job['plan']['plan_sha256'],utterance['id']])
+        if utterance.get('cast',{}).get('shared_dialogue'):
+            values.append(utterance['cast']['speaker'])
     if reaction:=utterance.get('reaction'):
         values.append(reaction['source'])
     return key(values)
+
+
+def reading_scope(unit):
+    scope = {'source_parts':unit.get('source_parts',[]), 'planned_text':unit['text']}
+    if unit.get('cast',{}).get('shared_dialogue'):
+        scope['contributor']=unit['cast']['speaker']
+    return scope
+
+
+def bind_legacy_findings(job):
+    """Upgrade only uniquely witnessed occurrences before a repair moves them."""
+    for finding in job.get('listening_findings',()):
+        if finding.get('status')!='open' or not finding.get('reading_sha256') or 'source_parts' in finding:
+            continue
+        candidates=[u for u in job['plan']['utterances']
+                    if reading_identity(job,u,legacy=True)==finding['reading_sha256']]
+        if len(candidates)==1:
+            unit=candidates[0]
+            finding.update(reading_scope(unit),reading_sha256=reading_identity(job,unit))
+
+
+def reading_targets(job,finding):
+    """Return all current uses and whether the printed span is accounted for."""
+    units=job['plan']['utterances']
+    original=finding.get('source_parts')
+    if not original:
+        matches=[u for u in units if finding['reading_sha256'] in (
+            reading_identity(job,u),reading_identity(job,u,legacy=True))]
+        return matches,bool(matches)
+    targets=[]
+    for unit in units:
+        if finding.get('contributor') and unit.get('cast',{}).get('speaker')!=finding['contributor']:
+            continue
+        parts=unit.get('source_parts',())
+        if parts==original and unit['sources']==finding['sources']:
+            # A complete, rewritten occurrence can replace the reported script.
+            if unit['text']!=finding['planned_text']:
+                return [],True
+            return [unit],True
+        if any(a['block']==b['block'] and a['start']<b['end'] and b['start']<a['end']
+               for a in original for b in parts):
+            targets.append(unit)
+    blocks={b['id']:b['source'] for b in job['document']['blocks']}
+    for part in original:
+        text=blocks.get(part['block'],'')
+        cursor=part['start']
+        for first,last in sorted((p['start'],p['end']) for u in targets for p in u['source_parts']
+                                 if p['block']==part['block']):
+            if first>=part['end']:
+                break
+            if first>cursor and text[cursor:first].strip():
+                return targets,False
+            cursor=max(cursor,last)
+        if part['end']>len(text) or (cursor<part['end'] and text[cursor:part['end']].strip()):
+            return targets,False
+    return targets,bool(targets)
+
+
+def planned_reviews(store,job, *, reconcile=False):
+    """Split warnings across coverage. An acceptance covers just the reviewed part."""
+    from collections import defaultdict
+    pending=defaultdict(list)
+    unattached=[]
+    for finding in job.get('listening_findings',()):
+        if finding['status']!='open' or not finding.get('reading_sha256'):
+            continue
+        if finding['source_sha256']!=job['document']['source_sha256']:
+            unattached.append(finding)
+            continue
+        targets,complete=reading_targets(job,finding)
+        if not complete:
+            unattached.append(finding)
+        elif not targets and reconcile:
+            finding.update(status='superseded',resolution='The reported script was replaced.',superseded_at=time.time())
+        for unit in targets:
+            resolved = finding.get('resolved_readings', ())
+            if resolved and job.get('voice') and job.get('backend'):
+                reading = reading_identity(job,unit)
+                matches = [row for row in resolved if row['reading_sha256']==reading]
+                if matches:
+                    clip = clip_key(unit,job)
+                    receipt = valid_take(store,job,unit,clip)
+                    if receipt and any((row['clip_key'],row['pcm_sha256'])==(clip,receipt['sha256']) for row in matches):
+                        continue
+            pending[unit['id']].append(finding)
+    return pending,unattached
 
 
 def retaken_boundary_checks(job):
@@ -324,6 +434,7 @@ def check_retaken_boundaries(store,job,utterances,rows,roles,primary,python,mode
 
 
 @job_scope
+@comparison_session()
 def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=False,second_model=None):
     with store.lock():
         j=store.get(jid); utterances=j['plan']['utterances']
@@ -344,6 +455,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         protected_compounds = set(story_spellings[0]) | {
             word for _,names in chapter_spellings[0].values() for word in names}
         displays = display_sources(j)
+        checklists={b['id'] for b in j['document']['blocks'] if b.get('locator',{}).get('checklist')}
         if recheck: require_review=True
         if require_review: all_clips=True
         listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
@@ -379,8 +491,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         if recheck:
             saved_name_observer=previous.get('cast_name_observer')
             saved_name_challenger=previous.get('cast_name_challenger')
-            saved_retake_observer=(previous.get('replacement_opening_observer') or previous.get('replacement_ending_observer')
-                                   or previous.get('replacement_count_observer'))
+            saved_retake_observer=replacement_observer(previous)
             saved_word_observer=previous.get('word_site_observer') or saved_name_observer or saved_retake_observer
             saved_status_observer=previous.get('display_status_observer') or saved_word_observer
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
@@ -393,14 +504,14 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             observations,observer,checkpoint=observe(store,j,utterances,python,model)
         write_verification_progress(store,j,'comparing')
         from collections import defaultdict
-        by_take, by_reading=defaultdict(list), defaultdict(list)
+        by_take=defaultdict(list)
+        bind_legacy_findings(j)
+        planned,unattached=planned_reviews(store,j,reconcile=require_review)
         source=j['document']['source_sha256']
         for finding in j.get('listening_findings',[]):
             if finding['status']!='open' or finding['source_sha256']!=source:
                 continue
-            if reading:=finding.get('reading_sha256'):
-                by_reading[reading].append(finding)
-            else:
+            if not finding.get('reading_sha256'):
                 by_take[finding['clip_key'],finding['pcm_sha256']].append(finding)
         rows=[]; errors=0; words=0;raw_errors=0;raw_words=0
         for u,row in zip(utterances,observations):
@@ -426,9 +537,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             expected_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',u['text']); observed_numbers=re.findall(r'(?<!\w)[+-]?\d+(?:[.,]\d+)*',row['text'])
             flags=[]
             take=(clip_key(u,j),row['pcm_sha256'])
-            findings=by_take.get(take,[])
-            if by_reading:
-                findings=findings+by_reading.get(reading_identity(j,u),[])
+            findings=by_take.get(take,[])+planned.get(u['id'],[])
             flags.extend('Listening finding: '+r['reason'] for r in findings)
             if not sound and performance.label_spoken(u,literal_ref,tokens(comparison_text)):
                 flags.append('ASR reports the intended sound label as extra speech.')
@@ -443,7 +552,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             if missing_measurement_instruction(u['text'],comparison_text):flags.append(MEASUREMENT_REVIEW)
             if not sound and opening_word_cut(ref,hyp) is not None:flags.append(OPENING_REVIEW)
             if reference_leakage(u['text'],comparison_text,(effective_voice(j,u) or {}).get('transcript')):flags.append('ASR contains a reference-only phrase; inspect possible conditioning-audio leakage.')
-            if [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]:flags.append('Checklist status disagreement requires listening.')
+            if checklists.intersection(u['sources']) and (
+                    [t for t in ref if t in ('checked','unchecked')]!=[t for t in hyp if t in ('checked','unchecked')]):
+                flags.append('Checklist status disagreement requires listening.')
             if mathematical_disagreement(u['text'],comparison_text):flags.append(MATH_REVIEW)
             if u.get('reaction') and hyp:
                 flags.append('ASR reports extra words in a planned wordless reaction.')
@@ -594,10 +705,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             report['display_status_observer'] = status_observer
         if body_observer is not None:
             report['body_spelling_observer'] = body_observer
-        if retake_observer is not None:
-            for portion in ('ending','opening','count','interface_rarity'):
-                if any(f'replacement_{portion}_confirmation' in row for row in rows):
-                    report[f'replacement_{portion}_observer'] = retake_observer
+        if retake_observer or saved_retake_observer:
+            report['replacement_observer'] = retake_observer or saved_retake_observer
+        report['purpose'] = 'publication' if require_review else 'diagnostic'
         report['primary_profile']=observer.get('profile','whisper')
         report['device']=observer.get('device','cpu')
         report['compute_type']=observer.get('compute_type','int8')
@@ -611,12 +721,12 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         dest=store.path(j)/f'qa-r{j["revision"]}.json'
         write_verification_progress(store,j,'finalizing')
         if not require_review:
+            dest=store.path(j)/f'qa-diagnostic-r{j["revision"]}.json'
             writejson(dest,report)
         if require_review:
             current={(clip_key(u,j),r['pcm_sha256']) for u,r in zip(utterances,rows)}
-            readings={reading_identity(j,u) for u in utterances}
             for finding in j.get('listening_findings',[]):
-                if finding['status']=='open' and (finding['clip_key'],finding['pcm_sha256']) not in current and finding.get('reading_sha256') not in readings:
+                if finding['status']=='open' and (finding['clip_key'],finding['pcm_sha256']) not in current and not finding.get('reading_sha256'):
                     finding.update(status='superseded',resolution='The reported reading or recording has been replaced. Replacement audio requires its own check.',superseded_at=time.time())
             accepted={(r['clip_key'],r.get('pcm_sha256')) for r in j.get('audio_acceptances',[]) if r['source_sha256']==j['document']['source_sha256']}
             by_id={u['id']:u for u in utterances}
@@ -625,6 +735,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             j['audio_gate']=True
             j['audio_gate_checked_plan']=j['plan']['plan_sha256']
             j['audio_gate_checked_takes']=observed_signature
+            report['takes_sha256']=observed_signature
             j['audio_gate_checked_comparison_policy']=POLICY
             j['audio_review']=[{'utterance':r['utterance'],'clip_key':clip_key(by_id[r['utterance']],j),'pcm_sha256':r['pcm_sha256'],'sources':by_id[r['utterance']]['sources'],'flags':r['flags'],'report':str(dest),
                                 **({'kind':'planned_reading','reading_sha256':reading_identity(j,by_id[r['utterance']])}
@@ -632,7 +743,11 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
                                 **({'residual_word_edits':r['residual_word_edits']} if r.get('residual_word_edits') else {})}
                                for r in rows if r['flags'] and (r['listening_findings']
                                    or (clip_key(by_id[r['utterance']],j),r['pcm_sha256']) not in accepted)]
-            if j['audio_review']:
+            j['unmapped_readings']=[{'utterance':f['utterance'],'reason':f['reason'],'sources':f['sources']}
+                                    for f in unattached]
+            if unattached:
+                report['unmapped_readings']=j['unmapped_readings']
+            if j['audio_review'] or unattached:
                 j['audio_gate_approved_plan']=None;j['audio_gate_approved_takes']=None;j['audio_gate_approved_comparison_policy']=None; j['status']='needs_review'; j['error']={'code':'speech_qa_review','message':'Speech QA or recorded listening evidence requires review. Verified clips and unrelated jobs are retained.','action':command(store.root,'review',jid,'--serve')}
             else:
                 j['audio_gate_approved_plan']=j['plan']['plan_sha256']; j['error']=None
@@ -643,10 +758,10 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             store.save(j)
         phase = 'report_complete'
         if require_review:
-            phase = 'listening_review_required' if j['audio_review'] else 'checks_complete'
+            phase = 'listening_review_required' if j['audio_review'] or unattached else 'checks_complete'
         write_verification_progress(store,j,phase)
         result={'schema_version':1,'status':j['status'],'job':jid,'clips_checked':len(rows),'wer':report['wer'],'flagged_passages':report['flagged_passages'],'report':str(dest),'primary_profile':report['primary_profile'],'device':report['device'],'prompt':None,'planned_output':str(final_path(j)/'book.m4b'),'observation_checkpoints':checkpoint}
-        if require_review and j.get('audio_review'):
+        if require_review and (j.get('audio_review') or unattached):
             result.update(message='Flagged audio needs a listening check before publication.',
                           action=command(store.root,'review',jid,'--serve'))
         elif require_review and j['plan']['issues']:
@@ -689,8 +804,9 @@ def _accept_review(store,j,utterance,reason,expected_take=None):
     exact_take(expected_take,k,receipt)
     take=(k,receipt['sha256'])
     reading=reading_identity(j,u)
+    planned,unattached=planned_reviews(store,j)
     remaining=[r for r in j['audio_review'] if (r['clip_key'],r.get('pcm_sha256'))!=take
-               or r.get('reading_sha256',reading)!=reading]
+               or r['utterance']!=utterance and (r['utterance'] in planned or r.get('kind')=='planned_reading')]
     # Browser decisions validate their one recording. Recheck the full set
     # before the last decision opens the publication gate.
     if not j.get('audio_gate_checked_takes') or (expected_take is not None and not remaining
@@ -701,11 +817,19 @@ def _accept_review(store,j,utterance,reason,expected_take=None):
     for finding in j.get('listening_findings',[]):
         if finding['status']!='open':
             continue
-        scope=finding.get('reading_sha256')
-        if (scope==reading if scope else (finding['clip_key'],finding['pcm_sha256'])==take):
-            finding.update(status='accepted',resolution=reason,resolved_at=time.time())
+        if finding.get('reading_sha256'):
+            if finding not in planned.get(utterance,()):
+                continue
+            finding.setdefault('resolved_readings',[]).append({
+                'reading_sha256':reading,'clip_key':k,'pcm_sha256':receipt['sha256'],
+                'utterance':utterance,'revision':j['revision'],'reason':reason,'resolved_at':time.time()})
+            if finding in unattached or any(finding in rows for uid,rows in planned.items() if uid!=utterance):
+                continue
+        elif (finding['clip_key'],finding['pcm_sha256'])!=take:
+            continue
+        finding.update(status='accepted',resolution=reason,resolved_at=time.time())
     j['audio_review']=remaining
-    if not j['audio_review']:
+    if not remaining and not unattached:
         j['audio_gate_approved_plan']=j['plan']['plan_sha256']; j['error']=None
         j['audio_gate_approved_takes']=j['audio_gate_checked_takes']
         j['audio_gate_approved_comparison_policy']=POLICY
@@ -771,15 +895,15 @@ def flag(store,jid,utterance,reason,*,expect_revision=None,expected_take=None,
         exact_take(expected_take,k,receipt)
         finding={'kind':kind,'utterance':utterance,'revision':j['revision'],'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'sources':u['sources'],'reason':reason.strip(),'status':'open','created':time.time()}
         if kind=='planned_reading':
-            finding['reading_sha256']=reading_identity(j,u)
+            finding.update(reading_scope(u),reading_sha256=reading_identity(j,u))
         j.setdefault('listening_findings',[]).append(finding)
         revoked=[r for r in j.get('audio_acceptances',[]) if r['clip_key']==k and r.get('pcm_sha256')==receipt['sha256']]
         if revoked:j.setdefault('revoked_audio_acceptances',[]).extend(revoked)
         j['audio_acceptances']=[r for r in j.get('audio_acceptances',[]) if r not in revoked]
         reading=reading_identity(j,u)
-        related=[r for r in j['listening_findings'] if r['status']=='open' and
-                 (r.get('reading_sha256')==reading if r.get('reading_sha256') else
-                  (r['clip_key'],r['pcm_sha256'])==(k,receipt['sha256']))]
+        planned,_=planned_reviews(store,j)
+        related=planned.get(utterance,[])+[r for r in j['listening_findings'] if r['status']=='open'
+                  and not r.get('reading_sha256') and (r['clip_key'],r['pcm_sha256'])==(k,receipt['sha256'])]
         pending={'utterance':utterance,'clip_key':k,'pcm_sha256':receipt['sha256'],'sources':u['sources'],
                  'flags':['Listening finding: '+r['reason'] for r in related],'report':'Recorded listening evidence'}
         if any(r.get('kind')=='planned_reading' for r in related):

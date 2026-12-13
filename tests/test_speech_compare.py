@@ -1063,54 +1063,39 @@ def test_regional_spelling_does_not_create_a_word_error():
     assert comparison_tokens('Four boats entered the harbour.')!=comparison_tokens('For boats entered the harbor.')
 
 
-def test_dictionary_outcry_name_variant_keeps_distinct_roles_and_neighbor_words():
+@pytest.mark.parametrize('script,heard,corrected,owner,rival',[
+    ('screamed the Gryphon.','screamed the griffon.','screamed the Gryphon.','the gryphon','the griffon'),
+    ('said Syme in a low voice,','said Sime in a low voice.','said Syme in a low voice.','syme','sime'),
+    ('replied the smooth Mr. Davies,','replied the smooth Mr. Davis.',
+     'replied the smooth Mr. Davies.','mr. davies','the elder mr. davis'),
+    ('I read Syme’s note to the others.',"I read Sime's note to the others.",
+     'I read Syme’s note to the others.','syme','mrs. sime'),
+])
+def test_spelling_repair_never_merges_two_distinct_people(script,heard,corrected,owner,rival):
     from audiobook.speech_compare import notation_observation
 
-    scripted = 'screamed the Gryphon.'
-    observed = 'screamed the griffon.'
-    assert notation_observation(scripted,observed)==scripted
-    roles = {'the gryphon':{'character:a'},'the griffon':{'character:b'}}
-    assert notation_observation(scripted,observed,name_roles=roles)==observed
-    assert notation_observation(scripted,'screamed the Griffin.')=='screamed the Griffin.'
-    expected = 'the Gryphon did not scream.'
-    assert notation_observation(expected,'the griffon did scream.')=='the Gryphon did scream.'
+    roles = {owner:{'character:a'}}
+    resolved = notation_observation(script,heard,name_roles=roles)
+    assert resolved==corrected and c(resolved)==c(script)
+    roles[rival] = {'character:b'}
+    assert notation_observation(script,heard,name_roles=roles)==heard
 
 
-def test_dictionary_surname_spelling_keeps_distinct_titled_roles():
+@pytest.mark.parametrize('script,heard,corrected',[
+    ('screamed the Gryphon.','screamed the Griffin.',None),
+    ('the Gryphon did not scream.','the griffon did scream.','the Gryphon did scream.'),
+    ('replied the smooth Mr. Davies,','replied the smooth Mr. David.',None),
+    ('replied the smooth Mr. Davies,','replied the Mr. Davis.',None),
+    ('said Syme in a low voice,','said Sime in a loud voice.','said Syme in a loud voice.'),
+    ('Syme read three notes.','Sime read four notes.','Syme read four notes.'),
+    *(('said Syme in a low voice,',f'said {name} in a low voice.',None) for name in ('Sign','Time','Sy')),
+])
+def test_spelling_repair_preserves_every_unrelated_difference(script,heard,corrected):
     from audiobook.speech_compare import notation_observation
 
-    expected = 'replied the smooth Mr. Davies,'
-    transcript = 'replied the smooth Mr. Davis.'
-    roles = {'mr. davies':{'character:a'}}
-    assert notation_observation(expected,transcript,name_roles=roles)=='replied the smooth Mr. Davies.'
-    roles['the elder mr. davis'] = {'character:b'}
-    assert notation_observation(expected,transcript,name_roles=roles)==transcript
-    substituted = 'replied the smooth Mr. David.'
-    assert notation_observation(expected,substituted)==substituted
-    omitted = 'replied the Mr. Davis.'
-    assert 'smooth' not in notation_observation(expected,omitted)
-
-
-def test_name_spelling_keeps_the_possessive_of_a_competing_cast_role():
-    from audiobook.speech_compare import notation_observation
-
-    expected = 'I read Syme’s note to the others.'
-    heard = "I read Sime's note to the others."
-    roles = {'syme':{'character:a'}}
-    assert notation_observation(expected,heard,name_roles=roles)==expected
-    roles['mrs. sime'] = {'character:b'}
-    assert notation_observation(expected,heard,name_roles=roles)==heard
-
-
-def test_same_pronunciation_leaves_different_sounds_and_words_intact():
-    from audiobook.speech_compare import notation_observation
-
-    expected = 'said Syme in a low voice,'
-    assert notation_observation(expected,'said Sime in a low voice.')=='said Syme in a low voice.'
-    for other in ('Sign','Time','Sy'):
-        heard = f'said {other} in a low voice.'
-        assert notation_observation(expected,heard)==heard
-    assert notation_observation(expected,'said Sime in a loud voice.')=='said Syme in a loud voice.'
+    result = notation_observation(script,heard)
+    assert result==(corrected or heard)
+    assert c(result)!=c(script)
 
 
 def test_jelly_fish_spelling_preserves_other_words():
@@ -1472,3 +1457,36 @@ def test_corroborated_stutters_and_punctuation_labels_use_existing_word_retake_s
 def test_uncorroborated_or_unanchored_insertions_are_not_punctuation_retake_sites(source,heard):
     from audiobook.speech_compare import shared_residual_sites
     assert not shared_residual_sites(source,heard,heard)
+
+
+def test_cache_is_bounded_and_callers_cannot_change_later_comparisons(monkeypatch):
+    from audiobook import speech_compare as compare
+
+    tokenize = compare._comparison_tokens
+    seen = []
+    def track(text):
+        seen.append(text)
+        return tokenize(text)
+    monkeypatch.setattr(compare,'_comparison_tokens',track)
+    with compare.comparison_session():
+        c('one').clear()
+        assert c('one')==['#1'] and seen==['one']
+        for i in range(8):
+            c(str(i))
+        assert c('one')==['#1'] and seen.count('one')==2
+    assert c('one')==['#1'] and seen.count('one')==3
+
+
+@pytest.mark.parametrize('printed,spoken',[
+    ('2 × 3 = 6','two times three equals six'),
+    ('2 × 3 × 4 = 26','two times three times four equals twenty six'),
+    ('2 × 3 cm','two by three centimeters'),
+    ('2 × 3 × 4 cm','two by three by four centimeters'),
+])
+def test_multiplication_owns_the_complete_equality_and_preserves_dimensions(printed,spoken):
+    from audiobook.core import Block, Document
+    from audiobook.planner import plan
+
+    doc = Document('Math','text','edition',[Block('line',printed,{})])
+    unit, = plan(doc)['utterances']
+    assert unit['text']==spoken

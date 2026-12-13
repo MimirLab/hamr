@@ -172,7 +172,9 @@ function renderHistory() {
 
 function display() {
   get('title').textContent = review.title;
-  get('status').textContent = `${review.job} · revision ${review.revision} · ${review.count} passages awaiting review`;
+  const holds = review.unmapped_readings.map(row => row.utterance + ' · ' + row.reason);
+  get('status').textContent = [review.job, 'revision ' + review.revision, review.count + ' passages awaiting review',
+    ...holds.map(detail => 'Publication held for unmapped reading ' + detail)].join(' · ');
   options('reason', review.groups.map(group => [group.reason, `${group.label} (${group.count})`]));
   const rows = passages();
   options('chapter', distinct(rows, 'chapter'));

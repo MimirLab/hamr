@@ -86,13 +86,14 @@ def reading(store, job):
             'direction': (role.get('reference_request') or {}).get('instruction') or proposal.get('reference_direction'),
         })
     characters.sort(key=lambda r: r['id'] != 'narrator')
+    positions,verified,_ = jobs.checked_takes(store,job)
     lines = []
     for unit in script['utterances']:
         performance = unit.get('performance') or unit.get('performance_candidate') or {}
         lines.append({'id': unit['id'], 'text': unit['text'], 'chapter': unit['chapter'],
                       'role': unit.get('cast', {}).get('speaker', 'narrator'), 'blocks': unit['sources'],
                       'delivery': performance.get('recipe'), 'direction': performance.get('instruction'),
-                      'audio': base + 'take/' + unit['id'] if unit['id'] in job.get('clips', {}) else None})
+                      'audio': base + 'take/' + unit['id'] if positions.get(unit['id']) in verified else None})
     # Expose only the same current, per-occurrence leads as the detailed editor.
     suggestions = {}
     if full and script['full_cast'].get('analysis', {}).get('speaker_challenges'):

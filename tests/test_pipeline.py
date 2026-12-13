@@ -250,6 +250,22 @@ def test_short_narration_context_uses_a_verified_slice_without_replacing_its_nei
         assert all('\n\n' not in text for text,_ in requests)
 
 
+def check_replacement_replay(store,jid,report,unit,monkeypatch):
+    from audiobook import qa, qa_cache
+
+    job = store.get(jid)
+    clip = jobs.clip_key(unit,job)
+    receipt = jobs.valid_take(store,job,unit,clip)
+    def unavailable(*args,**kwargs):
+        pytest.fail('Replay attempted fresh recognition')
+    monkeypatch.setattr(qa_cache,'recognize',unavailable)
+    qa.check(store,jid,None,Path('/fixture-one'),all_clips=True)
+    assert qa.check(store,jid,None,None,recheck=True)['status']=='ready'
+    path = qa_cache.observation_path(store,clip,receipt['sha256'],report['replacement_observer'])
+    path.unlink()
+    assert qa.check(store,jid,None,None,recheck=True)['status']=='needs_review'
+
+
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
 def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_path,monkeypatch,case):
     from audiobook import qa,qa_cache
@@ -280,10 +296,11 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
     def identity(_python,model,_worker):
         return {'model_files':{'model.bin':model.name}}
 
-    def observe(store,current,units,python,model):
+    def recognize(python,model,clips,**kwargs):
         rows = []
-        for item in units:
-            receipt = jobs.valid_take(store,current,item,jobs.clip_key(item,current))
+        units = {u['id']:u for u in store.get(jid)['plan']['utterances']}
+        for clip in clips:
+            item = units[clip['utterance']]
             heard = item['text']
             if item['id']==unit['id']:
                 seed = item.get('seed',42)
@@ -293,14 +310,8 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
                     heard = missing
                 else:
                     heard = expanded
-            rows.append({'utterance':item['id'],'text':heard,'pcm_sha256':receipt['sha256'],
-                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
-                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
-        return rows,identity(python,model,None),{}
-
-    def subset(store,current,targets,python,model,_excluded,**options):
-        rows,checker,_ = observe(store,current,[item for item,_ in targets],python,model)
-        return checker,{row['utterance']:row for row in rows}
+            rows.append({'text':heard,'timing_kind':'unavailable','segments':[],'seconds':.1})
+        return rows
 
     class Engine:
         def __init__(self,*args): pass
@@ -313,8 +324,7 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
 
     monkeypatch.setattr(jobs,'Engine',Engine)
     monkeypatch.setattr(qa_cache,'observer_identity',identity)
-    monkeypatch.setattr(qa_cache,'observe',observe)
-    monkeypatch.setattr(qa_cache,'observe_subset',subset)
+    monkeypatch.setattr(qa_cache,'recognize',recognize)
     result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2 if case=='second_attempt' else 1)
     saved = store.get(jid)
     final, = (u for u in saved['plan']['utterances'] if u['id']==unit['id'])
@@ -336,6 +346,8 @@ def test_automatic_copula_recovery_preserves_source_and_uses_two_readers(tmp_pat
     else:
         assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
         assert row['replacement_copula_confirmation']['matches_reading']
+        if case=='confirmed':
+            check_replacement_replay(store,jid,report,final,monkeypatch)
 
 
 @pytest.mark.parametrize('case',['confirmed','one_reader','bad_replacement','second_attempt'])
@@ -377,10 +389,11 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
     def identity(_python,model,_worker):
         return {'model_files':{'model.bin':model.name}}
 
-    def observe(store,current,units,python,model):
+    def recognize(python,model,clips,**kwargs):
         rows = []
-        for item in units:
-            receipt = jobs.valid_take(store,current,item,jobs.clip_key(item,current))
+        units = {u['id']:u for u in store.get(jid)['plan']['utterances']}
+        for clip in clips:
+            item = units[clip['utterance']]
             seed = item.get('seed',42)
             if seed==42:
                 heard = omitted if case!='one_reader' or model==primary else expected
@@ -388,14 +401,8 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
                 heard = omitted
             else:
                 heard = alternate
-            rows.append({'utterance':item['id'],'text':heard,'pcm_sha256':receipt['sha256'],
-                         'audio_seconds':receipt['seconds'],'audio_samples':receipt['samples'],
-                         'segments':[{'start':0,'end':receipt['seconds'],'text':heard}]})
-        return rows,identity(python,model,None),{}
-
-    def subset(store,current,targets,python,model,_excluded,**options):
-        rows,checker,_ = observe(store,current,[item for item,_ in targets],python,model)
-        return checker,{row['utterance']:row for row in rows}
+            rows.append({'text':heard,'timing_kind':'unavailable','segments':[],'seconds':.1})
+        return rows
 
     class Engine:
         def __init__(self,*args): pass
@@ -408,8 +415,7 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
 
     monkeypatch.setattr(jobs,'Engine',Engine)
     monkeypatch.setattr(qa_cache,'observer_identity',identity)
-    monkeypatch.setattr(qa_cache,'observe',observe)
-    monkeypatch.setattr(qa_cache,'observe_subset',subset)
+    monkeypatch.setattr(qa_cache,'recognize',recognize)
     result = pipeline.run(store,jid,Path('/unused'),primary,secondary,max_retakes=2 if case=='second_attempt' else 1)
     saved = store.get(jid)
     final, = (item for item in saved['plan']['utterances'] if item['id']==unit['id'])
@@ -432,6 +438,8 @@ def test_interface_rarity_recovery_keeps_the_source_and_checks_both_readers(
     else:
         assert result['status']=='ready' and jobs.verify_publication(jobs.final_path(saved),saved)
         assert row['replacement_interface_rarity_confirmation']['matches_reading']
+        if case=='confirmed':
+            check_replacement_replay(store,jid,report,final,monkeypatch)
 
 
 def test_older_game_ranking_repairs_bind_the_printed_block():

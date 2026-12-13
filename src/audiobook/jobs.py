@@ -662,6 +662,28 @@ def render_progress(job_dir, job):
     return job.get('progress',{})
 
 
+def checked_takes(store,j):
+    units = j['plan']['utterances']
+    take_by_utterance, checked = {}, {}
+    if j.get('backend') and j.get('voice'):
+        for unit in units:
+            try:
+                voice = full_cast.effective_voice(j,unit)
+            except Error as exc:
+                if exc.code!='cast_voice_missing':
+                    raise
+                continue
+            if voice is None:
+                continue
+            take = clip_key(unit,j)
+            take_by_utterance[unit['id']] = take
+            if take not in checked:
+                checked[take] = valid_take(store,j,unit,take)
+    # Take directories are committed before position mappings and survive replanning.
+    current_pcm = {k:receipt['sha256'] for k,receipt in checked.items() if receipt is not None}
+    return take_by_utterance,current_pcm,checked
+
+
 def summary(store,j):
     resume_command = command(store.root,'resume',j['id'])
     if j['status'] in ('rendering','assembling'):
@@ -684,12 +706,14 @@ def summary(store,j):
         j['status']='failed'; j['error']={'code':'publication_corrupt','message':f'The published audiobook is missing or damaged at {final}.','action':'Choose another existing output directory and pass it with --output when resuming.'}
         if not store.save_if_current(j,j['updated']): return summary(store,store.get(j['id']))
     reviews=list(j['plan']['issues'])
-    reported_readings={(r['clip_key'],r['pcm_sha256']) for r in j.get('listening_findings',[])
-                       if r.get('kind')=='planned_reading' and r['status']=='open'}
+    from .qa import planned_reviews
+    reported_readings,unattached=planned_reviews(store,j)
+    reviews.extend({'reason':'Unmapped planned reading: '+f['reason'],'sources':f['sources'],
+                    'repair':command(store.root,'show',j['id'],'--content')} for f in unattached)
     locators={b['id']:b['locator'] for b in j['document']['blocks']}
     for r in j.get('audio_review',[]):
         locations=[{k:v for k,v in locators[bid].items() if k not in ('exact','rows')} for bid in r['sources'] if bid in locators]
-        planned=r.get('kind')=='planned_reading' or (r['clip_key'],r.get('pcm_sha256')) in reported_readings
+        planned=r.get('kind')=='planned_reading' or r['utterance'] in reported_readings
         repair_command = (command(store.root,'show',j['id'],'--content') if planned
                           else command(store.root,'repair',j['id'],'--retake',r['utterance']))
         reviews.append({'utterance':r['utterance'],'location':locations,'reason':' '.join(r['flags']),'report':r['report'],'repair':repair_command,
@@ -702,23 +726,7 @@ def summary(store,j):
             qa_progress={**recorded,'resume':resume_command}
     except (OSError,ValueError,KeyError): pass
     units = j['plan']['utterances']
-    take_by_utterance, checked = {}, {}
-    if j.get('backend') and j.get('voice'):
-        for unit in units:
-            try:
-                voice = full_cast.effective_voice(j,unit)
-            except Error as exc:
-                if exc.code!='cast_voice_missing':
-                    raise
-                continue
-            if voice is None:
-                continue
-            take = clip_key(unit,j)
-            take_by_utterance[unit['id']] = take
-            if take not in checked:
-                checked[take] = valid_take(store,j,unit,take)
-    # Take directories are committed before position mappings and survive replanning.
-    current_pcm = {k:receipt['sha256'] for k,receipt in checked.items() if receipt is not None}
+    take_by_utterance,current_pcm,checked = checked_takes(store,j)
     total_unique_takes = len(checked) if len(take_by_utterance)==len(units) else None
     pipeline_progress=None
     try:
@@ -763,7 +771,7 @@ def summary(store,j):
                 action='Free memory and resume, or switch to the lower-memory checker.\n' + action
             error={**error,'action':action}
     metrics = {**j.get('metrics', {}), 'semantic_qa':speech_check_status(j)}
-    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(units),'verified_clips':len(current_pcm),'total_unique_takes':total_unique_takes,'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':render_progress(store.path(j),j),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
+    result={'schema_version':1,'job':j['id'],'status':j['status'],'revision':j['revision'],'title':j.get('metadata_overrides',{}).get('title') or j['document']['title'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'utterances':len(units),'verified_clips':len(current_pcm),'total_unique_takes':total_unique_takes,'needs_review':reviews,'listening_findings':j.get('listening_findings',[]),'error':error,'output':str(final) if j['status']=='ready' else None,'planned_output':str(final/'book.m4b'),'resume':resume_command,'metrics':metrics,'progress':render_progress(store.path(j),j),'qa_progress':qa_progress,'pipeline_progress':pipeline_progress,'failed_take':j.get('failed_take')}
     if j.get('audio_review'):
         jid=j['id']; rev=j['revision']
         first=[r['utterance'] for r in j['audio_review'][:3]]
@@ -1493,7 +1501,11 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
 def take_selection(u, *, scoped=True):
     identity={'text':u['text'],'sources':u['sources']}
     cast=u.get('cast',{})
-    if scoped and (parts:=cast.get('reading_parts')):
+    if scoped and u.get('source_parts'):
+        identity['source_parts']=u['source_parts']
+        if cast:
+            identity['speaker']=cast['speaker']
+    elif scoped and (parts:=cast.get('reading_parts') or u.get('reading_parts')):
         identity['reading_parts']=parts
     if cast.get('shared_dialogue'):
         identity['shared_speaker']=cast['speaker']
@@ -1505,33 +1517,48 @@ def take_selection(u, *, scoped=True):
 
 def rebase_take(u, mapping):
     rebased = {**u, 'sources':[mapping[bid] for bid in u['sources']]}
+    for field in ('source_parts','reading_parts'):
+        if field in u:
+            rebased[field]=[{**part,'block':mapping[part['block']]} for part in u[field]]
     if parts := u.get('cast',{}).get('reading_parts'):
         rebased['cast'] = {**u['cast'], 'reading_parts':[
             {**part,'block':mapping[part['block']]} for part in parts]}
     return rebased
 
 
-def legacy_cast_take_map(old_units, new_units, mapping):
-    """Locate old saved cast decisions in the same prepared reading."""
+def legacy_take_map(old_units, new_plan, mapping, old_decisions):
+    """Migrate positional decisions only across demonstrably unchanged readings."""
     from collections import defaultdict
 
-    if mapping is None:
-        def position(u):
-            return u['cast']['occurrence'], take_selection(u,scoped=False)
-        positions = {position(u):u for u in new_units if 'cast' in u}
-        return {u['id']:positions[position(u)] for u in old_units if position(u) in positions}
+    before = {row['block']:row for row in old_decisions}
+    after = {row['block']:row for row in new_plan['decisions']}
+    def unchanged(block):
+        previous = before.get(block)
+        current = after.get(mapping.get(block) if mapping is not None else block)
+        return previous and current and all(previous.get(field)==current.get(field)
+            for field in ('source','spoken','spoken_prefix'))
 
-    old_groups, new_groups = defaultdict(list), defaultdict(list)
-    def group(u):
-        return take_selection(u,scoped=False),u['cast']['speaker']
-    for u in old_units:
-        if all(bid in mapping for bid in u['sources']):
-            old_groups[group(rebase_take(u,mapping))].append(u)
-    for u in new_units:
-        if 'cast' in u:
-            new_groups[group(u)].append(u)
-    return {old['id']:new for k,old_rows in old_groups.items()
-            if len(old_rows)==len(new_groups[k]) for old,new in zip(old_rows,new_groups[k])}
+    def group(unit):
+        cast = unit.get('cast',{})
+        return take_selection(unit,scoped=False),cast.get('speaker')
+
+    original, current = defaultdict(list), defaultdict(list)
+    for unit in old_units:
+        if all(unchanged(block) for block in unit['sources']):
+            original[group(rebase_take(unit,mapping) if mapping is not None else unit)].append(unit)
+    for unit in new_plan['utterances']:
+        current[group(unit)].append(unit)
+    destinations = {}
+    for identity,rows in original.items():
+        if len(rows)!=len(current[identity]):
+            continue
+        for old,new in zip(rows,current[identity]):
+            prior = rebase_take(old,mapping) if mapping is not None else old
+            if parts := prior.get('cast',{}).get('reading_parts'):
+                if parts!=new.get('cast',{}).get('reading_parts'):
+                    continue
+            destinations[old['id']] = new
+    return destinations
 
 
 def automatic_take_selections(job):
@@ -1559,6 +1586,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if cast_preview or expected_cast_preview is not None:
             from copy import deepcopy
             cast_before=deepcopy(j)
+        from .qa import bind_legacy_findings, planned_reviews
+        bind_legacy_findings(j)
         doc=document(j); aliases=dict(j['plan']['aliases'])
         old_plan=j['plan']['plan_sha256'];old_voice=j['voice'];old_output=final_path(j)
         pinned_directions={u['performance_candidate']['id']:u for u in j['plan']['utterances']
@@ -1567,7 +1596,12 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                   for cid,u in pinned_directions.items()}
                                  if cast_policy is not None else {})
         takes=j.get('retakes',{});rebased_takes={};rebased_automatic={}
-        legacy_units = [u for u in j['plan']['utterances'] if 'cast' in u and 'reading_parts' not in u['cast']]
+        # Before source coordinates, the saved selection could be a reading
+        # offset (cast) or one key shared by every textual repetition (solo).
+        prior_decisions = j['plan']['decisions']
+        legacy_units = [u for u in j['plan']['utterances']
+                        if 'cast' in u and 'reading_parts' not in u['cast']
+                        or upgrade_rules and not u.get('source_parts')]
         legacy_keys = {u['id']:take_selection(u) for u in legacy_units}
         legacy_identities = set(legacy_keys.values())
         mapping = None
@@ -1587,11 +1621,8 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
             if target is None: raise Error('unknown_utterance','Retake ID does not belong to this approved plan.')
             if retake in legacy_keys:
                 legacy_target = target
-            from .qa import reading_identity
-            reading=reading_identity(j,target)
-            if any(r.get('reading_sha256')==reading and r.get('status')=='open'
-                   for r in j.get('listening_findings',[])):
-                blocked_reading=reading
+            planned,_=planned_reviews(store,j)
+            blocked_reading=planned.get(retake,[])
         previous=None
         if verify_publication(old_output,j):
             manifest=loadjson(old_output/'manifest.json')
@@ -1637,9 +1668,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 retained.update(span['block'] for settings in displayed.values()
                                 for span in settings['displayed_spans'])
             if target:retained.update(target['sources'])
+            findings=[f for f in j.get('listening_findings',()) if f['status']=='open' and f.get('source_parts')]
+            retained.update(p['block'] for f in findings for p in f['source_parts'])
             stored=None if document_policy is not None else j['plan']['policy'].get('document')
             j['repairs'],rebased_policy,mapping=rebase(previous_doc,fresh,j['repairs'],stored,
                                                       retain_sources=retained,optional_sources=optional)
+            for finding in findings:
+                finding['source_parts']=[{**part,'block':mapping[part['block']]} for part in finding['source_parts']]
+                finding['sources']=[mapping.get(bid,bid) for bid in finding['sources']]
             for original,unit in selected.items():
                 seed=takes.pop(original)
                 if not all(bid in mapping for bid in unit['sources']):
@@ -1720,9 +1756,10 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                 'text':target['text'],'sources':target['sources'],'revision':j['revision']+1,
                                 'seed':seed,
                                 **original,
+                                **{name:target[name] for name in ('source_parts','reading_parts') if name in target},
                                 **({'cast':{field:target['cast'][field] for field in
                                              (('reading_parts','speaker','shared_dialogue')
-                                              if target['cast'].get('shared_dialogue') else ('reading_parts',))}}
+                                              if target['cast'].get('shared_dialogue') else ('reading_parts','speaker'))}}
                                    if 'reading_parts' in target.get('cast',{}) else {}),
                                 **({'performance':target['performance']} if target.get('performance') else {})}
                 if (witness and narration_retake.REASON in automatic['reasons']
@@ -1775,9 +1812,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 history.append(retake_record)
             j['repairs'].append({'kind':'retake','utterance':retake,'seed':seed})
             if seed_only:
-                for unit in j['plan']['utterances']:
-                    if take_selection(unit)==identity:
-                        unit['seed']=seed
+                target['seed']=seed
         j['retakes']=takes
         refresh=upgrade_rules or performance_mode is not None or context is not None or (context_review is not None or context_reviewer is not None) and j['plan']['rule_revision']!=RULES
         revision=RULES if refresh else j['plan']['rule_revision']
@@ -1871,9 +1906,17 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 takes[take_selection(restored)]=target.get('seed',42)+1
                 restore_reaction['restored']=True
             apply_reaction_omissions(j)
-            if legacy_units and (takes or legacy_target or j.get('automatic_retakes')):
+            if legacy_units and (takes or legacy_target or j.get('automatic_retakes') or j.get('listening_findings')):
                 from .source_rebase import conflict
-                legacy_map = legacy_cast_take_map(legacy_units, j['plan']['utterances'], mapping)
+                legacy_map = legacy_take_map(legacy_units,j['plan'],mapping,prior_decisions)
+                from .qa import reading_scope, reading_identity
+                for finding in j.get('listening_findings',()):
+                    if (finding.get('status')=='open' and finding.get('reading_sha256')
+                            and not finding.get('source_parts') and finding.get('planned_text')
+                            and finding['revision']==j['revision'] and (newer:=legacy_map.get(finding['utterance']))
+                            and finding['planned_text']==newer['text']):
+                        finding.update(reading_scope(newer),sources=newer['sources'],
+                                       reading_sha256=reading_identity(j,newer))
                 deferred = set()
                 for old_id, old_key in legacy_keys.items():
                     if old_key not in takes:
@@ -1890,8 +1933,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                     uid=record['utterance']
                     if record['identity']==legacy_keys.get(uid) or record is retake_record and legacy_target:
                         if newer := legacy_map.get(uid):
-                            record.update(cast={'reading_parts':newer['cast']['reading_parts']},
-                                          sources=newer['sources'],identity=take_selection(newer))
+                            record.update(sources=newer['sources'],identity=take_selection(newer))
+                            for field in ('source_parts','reading_parts'):
+                                if field in newer:
+                                    record[field]=newer[field]
+                            if 'cast' in newer:
+                                record['cast']={k:newer['cast'][k] for k in ('speaker','reading_parts','shared_dialogue')
+                                                if k in newer['cast']}
                 if legacy_target is not None:
                     if (newer := legacy_map.get(retake)) is None:
                         conflict()
@@ -1911,13 +1959,13 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if replan:
             for u in j['plan']['utterances']:
                 seed=takes.get(take_selection(u))
-                if seed is None and 'reading_parts' in u.get('cast',{}):
+                if seed is None and 'source_parts' not in u and 'reading_parts' in u.get('cast',{}):
                     seed=takes.get(take_selection(u,scoped=False))
                 if seed: u['seed']=seed
         if replan or seed_only or cast_playback:
             j['plan'].pop('plan_sha256',None)
             j['plan']['plan_sha256']=key(j['plan'])
-        if blocked_reading and any(reading_identity(j,u)==blocked_reading for u in j['plan']['utterances']):
+        if blocked_reading and any(f in blocked_reading for group in planned_reviews(store,j)[0].values() for f in group):
             from .installation import command
             raise Error('planned_reading_repair','This passage has a reported planned reading problem.',
                         'Apply a verified reading correction before generating another take.\n'
