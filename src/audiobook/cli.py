@@ -371,7 +371,11 @@ def parser():
     q=sub('run','Run the durable speech/CPU-QA/review/publication pipeline');q.add_argument('job');q.add_argument('--asr-python',type=Path);q.add_argument('--asr-model',type=Path);q.add_argument('--second-model',type=Path);q.add_argument('--batch-takes',type=int,default=1);q.add_argument('--max-retakes',type=int,default=8);q.add_argument('--max-new-takes',type=int,help='Limit new recordings for this run. Use 0 to check saved takes and queue corroborated retakes.');q.add_argument('--prepare-clear',action='store_true',help='Prepare accounted speech while source issues still hold publication');q.add_argument('--resident',action='store_true',help='Retain the owned model across render batches, CPU review and batch rests');q.add_argument('--batch-rest-seconds',type=float,default=0,help='Pause new generation between resident batches while retaining the model')
     q.add_argument('--overlap-batch-rest',action='store_true',help='Count CPU review after a committed render batch toward its minimum rest interval')
     q=sub('status','List jobs or reconcile ready output'); q.add_argument('job',nargs='?')
-    q=sub('show','Inspect saved plan and exact unresolved locations'); q.add_argument('job'); q.add_argument('--content',action='store_true',help='Explicitly export source/script content')
+    q=sub('show','Inspect saved plan and exact unresolved locations'); q.add_argument('job')
+    scope=q.add_mutually_exclusive_group()
+    scope.add_argument('--content',action='store_true',help='Explicitly export source/script content')
+    scope.add_argument('--passage',metavar='ID',help='Inspect one reading and its source blocks')
+    q.add_argument('--expect-revision',type=int,help='Inspect only this saved revision')
     q=sub('repair','Change only a scoped pronunciation, verified passage or saved voice'); q.add_argument('job'); q.add_argument('--pronounce'); q.add_argument('--repackage',action='store_true'); q.add_argument('--reimport',action='store_true'); q.add_argument('--upgrade-rules',action='store_true'); q.add_argument('--retake'); q.add_argument('--block'); q.add_argument('--text-file',type=Path); q.add_argument('--voice'); q.add_argument('--document-policy',type=Path);q.add_argument('--metadata',type=Path,help='Source-preserving publication metadata overrides as JSON; null clears, inherit resets')
     q.add_argument('--context',type=Path,help='Replace contextual reading settings and replan'); add_context_review(q)
     add_performance(q)
@@ -991,7 +995,14 @@ def dispatch(argv=None):
                       'voices':{role:{'name':voice['name'],'reference_sha256':voice['reference_sha256']}
                                 for role,voice in j.get('cast_voices',{}).items() if voice is not None}},True)
         elif a.command=='show':
-            j=s.get(a.job); emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
+            from .core import check_revision
+            j=s.get(a.job)
+            check_revision(j,a.expect_revision)
+            if a.passage is not None:
+                from .speech_review import inspect_passage
+                emit(inspect_passage(s,j,a.passage),True)
+            else:
+                emit({'schema_version':1,'job':j['id'],'plan':j['plan']} if a.content else summary(s,j),True)
         elif a.command=='repair':
             if a.block and not a.text_file: raise Error('repair_text','--block requires --text-file containing a verified reading.')
             other_repairs = any((a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,

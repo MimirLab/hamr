@@ -829,7 +829,11 @@ def _accept_review(store,j,utterance,reason,expected_take=None):
             and j['audio_gate_checked_takes']!=take_signature(store,j)):
         raise Error('review_changed','The physical takes changed since required QA.',
                     command(store.root,'qa',jid,'--all','--require-review'))
-    j.setdefault('audio_acceptances',[]).append({'utterance':utterance,'clip_key':k,'pcm_sha256':receipt['sha256'],'source_sha256':j['document']['source_sha256'],'plan_sha256':j['plan']['plan_sha256'],'reason':reason,'at':time.time()})
+    j.setdefault('audio_acceptances',[]).append({
+        'utterance':utterance, 'clip_key':k, 'pcm_sha256':receipt['sha256'],
+        'source_sha256':j['document']['source_sha256'], 'plan_sha256':j['plan']['plan_sha256'],
+        'reading_sha256':reading, 'speaker':u.get('cast',{}).get('speaker'),
+        'reason':reason, 'at':time.time()})
     for finding in j.get('listening_findings',[]):
         if finding['status']!='open':
             continue

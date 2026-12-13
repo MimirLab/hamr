@@ -84,8 +84,27 @@ def second_observer(directory, jid, plan, primary):
         return None
 
 
+def inspect_passage(store, job, uid):
+    """The saved reading and only the source blocks needed to repair it."""
+    unit = next((u for u in job['plan']['utterances'] if u['id']==uid), None)
+    if unit is None:
+        raise Error('unknown_utterance', 'That passage is outside the current reading plan.')
+    jid, rev = job['id'], job['revision']
+    wanted = set(unit['sources'])
+    decisions = {d['block']: d for d in job['plan']['decisions'] if d['block'] in wanted}
+    blocks = {b['id']: b['source'] for b in job['document']['blocks'] if b['id'] in wanted}
+    sources = []
+    for block in dict.fromkeys(unit['sources']):
+        decision = decisions.get(block, {})
+        sources.append({'id': block, 'text': blocks[block], 'reading': decision.get('spoken'),
+                        'repair': command(store.root, 'repair', jid, '--block', block,
+                                          '--text-file', 'verified-reading.txt', '--expect-revision', str(rev))})
+    return {'schema_version': 1, 'job': jid, 'revision': rev, 'utterance': uid,
+            'chapter': unit.get('chapter'), 'intended': unit['text'], 'source': sources}
+
+
 def snapshot(store, job):
-    from .qa import planned_reviews, unaccepted_word_edits
+    from .qa import planned_reviews, reading_identity, unaccepted_word_edits
     planned,unattached=planned_reviews(store,job)
     jid, rev = job['id'], job['revision']
     directory = store.path(job)
@@ -109,6 +128,29 @@ def snapshot(store, job):
     by_take = defaultdict(list)
     history = []
     current_takes = {}
+    moved = None
+
+    def locate(row, uid, clip):
+        # Passage numbers can be reused by an unrelated occurrence after a replan.
+        nonlocal moved
+        if row.get('source_sha256') != job['document']['source_sha256']:
+            return None, False
+        if row.get('plan_sha256') == job['plan']['plan_sha256'] or row.get('revision') == rev:
+            return passages.get(uid), True
+        if moved is None:
+            moved = defaultdict(list)
+            if job.get('voice') and job.get('backend'):
+                for unit in passages.values():
+                    moved[clip_key(unit,job)].append(unit)
+        matches = moved.get(clip, ())
+        if row.get('reading_sha256'):
+            matches = [u for u in matches if reading_identity(job,u) == row['reading_sha256']
+                       and ('speaker' not in row or u.get('cast',{}).get('speaker') == row['speaker'])]
+        # Older records may identify the recording without identifying its script.
+        if len(matches) != 1:
+            return None, False
+        return matches[0], bool(row.get('reading_sha256'))
+
     for field, decision in (('audio_acceptances', 'Accepted'), ('word_edit_acceptances', 'Word accepted'),
                             ('revoked_audio_acceptances', 'Acceptance withdrawn'),
                             ('listening_findings', 'Reported')):
@@ -116,13 +158,15 @@ def snapshot(store, job):
             uid, clip, pcm = (row.get(field) for field in ('utterance', 'clip_key', 'pcm_sha256'))
             if not pcm:
                 continue
-            u = passages.get(uid)
+            u, bound = locate(row, uid, clip)
             current = u is not None and clip_key(u, job) == clip
             if current:
-                if clip not in current_takes:
-                    current_takes[clip] = (valid_take(store,job,u,clip) or {}).get('sha256')
-                current = current_takes[clip] == pcm
+                if u['id'] not in current_takes:
+                    current_takes[u['id']] = (valid_take(store,job,u,clip) or {}).get('sha256')
+                current = current_takes[u['id']] == pcm
             history.append({'utterance': uid, 'decision': decision, 'reason': row['reason'],
+                            'current_utterance': u['id'] if current else None,
+                            'can_report_planned_reading': current and bound,
                             'kind': row.get('kind'), 'status': row.get('status'),
                             'at': row.get('at', row.get('created', 0)), 'current_key': current,
                             'clip_key': clip, 'pcm_sha256': pcm})
@@ -159,7 +203,8 @@ def snapshot(store, job):
         chapter = u.get('chapter') or next((b['chapter'] for b in source if b.get('chapter')), None) or 'Unassigned'
         export = command(store.root, 'excerpt', jid, '--start', uid, '--count', '1',
                          '--output', f'hamr-review-{jid}-{uid}-r{rev}')
-        repair = (command(store.root, 'show', jid, '--content') if reason == 'planned_reading'
+        repair = (command(store.root, 'show', jid, '--passage', uid, '--expect-revision', str(rev))
+                  if reason == 'planned_reading'
                   else command(store.root, 'repair', jid, '--retake', uid, '--expect-revision', str(rev)))
         name = row.get('cast_name_dispute', {})
         mentioned = []

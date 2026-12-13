@@ -162,8 +162,12 @@ function renderHistory() {
     const node = element('article');
     node.append(element('h3', `${row.utterance} · ${row.decision}` + (row.status ? ` · ${row.status}` : '')),
       element('p', row.reason), element('p', 'PCM SHA-256 ' + row.pcm_sha256), audio(row));
-    if (row.current_key && (row.decision === 'Accepted' || row.status === 'accepted'))
-      node.append(notes(row, [['Reopen as recording problem', 'recording'], ['Reopen as planned reading problem', 'planned_reading']]));
+    if (row.current_key && (row.decision === 'Accepted' || row.status === 'accepted')) {
+      const actions = [['Reopen as recording problem', 'recording']];
+      if (row.can_report_planned_reading) actions.push(['Reopen as planned reading problem', 'planned_reading']);
+      if (row.current_utterance !== row.utterance) node.append(element('p', 'Now ' + row.current_utterance));
+      node.append(notes({...row, utterance: row.current_utterance}, actions));
+    }
     return node;
   });
   get('decisions').replaceChildren(...(cards.length ? cards : [element('p', 'No decisions saved yet.')]));
