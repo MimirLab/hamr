@@ -1747,7 +1747,7 @@ def inherit_reported_continuations(analysis, eligible, fragments, dialogue, reso
     return inherited
 
 
-def apply(analysis, receipt=None):
+def apply(analysis, receipt=None, *, conflict_trial=None):
     """Replay validated selections against the current discovery and exact source."""
     if receipt is None:
         receipt = analysis.config.get('analysis')
@@ -2180,6 +2180,22 @@ def apply(analysis, receipt=None):
             recovered.update(applied_sequence)
         source_resolved.update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
+    # Private comparison only. No policy or stored analysis can request a trial.
+    if conflict_trial is not None:
+        binding, proposed = conflict_trial
+        if (binding != receipt["sha256"] or analysis.config.get("spans") or analysis.config.get("roles")
+                or any(analysis.manual.values())):
+            raise ValueError("Conflict trial requires its unmodified ordinary receipt and cast")
+        passages = Passages(analysis)
+        for identifier, speaker in proposed.items():
+            target = eligible.get(identifier)
+            if (not speaker or speaker == "narrator" or not target or target.get("speaker")
+                    or identifier in verified or identifier in stale or identifier in context_changed
+                    or identifier in source_fallbacks or speaker not in conflicts.get(identifier, ())
+                    or speaker not in target["roles"] or speaker in passages.addressees(target)
+                    or len(target["parts"]) != 1 or target["proof"] != choices[identifier]["parts"]):
+                raise ValueError("Ineligible conflict trial")
+            verified[identifier] = speaker, None
     for identifier,(speaker,witness) in verified.items():
         original = fragments[identifier]
         turn = original['turn'] or identifier

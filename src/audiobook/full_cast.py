@@ -268,7 +268,7 @@ def change_playback(store, job, changes):
 class Analysis:
     def __init__(self, document, config, *, identity=None, identity_revision=None,
                  source_voice_fit=0, shared_speech=False, defer_role_merges=False,
-                 name_actor_forms=False):
+                 name_actor_forms=False, conflict_trial=None):
         if config is True:
             config = {}
         if not isinstance(config, dict):
@@ -377,7 +377,7 @@ class Analysis:
         self.enhanced = None
         if config.get('analysis') is not None:
             from .cast_analysis import apply
-            self.enhanced = apply(self)
+            self.enhanced = apply(self, conflict_trial=conflict_trial)
         if self.discovery['identity_revision']>=432:
             from .dialogue_declared_names import apply as apply_declared_names
 

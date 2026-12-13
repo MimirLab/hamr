@@ -296,7 +296,9 @@ def split(text,words=65,rule_revision=RULES):
     return pieces
 
 def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_reviewer=None,automatic_prose=True,
-         delivery_context=None):
+         delivery_context=None, conflict_trial=None):
+    if conflict_trial is not None and context_reviewer is not None:
+        raise ValueError("Conflict trials require a frozen reading")
     if context_reviewer is not None:
         from .context_reviewer import reviewed_plan
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
@@ -323,6 +325,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .dialogue_identity import for_rules
 
         casting = Analysis(doc,selected['full_cast'],identity_revision=for_rules(rule_revision),
+                           conflict_trial=conflict_trial,
                            source_voice_fit=CAST_SOURCE_VOICE_FIT.get(rule_revision,0),
                            name_actor_forms=rule_revision in NAMED_ACTOR_FORMS,
                            shared_speech=rule_revision in SHARED_SPEECH_RULES)
