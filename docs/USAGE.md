@@ -546,7 +546,9 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 ## Audio mastering
 
-Hamr checks the decoded export against the speech timeline. If a previously measurable passage or shared reply decodes to silence, publication stops. Quiet audio below the loudness meter’s range is inconclusive. The shared check measures the combined reply. Listen to the mix to check each speaker’s presence and delivery.
+Natural mastering checks the decoded export against the speech timeline. Publication stops if a previously measurable passage or shared reply decodes to silence. Quiet audio below the loudness meter’s range is inconclusive.
+
+For measurable shared replies Hamr compares the decoded waveform with the planned mix and with each version missing one actor. A close match to an omission that fits substantially better than the full mix stops publication and identifies the affected passages. The saved takes remain available for rebuilding. In `report.json`, the shared reply’s `mix_comparison` records both scores. A very short reply, similar takes or a quiet voice can make the comparison inconclusive. Listen to judge each actor’s audibility and performance.
 
 Natural mastering is automatic, including unfinished saved jobs resumed with natural mastering enabled. After speech verification, Hamr measures ordinary speech for each voice, brings the actors to a shared baseline, then regulates explicit quiet or forceful delivery relative to it. Whisper phonation and audible volume are separate: Breeze supplies the performance and Hamr controls its level. Other emotional readings keep their natural relationship to that voice's baseline. This works for solo and full-cast books on the CPU. Headings, technical readings, verse and brief replies retain their source pacing while receiving ordinary volume control.
 

@@ -437,7 +437,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
                    'speech_loudness':observations,'reference_loudness':references}
 
 
-def verify_decoded(book, segments, edits, programme_gain):
+def verify_decoded(book, segments, edits, programme_gain, takes=None):
     """Verify speech levels in one sequential decoded stream with bounded scratch."""
     import subprocess
     import tempfile
@@ -447,6 +447,8 @@ def verify_decoded(book, segments, edits, programme_gain):
 
     records = []
     shared_mix = []
+    paths = {row['id']:path for row,(path,_) in zip(segments,takes,strict=True)
+             if GROUP in row} if takes is not None else {}
     with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as log, subprocess.Popen(
             ['ffmpeg','-nostdin','-hide_banner','-v','error','-i',str(book),'-map','0:a:0',
              '-ar',str(RATE),'-ac','1','-f','s16le','pipe:1'],stdout=subprocess.PIPE,stderr=log, env=runtime_scratch.environment()) as decoder:
@@ -489,6 +491,9 @@ def verify_decoded(book, segments, edits, programme_gain):
                                             'decoded_lufs':measurement['integrated_lufs'],
                                             'measurement':('mixed_event_presence' if measurement['integrated_lufs'] is not None
                                                            else 'inconclusive_quiet_mix')})
+                            if paths and len(event)>1 and measurement['integrated_lufs'] is not None:
+                                from .mastering_shared import compare_contributors
+                                records[-1]['mix_comparison'] = compare_contributors(speech,event,paths,edits)
                         continue
                     if 'input_speech_lufs' not in edit:
                         continue

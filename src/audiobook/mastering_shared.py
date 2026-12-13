@@ -32,12 +32,72 @@ def delays(group, offset):
     return {unit['id']: spread * i // (len(group)-1) for i, unit in enumerate(group[1:], 1)}
 
 
-def write_mix(path, group, paths, edits, offsets):
+def reply_tracks(group, paths, edits, offsets):
     tracks = []
     for unit in group:
         uid = unit['id']
-        track = partial(render_take, paths[uid], edits[uid])
+        track = partial(render_take, paths[uid], edits.get(uid,{}))
         tracks.append(partial(cast_mix.delayed, track, offsets[uid]) if offsets.get(uid) else track)
+    return tracks
+
+
+def compare_contributors(speech, group, paths, edits):
+    """Compare the decoded reply with the sum and each one-track omission.
+
+    Static mix headroom and programme gain cancel in cosine similarity.
+    Work a second at a time, using the timeline for offsets and the approved
+    takes for references. No recognizer or additional book decode is needed.
+    """
+    start = min(row['start_sample'] for row in group)
+    offsets = {row['id']:row['start_sample']-start for row in group}
+    streams = [iter(track()) for track in reply_tracks(group,paths,edits,offsets)]
+    energy = np.zeros(len(group)+1)
+    cross = np.zeros_like(energy)
+    observed = 0.
+    # Reduce the influence of high frequencies affected by AAC bandwidth limits.
+    window = np.ones(8)/8
+    def smooth(samples):
+        return np.convolve(samples,window)[:len(samples)]
+
+    speech.seek(0)
+    while data:=speech.read(2*RATE):
+        decoded = smooth(np.frombuffer(data,dtype='<i2').astype(float))
+        observed += decoded @ decoded
+        frames = np.zeros((len(group),len(decoded)))
+        for frame,stream in zip(frames,streams):
+            samples = np.frombuffer(next(stream,b''),dtype='<f4')
+            if len(samples)>len(frame):
+                raise Error('mastering_level_bounds','A shared take extends beyond its decoded timeline.')
+            if len(samples):
+                frame[:len(samples)] = smooth(samples)
+        total = frames.sum(axis=0)
+        for i in range(len(group)+1):
+            reference = total if i==0 else total-frames[i-1]
+            energy[i] += reference @ reference
+            cross[i] += decoded @ reference
+
+    if any(next(stream,None) is not None for stream in streams):
+        raise Error('mastering_level_bounds','A shared take extends beyond its decoded timeline.')
+    divisor = np.sqrt(energy*observed)
+    similarity = np.divide(cross,divisor,out=np.zeros_like(cross),where=divisor>0)
+    full = similarity[0]
+    closest = max(similarity[1:])
+    # A weak match alone is never evidence against a particular actor.
+    # Require a near-exact, clearly separated alternative on measurable speech.
+    usable = speech.tell()//2 >= RATE//10 and observed > 0 and energy[0] > 0
+    minimum, margin = .995, .02
+    if usable and closest >= minimum and closest-full >= margin:
+        suspects = [row['id'] for row,score in zip(group,similarity[1:]) if closest-score < margin]
+        raise Error('mastering_mix_missing',
+                    f'Decoded shared reply {group[0][cast_mix.GROUP]} may be missing a voice. '
+                    f'Check {" or ".join(suspects)} (similarity {closest:.4f} with a voice omitted, '
+                    f'{full:.4f} for the planned mix).')
+    return {'result':'consistent' if usable and full>=minimum and full-closest>=margin else 'inconclusive',
+            'full_similarity':round(float(full),6),'closest_omission_similarity':round(float(closest),6)}
+
+
+def write_mix(path, group, paths, edits, offsets):
+    tracks = reply_tracks(group,paths,edits,offsets)
     with path.open('wb') as stream:
         for block in cast_mix.mix(tracks):
             frames = np.frombuffer(block, dtype='<f4')

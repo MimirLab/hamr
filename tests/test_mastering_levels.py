@@ -419,5 +419,38 @@ def test_decode_detects_total_loss_of_measurable_speech(tmp_path,condition):
         with pytest.raises(Error,match='silent'):
             control.verify_decoded(book,units,edits,0)
     else:
-        region, = control.verify_decoded(book,units,edits,0)['regions']
+        region, = control.verify_decoded(book,units,edits,0,takes)['regions']
         assert region['members']==['0','1'] and region['decoded_lufs'] is not None
+        assert region['mix_comparison']['result']==('consistent' if condition=='different' else 'inconclusive')
+
+
+def test_decoded_three_way_reply_checks_each_offset_and_leaves_ambiguous_matches_open(tmp_path):
+    from io import BytesIO
+    from audiobook.cast_mix import GROUP
+    from audiobook.core import Error
+    from audiobook.mastering_shared import compare_contributors
+
+    # Compose the reference independently of Hamr's mixer, with unequal
+    # lengths, reverse onset order, a trim and a change in level.
+    size = RATE+3000
+    group,paths,edits,tracks = [],{},{},[]
+    for uid,hz,start,end in [('A',253,600,size),('B',337,0,RATE),('C',419,1200,RATE//2)]:
+        samples = (4000*np.sin(np.arange(end-start)*2*np.pi*hz/RATE)).astype('<i2')
+        paths[uid] = tmp_path/uid
+        paths[uid].write_bytes(bytes(200)+samples.tobytes())
+        group.append({'id':uid,GROUP:'echo','start_sample':start,'end_sample':end})
+        edits[uid] = {'trim_leading_samples':100,'gain_db':-6 if uid=='B' else 0}
+        tracks.append(np.pad(samples*(10**(-6/20) if uid=='B' else 1.),(start,size-end)))
+
+    def check(audio):
+        return compare_contributors(BytesIO(audio.astype('<i2').tobytes()),group,paths,edits)['result']
+
+    total = sum(tracks)
+    assert check(total*.4)=='consistent'
+    for row,track in zip(group,tracks):
+        with pytest.raises(Error,match='Check '+row['id']) as missing:
+            check(total-track)
+        assert missing.value.code=='mastering_mix_missing'
+    assert check(np.roll(total,23))=='inconclusive'
+    edits['C']['gain_db'] = -40
+    assert check(total-tracks[2])=='inconclusive'

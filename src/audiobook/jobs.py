@@ -1307,7 +1307,7 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
 
                     try:
                         mastered['decoded_speech_levels'] = verify_decoded(
-                            book,rows,edits,mastered['applied_gain_db'])
+                            book,rows,edits,mastered['applied_gain_db'],takes)
                     except Error as exc:
                         if exc.code!='mastering_level_drift' or bitrate==128:
                             raise
@@ -1323,6 +1323,8 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
                 if rejected:=verify_decoded(store,j,book,rows,checks):
                     return rejected
         except Error as exc:
+            if exc.code=='mastering_mix_missing':
+                recover = f'Check the shared reply in the mix, then rebuild from the saved takes.\n{retry}'
             raise Error(exc.code,exc.message+' Checked narration is retained.',recover) from exc
     else:
         encode(0)

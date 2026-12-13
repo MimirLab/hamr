@@ -180,7 +180,8 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
             marker=voice['reference_sha256']
             calls.append((text,marker,seed))
             pads=1200 if marker==effective_voice(job,primary)['reference_sha256'] else 4800
-            samples=(np.sin(np.arange(RATE)*seed*2*np.pi/RATE)*10000).astype('<i2')
+            frequency = seed + (300 if confirmed is None and pads==4800 else 0)
+            samples=(np.sin(np.arange(RATE)*frequency*2*np.pi/RATE)*10000).astype('<i2')
             return validate_pcm(bytes(pads*2)+samples.tobytes(),text)
 
     monkeypatch.setattr(jobs,'Engine',Engine)
@@ -204,8 +205,24 @@ def test_grouped_speech_publishes_once_and_retakes_only_one_actor(tmp_path,monke
                 for index in range(len(requests))]
 
     monkeypatch.setattr(qa_cache,'recognize',observe)
-    ready=jobs.render(store,job['id'])
+    if confirmed is None:
+        # No independent recognizer. Drop the second actor at the mixer,
+        # preserving the length and an audible first voice.
+        from audiobook import cast_mix
+        from audiobook.core import Error
+        with monkeypatch.context() as fault:
+            fault.setattr(cast_mix,'mix',lambda tracks:tracks[0]())
+            with pytest.raises(Error,match=secondary['id']) as missing:
+                jobs.render(store,job['id'])
+        assert missing.value.code=='mastering_mix_missing'
+        assert '--no-synthesis' in missing.value.action
+        assert store.get(job['id'])['status']=='failed'
+    ready=jobs.render(store,job['id'],allow_synthesis=confirmed is not None)
     folder=Path(ready['output'])
+    if confirmed is None:
+        levels = loadjson(folder/'report.json')['mastering']['decoded_speech_levels']
+        reply, = [r for r in levels['regions'] if r['kind']=='shared_reply']
+        assert reply['mix_comparison']['result']=='consistent'
     companion=loadjson(folder/'companion.json')
     tracks=[row for row in companion['segments'] if GROUP in row]
     assert tracks[1]['audible_onset_sample']-tracks[0]['audible_onset_sample']==delay
