@@ -71,7 +71,7 @@ def test_old_replay_and_every_audible_binding_are_preserved():
     _, old = prepared(lines, revision='faithful-574')
     _, new = prepared(lines)
     assert 'naming_observations' not in old['full_cast']
-    assert new['utterances'] == old['utterances']
+    assert [{k:v for k,v in u.items() if k!='source_parts'} for u in new['utterances']] == old['utterances']
     for key in ['roles', 'quotation_fragments', 'dialogue_turns', 'dossiers', 'voice_allocation', 'identity_links']:
         assert new['full_cast'].get(key) == old['full_cast'].get(key)
 
@@ -87,7 +87,7 @@ def test_reader_merge_keeps_the_local_claim_without_a_global_alias():
     row, = current['full_cast']['naming_observations']
     assert row['owner'] == row['claimant'] == row['subject'] == roles['Nolan']
     assert row['scene'] == baseline['full_cast']['quotation_fragments'][0]['scene']
-    assert current['utterances'] == historical['utterances']
+    assert [{k:v for k,v in u.items() if k!='source_parts'} for u in current['utterances']] == historical['utterances']
     assert current['full_cast']['roles'] == historical['full_cast']['roles']
     assert all('Kit' not in role.get('aliases', []) for role in current['full_cast']['roles'])
 

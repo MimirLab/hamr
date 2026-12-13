@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=585
+RULE_NUMBER=586
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -146,7 +146,7 @@ def decorative_face_reading(block,occupied):
              'reading':' ','origin':'Decorative terminal face'},)
 
 
-def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True):
+def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,preserve_lines=False,*,normalization_audit=None,source=None,literals=(),typed=True,mapping=None,turns=()):
     text=text.replace('\u00ad','').replace('\u00a0',' ')
     if rule_revision in rules_since(577):
         from .spoken_forms import abbreviated_years
@@ -167,7 +167,15 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
             text=technical(text,preserve_lines=preserve_lines,preserve_arrows=progression)
         else:
             from .abbreviations import expand
-        expanded,edits,pending=expand(text,aliases)
+        if mapping is None:
+            expanded,edits,pending=expand(text,aliases)
+        else:
+            mapping.advance(text)
+            boundaries = {point for turn in turns if (span:=mapping.span(turn['start'],turn['end']))
+                          for point in span}
+            changes=[]
+            expanded,edits,pending=expand(text,aliases,boundaries=boundaries,changes=changes)
+            mapping.advance(expanded,changes)
         if abbreviation_audit is not None:
             abbreviation_audit.update(readings=edits,review=pending)
             if rule_revision in NORMALIZATION_TRACE and (edits or pending):
@@ -202,7 +210,12 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
             normalization_audit.update(input_basis='block_source' if text==source else 'normalization_input',
                                        offsets='half-open Unicode code points',edits=edits)
             if text!=source:normalization_audit['input']=text
+        if mapping is not None:
+            mapping.advance(text)
+            mapping.advance(revised,[(row['input_start'],row['input_end'],row['spoken']) for row in edits])
         text=revised
+    if mapping is not None:
+        mapping.advance(text)
     return text
 
 def repeat_runs(text):
@@ -289,6 +302,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         return reviewed_plan(doc,policy,aliases,rule_revision,context_reviewer,automatic_prose=automatic_prose,
                              delivery_context=delivery_context)
     if rule_revision not in KNOWN_RULES:raise Error('newer_rules','This narration rule revision is not supported by this build.','Use the matching or newer application; the saved job and approved plan are retained.')
+    from .source_projection import ReadingMap, bind_sources, solo_parts
+    mapped = rule_revision in rules_since(586)
     guillemets = rule_revision in NARRATED_THOUGHT_RULES
     sentence_end = GUILLEMET_END if guillemets else SENTENCE_END
     if doc.format=='pdf' and rule_revision in NATIVE_PDF_STYLE_RULES:
@@ -514,6 +529,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             else:pieces=[{'text':part,'boundary':'legacy','over_budget':False} for part in split(joined,rule_revision=rule_revision)]
             if casting:
                 pieces = list(casting.split(joined,buffer,source_ids,pieces))
+            elif mapped:
+                solo_parts(joined,buffer,source_ids,pieces)
             for piece in pieces:
                 part=piece['text']
                 covered = piece.get('source_ids',source_ids)
@@ -540,6 +557,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                     # complete printing stays in the source decision.
                     continue
                 utterance={'text':part,'sources':list(dict.fromkeys(covered)),'chapter':chapter,'language':'en','pause_samples':4320 if continuous else 7200}
+                if 'reading_parts' in piece:
+                    utterance['reading_parts'] = piece['reading_parts']
                 if casting:
                     utterance['cast'] = piece['cast']
                     if planned := piece.get('reactions_after'):
@@ -662,13 +681,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import counted_beat_readings
 
             counted_beats = counted_beat_readings(b,[*occupied,*rank_modifiers,*decorative_face])
-        reading_projection = {} if casting else None
+        reading_projection = {} if casting or mapped else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*chapter_number,
                                                                    *copyright_spans,*copyright_title,*display_labels,
                                                                    *rank_modifiers,*decorative_face,*web_addresses,*bid_pauses],
                                                       projection_audit=reading_projection)
+        initial_reading=text
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
         table_fragments=[]
@@ -814,19 +834,35 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             projection,context_events=resolver.prepare(b,text,chapter=block_chapter,chapter_id=block_chapter_id,cells=cells,
                                                        prepared_spans=prepared_spans if text==prepared_text else None,
                                                        omit_delimiters=emphasis)
+        mapping=None
+        turns=()
+        if mapped and action=='speak':
+            from .full_cast import authored_ownership
+            mapping=ReadingMap(b.source)
+            mapping.advance(initial_reading,reading_projection.get('edits'))
+            mapping.advance(prepared_text)
+            semantic_layers=len(mapping.layers)
+            mapping.advance(text)
+            if projection:
+                mapping.advance(projection.text,projection.mask_edits)
+            turns=authored_ownership(b.source,b.locator)
         spoken=normalize(projection.text if projection else text,{} if explicit_reading else aliases,rule_revision,abbreviation_audit,
                          preserve_lines=preserve_lines or numbered_body,normalization_audit=normalization_audit,source=b.source,
-                         literals=() if projection and projection.slots else literals,typed=b.role!='code' and not explicit_reading)
+                         literals=() if projection and projection.slots else literals,typed=b.role!='code' and not explicit_reading,mapping=mapping,turns=turns)
         if projection:
-            spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit)
+            spoken,context_spans=projection.finish(spoken,abbreviation_audit,normalization_audit,mapping=mapping)
         placement=overrides.get(b.id,{}).get('placement')
         prefix=(CAPTION_ANNOUNCEMENT if action=='speak' and (publisher_caption or
                 rule_revision in CAPTION_READING_RULES and continuous and placement=='caption_after_paragraph') else '')
         if casting and action=='speak':
             casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()),
                             instructions=source_instructions.get(b.id,()),
-                            reading_offset=len(prefix))
+                            reading_offset=len(prefix),
+                            semantic=ReadingMap(b.source,mapping.layers[:semantic_layers]) if mapping else None,
+                            projection=ReadingMap(prepared_text,mapping.layers[semantic_layers:]) if mapping else None)
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
+        if mapping is not None and mapping.layers:
+            decisions[-1]['reading_map']=mapping.layers
         if prefix:
             decisions[-1]['spoken_prefix']=prefix
         if rule_revision in SOURCE_STRUCTURE:decisions[-1].update(chapter=block_chapter,chapter_occurrence=block_chapter_id or block_chapter)
@@ -1063,5 +1099,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .speech_text import attach_counted_beats
 
         attach_counted_beats(result['utterances'],decisions)
+    if mapped:
+        bind_sources(result['utterances'],decisions)
     result['plan_sha256']=key(result)
     return result

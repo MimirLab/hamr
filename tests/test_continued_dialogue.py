@@ -718,7 +718,7 @@ def test_capitalized_resume_does_not_join_new_statements_or_speaker_takeovers(tm
     document = inspect(source)
     reading = plan(document,{'full_cast':{}})
     prior = plan(document,{'full_cast':{}},rule_revision='faithful-162')
-    assert reading['utterances']==prior['utterances']
+    assert [{k:v for k,v in u.items() if k!='source_parts'} for u in reading['utterances']]==prior['utterances']
     assert not list(continued_dialogue.source_turns(reading))
     if other:
         assert other in reading['utterances'][-2]['cast']['label']

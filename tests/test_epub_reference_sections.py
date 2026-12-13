@@ -85,3 +85,32 @@ def test_heading_typo_hint_before_a_colon_keeps_the_printed_reading(tmp_path):
     result=plan(document)
     assert any('single-character typo' in warning for warning in document.warnings)
     assert 'Chapter SixL: The Dairy' in words(result)
+
+
+def test_unwrapped_runs_preserve_semantics_and_heading_order():
+    inline = 'The island<a epub:type="noteref" href="#n">1</a> sank.'
+    note = '<aside id="n" epub:type="footnote">Note here.</aside>'
+    for container in ('div','section','aside','blockquote','article','body'):
+        content = 'Read 1<br/>23.<h2>Island</h2>'+inline
+        body = content if container=='body' else f'<{container}>{content}</{container}>'
+        doc = epub(package({'ch':body+note}))
+        assert [b.role for b in doc.blocks]==['body','heading','body','note']
+        assert ' '.join(words(plan(doc)).split())=='Read 1 23. Island The island sank. Note. Note here. End note.'
+        assert plan(epub(package({'ch':body})))['issues']
+
+
+def test_hidden_duplicate_and_split_visible_source_use_the_same_ticket_coverage():
+    from audiobook.cast_tickets import source_target
+
+    for html,visible in [('<span hidden="">Yes.</span> Yes.',5),('Yes. <span hidden="">Yes.</span>',0)]:
+        doc = epub(package({'ch':'<div>'+html+'</div>'}))
+        job = {'document':doc.json(),'plan':plan(doc,{'full_cast':True})}
+        block, = doc.blocks
+        assert block.source=='Yes. Yes.'
+        assert source_target(job,f'{block.id}:{visible}:{visible+4}')['speaker']=='narrator'
+        assert source_target(job,f'{block.id}:{5-visible}:{9-visible}') is None
+    doc = epub(package({'ch':'<p>'+('Stay back. '*140)+'</p>'}))
+    job = {'document':doc.json(),'plan':plan(doc,{'full_cast':True})}
+    block, = doc.blocks
+    assert len(job['plan']['utterances'])>1
+    assert source_target(job,f'{block.id}:0:{len(block.source)}')['speaker']=='narrator'

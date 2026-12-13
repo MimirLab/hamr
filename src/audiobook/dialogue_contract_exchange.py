@@ -120,7 +120,8 @@ def signs_off_contract(sequence, pos, scene, row):
     recipient = person(sequence, scene, STORES_ITEMS.match(sequence.text(pos - 1) or ''))
     if (donor and recipient and donor != recipient and donor == explicit_owner(sequence.row(pos - 2, scene, 1))
             and TO_PARTNERSHIP.match(row.words()) and OFFERS_HIGH_FIVE.search(sequence.text(pos + 1) or '')
-            and (proof := sequence.proof(pos - 2, pos + 1, scene, {donor, recipient}))):
+            and (proof := sequence.proof(pos - 2, pos + 1, scene, {donor, recipient},
+                                       narrated_transitions=sequence.scoped_transitions))):
         yield assignments(donor, row), proof, set()
 
 

@@ -1540,8 +1540,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, revision=1,
         from .dialogue_identity import POSSESSIVE_KINSHIP
         from .performance import ATTRIBUTION
 
-        actor_pattern = rf'(?:{ATTRIBUTION}{POSSESSIVE_KINSHIP}|{actor_pattern})'
-        relation = re.compile(rf'{ATTRIBUTION}{POSSESSIVE_KINSHIP}')
+        from .performance import REPORT_SUBJECT
+        subject = REPORT_SUBJECT if revision>=456 else ATTRIBUTION
+        actor_pattern = rf'(?:{subject}{POSSESSIVE_KINSHIP}|{actor_pattern})'
+        relation = re.compile(rf'{subject}{POSSESSIVE_KINSHIP}')
     if named_relatives:
         title = r'(?:(?:Mr|Mrs|Ms|Miss|Dr|Sir|Lady)\.?[ \t]+)?'
         appositive_name = re.compile(rf'(?:,\s+|[ \t]+)(?P<name>{title}{PERSON_TOKEN}(?:[ \t]+{PERSON_TOKEN}){{0,2}})'
@@ -2072,6 +2074,10 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, revision=1,
             report_first = match.start('manner')
         report_last = max(last,match.end())
         kinship = kinship_reports and relation.fullmatch(actor)
+        if revision>=456 and not (titled_name or kinship):
+            from .performance import partial_subject
+            if partial_subject(text,offset+first,offset+last):
+                continue
         kinship_name = None
         if suffix_match:
             if (named_relatives and kinship and match.start('verb')<first and last==report_last
@@ -2525,10 +2531,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                           demonstration_asides=identity_revision>=171,
                                           adverbial_pronoun_asides=identity_revision>=174)
                       if identity_revision>=150 else None)
-    actor_pattern = attribution_actor(CONTEXT_VERSION)
+    actor_pattern = attribution_actor(CONTEXT_VERSION, unicode_names=identity_revision>=456)
     if identity_revision>=31:
         actor_pattern = rf'(?:{TITLED_PARTICLE_NAME}|{actor_pattern})'
-    if identity_revision>=261:
+    if 261<=identity_revision<456:
         actor_pattern = rf'(?:{APOSTROPHIZED_REPORT_NAME}|{actor_pattern})'
     roles = {identifier:dict(role) for identifier,role in initial_roles.items()}
     protected_subjects = {' '.join(label.casefold().split()) for role in initial_roles.values()
@@ -3051,7 +3057,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         epithet_exchanges = tuple(declared_epithet_exchanges(scenes,identity_reports,source_positions))
         for label,*_ in epithet_exchanges:
             names.setdefault((label.casefold(),None),label)
-    bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,
+    bindings, ambiguous_names = bind_names(names,roles,document.source_sha256,unicode_names=identity_revision>=456,
                                            replay_scoped=identity_revision>=48 or source_bound_roles,
                                            keep_printed_scopes=identity_revision>=77 and source_bound_roles)
     scoped_alias_roles = {}
@@ -4257,7 +4263,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .cast_sequence import SourceRoute, SourceSequence, combine_handoffs
             from .dialogue_continuity import recognized_title_speakers
 
-            sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()))
+            sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()),
+                                      scoped_transitions=identity_revision>=456)
             title_handoffs = list(recognized_title_speakers(sequence))
             recognized_title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
             title_fragments.update(recognized_title_fragments)

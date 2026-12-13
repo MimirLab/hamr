@@ -61,12 +61,14 @@ PATTERNS = {
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
                 character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False,
-                percentage_ranges=False):
+                percentage_ranges=False, complete_products=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
     precise={name:LEFT+pattern+RIGHT for name,pattern in PRECISE.items()} if precise_codes else {}
     fields={**precise, **PATTERNS, **fields}
+    if not complete_products:
+        fields.pop('product_equality')
     if not masked_years:
         fields.pop('masked_year_date')
     if not percentage_ranges:

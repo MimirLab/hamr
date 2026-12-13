@@ -3,6 +3,7 @@
 from bisect import bisect_right
 from collections import defaultdict
 import re
+import unicodedata
 
 from .core import key
 
@@ -26,7 +27,7 @@ RULE_REVISIONS = dict([
     )),
     *_identity_history(206, 315, 112),
     *_identity_history(318, 329, 224),
-    *_identity_history(331, 585, 236, unchanged=(
+    *_identity_history(331, 586, 236, unchanged=(
         337, 338, 345, 346, 347, 348, 349, 354, 359, 360, 362, 364, 365,
         366, 367, 368, 369, 370, 371, 372, 374, 396, 548, 558, 561, 562,
         564, 565, 566, 569, 570, 571, 572, 573, 577,
@@ -214,11 +215,18 @@ def source_role_id(source_sha, label, scope):
     return 'character:'+key([source_sha,label.casefold(),scope])[:24]
 
 
-def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_scopes=False):
+def spelling_key(label):
+    # Keep accents and the original mention. Only fold equivalent spellings.
+    return unicodedata.normalize('NFC',normalize_name(label)).translate(
+        str.maketrans({'’':"'",'ʼ':"'",'‐':'-','‑':'-'}))
+
+
+def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_scopes=False, unicode_names=False):
     """Keep scoped roles separate and reject ambiguous short family names."""
+    lookup = spelling_key if unicode_names else normalize_name
     entries = defaultdict(set)
     for (surface,scope),label in names.items():
-        entries[normalize_name(label),scope].add(surface)
+        entries[lookup(label),scope].add(surface)
     if keep_printed_scopes:
         for (_,scope),surfaces in entries.items():
             if scope is None:
@@ -231,7 +239,7 @@ def bind_names(names, roles, source_sha, *, replay_scoped=False, keep_printed_sc
     for ident,role in roles.items():
         if ident!='narrator':
             for label in (role['label'],*role.get('aliases',[])):
-                role_names[normalize_name(label),role.get('scope_scene')].add(ident)
+                role_names[lookup(label),role.get('scope_scene')].add(ident)
 
     families = defaultdict(set)
     for normalized,scope in entries.keys()|role_names.keys():

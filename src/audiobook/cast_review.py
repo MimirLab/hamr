@@ -6,7 +6,7 @@ from .core import Error, check_revision, digest, key, loadjson, writejson
 from .full_cast import (NARRATOR, authored_ownership, effective_voice, export_assignments,
                         requires_direct_selection, selected_role_voice)
 from .jobs import clip_key, repair, valid_take
-from .source_projection import SpanProjection
+from .source_projection import decision_projection
 
 
 FEEDBACK_AREAS = ('biography', 'direction', 'voice')
@@ -205,7 +205,7 @@ def targets(job):
                     authoritative[identity].add(speaker)
     discovered.extend((identity,*row,[]) for identity,row in additional.items() if identity not in quote_anchors)
     rank = {identifier:index for index,identifier in enumerate(blocks)}
-    readings = {row['block']:(row['spoken'],len(row.get('spoken_prefix','')))
+    readings = {row['block']:row
                 for row in job['plan']['decisions'] if row['spoken']}
     projections = {}
     discovered.sort(key=lambda row:(rank[row[1][0]['block']],row[1][0]['start']))
@@ -225,9 +225,9 @@ def targets(job):
                 block = part['block']
                 if block not in readings or block not in reading_ranges:
                     continue
-                spoken,offset = readings[block]
+                offset = len(readings[block].get('spoken_prefix',''))
                 if block not in projections:
-                    projections[block] = SpanProjection(blocks[block]['source'],spoken)
+                    projections[block] = decision_projection(blocks[block]['source'],readings[block])
                 if span:=projections[block].span(part['start'],part['end']):
                     hits.update(uid for first,last,uid in reading_ranges[block]
                                 if first<offset+span[1] and offset+span[0]<last)

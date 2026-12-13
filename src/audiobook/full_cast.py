@@ -5,7 +5,7 @@ from functools import cached_property
 
 from . import electronic_treatment
 from .core import Error, digest, key, loadjson
-from .source_projection import SpanProjection
+from .source_projection import SpanProjection, piece_spans, reading_parts
 
 
 REVISION = 'full-cast-3'
@@ -555,12 +555,13 @@ class Analysis:
                                                    for item in explicit)),
                 *self.narrated_actions.get(block.id,()),*authored,*explicit]
 
-    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), instructions=(), reading_offset=0):
+    def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), instructions=(), reading_offset=0,
+                semantic=None, projection=None):
         """Project ownership after all source and pronunciation changes finish."""
         spans = [*self.source_spans(block),*self.displayed.get(block.id,())]
         reading = block.source if reading is None else reading
-        semantic = SpanProjection(block.source, reading, edits=audit['edits'] if audit and 'edits' in audit else None)
-        projection = SpanProjection(reading, spoken)
+        semantic = semantic or SpanProjection(block.source, reading, edits=(audit or {}).get('edits'))
+        projection = projection or SpanProjection(reading, spoken)
         boundaries = {0, reading_offset, reading_offset+len(spoken)}
         projected = []
         viewpoint = self.viewpoint_at(block.id)
@@ -733,22 +734,13 @@ class Analysis:
             for span in self.projected.get(block, []):
                 ranges.append({**span, 'start':span['start'] + offset, 'end':span['end'] + offset})
             offset += len(fragment) + 1
-        source_words = list(re.finditer(r'\S+', joined))
-        cursor = 0
-        for piece in pieces:
+        for piece,first,last in piece_spans(joined,pieces):
             text = piece['text']
-            words = list(re.finditer(r'\S+', text))
-            expected = source_words[cursor:cursor + len(words)]
-            cursor += len(words)
-            if [m[0] for m in words] != [m[0] for m in expected]:
-                raise Error('cast_reading_changed', 'A prepared passage changed its word order while projecting the cast.')
-            source = joined[expected[0].start():expected[-1].end()] if expected else ''
+            source = joined[first:last]
             projection = SpanProjection(source, text)
             to_reading = SpanProjection(text, source) if source != text else None
             scoped = []
             boundaries = {0, len(text)}
-            first = expected[0].start() if expected else 0
-            last = expected[-1].end() if expected else 0
             stops = {position:actions for stop,actions in reaction_stops.items()
                      if first<stop<=last and (position:=projection.boundary(stop-first)) is not None}
             boundaries.update(stops)
@@ -826,10 +818,7 @@ class Analysis:
                 a, b = (first + point for point in reading)
                 # These coordinates refer to the completed block reading.
                 # Keep the original quotation spans as attribution evidence.
-                cast['reading_parts'] = [
-                    {'block':block, 'start':max(a, start) - start, 'end':min(b, end) - start}
-                    for block, start, end in block_ranges if a < end and start < b
-                ]
+                cast['reading_parts'] = reading_parts(block_ranges,a,b)
                 cast['entry'],cast['exit'] = run['entry'],run['exit']
                 cast['source_turns'] = list(dict.fromkeys(row['turn'] for row in run['evidence'] if 'turn' in row))
                 if forms := [{'turn':turn,**self.spoken_forms[turn]} for turn in cast['source_turns']
@@ -848,8 +837,6 @@ class Analysis:
             if ''.join(''.join(row['text'].split()) for row in emitted) != ''.join(text.split()):
                 raise Error('cast_coverage', 'Cast projection did not preserve every prepared word.')
             yield from emitted
-        if cursor != len(source_words):
-            raise Error('cast_coverage', 'The passage split omitted prepared words before cast projection.')
 
     @cached_property
     def named_descriptions(self):

@@ -70,24 +70,33 @@ def sentence_parts(text):
     return (s['text'] for s in sentence_spans(text))
 
 
-def expand(text,aliases=None):
+def expand(text,aliases=None,*,boundaries=(),changes=None):
     aliases=aliases or {}
     alternatives=[r'(?<!\w)'+re.escape(src)+r'(?!\w)' for src in sorted(aliases,key=len,reverse=True)]
     pattern=re.compile('|'.join(alternatives+['(?i:'+TOKEN+')']))
     protected=[m.span() for m in old.PROTECTED.finditer(text)];edits=[];pending=[]
     def replace(m):
         token=m[0]
-        if token in aliases:return aliases[token]
+        if token in aliases:
+            if changes is not None:
+                changes.append((*m.span(),aliases[token]))
+            return aliases[token]
         if any(a<=m.start()<b for a,b in protected):return token
         before=text[:m.start()];after=text[m.end():];word=token[:-1].lower()
+        if boundaries:
+            first=max((p for p in boundaries if p<=m.start()),default=0)
+            last=min((p for p in boundaries if p>=m.end()),default=len(text))
+            before,after=text[first:m.start()],text[m.end():last]
         spoken,reason,uncertain=old.reading(token,before,after)
         name=old.NAME.match(after)
         if word=='st' and not old.ADDRESS.search(before) and name and name[1].isupper() and following(after) not in STARTERS:
             spoken,reason,uncertain='Saint','Saint before a proper name; distinct from a numbered street address',None
-        stop=period_stop(text,m.end(),token)
+        stop=period_stop(text[first:last],m.end()-first,token) if boundaries else period_stop(text,m.end(),token)
         if uncertain:pending.append({'source':token,'input_start':m.start(),'input_end':m.end(),'reason':uncertain})
         if spoken!=token:
             if stop:spoken+='.'
+            if changes is not None:
+                changes.append((*m.span(),spoken))
             edits.append({'source':token,'spoken':spoken,'sentence_stop':stop,'input_start':m.start(),'input_end':m.end(),'reason':reason})
         return spoken
     return pattern.sub(replace,text),edits,pending

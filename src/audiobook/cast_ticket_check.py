@@ -6,7 +6,7 @@ from copy import deepcopy
 from . import cast_tickets, jobs, planner
 from .core import Error, digest
 from .dialogue_identity import in_scene,normalize_name,scene_scope
-from .source_projection import SpanProjection
+from .source_projection import decision_projection
 
 
 def _ranges(tickets):
@@ -30,7 +30,16 @@ def _replan(job,tickets,source_only):
                                 for left,right in ranges.get(span['block'],()))]
     if source_only:
         cast.pop('analysis',None)
-    return planner.plan(jobs.document(job),policy), 'saved_analysis' if cast.get('analysis') else 'source_only'
+    return planner.plan(jobs.document(job),policy,job['plan'].get('aliases')), 'saved_analysis' if cast.get('analysis') else 'source_only'
+
+
+def reading_index(plan):
+    readings = defaultdict(list)
+    for unit in plan['utterances']:
+        cast = unit.get('cast',{})
+        for part in cast.get('reading_parts',()):
+            readings[part['block']].append((part['start'],part['end'],cast['speaker']))
+    return readings
 
 
 def _checked_speakers(ticket,blocks,decisions,readings):
@@ -42,10 +51,14 @@ def _checked_speakers(ticket,blocks,decisions,readings):
         spoken = decision.get('spoken') or ''
         if not (0<=start<end<=len(source) and digest(source[start:end].encode())==part['sha256'] and spoken):
             return None
-        span = SpanProjection(source,spoken).span(start,end)
+        span = decision_projection(source,decision).span(start,end)
         if span is None:
             return None
         left,right = span
+        if not 0 <= left < right <= len(spoken) or any(
+                0 < edge < len(spoken) and spoken[edge-1].isalnum() and spoken[edge].isalnum()
+                for edge in (left,right)):
+            return None
         prefix = len(decision.get('spoken_prefix',''))
         needed = {pos+prefix for pos in range(left,right) if spoken[pos].isalnum()}
         if not needed:
@@ -122,11 +135,7 @@ def verify(store,ids,*,source_only=False):
         roles = {row['id']:row for row in plan['full_cast']['roles']}
         blocks = {row['id']:row for row in job['document']['blocks']}
         decisions = {row['block']:row for row in plan['decisions']}
-        readings = defaultdict(list)
-        for unit in plan['utterances']:
-            cast = unit.get('cast',{})
-            for part in cast.get('reading_parts',()):
-                readings[part['block']].append((part['start'],part['end'],cast['speaker']))
+        readings = reading_index(plan)
         checks.extend({'ticket':row['id'],'expected':row['expected'],'rule_revision':plan['rule_revision'],
                        'plan_sha256':plan['plan_sha256'],'mode':mode,
                        **_speaker_result(row,roles,blocks,decisions,readings,

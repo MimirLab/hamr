@@ -120,7 +120,7 @@ def scan(store, job_id):
 
 def source_target(job, occurrence):
     from .cast_review import block_map, source_parts
-    from .source_projection import SpanProjection
+    from .cast_ticket_check import _checked_speakers, reading_index
 
     try:
         block_id, start, end = occurrence.rsplit(':', 2)
@@ -132,20 +132,12 @@ def source_target(job, occurrence):
     decision = next((row for row in job['plan']['decisions'] if row['block'] == block_id), None)
     if not decision or not decision['spoken']:
         return None
-    span = SpanProjection(block['source'], decision['spoken']).span(start, end)
-    if span is None:
-        return None
-    offset = len(decision.get('spoken_prefix', ''))
-    left, right = (offset + point for point in span)
-    speakers = set()
-    for unit in job['plan']['utterances']:
-        cast = unit.get('cast', {})
-        if any(part['block'] == block_id and part['start'] <= left < right <= part['end']
-               for part in cast.get('reading_parts', ())):
-            speakers.add(cast['speaker'])
-    if len(speakers) != 1:
+    if not 0 <= start < end <= len(block['source']):
         return None
     parts = list(source_parts([{'block':block_id, 'start':start, 'end':end}], blocks))
+    speakers = _checked_speakers({'parts':parts},blocks,{block_id:decision},reading_index(job['plan']))
+    if not speakers or len(speakers)!=1:
+        return None
     return {'speaker':speakers.pop(), 'parts':parts}
 
 

@@ -378,6 +378,7 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
             target,anchor=archive_path(base,reference.get('href'))
             landmarks.append({'path':target,'anchor':anchor,'type':reference.get('type','')})
         except Error:pass
+    from .pronunciation import annotate
     from .epub_semantics import AUDIT_SPANS,EMBEDDED,HEADING_ORDINAL,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
     from .epub_navigation import reference_regions, reference_section
     from .epub_notes import EpubNotes
@@ -415,7 +416,6 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
             issue=None
             image_resource=None
             base_text,semantics=describe(node,lambda href:archive_path(posixpath.dirname(path),href)[0],cover_assets)
-            from .pronunciation import annotate
             semantics+=annotate(base_text,semantics,vars(s).get('_audiobook_lexicons',[]),language(node) or (lang[0] if lang else 'en'))
             issue=uncertainty(semantics)
             from .epub_styles import issues as style_issues
@@ -574,12 +574,43 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
         # Audit every DOM text occurrence independently of the supported tag list.
         # Recover contiguous inline leaves without inserting whitespace into literals.
         from bs4 import NavigableString
-        fallback_ids=set(); pending=[]; container=None; first_rank=None
+        fallback_ids=set()
         block_tags={'div','section','article','aside','li','dt','dd','blockquote','body','h5','h6','nav'}
-        def flush_orphans():
-            nonlocal pending,container,first_rank,found
+
+        def inline_runs(container):
+            # A paragraph or a covered subtree ends the run. Keep inline
+            # elements intact so zero-width semantics survive the handoff.
+            run=[]
+            for child in container.children:
+                if isinstance(child,NON_TEXT) or child.name in ('script','style'):
+                    continue
+                if id(child) in covered or child.name in block_tags or (
+                        child.name and id(child) in structural):
+                    if run:
+                        yield container,run
+                        run=[]
+                    if id(child) not in covered:
+                        yield from inline_runs(child)
+                else:
+                    run.append(child)
+            if run:
+                yield container,run
+
+        structural={id(parent) for tag in body.find_all() if id(tag) in covered or tag.name in block_tags
+                    for parent in tag.parents}
+        for container,children in inline_runs(body):
+            pending=[(node,str(node)) for child in children
+                     for node in ([child] if isinstance(child,NavigableString) else child.descendants)
+                     if isinstance(node,NavigableString) and not isinstance(node,NON_TEXT)]
+            if not pending:
+                continue
+            first_rank=ranks[id(pending[0][0])]
             raw=''.join(value for _,value in pending)
-            text,leaves=epub_text(pending,ranks)
+            plain,leaves=epub_text(pending,ranks)
+            text,semantics=describe(container,lambda href:archive_path(posixpath.dirname(path),href)[0],
+                                    cover_assets,children=children)
+            semantics+=annotate(text,semantics,vars(s).get('_audiobook_lexicons',[]),
+                                language(container) or (lang[0] if lang else 'en'))
             if text:
                 ancestors=[container,*container.parents]; role='body'
                 if any(hidden(a) for a in ancestors):role='hidden'
@@ -591,28 +622,26 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 loc={'format':'epub','occurrence':occurrence,'path':path,'anchor':anchor,'text_node_rank':first_rank,'exact':raw}
                 if role=='body' and (section:=reference_section(container,first_rank,regions)):
                     loc['reference_classification']=section
-                b=block(text,loc,role,initial_chapter,['Independent DOM text-occurrence coverage audit','Recovered inline leaves with original whitespace'])
+                if semantics:
+                    loc['inline_semantics']=semantics
+                    loc['exact']=''.join(map(str,children))
+                    if any(span['kind']=='line_break' for span in semantics):
+                        loc['authored_line_breaks']=True
+                if language(container):
+                    loc['language']=language(container)
+                b=block(text,loc,role,initial_chapter,['Independent DOM text-occurrence coverage audit',
+                        'Recovered inline leaves with original whitespace'],uncertainty(semantics))
+                b.links=notes.links_for(path,semantics)
                 if role=='body' and id(container) in grouped:
                     loc['heading_group'] = grouped[id(container)]
                 if role=='body' and container.name in ('h5','h6'):
-                    heading,spans = describe(container)
+                    heading,spans = text,semantics
                     ordinals = [s for s in spans if s['kind']==HEADING_ORDINAL]
                     if ordinals and heading==text:
-                        loc['inline_semantics'] = ordinals
                         b.role = 'heading'
                 bind_ordered(b,container,ordered_items)
-                if leaves and role=='body':loc['text_leaves']=leaves
+                if leaves and role=='body' and plain==text:loc['text_leaves']=leaves
                 out.append(b); positions[b.id]=first_rank; fallback_ids.add(b.id); found+=1
-            pending=[]; container=None; first_rank=None
-        for node in body.descendants:
-            if id(node) in covered: flush_orphans()
-            if not isinstance(node,NavigableString) or isinstance(node,NON_TEXT): continue
-            ancestors=list(node.parents)
-            if any(id(a) in covered or a.name in ('script','style') for a in ancestors): flush_orphans(); continue
-            parent=next((a for a in ancestors if hidden(a) or a.name in block_tags),body)
-            if parent is not container: flush_orphans(); container=parent; first_rank=ranks[id(node)]
-            pending.append((node,str(node)))
-        flush_orphans()
         # Container pseudo-elements fall outside paragraph extraction. Preserve
         # their insertion points once, including empty and hidden containers.
         from .epub_styles import properties
@@ -1018,7 +1047,7 @@ def inspect(path:Path)->Document:
     return inspect_source(path)
 
 
-IMPORT_REVISION='import-65'
+IMPORT_REVISION='import-66'
 def cached_inspect(path:Path,cache:Path)->Document:
     from .intake import inspect_source
 

@@ -118,7 +118,7 @@ def test_a_printed_cutoff_has_the_same_pause_across_supported_dash_styles(openin
     assert new['cadence']['target_samples']==RATE*{'interruption':60,'dialogue_exchange':320,'hesitation':650}[kind]//1000
     assert prior['cadence']['kind']==('dialogue_exchange' if mark in ('--','–') else kind)
     assert [{key:value for key,value in u.items() if key!='cadence'} for u in old['utterances']]==[
-        {key:value for key,value in u.items() if key!='cadence'} for u in current['utterances']]
+        {key:value for key,value in u.items() if key not in ('cadence','source_parts')} for u in current['utterances']]
     assert {**old['full_cast'],'identity_revision':current['full_cast']['identity_revision']}==current['full_cast']
     assert [u['text'] for u in current['utterances']]==[left,right]
 

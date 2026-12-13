@@ -242,22 +242,27 @@ class Projection:
     """Reserve whole expressions across the existing formatting passes."""
     def __init__(self,text, slots, salt):
         self.slots=[]
+        self.mask_edits=[]
         prefix='hamrctx'+digest(salt.encode())[:16].translate(str.maketrans('0123456789','abcdefghij'))
         while prefix in text:prefix+='x'
         pieces=[];cursor=0
         for index,(a,b,spoken,event) in enumerate(sorted(slots,key=lambda slot:slot[:2]),1):
             marker=prefix+format(index,'x').translate(str.maketrans('0123456789','klmnopqrst'))+'z'
+            self.mask_edits.append((a,b,marker))
             self.slots.append((marker,text[a:b],literal_cues(spoken,current=True),event))
             pieces.extend((text[cursor:a],marker));cursor=b
         self.text=''.join((*pieces,text[cursor:]))
 
-    def restore(self,text, *, original=False):
+    def restore(self,text, *, original=False, mapping=None):
         pieces=[];shifts=[];protected=[];cursor=offset=0
+        edits=[]
         for marker,raw,spoken,event in self.slots:
             a=text.find(marker,cursor)
             if a<0 or text.find(marker,a+len(marker))>=0:
                 raise Error('context_projection','A contextual reading was modified during formatting. Inspect the source and aliases.')
             value=raw if original else spoken
+            if mapping is not None:
+                edits.append((a,a+len(marker),value))
             pieces.extend((text[cursor:a],value))
             output_span=(a+offset,a+offset+len(value))
             if value:protected.append(output_span)
@@ -265,7 +270,10 @@ class Projection:
                 event['output_span']=list(output_span)
             cursor=a+len(marker);offset+=len(value)-len(marker)
             shifts.append((cursor,offset))
-        return ''.join((*pieces,text[cursor:])),shifts,protected
+        restored=''.join((*pieces,text[cursor:]))
+        if mapping is not None:
+            mapping.advance(restored,edits)
+        return restored,shifts,protected
 
     @staticmethod
     def offsets(edits,keys,shifts):
@@ -275,7 +283,7 @@ class Projection:
                     at=edit[name]
                     edit[name]=at+next((delta for end,delta in reversed(shifts) if end<=at),0)
 
-    def finish(self,spoken,abbreviations,normalization):
+    def finish(self,spoken,abbreviations,normalization,*,mapping=None):
         if not self.slots:
             return spoken,[]
         for audit,edits in ((abbreviations,abbreviations.get('readings',[])+abbreviations.get('review',[])),
@@ -283,7 +291,7 @@ class Projection:
             if 'input' in audit:
                 audit['input'],shifts,_=self.restore(audit['input'],original=True)
                 self.offsets(edits,('input_start','input_end'),shifts)
-        spoken,shifts,protected=self.restore(spoken)
+        spoken,shifts,protected=self.restore(spoken,mapping=mapping)
         self.offsets(normalization.get('edits',[]),('output_start','output_end'),shifts)
         return spoken,protected
 
@@ -325,7 +333,7 @@ class Resolver:
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
                                              grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words,
-                                             masked_years=continuity>=148,percentage_ranges=continuity>=374)
+                                             masked_years=continuity>=148,percentage_ranges=continuity>=374,complete_products=continuity>=586)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))

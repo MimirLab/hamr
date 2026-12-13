@@ -204,6 +204,8 @@ def implementation(*, unified=True, rule_revision=None):
     if rule_revision in (f'faithful-{n}' for n in range(149,374)):
         # Preserve saved plans from before the percentage range grammar.
         return '4b0cab5cf5eb4dc735fbf9bbc19c8a694ffd45d813909b1f4aff1d621e8b8be3'
+    if rule_revision in (f'faithful-{n}' for n in range(374,586)):
+        return '2092d074fb0d89f1bbf950439ed7d3974090952a2be9b73950f781d2fef8459c'
     return key({name: filehash(Path(__file__).with_name(name))
                 for name in ('context_config.py','contextual.py','context_grammar.py','context_candidate.py','context_forms.py','context_lexical.py','context_numbers.py',
                              'context_structure.py','context_reviewer.py','context_rules.json','abbreviations.py','boundaries.py','epub_semantics.py','epub_styles.py','linguistic.py','pronunciation.py',

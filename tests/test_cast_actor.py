@@ -2205,7 +2205,7 @@ def test_linked_description_of_the_voice_keeps_the_narrated_sound(tail,expected)
     ]}
     before = planner.plan(doc,{'full_cast':config},rule_revision='faithful-334')
     after = planner.plan(doc,{'full_cast':config})
-    assert before['utterances']==after['utterances']
+    assert before['utterances']==[{k:v for k,v in u.items() if k!='source_parts'} for u in after['utterances']]
     prior = before['full_cast']['dossiers'][role]['actor_proposal']
     dossier = after['full_cast']['dossiers'][role]
     assert dossier['actor_proposal']['status']=='needs_refresh'

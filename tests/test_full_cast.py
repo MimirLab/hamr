@@ -2172,7 +2172,7 @@ def test_modified_report_retains_whisper_across_verified_native_pdf_lines(tmp_pa
     old = plan(doc,{'full_cast':True},rule_revision='faithful-171')
     candidate = plan(doc,{'full_cast':True})
     if indent!=40:
-        assert candidate['utterances']==old['utterances']
+        assert [{k:v for k,v in u.items() if k!='source_parts'} for u in candidate['utterances']]==old['utterances']
         return
     first,report,second = candidate['utterances']
     assert [u['cast']['label'] for u in (first,report,second)]==['Richard','Narrator','Richard']
@@ -2424,7 +2424,7 @@ def test_code_cast_uses_witnessed_portrayals_and_distinguishes_neighbors():
     assert not pending({'plan':current,'document':{'metadata':{}}})
     assert all(row['actor_proposal']['status']=='needs_refresh'
                for role,row in current['full_cast']['dossiers'].items() if role!='narrator')
-    assert current['utterances']==reading['utterances']
+    assert [{k:v for k,v in u.items() if k!='source_parts'} for u in current['utterances']]==reading['utterances']
     old = plan(doc,{'full_cast':True},rule_revision='faithful-64')
     assert not pending({'plan':old,'document':{'metadata':{}}})
     names = {row['id']:row['label'] for row in reading['full_cast']['roles']}
@@ -12748,14 +12748,14 @@ def test_named_assurance_with_a_complete_report(verb,suffix,grounded):
         Block('b',f'“Everything is ready,” Lina {verb} {suffix} “You can load it now.”',{}),
     ])
     recipe = {'roles':{'lina':{'label':'Lina'},'rowan':{'label':'Rowan'}}}
-    old,new = [plan(doc,{'full_cast':recipe},rule_revision=rule) for rule in ('faithful-441','faithful-442')]
-    before,after = (result['full_cast']['quotation_fragments'] for result in (old,new))
-    if not grounded:
-        assert before==after
-        return
-    assert [row['parts'] for row in before]==[row['parts'] for row in after]
-    assert all(row['speaker']=='lina' for row in after if row['parts'][0]['block']=='b')
-    assert all(unit['cast']['speaker']=='narrator' for unit in new['utterances'] if verb in unit['text'])
+    from audiobook.planner import RULES
+    lead = [('“I checked the list,”','rowan'), ('said Rowan.','narrator')]
+    for rule in ('faithful-441','faithful-442',RULES):
+        result = plan(doc,{'full_cast':recipe},rule_revision=rule)
+        expected = [('“Everything is ready,”','lina'),(f'Lina {verb} {suffix}','narrator'),
+                    ('“You can load it now.”','lina')] if grounded and rule!='faithful-441' else [
+                        (doc.blocks[1].source,'narrator')]
+        assert [(u['text'],u['cast']['speaker']) for u in result['utterances']]==lead+expected
 
 
 @pytest.mark.parametrize('heard_name,refusal_owner',[
@@ -13875,17 +13875,20 @@ def test_reported_contract_questions_share_the_named_interviewers(last_reactor):
 
 
 @pytest.mark.parametrize('clapper', ['Soren', 'Mika'])
-def test_the_contract_counterparty_keeps_the_witnessed_signoff(clapper):
+@pytest.mark.parametrize('ending,rule',[('We can meet again next spring.','faithful-475'),
+                                        ('The shipment arrived yesterday.',None)])
+def test_the_contract_counterparty_keeps_the_witnessed_signoff(clapper,ending,rule):
+    from audiobook.planner import RULES
     book = Document('The bargain', 'epub', 'contract-giver-signoff', [
         Block('speaker', '“They will hold their value,” said Soren.', {}),
         Block('recipient_lead', '“I will keep them intact,” said Mika.', {}),
         Block('hands_over', '“Each one of these is worth twice its weight in silver,” said Soren.', {}),
         Block('puts_away', 'Mika put them all in her bag of holding.', {}),
         Block('signoff', f'“And that should be it!” {clapper} clapped his hands. '
-              '“To a long and fruitful partnership! We can meet again next spring.”', {}),
+              f'“To a long and fruitful partnership! {ending}”', {}),
         Block('farewell', 'He grinned and held out a hand for a high-five. Mika watched.', {}),
     ])
-    cast = plan(book, {'full_cast': True}, rule_revision='faithful-475')['full_cast']
+    cast = plan(book, {'full_cast': True}, rule_revision=rule or RULES)['full_cast']
     roles = {row['id']: row['label'] for row in cast['roles']}
     quotes = [q for q in cast['quotation_fragments'] if q['parts'][0]['block'] == 'signoff']
     recovered = [roles[q['speaker']] for q in quotes
@@ -17884,3 +17887,70 @@ def test_shrieked_order_uses_the_leader_whose_followers_respond(report, follower
         assert [part['block'] for part in proof] == ['approach', 'order', 'response']
     else:
         assert results == []
+
+
+@pytest.mark.parametrize('first,second,expected',[
+    ('$5.00','$7.00',['five dollars','seven dollars']),
+    ('$5.00','2mL',['five dollars','two milliliters']),
+    ('No.','4mL',['No.','four milliliters']),
+])
+def test_inline_turns_own_whole_expansions_and_bound_context(tmp_path,first,second,expected):
+    path = tmp_path/'turns.tei'
+    path.write_text(f'''<TEI xmlns="http://www.tei-c.org/ns/1.0"><teiHeader><profileDesc>
+      <particDesc><person xml:id="ada"><persName>Ada</persName></person>
+      <person xml:id="bob"><persName>Bob</persName></person></particDesc>
+      </profileDesc></teiHeader><text><body>
+      <p><said who="#ada">{first}</said> <said who="#bob">{second}</said></p>
+      <p><said who="#ada">No. 4mL</said></p></body></text></TEI>''')
+    doc = inspect_source(path)
+    result = plan(doc,{'full_cast':True})
+    assert [(u['text'],u['cast']['label']) for u in result['utterances']]==[
+        (expected[0],'Ada'),(expected[1],'Bob'),('number four milliliters','Ada')]
+    printed = {b.id:b.source for b in doc.blocks}
+    assert [printed[p['block']][p['start']:p['end']] for u in result['utterances']
+            for p in u['source_parts']]==[first,second,'No. 4mL']
+
+
+@pytest.mark.parametrize('surname',['Laurent','O’Neill','McDonald','St. Claire','d’Argent','de la Cruz','A. Laurent'])
+@pytest.mark.parametrize('report',['“Go,” said {}.','“Go,” {} said.', '{} said, “Go.”'])
+def test_full_reporting_subjects_keep_different_actors(surname,report):
+    names = ['René '+surname,'Zoë '+surname]
+    doc = Document('Names','text','edition',[Block(str(i),report.format(name),{}) for i,name in enumerate(names)])
+    result = plan(doc,{'full_cast':True})
+    dialogue = [u['cast'] for u in result['utterances'] if 'Go' in u['text']]
+    assert [r['label'] for r in dialogue]==names
+    assert len({r['speaker'] for r in dialogue})==2
+
+
+@pytest.mark.parametrize('second',["Rene\u0301 O’Neill","René O'Neill"])
+def test_equivalent_names_keep_their_printed_mentions(second):
+    names = ['René O’Neill',second,'Ren O’Neill']
+    doc = Document('Names','text','edition',[Block(str(i),f'“Go,” said {name}.',{}) for i,name in enumerate(names)])
+    result = plan(doc,{'full_cast':True})
+    first,again,other = [u['cast']['speaker'] for u in result['utterances'] if 'Go' in u['text']]
+    assert first==again and first!=other
+    assert [r['source'] for r in result['decisions']]==[block.source for block in doc.blocks]
+
+
+@pytest.mark.parametrize('event,continues',[
+    ('Another wave broke against the hull.',True),
+    ('A different man spoke the next two sentences.',False),
+    ('Another reporter answered.',False),
+])
+def test_broadcast_continuity_respects_narrated_speaker_changes(event,continues):
+    doc = Document('The harbour report','text','anchorman-gesture',[
+        Block('lead',f'“See that?” said a gray-haired anchorman. He gestured toward the rail. {event}',{}),
+        Block('update','“Those are steel crabs—all in the Level 60s!” he said. '
+              '“Look there—one of them has climbed the wall.”',{}),
+    ])
+    first,*update = plan(doc,{'full_cast':True})['full_cast']['quotation_fragments']
+    assert first['speaker']
+    assert [r['speaker'] for r in update]==[first['speaker'] if continues else None]*2
+
+
+def test_unsupported_reporting_subject_is_not_explicitly_owned_by_a_substring():
+    name = 'René Rémi Charles Émile Laurent'
+    doc = Document('Names','text','edition',[Block('a',f'“Go,” said {name}.',{}),
+                                           Block('b',f'{name} said, “Now.”',{})])
+    cast = plan(doc,{'full_cast':True})['full_cast']
+    assert [fragment['speaker'] for fragment in cast['quotation_fragments']]==[None,None]

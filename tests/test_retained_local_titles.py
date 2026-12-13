@@ -40,7 +40,11 @@ def test_existing_title_evidence_survives_a_retained_production_voice_roster():
     assert [q['speaker'] for q in turns(after)]==['mara']*3
     assert turns(before,('other',))[0]['speaker']==turns(after,('other',))[0]['speaker']!='mara'
     assert [(d['block'],d['spoken']) for d in before['decisions']]==[(d['block'],d['spoken']) for d in after['decisions']]
-    assert before['policy']==after['policy']
+    from audiobook.context_config import implementation
+    for result in (before,after):
+        assert result['policy']['context_implementation']==implementation(rule_revision=result['rule_revision'])
+    assert before['policy']['context_implementation']!=after['policy']['context_implementation']
+    assert {**before['policy'],'context_implementation':after['policy']['context_implementation']}==after['policy']
     assert all(u['cast']['speaker']=='narrator' for u in after['utterances']
                if 'voice sounded' in u['text'] or 'raised a brow' in u['text'])
     blocks={b.id:b.source for b in doc.blocks}

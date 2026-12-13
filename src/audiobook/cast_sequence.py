@@ -13,6 +13,14 @@ from .dialogue_explanations import FIRST_PERSON, _body_source, _source_paragraph
 from .dialogue_visits import EXIT, narrative
 
 
+SPEAKER_CHANGE = re.compile(
+    r'\b(?:a(?:n)? (?:different|new|second)|another|some other)\s+'
+    r"(?:[\w’'-]+\s+){1,4}(?:spoke|said|asked|replied|answered|interrupted|took over)\b",re.I)
+INCIDENTAL_EVENT = re.compile(
+    r'\banother\s+[\w-]+\s+(?:broke against|crashed (?:against|into)|fell (?:on|across)|'
+    r'flashed (?:over|across)|rolled (?:by|past))\b',re.I)
+
+
 REPORT = re.compile(
     r'[ \t]*(?P<actor>he|she) (?:said|asked|replied|answered|added|croaked|whispered|breathed|insisted)'
     r'(?: [a-z]+ly)?[.,][ \t]*',re.I)
@@ -173,7 +181,8 @@ class SourceSequence:
     """Keep the exact paragraphs, scene boundaries, and source protections for an exchange."""
 
     def __init__(self, blocks, order, scenes, roles, fragments, *, manual=None,
-                 speaker=None, contenders=None, grounded=None):
+                 speaker=None, contenders=None, grounded=None, scoped_transitions=False):
+        self.scoped_transitions = scoped_transitions
         self.blocks = blocks
         self.order = order
         self.scenes = scenes
@@ -237,6 +246,7 @@ class SourceSequence:
         return []
 
     def proof(self, first, last, scene, actors, *, nonparticipants=(), narrated_transitions=False):
+        scoped = self.scoped_transitions and narrated_transitions
         if first<0 or last>=len(self.blocks):
             return None
         blocks = self.blocks[first:last+1]
@@ -253,7 +263,11 @@ class SourceSequence:
             if names and any(owner not in actors for _,_,owner in narration_index(source,quotes,names)):
                 return None
             prose = narrative(source,quotes,0,len(source))
-            if any(match[0].casefold() not in nonparticipants for match in NEW_PARTICIPANT.finditer(prose)) or EXIT.search(prose):
+            if scoped and SPEAKER_CHANGE.search(prose):
+                return None
+            if any(match[0].casefold() not in nonparticipants and not (
+                    scoped and INCIDENTAL_EVENT.match(prose,match.start()))
+                   for match in NEW_PARTICIPANT.finditer(prose)) or EXIT.search(prose):
                 return None
         return proof
 

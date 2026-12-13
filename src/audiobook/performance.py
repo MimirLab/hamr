@@ -28,6 +28,32 @@ QUOTATION = (r'(?:“[^“”\n]+”|"[^"\n]+"|'
              r"(?<!\w)'(?:[^'\n]|(?<=\w)'(?=\w))+'(?!\w))")
 ATTRIBUTION = (r'(?:(?:(?:Mr|Mrs|Ms|Dr|Prof|Rev|Capt|Sgt|Col)\.\s+)?'
                r'[A-Z][a-z]+(?:[ -][A-Z][a-z]+){0,2}|[Hh]e|[Ss]he|[Tt]hey|I|[Ww]e)')
+# Capitalized components, including decomposed accents, compound surnames
+# and particles. A suffix after a joiner is never a whole subject.
+NAME_HEAD = '['+''.join(chr(n) for n in range(0x2000) if chr(n).isupper() and chr(n).isalpha())+']'
+NAME_LETTER = r'(?:[^\W\d_]|[\u0300-\u036f])'
+NAME_PART = rf"{NAME_HEAD}{NAME_LETTER}*(?:['’ʼ‐‑-]{NAME_HEAD}{NAME_LETTER}+)*"
+REPORT_SUBJECT = (rf"(?<![\w'’ʼ‐‑-])(?:(?:Mr|Mrs|Ms|Dr|Prof|Rev|Capt|Sgt|Col)\.\s+)?"
+               rf"{NAME_PART}(?:[ \t]+(?:(?:St\.|de(?: la)?|van(?: der)?|von|del|{NAME_HEAD}\.)[ \t]+|[dl]['’])?{NAME_PART}){{0,3}}")
+REPORT_NAME = REPORT_SUBJECT + r"(?:(?![\w\u0300-\u036f'’ʼ‐‑-])|(?=['’]s\s+(?:ghost|spirit|apparition)\b))"
+# The subject grammar is deliberately bounded. A leftover component is a
+# reason to defer ownership, even when the captured substring is a valid name.
+LEFTOVER_NAME = re.compile(rf'[ \t]+(?:{NAME_HEAD}|(?:de|van|von|del|der|la)[ \t]+{NAME_HEAD})')
+LEADING_NAME = re.compile(rf'(?:\b(?:de|van|von|del|der|la)|\b{NAME_HEAD}\.)[ \t]+$')
+
+
+def partial_subject(text, first, last):
+    actor = text[first:last]
+    if not actor or not actor[0].isupper() or actor.casefold() in ('he','she','they','we','i'):
+        return False
+    prefix = text[max(0,first-80):first]
+    previous = prefix.split()[-1] if prefix.strip() else ''
+    return bool(LEFTOVER_NAME.match(text,last) or LEADING_NAME.search(prefix)
+                or len(actor.split())>=4 and previous.istitle() and previous.isalpha()
+                and prefix.endswith((' ','\t')))
+
+
+UNICODE_ATTRIBUTION = rf'(?:{REPORT_NAME}|[Hh]e|[Ss]he|[Tt]hey|I|[Ww]e)'
 ROLE_DETERMINER = r'(?i:the|an?|this|that|my|your|his|her|our|their|its)'
 ROLE_CLAUSE_WORDS = (
     'the|a|an|and|or|but|because|if|when|whenever|while|although|where|that|who|whom|which|as|'
@@ -36,7 +62,8 @@ ROLE_CLAUSE_WORDS = (
 )
 ROLE_WORD = rf"(?!(?i:{ROLE_CLAUSE_WORDS})\b)[A-Za-z]+(?:[-'’][A-Za-z]+)*"
 ROLE_TAIL = r'(?!(?i:very|rather|somewhat|quite|slightly|almost|barely|hardly|really|still)\b)'
-ROLE_ATTRIBUTION = rf'(?:{ATTRIBUTION}|{ROLE_DETERMINER}\s+(?:{ROLE_WORD}\s+){{0,3}}{ROLE_TAIL}{ROLE_WORD})'
+ROLE_SUBJECT = rf'{ROLE_DETERMINER}\s+(?:{ROLE_WORD}\s+){{0,3}}{ROLE_TAIL}{ROLE_WORD}'
+ROLE_ATTRIBUTION = rf'(?:{ATTRIBUTION}|{ROLE_SUBJECT})'
 ROLE_DESCRIPTION = (rf'{ROLE_DETERMINER}\s+(?:{ROLE_WORD}\s+){{0,3}}{ROLE_TAIL}{ROLE_WORD}'
                     rf'\s+(?:with|in|of|from)\s+(?:{ROLE_DETERMINER}\s+)?'
                     rf'(?:{ROLE_WORD}\s+){{0,2}}{ROLE_TAIL}{ROLE_WORD}')
@@ -217,10 +244,12 @@ def locate_passage_candidate(candidate, blocks):
             evidence['speaker_parts'] = block_spans(blocks,*speaker)
 
 
-def attribution_actor(version):
+def attribution_actor(version, *, unicode_names=False):
+    names = UNICODE_ATTRIBUTION if unicode_names else ATTRIBUTION
+    actor = rf'(?:{names}|{ROLE_SUBJECT})'
     if version>=36:
-        return rf'(?:{ROLE_ATTRIBUTION}|{ROLE_DESCRIPTION})'
-    return ROLE_ATTRIBUTION if version>=8 else ATTRIBUTION
+        return rf'(?:{actor}|{ROLE_DESCRIPTION})'
+    return actor if version>=8 else names
 
 
 def attributed_modifiers(registry, version):

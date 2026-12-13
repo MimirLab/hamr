@@ -53,6 +53,7 @@ SMALL_WORDS = {word:i for i,word in enumerate(ONES)}
 TENS_WORDS = {word:i*10 for i,word in enumerate(TENS) if word}
 COEFFICIENT = ('(?:a|'+'|'.join(ONES[1:])+'|(?:'+'|'.join(TENS_WORDS)+
                r')(?:[ -](?:'+'|'.join(DIGIT_WORDS[1:])+'))?)')
+PRODUCT_EQUALITY = DECIMAL+r'(?:\s*×\s*'+DECIMAL+r'){1,2}\s*=\s*'+SIGNED
 OPERATION = re.compile('('+DECIMAL+r')\s*([+−×÷-])\s*('+DECIMAL+r')(?:\s*=\s*('+SIGNED+'))?')
 
 
@@ -134,6 +135,8 @@ def patterns(left,right,months):
         ('scientific','CR-N051',SIGNED+r'[eE][+−-]?[0-9]{1,4}'),
         ('duration_units','CR-N022',r'[0-9]{1,5}h[0-9]{1,2}m(?:[0-9]{1,2}s)?'),
         ('coordinate','CR-N033',SIGNED+r'°[NSEW]'),
+        # Consume the entire equality before considering its dimension prefix.
+        ('product_equality','CR-N035',PRODUCT_EQUALITY),
         ('dimension','CR-N019',DECIMAL+r'(?:\s*×\s*'+DECIMAL+r'){1,2}(?:[ \t]*'+units+r')?'),
         ('percentage_range','CR-N015',r'(?<![−–])' + PERCENTAGE_RANGE.pattern + PERCENTAGE_RANGE_TAIL),
         ('measurement_range','CR-N043',SIGNED+r'\s*[–—]\s*'+SIGNED+r'[ \t]*'+units),
@@ -278,7 +281,7 @@ def expand(kind, raw, env):
     if kind=='signed':
         value=raw[1:]; sign='positive' if raw[0]=='+' else 'negative'
         return [Candidate('signed_quantity',{'sign':sign,'integer_digits':value} if value.isdigit() else {'sign':sign,'digits':value},None,('syntax',))]
-    if kind in ('rate','temperature','compound_unit','measurement_range','range','dimension','bound','formula','tuple','coordinate','duration_units','scientific','uncertainty','mixed_fraction'):
+    if kind in ('product_equality','rate','temperature','compound_unit','measurement_range','range','dimension','bound','formula','tuple','coordinate','duration_units','scientific','uncertainty','mixed_fraction'):
         return lab_forms(kind,raw,env)
     if kind=='section_ref':
         fields=re.findall(r'[A-Za-z]+|[0-9]+',raw)
@@ -357,6 +360,15 @@ def lab_forms(kind,raw,env):
         fields={'start':a,'end':b};spoken=number_spoken(a)+' to '+number_spoken(b)
         if unit:fields['shared_unit']=unit;spoken+=' '+UNIT_NAMES[unit]
         return [Candidate('measurement_range' if unit else 'numeric_range',fields,spoken if unit else None,learned)]
+    if kind=='product_equality':
+        lhs,rhs=raw.split('=')
+        factors=[value.strip() for value in lhs.split('×')]
+        rhs=rhs.strip()
+        fields={'operands':factors,'ordered_operands':[*factors,rhs],'operator':'multiply',
+                'operators':['×']*(len(factors)-1)+['='],'equality_rhs':rhs,
+                'preserve_authored_claim':True,'correct_source':False}
+        spoken=' times '.join(map(number_spoken,factors))+' equals '+number_spoken(rhs)
+        return [Candidate('formula',fields,spoken,learned)]
     if kind=='dimension':
         unit=raw[raw.rfind(parts[-1])+len(parts[-1]):].strip()
         if unit:return [Candidate('dimensions',{'axes':parts,'shared_unit':unit},' by '.join(map(number_spoken,parts))+' '+UNIT_NAMES[unit],learned)]
