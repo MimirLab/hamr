@@ -255,8 +255,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
             narration_neighbors = {}
             flagged = {row['utterance'] for row in rows} if final else set()
             source=j['document']['source_sha256']
-            open_findings=[r for r in j.get('listening_findings',[]) if r['status']=='open']
-            listening={r['clip_key'] for r in open_findings if not r.get('reading_sha256')}
+            listening=qa.recording_findings(j)
             planned_readings,_=qa.planned_reviews(store,j)
             accepted={(r['clip_key'],r.get('pcm_sha256')) for r in j.get('audio_acceptances',[])
                       if r['source_sha256']==source}
@@ -264,7 +263,7 @@ def run(store,jid,python,model,second_model=None,batch_takes=1,max_retakes=8,pre
                 u=byid[row['utterance']];identity=jobs.take_selection(u)
                 clip=jobs.clip_key(u,j)
                 directed = u.get('performance')
-                if (passage_audition.selected(j,u) or clip in listening or (clip,row['pcm_sha256']) in accepted
+                if (passage_audition.selected(j,u) or (clip,row['pcm_sha256']) in listening or (clip,row['pcm_sha256']) in accepted
                         or u['id'] in planned_readings):continue
                 if directed and (directed.get('event') or u.get('reaction') or u.get('fragment_echo')
                                  or directed['synthesis']!=u['text']):

@@ -348,18 +348,38 @@ def reading_targets(job,finding):
     return targets,bool(targets)
 
 
+def recording_findings(job):
+    """A replacement suspends a complaint only while the original take is absent."""
+    from collections import defaultdict
+    by_take=defaultdict(list)
+    for finding in job.get('listening_findings',()):
+        if (not finding.get('reading_sha256') and finding['status'] in ('open','superseded')
+                and finding['source_sha256']==job['document']['source_sha256']):
+            by_take[finding['clip_key'],finding['pcm_sha256']].append(finding)
+    return by_take
+
+
+def reopen(finding):
+    if finding['status']=='superseded':
+        finding.update(status='open',reopened_at=time.time())
+        finding.pop('resolution',None)
+
+
 def planned_reviews(store,job, *, reconcile=False):
     """Split warnings across coverage. An acceptance covers just the reviewed part."""
     from collections import defaultdict
     pending=defaultdict(list)
     unattached=[]
     for finding in job.get('listening_findings',()):
-        if finding['status']!='open' or not finding.get('reading_sha256'):
+        if finding['status'] not in ('open','superseded') or not finding.get('reading_sha256'):
             continue
         if finding['source_sha256']!=job['document']['source_sha256']:
-            unattached.append(finding)
+            if finding['status']=='open':
+                unattached.append(finding)
             continue
         targets,complete=reading_targets(job,finding)
+        if finding['status']=='superseded' and not targets:
+            continue
         if not complete:
             unattached.append(finding)
         elif not targets and reconcile:
@@ -458,7 +478,7 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         checklists={b['id'] for b in j['document']['blocks'] if b.get('locator',{}).get('checklist')}
         if recheck: require_review=True
         if require_review: all_clips=True
-        listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status']=='open'}
+        listening_keys={r['clip_key'] for r in j.get('listening_findings',[]) if r['status'] in ('open','superseded')}
         if not all_clips: utterances=[u for i,u in enumerate(utterances) if i in (0,len(utterances)-1) or re.search(r'\d|\bnot\b|\bnever\b|--',u['text']) or mathematical_markers(u['text']) or clip_key(u,j) in listening_keys]
         if not utterances: raise Error('qa_empty','No eligible speech passages.')
         title_ranks = title_numbers(j['document'],utterances)
@@ -503,16 +523,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
         else:
             observations,observer,checkpoint=observe(store,j,utterances,python,model)
         write_verification_progress(store,j,'comparing')
-        from collections import defaultdict
-        by_take=defaultdict(list)
+        by_take=recording_findings(j)
         bind_legacy_findings(j)
         planned,unattached=planned_reviews(store,j,reconcile=require_review)
-        source=j['document']['source_sha256']
-        for finding in j.get('listening_findings',[]):
-            if finding['status']!='open' or finding['source_sha256']!=source:
-                continue
-            if not finding.get('reading_sha256'):
-                by_take[finding['clip_key'],finding['pcm_sha256']].append(finding)
         rows=[]; errors=0; words=0;raw_errors=0;raw_words=0
         for u,row in zip(utterances,observations):
             if row['utterance']!=u['id']: raise Error('asr_contract','ASR returned an unexpected utterance identity.')
@@ -538,6 +551,9 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             flags=[]
             take=(clip_key(u,j),row['pcm_sha256'])
             findings=by_take.get(take,[])+planned.get(u['id'],[])
+            if require_review:
+                for finding in findings:
+                    reopen(finding)
             flags.extend('Listening finding: '+r['reason'] for r in findings)
             if not sound and performance.label_spoken(u,literal_ref,tokens(comparison_text)):
                 flags.append('ASR reports the intended sound label as extra speech.')

@@ -1800,6 +1800,36 @@ def test_reused_take_does_not_accept_another_speakers_script_in_the_same_block(c
         assert not current['audio_gate_approved_plan']
 
 
+def test_undo_reopens_returning_script_and_exact_recording_until_listener_accepts(case):
+    from audiobook.qa import flag
+
+    store,jid,job = book_case(case,'The DOJ called.',cast=False)
+    unit, = job['plan']['utterances']
+    qa(case,require_review=True)
+    flag(store,jid,unit['id'],'Check the acronym.',kind='planned_reading')
+    flag(store,jid,unit['id'],'Check the opening click.')
+    for reviewed in (False,True):
+        for alias in ('DOJ=Department of Justice','DOJ='):
+            repair(store,jid,alias=alias)
+            case[-1]()
+            restored = alias=='DOJ='
+            if restored:
+                calls = len(case[3])
+                qa(case,recheck=True)
+                assert len(case[3])==calls
+            else:
+                qa(case,require_review=True)
+            current = store.get(jid)
+            expected = 'accepted' if reviewed else 'open' if restored else 'superseded'
+            assert [f['status'] for f in current['listening_findings']]==[expected,expected]
+            assert bool(current['audio_gate_approved_plan'])==(expected!='open')
+            if expected=='open':
+                row, = current['audio_review']
+                assert row['kind']=='planned_reading' and row['utterance']==unit['id']
+                assert len([f for f in row['flags'] if f.startswith('Listening finding')])==2
+                accept(store,jid,unit['id'],'Checked both the script and the recording.')
+
+
 def test_split_script_finding_survives_partial_review_replay_and_undo(case):
     from audiobook.qa import flag
     from audiobook.planner import plan

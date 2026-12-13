@@ -68,6 +68,9 @@ def test_replacement_supersedes_old_finding_without_inheriting_human_approval(tm
     original=s.get(j['id'])['listening_findings'][0]['pcm_sha256']
     if not same_key:repair(s,j['id'],retake=u['id'])
     current=s.get(j['id']);k=clip_key(current['plan']['utterances'][0],current)
+    if same_key:
+        folder=s.root/'clips'/k
+        saved=(folder/'audio.pcm').read_bytes(),(folder/'receipt.json').read_bytes()
     pcm=(b'\x10\x27\xf0\xd8')*6000
     _,receipt=validate_pcm(pcm);receipt['key']=k
     atomic(s.root/'clips'/k/'audio.pcm',pcm);writejson(s.root/'clips'/k/'receipt.json',receipt)
@@ -77,6 +80,14 @@ def test_replacement_supersedes_old_finding_without_inheriting_human_approval(tm
     assert not s.get(j['id']).get('audio_acceptances') and result['flagged_passages']==0
     from audiobook.jobs import summary
     assert summary(s,s.get(j['id']))['listening_findings']==[finding]
+    if same_key:
+        # A matching logical request alone must not reactivate the report.
+        assert check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)['flagged_passages']==0
+        atomic(folder/'audio.pcm',saved[0])
+        atomic(folder/'receipt.json',saved[1])
+        restored=check(s,j['id'],Path('/unused'),Path('/unused'),require_review=True)
+        assert restored['flagged_passages']==1 and restored['status']=='needs_review'
+        assert s.get(j['id'])['listening_findings'][0]['status']=='open'
 
 
 def test_cleanup_keeps_reported_bad_audio_until_its_owning_job_is_purged(tmp_path):
