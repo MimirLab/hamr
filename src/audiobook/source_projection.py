@@ -6,6 +6,16 @@ import re
 from .core import Error
 
 
+def complete_span(text, start, end):
+    """A projected boundary must not cut a word, even on an unchanged run."""
+    if start is None or end is None or not 0 <= start < end <= len(text):
+        return None
+    for edge in (start, end):
+        if 0 < edge < len(text) and text[edge-1].isalnum() and text[edge].isalnum():
+            return None
+    return start, end
+
+
 class SpanProjection:
     """Map complete source ranges without cutting an indivisible replacement.
 
@@ -62,20 +72,15 @@ class SpanProjection:
     def span(self, first, last):
         if not 0 <= first < last <= len(self.source):
             return None
-        start, end = self.boundary(first), self.boundary(last)
-        if start is None or end is None or start >= end:
-            return None
-        for text, boundary in ((self.reading, start), (self.reading, end)):
-            if 0 < boundary < len(text) and text[boundary - 1].isalnum() and text[boundary].isalnum():
-                return None
-        return start, end
+        return complete_span(self.reading, self.boundary(first), self.boundary(last))
 
 
 class ReadingMap:
     """Compose sparse edits in their own coordinate systems, in production order."""
 
-    def __init__(self, source, layers=()):
-        self.text = source
+    def __init__(self, source, layers=(), *, reading=None):
+        self.source = source
+        self.text = source if reading is None else reading
         self.layers = list(layers)
 
     def advance(self, text, edits=None):
@@ -101,19 +106,24 @@ class ReadingMap:
         return point+shift
 
     def span(self, first, last, *, reverse=False):
-        if first < 0 or first >= last:
+        original, result = (self.text, self.source) if reverse else (self.source, self.text)
+        if not 0 <= first < last <= len(original):
             return None
+        # A reading added at the outer edge (e.g. a signed line's final
+        # period) belongs to that turn. Never absorb hidden source on inversion.
+        opening = not reverse and first == 0
+        closing = not reverse and last == len(original)
         for layer in reversed(self.layers) if reverse else self.layers:
             first = self._edge(first, layer, False, reverse)
             last = self._edge(last, layer, True, reverse)
             if first is None or last is None or first >= last:
                 return None
-        return first,last
+        return complete_span(result, 0 if opening else first, len(result) if closing else last)
 
 
 def decision_projection(source, decision):
     if 'reading_map' in decision:
-        return ReadingMap(source, decision['reading_map'])
+        return ReadingMap(source, decision['reading_map'], reading=decision['spoken'])
     return SpanProjection(source, decision['spoken'])
 
 
@@ -156,7 +166,7 @@ def bind_sources(units, decisions):
             decision = lookup[block]
             offset = len(decision.get('spoken_prefix',''))
             first,last = part['start']-offset,part['end']-offset
-            mapping = ReadingMap(decision['source'], decision.get('reading_map',()))
+            mapping = ReadingMap(decision['source'], decision.get('reading_map',()), reading=decision['spoken'])
             interval = mapping.span(first,last,reverse=True)
             if (not interval or interval[1]>len(decision['source'])
                     or mapping.span(*interval)!=(first,last)):

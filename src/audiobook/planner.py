@@ -858,8 +858,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             casting.prepare(b,spoken,reading=prepared_text,audit=reading_projection,reactions=reactions.get(b.id,()),
                             instructions=source_instructions.get(b.id,()),
                             reading_offset=len(prefix),
-                            semantic=ReadingMap(b.source,mapping.layers[:semantic_layers]) if mapping else None,
-                            projection=ReadingMap(prepared_text,mapping.layers[semantic_layers:]) if mapping else None)
+                            semantic=ReadingMap(b.source,mapping.layers[:semantic_layers],reading=prepared_text) if mapping else None,
+                            projection=ReadingMap(prepared_text,mapping.layers[semantic_layers:],reading=spoken) if mapping else None)
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if mapping is not None and mapping.layers:
             decisions[-1]['reading_map']=mapping.layers

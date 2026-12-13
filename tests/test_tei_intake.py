@@ -73,6 +73,7 @@ def test_tei_signed_line_retains_the_authored_performer(tmp_path):
     assert signoff['source_signoff'][0]['origin']=='Printed label in a TEI signed element'
     unit, = [u for u in result['utterances'] if signoff['block'] in u['sources']]
     assert (unit['text'],unit['cast']['label'])==('Signed, Nora Vale.','Mara')
+    assert unit['source_parts']==[{'block':signoff['block'],'start':0,'end':len(signoff['source'])}]
 
 
 def test_long_running_verse_splits_between_lines_with_exact_sources(tmp_path):
