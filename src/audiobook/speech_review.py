@@ -106,6 +106,15 @@ def inspect_passage(store, job, uid):
             'chapter': unit.get('chapter'), 'intended': unit['text'], 'source': sources}
 
 
+def playback_commands(store, job, uid):
+    jid,rev = job['id'],job['revision']
+    return {
+        'play': command(store.root, 'review', jid, '--play', uid),
+        'export': command(store.root, 'excerpt', jid, '--start', uid, '--count', '1',
+                          '--output', f'hamr-review-{jid}-{uid}-r{rev}'),
+    }
+
+
 def workload(groups, word_groups=()):
     """Count each pending passage once. Word approval groups can overlap."""
     recurring = {member['utterance'] for word in word_groups for member in word['members']}
@@ -241,8 +250,6 @@ def snapshot(store, job):
             listen_for = list(dict.fromkeys(finding['reason'] for finding in findings if finding['status']=='open'))
         source = [blocks[source_id] for source_id in u['sources'] if source_id in blocks]
         chapter = u.get('chapter') or next((b['chapter'] for b in source if b.get('chapter')), None) or 'Unassigned'
-        export = command(store.root, 'excerpt', jid, '--start', uid, '--count', '1',
-                         '--output', f'hamr-review-{jid}-{uid}-r{rev}')
         repair = (command(store.root, 'show', jid, '--passage', uid, '--expect-revision', str(rev))
                   if reason == 'planned_reading'
                   else command(store.root, 'repair', jid, '--retake', uid, '--expect-revision', str(rev)))
@@ -299,7 +306,7 @@ def snapshot(store, job):
             'utterance': uid, 'clip_key': clip, 'pcm_sha256': pcm, 'chapter': chapter,
             'source': [{'id': b['id'], 'text': b['source']} for b in source],
             'intended': intended, 'transcript': row.get('text'), 'observer': verifier if row else None,
-            'play': command(store.root, 'review', jid, '--play', uid),
+            **playback_commands(store,job,uid),
             'pattern': pattern, 'audio_seconds':row.get('audio_seconds'),
             'priority':bool(reason in ('planned_reading','recording','cutoff','omission','meaning','extra_audio')
                             or conflict or row.get('observation_warnings') or name.get('different_cast_name')
@@ -308,7 +315,7 @@ def snapshot(store, job):
             'comparison_text': row.get('comparison_text'), 'listen_for': listen_for,
             'second_transcript': second,
             'flags': pending['flags'], 'warnings': warnings,
-            'export': export, 'repair': repair,
+            'repair': repair,
         })
         if (reason in ('words','name','boundary') and not conflict and not row.get('observation_warnings')
                 and pending['flags'] in ([RESIDUAL_WORD_REVIEW], [WORD_ERROR_REVIEW])

@@ -1,4 +1,10 @@
-# hamr 0.4.9.dev193 — Optional speech alerts
+# hamr 0.4.9.dev194 — Notes and saved recordings
+
+- **EPUB listening** keeps identified bibliographic entries and inline citation details in the companion while reading explanatory notes. For a saved book, run `hamr repair JOB --references companion` and then `hamr resume JOB`.
+- **Narration** reads diary timestamps and supported year ranges naturally in prose. New plans use reading revision 587. Use `hamr repair JOB --upgrade-rules` to adopt the new readings on a saved job.
+- **Speech review** can reuse the previous verifier report when an individual transcript is missing and the saved audio matches. `hamr review JOB --instructions PASSAGE` retrieves playback, export and report commands.
+
+## Previous update — Optional speech alerts
 
 - **Export** can finish with open speech alerts once Hamr checks all current recordings. Listener reports remain attached to the reviewed audio. Export never records a listening decision.
 - **Review** highlights likely missing or extra phrases, changes in meaning or value, and listener reports. Ordinary transcript differences remain in the verifier report. Real word substitutions can go unflagged.

@@ -1591,7 +1591,7 @@ def automatic_take_selections(job):
 
 
 @job_scope
-def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None):
+def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None,references=None):
     with store.lock():
         from .core import check_revision
         j=store.get(jid)
@@ -1740,7 +1740,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                                  'replacement':text,'source_sha256':doc.source_sha256})
         if voice: j['voice']=resolve_voice(store,voice)
         reading_changed = reimport or upgrade_rules or any(value is not None for value in (
-            alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode))
+            alias,block_id,voice,document_policy,chapters,context,context_review,context_reviewer,performance_mode,references))
         cast_playback = (full_cast.playback_changes(j,cast_policy)
                          if not reading_changed and retake is None and _dossier_refresh_from is None else {})
         reading_changed |= cast_policy is not None and not cast_playback
@@ -1836,6 +1836,11 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         revision=RULES if refresh else j['plan']['rule_revision']
         if refresh: j['repairs'].append({'kind':'rules_upgrade','from':j['plan']['rule_revision'],'to':revision})
         selected_policy=dict(j['plan']['policy'])
+        if references is not None:
+            if references not in ('speak','companion'):
+                raise Error('reference_policy','References must be speak or companion.')
+            selected_policy.update(references=references, epub_citations=True)
+            j['repairs'].append({'kind':'references','policy':references})
         automatic_prose=(performance_mode is not None or upgrade_rules or
                          j['plan'].get('performance',{}).get('automatic_scope')=='prose')
         delivery_context=(None if performance_mode is not None or upgrade_rules else

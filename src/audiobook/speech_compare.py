@@ -21,7 +21,7 @@ from .rank_modifiers import letter_rank_offsets, spoken_notation as rank_notatio
 from .spoken_forms import ABILITY_RARITY, identifier, roman
 from .typed_readings import CLOCK_DESIGNATOR, CLOCK_SPACE, clock_words, decimal
 
-POLICY='advisory-speech-evidence-v147'
+POLICY='advisory-speech-evidence-v148'
 COPYRIGHT_ACCOUNT = re.compile(r'(?:Copyright[ .,:]+){1,2}[0-9]{4}[ \t]+'
                                r'(?P<name>[A-Za-z]{2,})(?P<digits>[0-9]{1,9})[.!? \t]*',re.I)
 LEX=re.compile(r"(?<!\w)[+-]?\d+(?:[.,]\d+)*|[\w]+(?:[.'’][\w]+)*")
@@ -516,7 +516,8 @@ def compound_observation(expected,observed,protected_compounds=()):
                 any(len(word)<3 for word in tokens) or 'the' in tokens or
                 joined in protected_compounds or
                 b-a==2 and all(row[0].istitle() for row in written[a:b]) or
-                any(word in ('not','no','never','can','cannot') for word in tokens)
+                # Only the authored compound can explain this apparent negation.
+                (reference[a:b]!=['nevermore'] and any(word in ('not','no','never','can','cannot') for word in tokens))
                 or ''.join(reference[a:b])!=''.join(transcript[c:d])):
             continue
         first,last = written[a].start(),written[b-1].end()
@@ -934,6 +935,25 @@ WRITTEN_CLOCK = re.compile(
     rf'(?:{CLOCK_SPACE}*([AP])\.?{CLOCK_SPACE}*M)?(?!\w|[.:/][0-9])',re.I)
 
 
+WRITTEN_YEAR_RANGE = re.compile(r'(?<![\w+./−-])((?:1[5-9]|20)[0-9]{2})\s*[-–—]\s*((?:1[5-9]|20)[0-9]{2})(?!\w|[.\-/][0-9])')
+
+
+def contextual_year_range(expected, observed):
+    from .context_forms import year_words
+
+    def match_range(match):
+        first,second = match.groups()
+        context = word_context(observed,*match.span())
+        words = f'{year_words(first)} through {year_words(second)}'
+        pattern = r'\b'+r'[ \t-]+'.join(map(re.escape,words.replace('-',' ').split()))+r'\b'
+        for site in re.finditer(pattern,expected,re.I):
+            if word_context(expected,*site.span())==context:
+                return site[0]
+        return match[0]
+
+    return WRITTEN_YEAR_RANGE.sub(match_range,observed)
+
+
 def reference_range_observation(expected, observed):
     def identity(match):
         start, end = (comparison_tokens(match[name]) for name in ('start','end'))
@@ -1076,6 +1096,8 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
         rank_evidence['observed_rank_text'] = observed
     observed=ranked
     observed=contextual_masked_years(expected,observed)
+    if 'through' in expected.casefold():
+        observed=contextual_year_range(expected,observed)
     observed=contextual_years(expected,observed)
     observed=plural_number_observation(expected,observed)
     observed=domain_notation(expected,observed)

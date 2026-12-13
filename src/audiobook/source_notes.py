@@ -19,15 +19,25 @@ def finish_sentence(text):
     return text if text.endswith(('.', '!', '?')) else text+'.'
 
 
-def note_text(block,*,terminal=False):
+def note_text(block,*,terminal=False,omit_citations=False):
     """Project the visible text of note paragraphs and list items."""
     from .epub_semantics import reading
+
+    def project(fragment):
+        if not omit_citations:
+            return reading(fragment).strip()
+        from .epub_citations import reference_content
+
+        citation_only,citations=reference_content(fragment,'Notes')
+        if citation_only:
+            return ''
+        return reading(fragment,extra_spans=[{**span,'kind':'hidden'} for span in citations]).strip()
 
     spans = block.locator.get('inline_semantics',())
     boundaries = sorted({0,len(block.source),*(span['source_start'] for span in spans
                                                if span['kind']=='note_boundary')})
     if len(boundaries)<=2:
-        text = reading(block).strip()
+        text = project(block)
         return finish_sentence(text) if terminal and text else text
     parts = []
     for start,end in zip(boundaries,boundaries[1:]):
@@ -36,11 +46,12 @@ def note_text(block,*,terminal=False):
             a,b = span['source_start'],span['source_end']
             if start<=a<=b<=end and (a<end or a<b):
                 local.append({**span,'source_start':a-start,'source_end':b-start})
-            elif span['kind']=='hidden' and a<end and b>start:
+            elif span['kind'] in ('hidden','citation') and a<end and b>start:
                 low,high = max(a,start),min(b,end)
                 local.append({**span,'source_start':low-start,'source_end':high-start,'source':block.source[low:high]})
-        fragment = Block('',block.source[start:end],{'inline_semantics':local},'note',block.chapter)
-        if text:=reading(fragment).strip():
+        fragment = Block('',block.source[start:end],{'inline_semantics':local,
+                         'format':block.locator.get('format')},'note',block.chapter)
+        if text:=project(fragment):
             parts.append(finish_sentence(text))
     return ' '.join(parts)
 
@@ -50,6 +61,7 @@ class Definition:
     block: Block
     reading: str
     issue: str | None = None
+    citation_reading: str | None = None
 
     @property
     def targets(self):
@@ -57,7 +69,7 @@ class Definition:
 
     @property
     def delivery(self):
-        return self.reading,self.targets,self.issue
+        return self.reading,self.targets,self.issue,self.citation_reading
 
 
 class NoteGraph:
@@ -110,7 +122,7 @@ class NoteGraph:
     def expand(self,href,roots,resolved,follow):
         pending = [href]
         visited, destinations = set(), []
-        parts, issues = [], []
+        parts, without_citations, issues = [], [], []
         primary = None
         resolution = None
         covered_elsewhere = False
@@ -132,9 +144,14 @@ class NoteGraph:
             if definition:
                 if definition.reading:
                     parts.append(definition.reading)
+                citation_reading = definition.reading if definition.citation_reading is None else definition.citation_reading
+                if citation_reading:
+                    without_citations.append(citation_reading)
                 if follow:
                     pending.extend(reversed(definition.targets))
         link = {'text':primary.block.source if primary else '', 'reading':' '.join(parts)}
+        if without_citations!=parts:
+            link['reading_without_citations']=' '.join(without_citations)
         if primary:
             link['destination'] = 'source.html#'+primary.block.id
             if spans := primary.block.locator.get('inline_semantics'):

@@ -294,13 +294,30 @@ def ending_padding(store,j,selected,python,model,identity):
                 }
     return results
 
-def observe(store,j,utterances,python,model,*,saved_observer=None):
+def report_observations(rows):
+    """Recover raw observations from an older report by exact audio identity."""
+    observations, ambiguous = {}, set()
+    for row in rows:
+        try:
+            take = row.get('clip_key'),row['pcm_sha256'],row['audio_samples']
+            raw = raw_observation(row)
+            if take in observations and observations[take]!=raw:
+                ambiguous.add(take)
+            observations[take]=raw
+        except (AttributeError,KeyError,TypeError,ValueError):
+            continue
+    return {take:row for take,row in observations.items() if take not in ambiguous}
+
+
+def observe(store,j,utterances,python,model,*,saved_observer=None,saved_rows=()):
     from .installation import command
 
     worker=Path(__file__).with_name('qa_worker.py')
     identity=saved_observer if saved_observer is not None else observer_identity(python,model,worker)
     # A unique verified take is recognized once, even if it occurs repeatedly in the plan.
     takes={}; mapping={}; raw={}; reused=0; recognized=0; started=time.monotonic()
+    archived=None
+    restored=0
     progress_path=store.path(j)/'qa-progress.json'
     for u in utterances:
         k=clip_key(u,j); mapping[u['id']]=k
@@ -309,6 +326,12 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
         if not receipt: raise Error('qa_missing_clip','Speech QA requires verified PCM.','Render the job first, then run qa.')
         takes[k]={'receipt':receipt,'unit':u,'path':str(store.root/'clips'/k/'audio.pcm')}
         old=read_observation(store,k,receipt,identity)
+        if old is None and saved_observer is not None and saved_rows:
+            if archived is None:
+                archived = report_observations(saved_rows)
+            pcm,samples = receipt['sha256'],receipt['samples']
+            old = archived.get((k,pcm,samples),archived.get((None,pcm,samples)))
+            restored += old is not None
         if old is not None: raw[k]=old;reused+=1
     todo=[k for k in takes if k not in raw]
     if saved_observer is not None and todo:
@@ -347,6 +370,7 @@ def observe(store,j,utterances,python,model,*,saved_observer=None):
         with contextlib.suppress(OSError): progress('interrupted_or_failed')
         raise
     progress('observations_complete')
-    rows=[{'utterance':u['id'],'audio_seconds':takes[mapping[u['id']]]['receipt']['seconds'],'audio_samples':takes[mapping[u['id']]]['receipt']['samples'],'pcm_sha256':takes[mapping[u['id']]]['receipt']['sha256'],**raw[mapping[u['id']]]} for u in utterances]
+    rows=[{'utterance':u['id'],'clip_key':mapping[u['id']],'audio_seconds':takes[mapping[u['id']]]['receipt']['seconds'],'audio_samples':takes[mapping[u['id']]]['receipt']['samples'],'pcm_sha256':takes[mapping[u['id']]]['receipt']['sha256'],**raw[mapping[u['id']]]} for u in utterances]
     return rows,identity,{'reused_unique_observations':reused,'recognized_unique_takes':recognized,
+                          'observations_recovered_from_report':restored,
                           'maximum_uncheckpointed_takes':BATCH_SIZE,'progress_file':str(progress_path)}

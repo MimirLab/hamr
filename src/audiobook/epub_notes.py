@@ -76,7 +76,9 @@ class EpubNotes:
         if issue:
             note.locator['note_issue'] = issue
         self.nodes[address] = node,note
-        result = (Definition(note,note_text(note),issue),)
+        reading = note_text(note)
+        citation_reading = note_text(note,omit_citations=True)
+        result = (Definition(note,reading,issue,citation_reading if citation_reading!=reading else None),)
         self.definitions[href] = result
         return result
 

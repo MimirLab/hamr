@@ -124,6 +124,60 @@ def test_epub_resolves_cross_resource_notes_and_keeps_original_fragments(tmp_pat
     assert (wind.locator['path'],wind.locator['anchor'])==('extra.xhtml','wind')
 
 
+def test_epub_companion_references_trim_citations_and_keep_notes(tmp_path):
+    from audiobook.cli import main
+    from audiobook.core import Store
+    from audiobook.jobs import clip_key,create
+    from test_upstream_epub import book as epub_book
+
+    source = tmp_path/'citations.epub'
+    source.write_bytes(epub_book({
+        'chapter':'<h1>Observations</h1><p>The north bank was empty.</p><h2>Return</h2>'
+                  '<p>The birds returned (Ellis 1986, pp. 43–49) before sunrise.'
+                  '<a epub:type="noteref" href="notes.xhtml#dawn">1</a></p>'
+                  '<p>As <a role="doc-biblioref" href="notes.xhtml#ellis">Ellis</a> reports, the tide was low.</p>'
+                  '<p>The first sighting (December 1986) was late.</p>'
+                  '<p>The inlet was quiet [<a role="doc-biblioref" href="notes.xhtml#ellis">3</a>].</p>',
+        'notes':'<h1>Notes</h1><p id="ellis">Ellis, M. 1986. Survey methods. Field Notes 60:5.</p>'
+                '<p epub:type="biblioentry">Another publication with an explicit bibliography role.</p>'
+                '<p>The diary used local time. <span role="doc-biblioref">Archive 123:5</span></p>'
+                '<p>The balance was different after sunrise.</p>'
+                '<section role="doc-bibliography"><p>The dates follow the original diary.</p>'
+                '<ul><li id="archive-citation">An unadorned appendix catalog entry</li>'
+                '<li><p>A catalog entry in an inner paragraph</p></li></ul></section>'
+                '<aside epub:type="footnote" id="dawn"><p>The western flock returned first.</p>'
+                '<p epub:type="biblioentry">Supporting archival index.</p></aside>',
+    },['chapter','notes']))
+    output = tmp_path/'output'
+    output.mkdir()
+    store = Store(tmp_path/'state')
+    jid = create(store,source,policy={'references':'speak'},output=output)['job']
+    before = store.get(jid)
+    assert 'Survey methods' in ' '.join(u['text'] for u in before['plan']['utterances'])
+    assert main(['--home',str(store.root),'repair',jid,'--references','companion','--json'])==0
+    after = store.get(jid)
+    result = after['plan']
+    spoken = ' '.join(u['text'] for u in result['utterances'])
+    assert 'The birds returned before sunrise.' in spoken
+    assert 'The western flock returned first.' in spoken
+    assert 'As Ellis reports, the tide was low.' in spoken
+    assert 'The diary used local time.' in spoken
+    assert 'The balance was different after sunrise.' in spoken
+    assert 'The dates follow the original diary.' in spoken
+    assert 'The inlet was quiet.' in spoken
+    assert 'The first sighting' in spoken and 'December' in spoken
+    assert all(phrase not in spoken for phrase in ('Survey methods','Archive','Supporting archival index','bibliography role'))
+    assert not result['issues']
+    assert any(row['action']=='companion' and '60:5' in row['source'] for row in result['decisions'])
+    assert any(row['action']=='companion' and 'unadorned appendix' in row['source'] for row in result['decisions'])
+    assert any(row['action']=='companion' and 'inner paragraph' in row['source'] for row in result['decisions'])
+    assert any(c['source']=='(Ellis 1986, pp. 43–49)' for row in result['decisions']
+               for c in row.get('companion_citations',()))
+    old_unit = next(u for u in before['plan']['utterances'] if 'north bank was empty' in u['text'])
+    new_unit = next(u for u in after['plan']['utterances'] if 'north bank was empty' in u['text'])
+    assert clip_key(old_unit,before)==clip_key(new_unit,after)
+
+
 @pytest.mark.parametrize('route',['html','epub'])
 def test_dpub_endnote_collections_bind_list_items_without_reading_backlinks(tmp_path,route):
     from test_upstream_epub import book as epub_book

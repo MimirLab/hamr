@@ -833,6 +833,83 @@ def test_impossible_asr_tail_is_preserved_but_not_counted_as_spoken(case,monkeyp
     assert all('999' in r['text'] and '999' not in r['comparison_text'] for r in report['rows'])
 
 
+def test_review_comparison_handles_notation_but_preserves_real_losses():
+    from audiobook.pipeline import critical
+
+    assert not critical('The raven said Nevermore again.', 'The raven said never more again.')
+    assert 'negation' in critical('She will never wait again.', 'She will wait again.')
+    assert not critical('The survey, nineteen sixty eight through nineteen seventy three, found them.',
+                        'The survey, 1968-1973, found them.')
+    assert 'quantity' in critical('The survey, nineteen sixty eight through nineteen seventy three, found them.',
+                                  'The survey, 1968-1974, found them.')
+    assert not critical('Read lines sixty through sixty three again.', 'Read lines 60-63 again.')
+    assert not critical('Read sixty through sixty three again.', 'Read 60-63 again.')
+    assert critical('Read sixty through sixty three again.', 'Read 60-64 again.')
+    assert critical('Read sixty through sixty three again.', 'Read 6063 again.')
+    assert not critical('At seven forty eight A M, they left.', 'At 7:48AM, they left.')
+    assert 'quantity' in critical('At seven forty eight A M, they left.', 'At 7:49AM, they left.')
+    assert 'math_or_unit' in critical('At seven forty eight A M, they left.', 'At 7:48PM, they left.')
+    assert 'negation' in critical('I waited never more than a minute.', 'I waited more than a minute.')
+    assert 'quantity' in critical('The survey, nineteen sixty eight through nineteen seventy three, found them.',
+                                  'The survey, 19681973, found them.')
+
+
+@pytest.mark.parametrize('change',['clip_key','pcm_sha256','audio_samples','ambiguous'])
+def test_report_recovery_rejects_unbound_or_conflicting_readbacks(case,change):
+    s,jid,*_=case
+    qa(case,require_review=True)
+    path=s.path(s.get(jid))/'qa-r1.json'
+    report=loadjson(path)
+    row=report['rows'][0]
+    if change=='ambiguous':
+        report['rows'].append({**row,'text':'Different words','segments':[],'timing_kind':'unavailable'})
+    elif change=='audio_samples':
+        row[change]+=1
+    else:
+        row[change]='0'*64
+    writejson(path,report)
+    for observation in (s.root/'clips').glob('*/asr-*.json'):
+        observation.unlink()
+    with pytest.raises(Error) as failure:
+        qa(case,recheck=True)
+    assert failure.value.code=='qa_observations_missing'
+
+
+def test_recheck_recovers_exact_raw_report_observations(case):
+    s,jid,_,calls,_,_=case
+    qa(case,require_review=True)
+    report=loadjson(s.path(s.get(jid))/'qa-r1.json')
+    for observation in (s.root/'clips').glob('*/asr-*.json'):
+        observation.unlink()
+    result=qa(case,recheck=True)
+    assert len(calls)==1
+    assert result['observation_checkpoints']['observations_recovered_from_report']==len(report['rows'])
+    assert result['observation_checkpoints']['recognized_unique_takes']==0
+    assert result['flagged_passages']==0
+
+
+def test_repair_and_review_commands_include_the_saved_job(case,capsys):
+    from audiobook.cli import main
+
+    s,jid,*_=case
+    job=s.get(jid)
+    job['plan']['policy']['context_implementation']='obsolete contextual reader'
+    s.save(job)
+    flags=['--home',str(s.root)]
+    assert main([*flags,'repair',jid,'--references','companion'])==2
+    failure=capsys.readouterr().err
+    assert f'repair {jid} --upgrade-rules' in failure
+    assert f'resume {jid}' in failure
+    assert main([*flags,'repair',jid,'--upgrade-rules'])==0
+    assert f'resume {jid}' in capsys.readouterr().out.splitlines()[-1]
+    passage=s.get(jid)['plan']['utterances'][0]['id']
+    assert main([*flags,'review',jid,'--instructions',passage])==0
+    instructions=capsys.readouterr().out
+    assert f'review {jid} --play {passage}' in instructions
+    assert f'excerpt {jid} --start {passage}' in instructions
+    assert f'review {jid} --report' in instructions
+
+
 def test_recheck_rescores_original_observations_without_a_checker(case, monkeypatch):
     from audiobook import qa as checker
     from audiobook.pipeline import critical

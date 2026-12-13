@@ -380,6 +380,7 @@ def parser():
     q.add_argument('--context',type=Path,help='Replace contextual reading settings and replan'); add_context_review(q)
     add_performance(q)
     q.add_argument('--mastering',choices=mastering_modes,help='Reassemble using the accepted narration with this mastering mode')
+    q.add_argument('--references',choices=['speak','companion'],help='Change how the saved job reads citations and reference material')
     q.add_argument('--chapters',help='Replace source chapter occurrence selection; all restores complete source order.')
     q.add_argument('--expect-revision',type=int,help='Apply only to the specified job revision')
     q.add_argument('--cast-file',type=Path,help='Replace the source-bound character assignments and cast')
@@ -393,6 +394,8 @@ def parser():
     action=q.add_mutually_exclusive_group()
     action.add_argument('--serve',action='store_true',help='Open a local browser review with playable recordings')
     action.add_argument('--play',dest='play_utterance',metavar='PASSAGE',help='Play one committed recording with mpv')
+    action.add_argument('--instructions',nargs='?',const='',metavar='PASSAGE',
+                        help='Print report, playback and WAV export commands for a passage')
     action.add_argument('--report',type=Path,help='Write the grouped report as Markdown, or JSON with a .json extension')
     action.add_argument('--accept',dest='accept_utterance');action.add_argument('--flag',dest='flag_utterance')
     action.add_argument('--accept-group',metavar='GROUP',help='Accept every exact recording in a sampled repeated-word group')
@@ -583,6 +586,7 @@ def dispatch(argv=None):
         emit(capabilities(p), True)
         return 0
     a=p.parse_args(arguments); jm=a.json
+    s=None
     def interrupted(signum,frame): raise KeyboardInterrupt
     for name in ('SIGTERM','SIGHUP','SIGBREAK'):
         if (handler:=getattr(signal,name,None)) is not None:
@@ -1008,7 +1012,7 @@ def dispatch(argv=None):
             if a.block and not a.text_file: raise Error('repair_text','--block requires --text-file containing a verified reading.')
             other_repairs = any((a.pronounce,a.block,a.voice,a.retake,a.repackage,a.reimport,a.upgrade_rules,
                                  a.document_policy,a.metadata,a.chapters,a.context,a.context_review,
-                                 a.context_review_endpoint,a.performance,a.mastering,a.cast_file))
+                                 a.context_review_endpoint,a.performance,a.mastering,a.cast_file,a.references))
             if a.adopt_audition is not None or a.take is not None:
                 from .passage_audition import adopt
 
@@ -1019,10 +1023,13 @@ def dispatch(argv=None):
                 if not other_repairs: raise Error('repair_required','Specify a scoped repair, --cast-file, --document-policy, --context, --metadata, --chapters, --performance or --mastering.')
                 from .context_config import read as read_context
 
-                emit(repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
+                result=repair(s,a.job,a.pronounce,a.block,a.text_file.read_text() if a.text_file else None,a.voice,a.retake,a.reimport,a.upgrade_rules,loadjson(a.document_policy) if a.document_policy else None,loadjson(a.metadata) if a.metadata else None,chapters=a.chapters,expect_revision=a.expect_revision,
                             context=read_context(a.context) if a.context else None,context_review=read_context(a.context_review) if a.context_review else None,
                             context_reviewer=a.context_review_endpoint,performance_mode=a.performance,mastering_mode=a.mastering,
-                            cast_policy=loadjson(a.cast_file) if a.cast_file else None),jm)
+                            cast_policy=loadjson(a.cast_file) if a.cast_file else None,references=a.references)
+                emit(result,jm)
+                if not jm and result.get('status')=='queued':
+                    print(f'Resume the repaired job\n{result["resume"]}')
         elif a.command in ('pause','cancel'):
             with s.lock():
                 j=s.get(a.job); j['status']='paused' if a.command=='pause' else 'cancelled'
@@ -1110,6 +1117,22 @@ def dispatch(argv=None):
                     emit(result,True)
                 else:
                     print(f'Played {a.play_utterance} · PCM SHA-256 {result["pcm_sha256"]}')
+            elif a.instructions is not None:
+                job=s.get(a.job)
+                data=speech_review.snapshot(s,job)
+                uid=a.instructions or (data['groups'][0]['passages'][0]['utterance'] if data['groups'] else None)
+                if uid and not any(u['id']==uid for u in job['plan']['utterances']):
+                    raise Error('unknown_utterance','That passage is outside the current reading plan.')
+                instructions={'job':job['id'],'utterance':uid,'verifier_report':data['report'],
+                              **(speech_review.playback_commands(s,job,uid) if uid else {}),
+                              'report':data['commands']['report'],'review':data['commands']['review']}
+                if jm:
+                    emit({'schema_version':1,**instructions},True)
+                else:
+                    for label,name in (('Verifier report','verifier_report'),('Play the recording','play'),
+                                       ('Export a WAV','export'),('Write the full report','report'),('Open local review','review')):
+                        if instructions.get(name):
+                            print(f'{label}\n{instructions[name]}')
             elif a.serve:
                 if jm:
                     raise Error('review_serve_json','Open the browser review without --json, or use review JOB --json to inspect the data.')
@@ -1225,6 +1248,11 @@ def dispatch(argv=None):
         discard_closed_output()
         return 0
     except Error as e:
+        if e.code=='context_rules_changed' and s is not None and getattr(a,'job',None):
+            jid=s.get(a.job)['id']
+            e=Error(e.code,e.message,'Use the matching build or upgrade the saved reading rules.\n'
+                    +command(s.root,'repair',jid,'--upgrade-rules')+'\nThen resume the book\n'
+                    +command(s.root,'resume',jid))
         return emit_error(e,jm or a.command=='agent')
     except KeyboardInterrupt:
         status, action = ('interrupted',f'Run the same {a.command} command again.') if a.command in ('transcribe','preview') else (

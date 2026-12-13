@@ -149,15 +149,16 @@ class SourceReadings:
         return bool(self.paragraph_spans) or any(span['kind'] in MATH_SPANS
                                                 for span in self.block.locator.get('inline_semantics',()))
 
-    def paragraph(self, note_policy, *, modern, contextual, unified, projected, extra_spans=(), projection_audit=None):
+    def paragraph(self, note_policy, *, modern, contextual, unified, projected, extra_spans=(), projection_audit=None, omit_citations=False):
         from .epub_semantics import reading
 
         block = self.block
         authored = block.locator.get('inline_semantics')
         if not projected:
             text = prepared_paragraph(block,unified=unified)
-            if modern and authored:
-                return reading(block,note_policy,with_spans=True,projection_audit=projection_audit)
+            if modern and (authored or omit_citations):
+                return reading(block,note_policy,with_spans=True,projection_audit=projection_audit,
+                               extra_spans=extra_spans if omit_citations else (),omit_citations=omit_citations)
             protected = [(0,len(text))] if contextual and block.locator.get('pdf_equation') else None
             return text,protected
         extras = [*(span for span,_ in self.paragraph_spans),*extra_spans]
@@ -171,7 +172,8 @@ class SourceReadings:
                 end = len(block.source)
                 extras.append({'kind':'layout_reading','source_start':end,'source_end':end,'source':'','reading':'.'})
         if authored or extras:
-            return reading(block,note_policy,with_spans=True,extra_spans=extras,projection_audit=projection_audit)
+            return reading(block,note_policy,with_spans=True,extra_spans=extras,projection_audit=projection_audit,
+                           omit_citations=omit_citations)
         return block.source,None
 
     def table(self, note_policy, column_headers, *, projected):

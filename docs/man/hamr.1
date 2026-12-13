@@ -1,4 +1,4 @@
-.TH HAMR 1 "2026-12-13" "hamr 0.4.9.dev193" "User Commands"
+.TH HAMR 1 "2026-12-13" "hamr 0.4.9.dev194" "User Commands"
 .SH NAME
 hamr \- turn EPUB, PDF, Markdown and plain-text documents into local audiobooks
 .SH SYNOPSIS
@@ -196,6 +196,11 @@ Apply a scoped correction, compare speech to the plan, or record and
 resolve a listening finding.
 .B "hamr review JOB"
 prints the grouped summary and export instructions.
+.B "hamr review JOB --instructions PASSAGE"
+shows the playback, WAV export and report commands for one passage.
+.B "hamr repair JOB --references companion"
+keeps identified EPUB citations with the source while narrating explanatory notes.
+Use speak instead of companion to restore citation readings.
 .B "hamr review JOB --serve"
 opens a local browser review with the source, intended reading,
 verifier transcripts, and recordings.

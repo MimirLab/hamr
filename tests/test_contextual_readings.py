@@ -26,6 +26,27 @@ def reading(text, **config):
     return plan(markdown(text.encode()),{'context':config})
 
 
+def test_diary_clock_and_year_range_keep_ratio_and_identifier_readings():
+    source=('9:00 I wait for the ravens. 7:43, We see the first one. The ratio was 3:02. '
+            'The survey, 1968-1973, covered the island. The serial ID was 1968-1973.')
+    result=reading(source)
+    words=speech(result)
+    assert 'nine o’clock, I wait' in words
+    assert 'seven forty three, We see' in words
+    assert 'nineteen sixty eight through nineteen seventy three' in words
+    ranges=[selected(event) for event in events(result) if event['source']=='1968-1973']
+    assert ranges[0]['fields']['unit']=='calendar_year'
+    assert ranges[1]['kind']!='range'
+    ratio=next(selected(event) for event in events(result) if event['source']=='3:02')
+    assert ratio['kind']=='ratio'
+    legacy=plan(markdown(source.encode()),rule_revision='faithful-586')
+    assert 'nine o’clock, I wait' not in speech(legacy)
+    assert legacy['policy']['context_implementation']=='30d17af1b8de278383cbf71ffeba14e718ea56ede7441c0b8d94bb2fd7fcd9c0'
+    sequence=reading('## Field notes\n\n7:40\n\n7:43 I walk to the window.\n\n## Appendix\n\n7:40')
+    time_readings=[selected(event)['kind'] for event in events(sequence) if event['source']=='7:40']
+    assert time_readings==['clock_time','literal']
+
+
 def test_both_saved_faithful_48_contexts_replay_the_same_reading():
     doc = markdown(b'The clock read 7:43. There are 222 books.')
     current = plan(doc, rule_revision='faithful-48')

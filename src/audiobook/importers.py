@@ -382,6 +382,7 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
     from .epub_semantics import AUDIT_SPANS,EMBEDDED,HEADING_ORDINAL,NON_TEXT,describe,language,uncertainty,hidden,accessible_label,decorative_image,note_container,table_headers,heading_groups
     from .epub_navigation import reference_regions, reference_section
     from .epub_notes import EpubNotes
+    from .epub_citations import entry_element
     from .epub_semantics import noteref
     from .epub_semantics import IMAGE_BREAKS, image_placeholder, repeated_image_dividers
     from .source_numbering import bind_ordered, html_ordered_items
@@ -511,6 +512,8 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 if any(s['kind']=='line_break' for s in identity_spans):loc['authored_line_breaks']=True
                 issue=issue or uncertainty(identity_spans)
             if language(node):loc['language']=language(node)
+            if any(entry_element(parent) for parent in (node,*node.parents)):
+                loc['bibliography_entry']=True
             if role=='table':
                 if grid is not None:
                     loc['table_grid'] = grid
@@ -620,6 +623,8 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 elif text=='[Illustration]': role='placeholder'
                 anchor=next((a.get('id') for a in ancestors if hasattr(a,'get') and a.get('id')),None)
                 loc={'format':'epub','occurrence':occurrence,'path':path,'anchor':anchor,'text_node_rank':first_rank,'exact':raw}
+                if any(entry_element(owner) for owner in ancestors):
+                    loc['bibliography_entry']=True
                 if role=='body' and (section:=reference_section(container,first_rank,regions)):
                     loc['reference_classification']=section
                 if semantics:
@@ -1047,7 +1052,7 @@ def inspect(path:Path)->Document:
     return inspect_source(path)
 
 
-IMPORT_REVISION='import-66'
+IMPORT_REVISION='import-67'
 def cached_inspect(path:Path,cache:Path)->Document:
     from .intake import inspect_source
 

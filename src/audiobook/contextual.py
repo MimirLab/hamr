@@ -304,10 +304,28 @@ class Resolver:
         self.doc=doc
         self.policy=policy
         continuity = int(rule_revision.removeprefix('faithful-')) if rule_revision in CONTINUITY_RULES else 0
+        self.diary_clocks=continuity>=587
         self.opening_clocks=continuity>=37
         self.explicit_clock_words=continuity>=142
         character_inventories=continuity>=34
         self.narrative_clocks=character_inventories or rule_revision in ('faithful-32','faithful-33')
+        self.diary_entries=set()
+        if self.diary_clocks:
+            entries=defaultdict(list)
+            for index,block in enumerate(doc.blocks):
+                if block.role not in ('body','heading') or not (match:=grammar.DIARY_TIME.match(block.source)):
+                    continue
+                rest=block.source[match.end():]
+                prose=bool(rest.strip(' .'))
+                if prose and not grammar.DIARY_CLAUSE.match(rest):
+                    continue
+                peers=entries[self.scope(block)]
+                for position,earlier,strong,identifier in reversed(peers):
+                    if index-position>4:
+                        break
+                    if earlier!=match['time'] and (strong or prose):
+                        self.diary_entries.update((identifier,block.id))
+                peers.append((index,match['time'],prose,block.id))
         keyboard=self.narrative_clocks or rule_revision=='faithful-31'
         self.config=context_config.effective(policy.get('context'),keyboard=keyboard,narrative_clocks=self.narrative_clocks,
                                              character_inventories=character_inventories)
@@ -321,7 +339,7 @@ class Resolver:
             self.implementation = saved
         if saved!=self.implementation:
             raise Error('context_rules_changed','The saved plan uses a different contextual reader.',
-                        'Use the matching build or hamr repair JOB --upgrade-rules.')
+                        'Use the matching build or upgrade the saved job’s reading rules.')
         self.document_conventions,self.chapters,self.tables=context_config.scopes(source_policy.get('context',{}))
         table_ids={block.id for block in doc.blocks if block.role=='table'}
         self.table_header_ids={block.id:block.locator['header_ids'] for block in doc.blocks if 'cell_ids' in block.locator}
@@ -333,7 +351,8 @@ class Resolver:
                                              precise_codes=keyboard or rule_revision in ('faithful-27','faithful-28','faithful-29','faithful-30'),
                                              keyboard=keyboard,character_inventories=character_inventories,
                                              grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words,
-                                             masked_years=continuity>=148,percentage_ranges=continuity>=374,complete_products=continuity>=586)
+                                             masked_years=continuity>=148,percentage_ranges=continuity>=374,complete_products=continuity>=586,
+                                             year_ranges=continuity>=587)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))
@@ -525,6 +544,8 @@ class Resolver:
                 env=Evidence(self,value,match.start(),match.end(),header,inferred,chapter,chapter_id,
                              block.id if row is not None else None,header_column,chronology,
                              header_by_id=authored_header,wrapped_prose=wrapped,header_path=path)
+                if match.lastgroup=='colon' and row is None and block.id in self.diary_entries:
+                    env.diary_sequence=bool((entry:=grammar.DIARY_TIME.match(value)) and match.span()==entry.span('time'))
                 if (match.lastgroup in ('separators','measurement','uncertainty') and value==block.source and row is None
                         and not any(a<end and begin<b for begin,end in self.number_exclusions.get(block.id,()))):
                     env.number_anchors=self.number_anchors.get(self.scope(block),{})

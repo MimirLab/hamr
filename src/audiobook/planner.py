@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=586
+RULE_NUMBER=587
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
@@ -15,6 +15,7 @@ def rules_since(start):
     return tuple(f'faithful-{number}' for number in RULE_NUMBERS if number>=start)
 
 
+CITATION_READINGS=rules_since(587)
 SHARED_SPEECH_RULES=rules_since(52)
 CAST_SOURCE_VOICE_FIT = {
     f'faithful-{number}':level
@@ -684,13 +685,21 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import counted_beat_readings
 
             counted_beats = counted_beat_readings(b,[*occupied,*rank_modifiers,*decorative_face])
+        omit_citations = (effective['references']=='companion' and b.locator.get('format')=='epub'
+                          and (rule_revision in CITATION_READINGS or policy.get('epub_citations'))
+                          and b.id not in overrides)
+        citation_only, citations = False, []
+        if omit_citations:
+            from .epub_citations import NOTES, reference_content
+            citation_only, citations = reference_content(b,block_chapter or '')
         reading_projection = {} if casting or mapped else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
                                                       extra_spans=[*label_spans,*signoff_spans,*chapter_part_spans,*chapter_number,
                                                                    *copyright_spans,*copyright_title,*display_labels,
-                                                                   *rank_modifiers,*decorative_face,*web_addresses,*bid_pauses],
-                                                      projection_audit=reading_projection)
+                                                                   *rank_modifiers,*decorative_face,*web_addresses,*bid_pauses,
+                                                                   *({**span,'kind':'hidden'} for span in citations)],
+                                                      projection_audit=reading_projection,omit_citations=omit_citations)
         initial_reading=text
         if numbered_body and any(label.start for label in labels):
             text = text.replace('\r','\n')
@@ -700,8 +709,13 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         if task and text.startswith(task['marker']):
             text=('Checked. ' if task['checked'] else 'Unchecked. ')+text[len(task['marker']):]
         reference_section=b.role=='reference' or b.locator.get('reference_classification',{}).get('kind')=='epub_reference_section'
+        # A bibliography nested under Notes may introduce a list with explanatory prose.
+        if (omit_citations and b.role=='body' and NOTES.fullmatch((block_chapter or '').strip())
+                and b.locator.get('reference_classification',{}).get('section')=='bibliography'):
+            reference_section=False
         optional_reference=rule_revision in ('faithful-7','faithful-8','faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE) and reference_section and effective['references']=='companion'
-        if optional_reference: action='companion';reason='Positively identified optional reference material retained in the companion by the selected policy.';text=''
+        if citation_only: action='companion';reason='Bibliographic citation retained in the companion by the selected reference policy.';text=''
+        elif optional_reference: action='companion';reason='Positively identified optional reference material retained in the companion by the selected policy.';text=''
         elif b.role=='furniture' and 'publisher_section' in b.locator:
             action='companion'; reason=b.evidence[-1]; text=''
         elif continuous and b.role=='furniture':action='companion';reason='Repeated margin furniture retained in companion.';text=''
@@ -864,6 +878,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                             semantic=ReadingMap(b.source,mapping.layers[:semantic_layers],reading=prepared_text) if mapping else None,
                             projection=ReadingMap(prepared_text,mapping.layers[semantic_layers:],reading=spoken) if mapping else None)
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
+        if citations:
+            decisions[-1]['companion_citations']=citations
         if mapping is not None and mapping.layers:
             decisions[-1]['reading_map']=mapping.layers
         if prefix:

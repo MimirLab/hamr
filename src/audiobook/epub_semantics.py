@@ -360,6 +360,8 @@ def ruby_base(node):
 
 def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_markup=None, note_body=False,
              children=None, signoff_origin=None):
+    from .epub_citations import entry_element, marked
+
     pieces=[];spans=[];position=0
     root_children=children
     signoff = signoff_roles(node) if children is None else ()
@@ -402,6 +404,8 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
         if end<=start:return
         if paragraph:mark_boundary(end)
         data={'source_start':start,'source_end':end}
+        if citation_kind:=marked(n) or ('entry' if entry_element(n) else None):
+            spans.append({**data,'kind':'citation','citation_kind':citation_kind})
         if (n is node and signoff_origin or
                 signoff and any(tag in n.get('epub:type','').split() for tag in signoff)):
             signers.append((start,end))
@@ -518,12 +522,28 @@ def describe(node,resolve_asset=None,cover_assets=(), *, projected=None, note_ma
     return source,prepare(source,spans)
 
 
-def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=(), projection_audit=None):
+def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_spans=(), projection_audit=None, omit_citations=False):
     """Project bound roles without guessing at ambiguous presentation."""
     source=block.source;edits=[];spans=[*block.locator.get('inline_semantics',()),*extra_spans]
     layout_edits=set()
     references=[s for s in spans if s['kind']=='note_reference' and not any(h['kind']=='hidden' and h['source_start']<=s['source_start'] and h['source_end']>=s['source_end'] for h in spans)]
     hidden_ranges=[(s['source_start'],s['source_end']) for s in spans if s['kind']=='hidden']
+
+    def note_reading(note):
+        if not note or note.get('reference_only'):
+            return ''
+        text = note.get('reading',note['text'])
+        if omit_citations:
+            if 'reading_without_citations' in note:
+                return note['reading_without_citations']
+            from .epub_citations import bibliography_entry, spans as citation_spans
+            if bibliography_entry(note['text']) and bibliography_entry(text):
+                return ''
+            for citation in reversed(citation_spans(text)):
+                a,b = citation['source_start'],citation['source_end']
+                text = text[:a]+text[b:]
+        return text.strip()
+
     for span in spans:
         a,b=span['source_start'],span['source_end'];kind=span['kind']
         if source[a:b]!=span['source']:continue
@@ -531,7 +551,9 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
         if kind in ('note_reference','hidden'):
             note=next((link for link in block.links if link.get('kind')=='note' and link.get('source_start')==a and
                        link.get('reference_href',span.get('href'))==span.get('href')),None)
-            value=' Note. '+note.get('reading',note['text'])+' End note. ' if note and not note.get('reference_only') and kind=='note_reference' and note_policy=='inline' else ''
+            value=''
+            if kind=='note_reference' and note_policy=='inline' and (note_text:=note_reading(note)):
+                value=' Note. '+note_text+' End note. '
             if kind=='note_reference' and not value and (punctuation:=re.match(r'[ \t]*[.!?,;:]',source[b:])):
                 a=len(source[:a].rstrip(' \t'))
                 b+=len(punctuation[0])-1
@@ -584,9 +606,10 @@ def reading(block,note_policy='after_paragraph', *, with_spans=False, extra_span
     notes={link['href']:link for link in block.links if link.get('kind')=='note' and any(s['source_start']==link.get('source_start') for s in references)}
     if note_policy=='after_paragraph':
         for note in notes.values():
-            if not note.get('reference_only'):
-                source+=' Note. '+note.get('reading',note['text'])+' End note.'
-    elif note_policy=='companion' and notes:source+=' A note is available in the companion.'
+            if note_text:=note_reading(note):
+                source+=' Note. '+note_text+' End note.'
+    elif note_policy=='companion' and notes and (not omit_citations or any(note_reading(note) for note in notes.values())):
+        source+=' A note is available in the companion.'
     if projection_audit is not None and source!=before_notes:
         suffix=source[len(before_notes):]
         projection_audit['edits'].append((len(block.source),len(block.source),suffix))

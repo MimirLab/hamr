@@ -21,6 +21,11 @@ CLOCK_DAYPART = re.compile(rf'{CLOCK_SPACE}+(?:in the (?:morning|afternoon|eveni
 CLOCK_ZONE = re.compile(r'\s+(?:UTC|GMT|[ECMP][SD]T)\b')
 CLOCK_CLAUSE = re.compile(r"""^,[ \t]+["“'‘(]*[^\W\d_]""")
 AFTER_SENTENCE = re.compile(r"""[.!?]["”’')\]]*\s+["“'‘ \t]*$""")
+DIARY_CLAUSE = re.compile(r'^(?P<separator>[ \t]*(?:[,.–—][ \t]*)?)[ \t]*(?:I|We|He|She|They|It)\s+[^\W\d_]', re.UNICODE)
+DIARY_TIME = re.compile(r'^[ \t]*(?P<time>(?:[01]?[0-9]|2[0-3]):[0-5][0-9])(?=$|[ \t,.–—])')
+YEAR_RANGE = r'(?:1[5-9][0-9]{2}|20[0-9]{2})[-–—](?:1[5-9][0-9]{2}|20[0-9]{2})'
+YEAR_RANGE_CUE = re.compile(r'\b(?:from|in|during|between|since|years?|period|seasons?|span|study|survey|report)\b', re.I)
+IDENTIFIER_RANGE = re.compile(r'\b(?:id|identifier|serial|accession|catalog(?:ue)?|build|model|record|part|version|subtract|minus|expression)\b[^.!?;,:]{0,24}$', re.I)
 CLOCK_SECONDS = (
     r'(?P<hour>0?[1-9]|1[0-2]):(?P<minute>[0-5][0-9]):(?P<second>[0-5][0-9])'
     r'[ \t]*(?P<meridiem>(?i:[AP][.]?[ \t]*M\.?))'
@@ -61,11 +66,12 @@ PATTERNS = {
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
                 character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False,
-                percentage_ranges=False, complete_products=False):
+                percentage_ranges=False, complete_products=False, year_ranges=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
     precise={name:LEFT+pattern+RIGHT for name,pattern in PRECISE.items()} if precise_codes else {}
+    if year_ranges:precise['year_range']=LEFT+YEAR_RANGE+RIGHT
     fields={**precise, **PATTERNS, **fields}
     if not complete_products:
         fields.pop('product_equality')
@@ -85,7 +91,7 @@ def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_c
 
 
 EVENTS = {**{name: event for name, (event, _) in (COMPOSITES|context_lexical.PATTERNS|context_lexical.OPAQUE_PATTERNS).items()}, 'money':'CR-N012', 'money_modifier':'CR-N041', 'date_iso':'CR-N023', 'slash':'CR-N008', 'colon':'CR-N021',
-          'clock_seconds':'CR-N021','related_identifiers':'CR-N025',
+          'clock_seconds':'CR-N021','related_identifiers':'CR-N025','year_range':'CR-N010',
           'parentheses':'CR-N007', 'measurement':'CR-N017', 'separators':'CR-N004',
           'abbreviation':'CR-L002', 'integer':'CR-N001'}
 PROTECTED_PATH = re.compile(context_lexical.PATH)
@@ -273,6 +279,19 @@ def opening_clock(env, governor):
 
 
 def candidates(kind, raw, env):
+    if kind=='year_range':
+        start,end=re.split(r'[-–—]',raw)
+        nearby=re.split(r'[.!?;:]',env.before)[-1]
+        if (env.header is None and env.setting('narration_style')!='technical'
+                and not env.cue('identifier') and not IDENTIFIER_RANGE.search(nearby)
+                and not re.search(r'[=+*/−]',nearby) and not re.match(r'\s*[=+*/−]',env.after)
+                and 0<int(end)-int(start)<=150
+                and (YEAR_RANGE_CUE.search(nearby) or re.search(r'[,("“][ \t]*$',nearby))):
+            return [Candidate('range',{'start':start,'end':end,'unit':'calendar_year'},
+                              f'{context_forms.year_words(start)} through {context_forms.year_words(end)}',('syntax',))]
+        if '-' not in raw:
+            return context_forms.expand('range',raw,env)
+        return context_forms.expand('formula',raw,env)
     if kind in context_lexical.PATTERNS:
         return context_lexical.candidates(kind, raw, env)
     if kind in COMPOSITES:
@@ -365,8 +384,14 @@ def candidates(kind, raw, env):
         if len(second)==2 and int(first)<24 and int(second)<60 and (suffix not in ('AM','PM') or 1<=int(first)<=12):
             designator=not suffix and env.resolver.explicit_clock_words and CLOCK_DESIGNATOR.match(env.after)
             clock_cue=env.cue('clock') if suffix is None else None
+            diary_prefix=re.sub(r'\bat[ \t]+$', '', env.before, flags=re.I)
+            diary=(env.resolver.diary_clocks and env.header is None and env.setting('narration_style')!='technical'
+                   and (not diary_prefix.strip(' \t"“\'‘') or AFTER_SENTENCE.search(diary_prefix))
+                   and DIARY_CLAUSE.match(env.after))
+            diary_sequence=(getattr(env,'diary_sequence',False) and not env.before.strip()
+                            and env.setting('narration_style')!='technical')
             contextual=not (suffix or clock_cue) and not (env.nearby('reference') or env.nearby('ratio')) and (
-                getattr(env.resolver,'narrative_clocks',False) and env.cue('clock_narrative')
+                diary or diary_sequence or getattr(env.resolver,'narrative_clocks',False) and env.cue('clock_narrative')
                 or (governor:=env.cue('clock_at')) and (env.cue('clock_daypart',side='right')
                     or env.resolver.explicit_clock_words and CLOCK_DAYPART.match(env.after)
                     or env.cue('clock_transport',side='right') or env.nearby('clock_transport',side='left')
@@ -383,6 +408,10 @@ def candidates(kind, raw, env):
             # The existing formatter still owns unsuffixed clocks and UTC/GMT.
             spoken=clock_words(first,second,has_designator=bool(designator)) if contextual or designator else None
             supports=('governor','nearby') if contextual and env.neighbors else ('governor',) if contextual else ('syntax',)
+            if spoken and diary and not diary['separator'].strip():
+                spoken+=','
+            if diary or diary_sequence:
+                supports=('syntax',)
             return [Candidate('clock_time',fields,spoken,supports)]
         return [fallback]
     if kind=='parentheses':

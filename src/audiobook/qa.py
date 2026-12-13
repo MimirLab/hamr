@@ -562,7 +562,8 @@ def check(store,jid,python,model,all_clips=False,require_review=False,*,recheck=
             saved_body_observer=previous.get('body_spelling_observer') or saved_word_observer
             saved_rank_observer=previous.get('roman_rank_observer') or saved_word_observer
             saved_gap_observer=previous.get('internal_gap_observer') or saved_word_observer
-            observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'])
+            observations,observer,checkpoint=observe(store,j,utterances,None,None,saved_observer=previous['observer'],
+                                                      saved_rows=previous['rows'])
             historical_challengers={(row['utterance'],row['pcm_sha256']):row['challenger_observation']
                                     for row in previous['rows'] if 'challenger_observation' in row}
         else:
