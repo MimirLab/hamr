@@ -83,7 +83,7 @@ def test_a_requested_british_replacement_is_allowed():
     model = Model([answer('British')])
     result, _ = cast_pronunciation_inference.infer(model, {
         'character': 'Mira', 'casting_feedback': cast_feedback.rejected_actor('Please use a British accent.')})
-    assert 'British' in result['accent'] and len(model.requests) == 1
+    assert result['accent']=='Use a British accent when speaking English.' and not model.requests
 
 
 def test_saved_persona_refreshes_when_rejection_validation_changes_and_keeps_its_history():

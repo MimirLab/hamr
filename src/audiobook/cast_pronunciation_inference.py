@@ -51,9 +51,9 @@ def context_for(projection, *, compact=False):
 
 
 def reviewed_missing_pronunciation(projection):
-    from .cast_missing_accent import requested_missing_accent
+    from .cast_rejected_accent import resolve
 
-    if direction := requested_missing_accent(projection.get('casting_feedback', {})):
+    if direction := resolve(projection.get('casting_feedback', {}))[0]:
         return {'accent': direction['direction'], 'accent_authority': 'casting_inference',
                 'accent_claims': []}, [{'listener_correction': direction,
                                       'method': 'requested_missing_accent', 'model_calls': 0}]

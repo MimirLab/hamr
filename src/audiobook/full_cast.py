@@ -1023,6 +1023,7 @@ class Analysis:
                 bodies = self.named_bodies.get(role,())
                 descriptions = [*dossier.get('voice_fit_evidence',()),*bodies]
                 if proposal:=source_proposal(self.roles[role],descriptions,recurring,
+                                             actor_revision=10 if self.discovery['identity_revision']>=456 else 9,
                                              allow_placement=self.source_voice_fit>=6,
                                              series_body=self.series_embodiment.get(role),
                                              creature_frames=creature_frames,

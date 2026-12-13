@@ -2,7 +2,7 @@
 import re
 
 
-REVISION = 1
+REVISION = 2
 ACCENT_LABELS = (
     (('uk', 'british', 'britain', 'united kingdom'),
      ('uk', 'british', 'britain', 'united kingdom', 'england', 'english', 'rp',
@@ -34,24 +34,40 @@ def label(text):
     return ' '.join(words)
 
 
-def rejects(feedback, culture):
+def resolve(feedback):
+    """Replay only accent directions. A later unrelated review leaves them intact."""
+    from .cast_missing_accent import requested_missing_accent
+
+    desired, excluded = None, []
     if (feedback.get('about'), feedback.get('decision')) != ('previous_actor', 'rejected'):
-        return False
-    comment = feedback.get('comment', '')
-    if not isinstance(comment, str):
-        return False
-    comment = comment.strip().strip('.!')
-    if not comment:
-        return False
-    explicit = [m['label'] for pattern in BANS for m in pattern.finditer(comment)]
-    if explicit:
-        return any(matches_region(unwanted,culture) for unwanted in explicit)
-    if REQUEST.search(comment):
-        return False
-    comment = re.sub(r'^(?:sounds?|sounding|too)\s+', '', comment, flags=re.I)
-    if len(comment.split()) > 3 or comment.casefold() in QUALITY_ONLY:
-        return False
-    return matches_region(comment,culture)
+        return desired, excluded
+    for row in (*feedback.get('history', ()), feedback):
+        comment = row.get('comment')
+        if not isinstance(comment, str) or not comment.strip():
+            continue
+        events = [(m.start(), m['label']) for pattern in BANS for m in pattern.finditer(comment)]
+        direction = requested_missing_accent({**feedback, 'comment':comment})
+        if direction:
+            events.append((direction['comment_span']['start'], None))
+        elif not events and not REQUEST.search(comment) and (row is feedback or row.get('choice')=='reject'):
+            name = re.sub(r'^(?:sounds?|sounding|too)\s+', '', comment.strip().strip('.!'), flags=re.I)
+            if len(name.split()) <= 3 and name.casefold() not in QUALITY_ONLY:
+                events.append((0,name))
+        for _, ban in sorted(events, key=lambda event:event[0]):
+            if ban is None:
+                desired = direction
+                if row is not feedback:
+                    desired = {**desired, 'review_id':row['id']}
+                excluded = [old for old in excluded if not matches_region(old, desired['direction'])]
+            else:
+                excluded.append(ban)
+                if desired and matches_region(ban, desired['direction']):
+                    desired = None
+    return desired, excluded
+
+
+def rejects(feedback, culture):
+    return any(matches_region(ban,culture) for ban in resolve(feedback)[1])
 
 
 def matches_region(unwanted, culture):

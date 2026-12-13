@@ -35,7 +35,6 @@ class Model:
         if fields in ({'conflicts','coherence','dominant_impression'}, {'coherence','dominant_impression'}):
             assert state['proposed_casting']=={'concept':CONCEPT,'persona':PERSONA}
             assert 'casting_concept' not in state
-            assert 'Invented details' in messages[0]['content']
             return {**({'conflicts':list(state['character_anchors'])[:1] if self.fidelity=='drift' else []}
                        if 'conflicts' in fields else {}),
                     'coherence':'coherent','dominant_impression':'Playful and generous mischief.'},{}

@@ -146,9 +146,9 @@ def recipe():
 
 
 def material(role,biography,projection, *, dialogue=None):
-    from .cast_persona import owned_dialogue
+    from .cast_persona import effective_claims, owned_dialogue
 
-    claims=biography.get('claims',())
+    claims=effective_claims(biography)
     # Direct character qualities lead. Other facets get turns so that a long
     # action list cannot hide body, cultural formation or vocal identity.
     foreground=[row for row in claims if row.get('facet')=='disposition'

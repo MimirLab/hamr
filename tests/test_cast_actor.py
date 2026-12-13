@@ -1124,7 +1124,7 @@ def test_verified_series_observation_can_enable_phrasing_when_the_local_portrait
 
 
 @pytest.mark.parametrize('brief', ['', 'Cast a stoic warrior.'])
-def test_series_portrayal_keeps_the_phrasing_established_by_the_vocal_body(brief):
+def test_series_portrayal_chooses_phrasing_independently_of_the_vocal_body(brief):
     role = {'id':'fira','label':'Fira','brief':brief}
     biography = {'claims':[],'sections':[]}
     body = {'form':'siren','observation':'c'*64}
@@ -1133,15 +1133,19 @@ def test_series_portrayal_keeps_the_phrasing_established_by_the_vocal_body(brief
     graph = SimpleNamespace(roles={'fira':role},source_presentations={},discovery={'dialogue_turns':[]},
                             series_portrayal={'fira':cards},series_embodiment={'fira':body})
     ledger = {'revision':cast_actor.REVISION,'profiles':{}}
-    actor = Model([acoustic_reply() | {'texture':'bright ringing edge','gesture':'connected sweep'}])
+    actor = Model([acoustic_reply() | {'texture':'bright ringing edge',
+                                      'gesture':'measured emphasis' if brief else 'connected sweep'},
+                   {'gesture':'compact turns'}])
     cast_actor.complete(lambda:actor,[('fira',biography)],graph,ledger,lambda _:None)
 
     proposal = cast_actor.inspect(role,biography,ledger,series=cards,series_body=body,source_portrayal=True)
-    assert len(actor.calls)==1
+    assert len(actor.calls)==2
     assert proposal['series_portrayal']['observations']==[cards[0]['observation']]
-    assert proposal['series_portrayal']['method']=='established_body'
-    assert proposal['profile']['gesture']==proposal['embodiment']['portrayal_properties']['gesture']=='connected sweep'
-    assert 'liquid legato' in proposal['reference_direction']
+    assert proposal['profile']['gesture']=='compact turns'
+    assert cast_actor.PHRASING['compact turns'] in proposal['reference_direction']
+    assert 'enchanting' not in proposal['reference_direction']
+    assert proposal['embodiment']['portrayal_properties']=={'texture':'bright ringing edge'}
+    assert cast_actor.body_properties({'revision':9,'body':{'name':'siren'}}, {})['gesture']=='connected sweep'
 
 
 @pytest.mark.parametrize('form',['lich','minotaur','giant-demon'])
@@ -2109,7 +2113,8 @@ def test_sand_fairy_profile_keeps_voice_identity_and_qualified_phrasing(body):
     cast_actor.complete(lambda:model,[(role['id'],biography)],analysis,ledger,lambda _:None)
     result = cast_actor.inspect(role,biography,ledger,source_voice_fit=fit)
     assert result['embodiment']=={'name':'sand-fairy','sources':['body'],
-                                  'portrayal_properties':{'texture':'weathered grain','gesture':'compact turns'}}
+                                  'portrayal_properties':{'texture':'weathered grain'}}
+    assert result['profile']['gesture']=='compact turns'
     assert result['profile']['pitch']=='high'
     assert 'weathered grain' in result['reference_direction'] and 'short groups' in result['reference_direction']
     old,_ = cast_actor.project(role,biography,source_voice_fit=CAST_SOURCE_VOICE_FIT['faithful-124'])
@@ -2134,7 +2139,7 @@ def test_sand_fairy_in_named_narration_uses_the_current_rules_only():
     role, = [row['id'] for row in after['roles'] if row['label']=='Sira']
     assert 'actor_proposal' not in before['dossiers'][role]
     result = after['dossiers'][role]['actor_proposal']
-    assert result['profile']=={'texture':'weathered grain','gesture':'compact turns'}
+    assert result['profile']=={'texture':'weathered grain'}
     assert result['embodiment']['name']=='sand-fairy'
     witness, = result['source_evidence'].values()
     assert witness['text']=='Sira was an ancient sand fairy'

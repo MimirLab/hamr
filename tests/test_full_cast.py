@@ -3283,7 +3283,7 @@ def test_narrator_gloss_supplies_body_evidence_to_the_resolved_actor(case):
     assert claim['source_observation']=={'body':'sand-fairy'} and len(claim['support'])==2
     proposal = new['dossiers'][role]['actor_proposal']
     assert proposal['embodiment']['name']=='sand-fairy'
-    assert proposal['profile']=={'texture':'weathered grain','gesture':'connected sweep'}
+    assert proposal['profile']=={'texture':'weathered grain'}
 
 
 @pytest.mark.parametrize('case',['recognized','different_visit','duplicate_arrival','distinct_keeper'])
@@ -4170,7 +4170,12 @@ def test_siren_uses_reviewed_direction_and_retains_an_independent_voice_trait():
     ])
     cast = plan(source,{'full_cast':True})['full_cast']
     role = next(row['id'] for row in cast['roles'] if row['label']=='Lena')
-    original = cast['dossiers'][role]['actor_proposal']
+    current = cast['dossiers'][role]['actor_proposal']
+    assert current['profile']=={'texture':'bright ringing edge'}
+    assert 'ringing edge' in current['reference_direction']
+    assert 'enchanting' not in current['reference_direction']
+    old = plan(source,{'full_cast':True},rule_revision='faithful-585')
+    original = old['full_cast']['dossiers'][role]['actor_proposal']
     assert original['reference_guidance']==3
     assert original['reference_direction']==(
         'An enchanting siren speaking softly at close range. A clear, warm vowel tone flows from word '
@@ -4181,7 +4186,7 @@ def test_siren_uses_reviewed_direction_and_retains_an_independent_voice_trait():
     actor = plan(source,edit)['full_cast']['dossiers'][role]['actor_proposal']
     assert 'Use low pitch.' in actor['reference_direction']
     assert 'Let a light breath colour the resonance' in actor['reference_direction']
-    assert 'liquid legato' in actor['reference_direction']
+    assert 'liquid legato' not in actor['reference_direction']
     assert 'A clear, warm vowel tone' not in actor['reference_direction']
 
 

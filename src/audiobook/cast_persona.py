@@ -302,6 +302,13 @@ def evidence_sites(claim, evidence, *, repeated_sites=None):
                                if (row:=evidence.get(identifier))))
 
 
+def effective_claims(biography):
+    """Apply temporal scope to a casting view, preserving extraction and witnesses."""
+    scene = set(biography.get('scene_voice_claims', ()))
+    return [{**row, 'scope':'event'} if row['id'] in scene else row
+            for row in biography.get('claims', ())]
+
+
 def scene_voice_claims(claims, evidence, repeated_sites):
     """Keep a single performance local unless the source describes ordinary delivery."""
     for claim in claims.values():

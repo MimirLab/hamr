@@ -1,4 +1,4 @@
-"""Preserve an explicitly missing accent in feedback about a rejected actor."""
+"""Extract an explicit request or a missing accent from one rejected-actor comment."""
 import re
 
 
@@ -15,6 +15,9 @@ GENERIC = frozenset(('slight subtle strong clear clearly faint audible regional 
     'of a an the accent bit hint some recognizable convincing noticeable').split())
 
 
+REQUESTED = re.compile(r"(?:^|[.!?;\n,])\s*(?:please\s+)?(?:use|try|keep|give (?:him|her|them)|I (?:want|prefer))\s+" + ACCENT, re.I)
+
+
 def requested_missing_accent(feedback):
     if (feedback.get('about'), feedback.get('decision')) != ('previous_actor', 'rejected'):
         return None
@@ -22,16 +25,16 @@ def requested_missing_accent(feedback):
     if not isinstance(comment, str):
         return None
     candidates = []
-    for pattern in (MISSING_BEFORE, MISSING_AFTER):
+    for pattern in (MISSING_BEFORE, MISSING_AFTER, REQUESTED):
         for match in pattern.finditer(comment):
             before = re.split(r'[.!?;\n]', comment[:match.start()])[-1][-70:]
-            if NOT_A_COMPLAINT.search(before) or re.search(r'\bnot\s*$', before, re.I):
+            if pattern != REQUESTED and (NOT_A_COMPLAINT.search(before) or re.search(r'\bnot\s*$', before, re.I)):
                 continue
             if re.match(r'\s*,?\s*please\b', comment[match.end():], re.I):
                 continue
             phrase = LEADING.sub('', match['accent']).strip()
             words = re.findall(WORD, phrase.casefold())
-            if not set(words) - GENERIC:
+            if not set(words) - GENERIC or {'without','not','no','avoid'} & set(words):
                 continue
             article = 'an' if phrase[0].casefold() in 'aeiou' else 'a'
             candidates.append({'requested_accent': phrase,

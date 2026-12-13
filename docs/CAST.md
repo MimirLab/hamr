@@ -486,6 +486,8 @@ hamr series cast-file SERIES_ID 1 --embodiment LINK_ID=OBSERVATION_ID --json >ca
 
 The resulting recipe names the confirmed form in the original actor's Breeze direction and uses the destination edition's printed words and speaker label. A conflicting narrated form in either edition requires a separate casting decision. Use an original actor when applying this direction.
 
+For new actors, a character’s temperament and the listener’s direction guide phrasing. A nonhuman form can contribute resonance, texture or articulation while leaving that choice open. A later request to change warmth keeps an earlier requested accent. A later instruction to avoid that accent supersedes it. A momentary stammer or pitch change can inform the portrait without becoming a standing vocal constraint in the next volume. Adopting the job keeps each observation tied to the edition that supplied it.
+
 For covered creature forms, Hamr adds acoustic cues to the actor's reference direction. A naga and a talking serpent can share the same hiss and breath cues while keeping their own printed forms, pronunciation and phrasing. The form supplies directions for properties the book leaves open. For example, a harpy can have a quick avian onset alongside the register the author specified. The same rules apply to lasting forms established in the current book and to reviewed forms carried across volumes.
 
 Enhanced analysis also lists `portrayal_observations` for narrator-witnessed motives, public demeanor, and relationships. Check the source citations and choose an observation that applies in the book being cast. A later revelation can explain how the character already behaved in an earlier appearance.

@@ -135,3 +135,48 @@ def test_biography_claims_about_someone_else_do_not_become_background(tmp_path):
     volume_dossier.link(store,series,'code',members,[])
     with pytest.raises(Error, match='Prepare and link'):
         volume_dossier.actor_file(store,series,'code',2,[])
+
+
+@pytest.mark.parametrize('scene,statement',[
+    (True,'Her voice was suddenly low-pitched.'),
+    (True,'“W-wait,” Mira stuttered.'),
+    (False,'Her usual low-pitched voice.'),
+])
+def test_effective_scope_applies_to_actor_and_creative_review_across_volumes(scene,statement):
+    origin = {'claims':[{'id':'detail','role':'old','statement':statement,'scope':'recurring_habit',
+                         'facet':'speech_behavior','stance':'asserted','basis':'narrator_assertion',
+                         'support':['line'],'observed_at':[]}],
+              'sections':[],'evidence':[{'id':'line'}],'scene_voice_claims':['detail'] if scene else []}
+    card = {'appearance':'1:old','source_sha256':'a'*64,'link':'b'*64,'biography':origin}
+    original = copy.deepcopy(origin)
+    for role,bio in [('old',origin),('new',cast_actor.with_background({},[card],'new'))]:
+        character = {'id':role,'label':'Mira'}
+        projection,_ = cast_actor.project(character,bio)
+        material = cast_imagination.material(character,bio,projection)
+        assert bool(projection['durable_facts'])==bool(not scene)
+        assert ('c1' in material['review_anchors'])==bool(not scene)
+        detail = material['state']['character_material']['c1']
+        assert detail['statement']==statement
+        assert detail['scopes']==['event' if scene else 'recurring_habit']
+    assert origin==original
+
+
+def test_adopted_job_does_not_claim_another_volumes_witness(tmp_path):
+    store,series,documents,members,old = prepared(tmp_path)
+    target = members[1].partition(':')[2]
+    recipe = volume_dossier.actor_file(store,series,'code',2,[])
+    plan = planner.plan(documents[1],{'full_cast':recipe})
+    job = {'id':'0123456789abcdef','status':'queued','revision':1,'document':documents[1].json(),'plan':plan}
+    dossier = plan['full_cast']['dossiers'][target]
+    dossier['biography'] = cast_actor.with_background({},recipe['series_background'][target],target)
+    assert any('series_source' in row for row in dossier['biography']['claims'])
+    store.path(job).mkdir(exist_ok=True)
+    store.save(job)
+    volume_cast.adopt(store,series,'code',job['id'])
+    current = volume_dossier.link(store,series,'code',members,[])
+    for link in (old,current):
+        first,second = volume_dossier.dossier(store,series,'code',link['id'])['appearances']
+        assert first['biography']['claims']
+        assert not second.get('biography',{}).get('claims')
+    exported = volume_dossier.actor_file(store,series,'code',2,[])
+    assert len(exported['series_background'][target])==1

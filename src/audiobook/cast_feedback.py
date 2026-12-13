@@ -12,8 +12,8 @@ REJECTION = (
 )
 REQUESTED_PRONUNCIATION = (
     'When requested_pronunciation is supplied, it '
-    'preserves an accent the listener says was missing; supply that desired quality rather '
-    'than treating its absence in the rejected take as an instruction to omit it.'
+    'preserves the listener’s most recent applicable accent direction. Keep this choice '
+    'when addressing unrelated feedback.'
 )
 HISTORY = (
     'Read history as earlier reviews and recast requests, keeping their recorded origins, choices and comments. '
@@ -69,14 +69,13 @@ def review_history(role, *groups):
 def rejected_actor(comment, *, history=()):
     # Include the exact interpretation in the projection's input binding. Legacy
     # scopes lack the decision marker and retain their original prompts and keys.
-    from .cast_missing_accent import requested_missing_accent
-    from .cast_rejected_accent import REVISION
+    from .cast_rejected_accent import REVISION, resolve
 
     result = {'about':'previous_actor','decision':'rejected','comment':comment,'interpretation':REJECTION,
               'accent_validation_revision':REVISION}
     if history:
         result.update(history=list(history),history_interpretation=HISTORY)
-    if direction := requested_missing_accent(result):
+    if direction := resolve(result)[0]:
         result['requested_pronunciation'] = direction
         result['interpretation'] += ' ' + REQUESTED_PRONUNCIATION
     return result

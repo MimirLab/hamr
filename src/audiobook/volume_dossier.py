@@ -247,6 +247,12 @@ def cited_biography(volume, blocks, biography):
     return {**biography, 'claims': claims, 'evidence': list(evidence.values())}
 
 
+def casting_claims(appearance):
+    from .cast_persona import effective_claims
+
+    return effective_claims(appearance.get('biography', {}))
+
+
 def register_observations(appearance):
     from .cast_dossier import PITCH
 
@@ -258,7 +264,7 @@ def register_observations(appearance):
         if len(pitches) == 1:
             pitch, = pitches
             observations.append({'register': pitch, 'sources': [cue['source']]})
-    for claim in appearance.get('biography', {}).get('claims', ()):
+    for claim in casting_claims(appearance):
         pitch = claim.get('source_observation', {}).get('register')
         if (pitch in REGISTER and claim['facet'] == 'speech_behavior'
                 and claim['scope'] == 'recurring_habit' and claim['basis'] == 'narrator_assertion'
@@ -274,7 +280,7 @@ def register_observations(appearance):
 def portrayal_observations(appearance, role):
     from .cast_actor import portrayal_claims
 
-    claims = appearance.get('biography', {}).get('claims', ())
+    claims = casting_claims(appearance)
     observations = []
     for claim in portrayal_claims(role, claims):
         observation = {field: claim[field] for field in ('facet', 'scope', 'statement')}
@@ -417,7 +423,7 @@ def linked_background(store, series, mode, number):
             if row['volume'] == number or not row.get('biography', {}).get('claims'):
                 continue
             biography = row['biography']
-            claims = [claim for claim in biography['claims'] if claim.get('role') == row['id'].partition(':')[2]]
+            claims = [claim for claim in casting_claims(row) if claim.get('role') == row['id'].partition(':')[2]]
             if not claims:
                 continue
             claimed = {claim['id'] for claim in claims}
@@ -425,6 +431,8 @@ def linked_background(store, series, mode, number):
             biography = {**({'persona_revision':biography['persona_revision']} if 'persona_revision' in biography else {}),
                          'claims':claims, 'evidence':[item for item in biography['evidence'] if item['id'] in supported],
                          'sections':[item for item in biography.get('sections', ()) if set(item['claims']) <= claimed]}
+            if scene := claimed.intersection(row['biography'].get('scene_voice_claims', ())):
+                biography['scene_voice_claims'] = sorted(scene)
             card = {'link': path.stem, 'appearance': row['id'],
                     'source_sha256': row['source_sha256'], 'biography': biography}
             cards = background.setdefault(role, [])

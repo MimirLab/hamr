@@ -103,11 +103,32 @@ def selection(series, numbers):
     return set(numbers) or all_numbers
 
 
+def local_dossier(dossier):
+    # The job needs the assembled performance. Only observations of this
+    # edition can become witnesses when that job is adopted into a series.
+    biography = dossier.get('biography') or {}
+    imported = [row for row in biography.get('claims', ()) if 'series_source' in row]
+    if not imported:
+        return dossier
+    claims = [row for row in biography['claims'] if 'series_source' not in row]
+    foreign = {item for row in imported for item in row['support']}
+    foreign.difference_update(item for row in claims for item in row['support'])
+    biography = dict(biography)
+    if scene := biography.pop('scene_voice_claims', None):
+        local = set(scene).intersection(row['id'] for row in claims)
+        if local:
+            biography['scene_voice_claims'] = sorted(local)
+    return {**dossier, 'biography': {**biography, 'claims':claims,
+            'sections':[row for row in biography['sections'] if 'series_source' not in row],
+            'evidence':[row for row in biography['evidence'] if row['id'] not in foreign]}}
+
+
 def cast_record(volume, mode, plan, job=None):
     cast = plan['full_cast']
     row = {'schema_version': SCHEMA, 'volume_id': volume['id'], 'mode': mode,
            'source_sha256': volume['source_sha256'], 'rule_revision': plan['rule_revision'],
-           'roles': cast['roles'], 'dossiers': cast['dossiers'],
+           'roles': cast['roles'],
+           'dossiers': {role:local_dossier(row) for role,row in cast['dossiers'].items()},
            'identity_links': cast.get('identity_links', []),
            'passages': len(plan['utterances']), 'issues': len(plan.get('issues', []))}
     if job is not None:
