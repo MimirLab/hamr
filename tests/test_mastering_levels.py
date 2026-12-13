@@ -390,3 +390,34 @@ def test_an_all_whispered_book_keeps_its_offset_after_final_normalization(tmp_pa
     assert receipt['gain_reference']=='ordinary_speech'
     assert receipt['input']==reading  # Actual measured input, not a fabricated reference reading.
     assert receipt['decoded']['integrated_lufs']==pytest.approx(-23.5,abs=.3)
+
+
+@pytest.mark.parametrize('condition',['solo_loss','cancel','identical','different'])
+def test_decode_detects_total_loss_of_measurable_speech(tmp_path,condition):
+    from audiobook.cast_mix import GROUP
+    from audiobook.core import Error
+
+    def tone(hz):
+        return (8000*np.sin(np.arange(RATE)*2*np.pi*hz/RATE)).astype('<i2')
+
+    shared = condition!='solo_loss'
+    signals = [tone(311),{'cancel':-tone(311),'identical':tone(311),'different':tone(457)}[condition]] if shared else [tone(311)]
+    units,edits,takes = [],{},[]
+    for i,signal in enumerate(signals):
+        uid = str(i)
+        path = tmp_path/(uid+'.pcm')
+        path.write_bytes(signal.tobytes())
+        units.append({'id':uid,'chapter':'One','start_sample':0,'end_sample':RATE,
+                      **({GROUP:'reply'} if shared else {})})
+        edits[uid] = {'gain_db':0,'input_speech_lufs':control.observe_region(path,0,RATE)['integrated_lufs']}
+        takes.append((path,0))
+    book = tmp_path/'book.m4b'
+    mastering.run_audio(['ffmpeg','-v','error',*mastering.FLOAT_INPUT,'-c:a','aac','-b:a','96k',str(book)],
+                        render(takes,units,edits) if shared else [bytes(4*RATE)],
+                        error_code='test_encode',message='AAC control encoding failed.')
+    if condition in ('cancel','solo_loss'):
+        with pytest.raises(Error,match='silent'):
+            control.verify_decoded(book,units,edits,0)
+    else:
+        region, = control.verify_decoded(book,units,edits,0)['regions']
+        assert region['members']==['0','1'] and region['decoded_lufs'] is not None

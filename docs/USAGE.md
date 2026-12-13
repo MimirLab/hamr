@@ -546,6 +546,8 @@ The default planner keeps complete paragraphs and sentences together within its 
 
 ## Audio mastering
 
+Hamr checks the decoded export against the speech timeline. If a previously measurable passage or shared reply decodes to silence, publication stops. Quiet audio below the loudness meter’s range is inconclusive. The shared check measures the combined reply. Listen to the mix to check each speaker’s presence and delivery.
+
 Natural mastering is automatic, including unfinished saved jobs resumed with natural mastering enabled. After speech verification, Hamr measures ordinary speech for each voice, brings the actors to a shared baseline, then regulates explicit quiet or forceful delivery relative to it. Whisper phonation and audible volume are separate: Breeze supplies the performance and Hamr controls its level. Other emotional readings keep their natural relationship to that voice's baseline. This works for solo and full-cast books on the CPU. Headings, technical readings, verse and brief replies retain their source pacing while receiving ordinary volume control.
 
 Hamr also reduces short, unusually loud high-frequency bursts during export. It treats the affected samples in the high band and protects authored vocal events such as laughter and sighs. If the speech checker reports a new word discrepancy after treatment, Hamr keeps the original take for that passage. Exact treatment ranges and decisions appear in the mastering report.

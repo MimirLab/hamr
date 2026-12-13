@@ -443,7 +443,7 @@ def verify_decoded(book, segments, edits, programme_gain):
     import tempfile
     from .core import Error
 
-    from .cast_mix import GROUP
+    from .cast_mix import GROUP, groups
 
     records = []
     shared_mix = []
@@ -463,16 +463,33 @@ def verify_decoded(book, segments, edits, programme_gain):
                 remaining -= len(data)
             position += count
         try:
-            for segment in segments:
-                uid = segment['id']
-                if GROUP in segment:
-                    shared_mix.append(uid)
-                    continue
-                edit = edits.get(uid,{})
-                transfer(segment['start_sample']-position)
-                samples = segment['end_sample']-segment['start_sample']
+            for event in groups(segments):
+                segment=event[0]
+                uid=segment['id']
+                edit=edits.get(uid,{})
+                start=min(row['start_sample'] for row in event)
+                end=max(row['end_sample'] for row in event)
+                if start<position or end<=start:
+                    raise Error('mastering_level_bounds','Invalid or overlapping decoded speech timeline.')
+                transfer(start-position)
+                samples=end-start
                 with tempfile.TemporaryFile(dir=runtime_scratch.directory()) as speech:
                     transfer(samples,speech)
+                    if GROUP in segment:
+                        members=[row['id'] for row in event]
+                        shared_mix.extend(members)
+                        inputs=[edits.get(member,{}) for member in members]
+                        if any(item.get('input_speech_lufs') is not None for item in inputs):
+                            speech.seek(0)
+                            measurement=observe_chunks(iter(lambda:speech.read(RATE*2),b''),samples)
+                            if measurement['true_peak_dbtp'] is None:
+                                raise Error('mastering_level_missing',f'Decoded shared reply {uid} is silent.')
+                            records.append({'utterance':uid,'kind':'shared_reply','members':members,
+                                            'start_sample':start,'end_sample':end,
+                                            'decoded_lufs':measurement['integrated_lufs'],
+                                            'measurement':('mixed_event_presence' if measurement['integrated_lufs'] is not None
+                                                           else 'inconclusive_quiet_mix')})
+                        continue
                     if 'input_speech_lufs' not in edit:
                         continue
                     targets = edit.get('gain_regions') or [{'start':edit.get('trim_leading_samples',0),
@@ -492,15 +509,19 @@ def verify_decoded(book, segments, edits, programme_gain):
                                     raise Error('mastering_level_decode','Decoded speech measurement is incomplete.')
                                 remaining -= len(data)
                                 yield data
-                        observed = observe_chunks(chunks(),last-first)['integrated_lufs']
+                        measurement = observe_chunks(chunks(),last-first)
+                        observed = measurement['integrated_lufs']
                         expected = (target['input_lufs']+edit['gain_db']+target['gain_db']+programme_gain
                                     if target['input_lufs'] is not None else None)
+                        if expected is not None and observed is None and measurement['true_peak_dbtp'] is None:
+                            raise Error('mastering_level_missing',f'Decoded speech for {uid} is silent.')
                         deviation = observed-expected if observed is not None and expected is not None else None
                         records.append({'utterance':uid,'kind':target['kind'],
                             'start_sample':segment['start_sample']+first,'end_sample':segment['start_sample']+last,
                             'expected_lufs':expected,'decoded_lufs':observed,
                             'deviation_lu':round(deviation,3) if deviation is not None else None,
-                            'measurement':'short_energy_estimate' if last-first<RATE*2//5 else 'integrated_speech_loudness'})
+                            'measurement':('inconclusive_quiet_speech' if observed is None and expected is not None else
+                                           'short_energy_estimate' if last-first<RATE*2//5 else 'integrated_speech_loudness')})
                         tolerance = 1.5 if last-first<RATE*2//5 else 1
                         if deviation is not None and abs(deviation)>tolerance:
                             raise Error('mastering_level_drift',
