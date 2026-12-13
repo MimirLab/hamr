@@ -35,6 +35,23 @@ def packet_hash(path):
     return run(['ffmpeg','-v','error','-nostdin','-i',path,'-map','0:a:0','-c','copy','-f','hash','-hash','sha256','-']).stdout.decode().strip()
 
 
+def source_cover(job, *, max_bytes=None):
+    cover = job['document']['metadata']['cover']
+    # Cover bytes are read only from the immutable, hash-bound EPUB.
+    if filehash(Path(job['snapshot']))!=job['document']['source_sha256']:raise Error('snapshot_changed','Source changed before reading its cover.')
+    with zipfile.ZipFile(job['snapshot']) as archive:
+        member = archive.getinfo(cover['path'])
+        if max_bytes and member.file_size>max_bytes:
+            raise ValueError('Cover exceeds the preview limit.')
+        raw=archive.read(member)
+    if digest(raw)!=cover['sha256']:raise Error('cover_changed','Cover differs from the source-bound asset.')
+    with Image.open(io.BytesIO(raw)) as image:
+        if image.width*image.height>20_000_000 or image.format not in ('PNG','JPEG'):raise ValueError('Unsupported embedded cover size/format')
+        kind=MP4Cover.FORMAT_PNG if image.format=='PNG' else MP4Cover.FORMAT_JPEG
+        image.verify()
+    return raw,kind
+
+
 def tag_publication(path,job):
     source=job['document'].get('metadata',{});overrides=job.get('metadata_overrides',{})
     default_title=job['document']['title']
@@ -59,14 +76,7 @@ def tag_publication(path,job):
     audio.tags.pop('covr',None);cover=source.get('cover');cover_sha=None
     if cover and overrides.get('cover','source') is not None:
         try:
-            # Cover bytes are read only from the immutable, hash-bound EPUB.
-            if filehash(Path(job['snapshot']))!=job['document']['source_sha256']:raise Error('snapshot_changed','Source changed before metadata tagging.')
-            with zipfile.ZipFile(job['snapshot']) as archive:raw=archive.read(cover['path'])
-            if digest(raw)!=cover['sha256']:raise Error('cover_changed','Cover differs from the source-bound asset.')
-            with Image.open(io.BytesIO(raw)) as image:
-                if image.width*image.height>20_000_000 or image.format not in ('PNG','JPEG'):raise ValueError('Unsupported embedded cover size/format')
-                kind=MP4Cover.FORMAT_PNG if image.format=='PNG' else MP4Cover.FORMAT_JPEG
-                image.verify()
+            raw,kind=source_cover(job)
             audio['covr']=[MP4Cover(raw,imageformat=kind)];cover_sha=digest(raw)
         except (KeyError,ValueError,OSError,Image.DecompressionBombError):
             warnings.append('Authored cover retained in the original source; this asset could not be embedded as a qualified PNG/JPEG cover.')

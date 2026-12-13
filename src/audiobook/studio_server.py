@@ -1,6 +1,7 @@
 """Private, loopback-only UI over the same plans, casts and jobs as the CLI."""
 from contextlib import ExitStack
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -47,10 +48,12 @@ def shelf(store):
         COALESCE(json_extract(payload,'$.metadata_overrides.title'),json_extract(payload,'$.document.title')),
         json_extract(payload,'$.revision'), json_extract(payload,'$.voice.name'),
         json_extract(payload,'$.document.format'), json_array_length(payload,'$.plan.chapters'),
-        json_type(payload,'$.plan.full_cast'), json_extract(payload,'$.progress.completed_utterances'),
+        json_type(payload,'$.plan.full_cast'),
+        json_type(payload,'$.document.metadata.cover')='object' AND json_type(payload,'$.metadata_overrides.cover') IS NOT 'null',
+        json_extract(payload,'$.progress.completed_utterances'),
         json_extract(payload,'$.progress.total_utterances'), json_extract(payload,'$.plan.plan_sha256') FROM jobs ORDER BY updated DESC""")
     books = []
-    for jid,status,updated,title,revision,voice,fmt,count,kind,done,total,sha in rows:
+    for jid,status,updated,title,revision,voice,fmt,count,kind,cover,done,total,sha in rows:
         if status == 'rendering':
             progress = jobs.render_progress(store.root/'jobs'/jid,
                 {'status': status, 'updated': updated, 'plan': {'plan_sha256': sha}})
@@ -58,7 +61,7 @@ def shelf(store):
             total = progress.get('total_utterances', total)
         books.append(dict(id=jid, status=status, updated=updated, title=title, revision=revision,
                           narrator=voice, format=fmt, chapters=count, full=kind=='object',
-                          completed=done, total=total))
+                          completed=done, total=total, cover=bool(cover)))
     return books
 
 
@@ -103,6 +106,7 @@ def reading(store, job):
                            'reader_lines': len(leads)}
     title = job.get('metadata_overrides', {}).get('title') or document['title']
     return {'id': job['id'], 'title': title, 'revision': job['revision'], 'status': job['status'],
+            'cover': bool(document.get('metadata',{}).get('cover')) and job.get('metadata_overrides',{}).get('cover', 'source') is not None,
             'format': document['format'], 'narrator': narrator.get('name'), 'full': full, 'roles': characters, **suggestions,
             'blocks': [{k: b[k] for k in ('id', 'chapter', 'source', 'role')} for b in document['blocks']],
             'lines': lines, 'minutes': script['estimated_minutes'], 'chapters': script['chapters'],
@@ -176,6 +180,8 @@ class StudioRequest(local_review.Request):
                                                      'lantern-expressive.mp3','lantern-plain.mp3'):
                 path = ASSETS.parents[2]/'docs'/('art' if path.suffix == '.png' else 'demo')/path.name
             if path.is_file():
+                if path.suffix=='.mp3':
+                    return self.clip(path.read_bytes(), 'audio/mpeg')
                 return self.reply(200, path.read_bytes(), MEDIA[path.suffix[1:]])
         if route == 'catalog':
             return catalog(self.store)
@@ -192,27 +198,38 @@ class StudioRequest(local_review.Request):
             return [{'title': v['title'], 'number': v['number'], 'format': v['format']} for v in series['volumes']]
         if match := re.fullmatch(r'sample/([a-z0-9-]+)', route):
             sample = Path(cast.sample(match[1])['sample'])
-            return self.reply(200, sample.read_bytes(), 'audio/mpeg' if sample.suffix=='.mp3' else 'audio/wav')
+            return self.clip(sample.read_bytes(), 'audio/mpeg' if sample.suffix=='.mp3' else 'audio/wav')
         if match := re.fullmatch(r'local/([A-Za-z0-9_-]{1,64})', route):
             return self.reference(cast.resolve_voice(self.store, match[1]))
         if match := re.fullmatch(r'book/([a-f0-9]{16})', route):
             return reading(self.store, self.store.get(match[1]))
-        if match := re.fullmatch(r'book/([a-f0-9]{16})/(\d{1,10})/(edition|stream|voice/[\w:-]+|take/u\d+)', route):
+        if match := re.fullmatch(r'book/([a-f0-9]{16})/(\d{1,10})/(edition|stream|cover|voice/[\w:-]+|take/u\d+)', route):
             job = self.store.get(match[1])
             check_revision(job, int(match[2]))
             kind, _, item = match[3].partition('/')
             if kind in ('edition', 'stream'):
                 return self.edition(job, download=kind=='edition')
+            if kind == 'cover':
+                from zipfile import BadZipFile
+                from .media import source_cover
+                if job.get('metadata_overrides',{}).get('cover','source') is not None:
+                    try:
+                        data, _ = source_cover(job, max_bytes=12*1024*1024)
+                    except (Error, OSError, ValueError, KeyError, BadZipFile):
+                        pass
+                    else:
+                        return self.reply(200, data, 'image/png' if data.startswith(b'\x89PNG') else 'image/jpeg')
+                return self.reply(204, b'', 'image/png')
             if kind == 'voice':
                 if item == 'narrator':
                     return self.reference(job['voice'])
-                return self.reply(200, cast_review.voice_audio(job, item), 'audio/wav')
+                return self.clip(cast_review.voice_audio(job, item))
             from .speech_review import read_audio
             unit = next((u for u in job['plan']['utterances'] if u['id']==item), None)
             if unit:
                 clip = jobs.clip_key(unit, job)
                 if receipt := jobs.valid_take(self.store, job, unit, clip):
-                    return self.reply(200, read_audio(self.store, clip, receipt['sha256']), 'audio/wav')
+                    return self.clip(read_audio(self.store, clip, receipt['sha256']))
             raise Error('review_audio','This passage has no matching recording yet.')
         if match := re.fullmatch(r'review/(speech|cast)/([a-f0-9]{16})', route):
             url = self.server.review(self.store, *match.groups())
@@ -223,7 +240,7 @@ class StudioRequest(local_review.Request):
         if not voice:
             raise Error('voice_required','There is no saved narrator.')
         data, _ = cast.audio(Path(voice['reference']), voice['reference_sha256'], 2, 30)
-        self.reply(200, data, 'audio/wav')
+        self.clip(data)
 
     def edition(self, job, *, download):
         folder = jobs.final_path(job)
@@ -242,34 +259,43 @@ class StudioRequest(local_review.Request):
                 if hashlib.file_digest(audio,'sha256').hexdigest() != expected:
                     raise invalid
                 self.server.verified[file] = stamp
-            segment = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range',''))
-            first, end = 0, length
-            if segment:
-                if segment[1]:
-                    first = int(segment[1])
-                    if segment[2]:
-                        end = min(length, int(segment[2])+1)
-                else:
-                    first = max(0, length-int(segment[2] or 0))
-                if first >= end:
-                    return self.reply(416,b'', **{'Content-Range': f'bytes */{length}'})
-            audio.seek(first)
-            self.send_response(206 if segment else 200)
-            if segment:
-                self.send_header('Content-Range',f'bytes {first}-{end-1}/{length}')
-            self.send_header('Accept-Ranges','bytes')
-            self.send_header('Content-Type','audio/mp4')
-            self.send_header('Content-Length',str(end-first))
-            if download:
-                self.send_header('Content-Disposition', f'attachment; filename="{folder.name}.m4b"')
-            self.send_header('Cache-Control','no-store')
-            self.end_headers()
-            while first < end:
-                chunk = audio.read(min(1024*1024, end-first))
-                if not chunk:
-                    break
-                self.wfile.write(chunk)
-                first += len(chunk)
+            self.stream_audio(audio, length, 'audio/mp4', attachment=folder.name+'.m4b' if download else None)
+
+    def clip(self, data, media='audio/wav'):
+        self.stream_audio(io.BytesIO(data), len(data), media)
+
+    def stream_audio(self, audio, length, media, *, attachment=None):
+        # Browsers seek within a voice sample just as they do a complete edition.
+        segment = re.fullmatch(r'bytes=(\d*)-(\d*)', self.headers.get('Range',''))
+        first, end = 0, length
+        if segment:
+            if segment[1]:
+                first = int(segment[1])
+                if segment[2]:
+                    end = min(length, int(segment[2])+1)
+            else:
+                first = max(0, length-int(segment[2] or 0))
+            if first >= end:
+                return self.reply(416,b'', **{'Content-Range': f'bytes */{length}'})
+        audio.seek(first)
+        self.send_response(206 if segment else 200)
+        if segment:
+            self.send_header('Content-Range',f'bytes {first}-{end-1}/{length}')
+        self.send_header('Accept-Ranges','bytes')
+        self.send_header('Content-Type',media)
+        self.send_header('X-Content-Type-Options','nosniff')
+        self.send_header('Referrer-Policy','no-referrer')
+        self.send_header('Content-Length',str(end-first))
+        if attachment:
+            self.send_header('Content-Disposition', f'attachment; filename="{attachment}"')
+        self.send_header('Cache-Control','no-store')
+        self.end_headers()
+        while first < end:
+            chunk = audio.read(min(1024*1024, end-first))
+            if not chunk:
+                break
+            self.wfile.write(chunk)
+            first += len(chunk)
 
     def upload(self, save):
         if self.headers.get('Origin') != 'http://'+self.server.address:

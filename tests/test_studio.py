@@ -51,7 +51,10 @@ def test_studio_sample_and_loopback_boundary(tmp_path):
     with closing(store.db), studio(store) as url:
         assert b'studio.js' in fetch(url,'')
         assert b'The Lantern at the Ford' in fetch(url,'sample.js')
-        assert fetch(url,'lantern-expressive.mp3') != fetch(url,'lantern-plain.mp3')
+        assert fetch(url,'bookplates.png').startswith(b'\x89PNG')
+        recording = fetch(url,'lantern-expressive.mp3')
+        assert recording != fetch(url,'lantern-plain.mp3')
+        assert fetch(url,'lantern-expressive.mp3',Range='bytes=40-64') == recording[40:65]
         catalog = fetch(url,'catalog')
         assert not catalog['hasBooks']
         voice = catalog['voices'][0]
@@ -88,6 +91,7 @@ def test_story_preview_and_approved_cast_change(tmp_path):
         ada = next(r for r in before['roles'] if r['name']=='Ada')
         original = fetch(url,ada['reference'])
         assert original.startswith(b'RIFF')
+        assert fetch(url,ada['reference'],Range='bytes=-16')==original[-16:]
         op = {'action':'role','role':ada['id'],'voice':'cast:peggy-hill',
               'brief':'A playful cartographer who keeps a joke in her pocket.'}
         value = {'revision':before['revision'],'operation':op}
@@ -109,7 +113,7 @@ def test_story_preview_and_approved_cast_change(tmp_path):
 
 def test_epub_import_keeps_book_metadata_and_source(tmp_path):
     source = tmp_path/'ford.epub'
-    metadata_source(source)
+    cover = metadata_source(source)
     store = Store(tmp_path/'state')
     options = {'name':source.name, 'mode':'solo', 'title':None}
     with closing(store.db), studio(store) as url:
@@ -117,7 +121,16 @@ def test_epub_import_keeps_book_metadata_and_source(tmp_path):
         assert preview['title']=='Source title'
         jid = upload(url, source.read_bytes(), 'queue', sha=preview['sha'], **options)['id']
         assert store.get(jid)['document']['metadata']['authors']==['Source author']
-        assert not fetch(url,'book/'+jid)['full']
+        detail = fetch(url,'book/'+jid)
+        assert not detail['full'] and detail['cover'] and fetch(url,'books')[0]['cover']
+        art = f"book/{jid}/{detail['revision']}/cover"
+        assert fetch(url,art)==cover
+        with pytest.raises(HTTPError):
+            fetch(url, f"book/{jid}/{detail['revision']+1}/cover")
+        job = store.get(jid)
+        job['metadata_overrides']={'cover':None}
+        store.save(job)
+        assert not fetch(url,'books')[0]['cover'] and not fetch(url,art)
         assert Path(store.get(jid)['snapshot']).read_bytes()==source.read_bytes()
 
 
