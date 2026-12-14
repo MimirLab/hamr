@@ -254,6 +254,16 @@ For printed game notifications or status panels, add a role with an explicit `vo
 
 For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-interface wording. Review the examples and the counts of eligible and protected paragraphs. Export a proposed cast file with `hamr cast displays JOB --voice cast:hal-9000 > displays.json`. Add `--style STYLE` for each exact style you want to select yourself. Without a style selection, the recipe includes recurring display styles and individually formatted cues. Review the source spans before applying the recipe with `hamr repair JOB --cast-file displays.json --expect-revision REVISION`.
 
+If formatting is unreliable or missing, a Full Cast job can also use the [configured local text model](#review-uncertain-speakers-locally). This works from the saved paragraphs across input formats. For example, a countdown that appears again with less time left can belong to the same game voice. A character quoting the countdown keeps their own voice.
+
+```sh
+hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
+# Inspect the proposed ranges, remove any unwanted additions, then apply.
+hamr repair JOB --cast-file displays.json --expect-revision REVISION
+```
+
+Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Omit `--voice` for counts and a few examples. Each invocation runs a fresh local analysis, so review the actual export before repair. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.
+
 When reopening a saved cast, Hamr can use complete Game Interface paragraphs already assigned to verify adjacent fields in the same printed panel. Export with the saved Game Interface voice if the role was created using manual cast spans. The additional source ranges then extend those manual spans under the existing role and voice.
 
 For a reproducible electronic sound, set `electronic_effect` on the displayed speech role in the cast file. The ring frequency is in hertz, the delay is in milliseconds, and the two mixes must add up to at most one. This example uses ring modulation alone.

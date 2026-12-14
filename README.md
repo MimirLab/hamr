@@ -83,7 +83,7 @@ An actor can sound frightened while trying to reassure a child. A storyteller ca
 
 When a narrator interrupts a thought, Hamr can ask Breeze for the actor’s **whole line**, check where to cut it and put the narrator back in the middle. The two halves keep a common level. That lets the thought carry across the interruption.
 
-There’s room for an ensemble, too. When two characters answer together, Hamr can [record each voice and mix the reply](docs/CAST.md#laughter-and-shared-lines). In a game world, you can [give the interface its own voice](docs/CAST.md#give-a-display-a-voice) so a level notification sounds different from the hero reading it aloud.
+There’s room for an ensemble, too. When two characters answer together, Hamr can [record each voice and mix the reply](docs/CAST.md#laughter-and-shared-lines). In a game world, you can [give the interface its own voice](docs/CAST.md#give-a-display-a-voice) so a level notification sounds different from the hero reading it aloud. When a book loses its formatting, `hamr cast displays JOB --local` can still find status panels, rewards and prompts in the text for you to review.
 
 How do you keep a recurring reaction from sounding like the same recording played twenty times? [Reviewed prompt banks](docs/PERFORMANCE_PROMPT_BANKS.md) can vary a direction within a specific voice, emotion and engine, then remember the choice on resume. **Acting still needs ears.** A transcript can confirm every word of a plea and miss that the speaker sounds perfectly calm.
 

@@ -453,9 +453,10 @@ def parser():
     z.add_argument('job')
     z.add_argument('--output',type=Path,help='Write a new cast file; omit to print the JSON recipe')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
-    z=cast_commands.add_parser('displays',help='Review suggested EPUB game-interface paragraphs')
+    z=cast_commands.add_parser('displays',help='Review game-interface readings in the current plan')
     z.add_argument('job')
     z.add_argument('--style',action='append',default=[],help='Use this exact paragraph style in the proposed cast recipe')
+    z.add_argument('--local',action='store_true',help='Look for additional game messages with the configured local text model')
     z.add_argument('--voice',help='Export proposed display spans for this chosen voice')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('review',help='Review and edit a saved cast')
@@ -914,7 +915,7 @@ def dispatch(argv=None):
             elif a.cast_command=='displays':
                 from .cast_displays import inspect as displays
 
-                emit(displays(j,styles=a.style,voice=a.voice),True)
+                emit(displays(j,styles=a.style,voice=a.voice,local=s if a.local else None),True)
             elif a.cast_command=='dossier':
                 from .cast_dossier import inspect as dossier
                 result = dossier(j,a.role,lambda uid:command(s.root,'preview',j['id'],'--utterance',uid,'--play'))
