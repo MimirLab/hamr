@@ -3,7 +3,9 @@
 - **Dialogue boundaries.** A pair of possessive apostrophes can enclose pages of dialogue. Hamr checks the reports inside the apparent quotation before treating those apostrophes as punctuation. It also checks for a change of speaker after a letter or an interrupted line.
 - **Speaker identity.** Repeated introductions and nearby mentions can connect a scene’s title to its named holder. Competing names and saved role choices prevent the link.
 - **Enhanced Full Cast.** Hamr reuses the speaker proposal and review already available. It checks the reporting subject, protects first-person and collective replies, and can fill a disputed turn when the speakers around it provide strong support. This adds no extra model pass.
-- **Saved books.** New plans use reading revision 590. Existing plans retain their recorded revision. To try the new rules on an existing job, use `hamr repair JOB --upgrade-rules` and review the changed passages before resuming.
+- **Dialogue across editions.** Hamr uses the visible prose to order speaker choices. A paragraph that wraps differently on the page can keep the same speaker. Hamr preserves intentional line breaks and excludes hidden text from speaker decisions.
+- **Saved evidence.** A soft line wrap could make an unchanged paragraph look edited and prevent Hamr from recovering speakers elsewhere in the book. Hamr now [checks the passage the model saw](docs/ATTRIBUTION.md#replaying-attribution-evidence) and verifies quoted phrases at their original locations.
+- **Saved books.** New plans use reading revision 593. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

@@ -135,6 +135,8 @@ hamr open "My book.epub" --full-cast --cast-analysis enhanced --voice cast:nigel
 
 When two local judgments disagree about a line, Hamr checks the reporting clause and who speaks on either side. For example, in “Wait,” interrupted Maya, “we need the key,” Maya can keep both halves while the narrator reads the interruption. A listener’s explicit speaker assignment takes priority.
 
+A manuscript might wrap a line between “Wait,” and “interrupted Maya.” Hamr can follow the sentence across that break and still point to the exact words that identify Maya. It [checks those words again](docs/ATTRIBUTION.md#replaying-attribution-evidence) when it reuses a saved analysis.
+
 Here Nigel narrates the prose. `enhanced` requires the configured analysis models. To try speaker identification without loading them, run `hamr plan "My book.epub" --full-cast --cast-analysis code --json`.
 
 Use the printed job ID in place of `JOB`. In `hamr cast review JOB --serve`, hear a voice beside a line from the book, correct who speaks, or request a new actor for one role. See which recordings will change. [Link a returning actor](docs/CAST.md#carry-a-voice-into-another-book) to carry the exact voice into a sequel, or [build a series dossier](docs/CAST.md#build-a-series-dossier) to carry their history forward.
