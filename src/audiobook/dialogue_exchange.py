@@ -10,7 +10,7 @@ from .dialogue_context import (COMMAND, NEUTER_ACTOR, addressed_owners, addresse
                                protected_ownership)
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
-from .pdf_layout import adjacent_native_lines
+from .source_passages import adjacent_native_lines
 
 
 OBJECTION = re.compile(r"\s*(?:but\s+)?(?:I thought|you (?:just )?said)\b", re.I)

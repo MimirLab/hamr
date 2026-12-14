@@ -4,9 +4,9 @@ import pytest
 from audiobook.dialogue_analysis import quotations
 
 
-def scan(text, enabled=True):
+def scan(text, enabled=True, *, joined=False):
     return quotations(text, recover_orphan_apostrophes=True, resolve_lexical_scope=True,
-                      reported_replies=enabled)
+                      reported_replies=enabled, joined_reports=joined)
 
 
 def outer(text, enabled=True):
@@ -89,3 +89,17 @@ def test_signature_like_words_without_letter_and_reply(intro,tail):
 
 “Another line,” {tail}'''
     assert scan(text)==scan(text,False)
+
+
+@pytest.mark.parametrize('join',[' ', '\n', '\r\n', '\n\n'])
+def test_finished_turn_and_stray_tick_before_independent_replies(join):
+    text = '''"Good."'{}"Go," Pia returned.
+
+"Wait," Luis answered.
+
+She took the girls' coats.'''.format(join)
+    result = scan(text,joined=True)
+    assert [text[q.start:q.end] for q in result.quotations]==['"Good."','"Go,"','"Wait,"']
+    # An enclosing voice can quote multiple speakers without a possessive tail.
+    genuine = text.replace("girls' coats.", "coats.'")
+    assert scan(genuine,joined=True)==scan(genuine)

@@ -6,6 +6,7 @@ from itertools import chain, pairwise
 import re
 
 from .boundaries import DAYS
+from .source_passages import Continuation, SourcePassages, visible_source
 from .core import digest, key
 from .dialogue_anonymous import ANONYMOUS_REPLY
 from .dialogue_identity import PERSON_TOKEN, TITLES, VOCAL_TAG_VERBS_445, bare_reporting_name, normalize_name, person_name
@@ -396,16 +397,6 @@ def source_turn_id(source_sha256, parts):
     return key([source_sha256,parts])[:24]
 
 
-def visible_source(block):
-    """Exclude hidden spans from attribution while retaining native offsets."""
-    text = block.source
-    for span in block.locator.get('inline_semantics',[]):
-        if span['kind']=='hidden':
-            start,end = span['source_start'],span['source_end']
-            text = text[:start]+re.sub(r'[^\r\n]',' ',text[start:end])+text[end:]
-    return text
-
-
 @dataclass(frozen=True)
 class Quotation:
     start: int
@@ -507,6 +498,7 @@ TAG_BEFORE = re.compile(rf'\b{REPORT_TAIL}[,:][ \t]*$')
 # possessive much later. Only release a parent when the enclosed
 # paragraphs supply independent speech reports.
 TRAILING_TICK = re.compile(r"""[.?!…]["”](')(?=[ \t]*\n)""")
+JOINED_TICK = re.compile(r"""[.?!…—]["”](')(?=\s+["“])""")
 PARAGRAPH_REPORT = re.compile(
     rf'[ \t]+(?:(?:{REPORT_SUBJECT}|[Tt]he [a-z]+) '
     rf'(?:{REPORT_VERB}|remarked|commented|returned|blurted)|'
@@ -567,7 +559,14 @@ def changes_turn(text, quote, position, end, echo=False):
     return bool(earlier and earlier[1]==aside[1] and earlier[1]!=aside[2])
 
 
-def lexical_scope(text, scan, *, reported_replies=False):
+def continues_report(left, right):
+    """Interpret a possible line wrap. An aligned margin alone cannot join turns."""
+    return bool(right[:1].isalpha() and (
+        re.search(r"""(?:,["”’']?|\bthe)$""",left)
+        or re.search(r"""[?!…]["”’']$""",left) and PARAGRAPH_REPORT.match(' '+right)))
+
+
+def lexical_scope(text, scan, *, reported_replies=False, joined_reports=False):
     """Test a competing outer scope against the existing quote tree."""
     marks = {m.end()-2 for m in SHORT_POSSESSIVE.finditer(text)}
     marks.update(m.start() for m in DECADE.finditer(text))
@@ -575,6 +574,8 @@ def lexical_scope(text, scan, *, reported_replies=False):
     if reported_replies:
         ends = {q.end for q in scan.quotations if not q.depth}
         stray = {m.start(1) for m in TRAILING_TICK.finditer(text) if m.start(1) in ends}
+        if joined_reports:
+            stray.update(m.start(1) for m in JOINED_TICK.finditer(text) if m.start(1) in ends)
         marks.update(stray)
     if not marks:
         return set(), set()
@@ -638,7 +639,7 @@ def quotations(text, *, reported_replies=False, echo=False, **options):
 
 
 def quotation_scopes(text, *, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
-               resolve_lexical_scope=False, **boundary_rules):
+               resolve_lexical_scope=False, joined_reports=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -657,7 +658,7 @@ def quotation_scopes(text, *, reported_replies=False, recover_orphan_apostrophes
                     contractions.add(start)
     removed = set()
     if resolve_lexical_scope and "'" in text:
-        extra, removed = lexical_scope(text, scan, reported_replies=reported_replies)
+        extra, removed = lexical_scope(text, scan, reported_replies=reported_replies, joined_reports=joined_reports)
         contractions.update(extra)
     if not contractions:
         return scan
@@ -2381,7 +2382,7 @@ def reported_continuations(scenes, reports, blocks, antecedents, *, revision,
                                    continues_native_paragraph, protected_ownership)
     from .dialogue_callbacks import attested_continuation, continued_delivery_witness, source_parts
     from .dialogue_actions import parenthetical_pickup
-    from .pdf_layout import adjacent_native_lines
+    from .source_passages import adjacent_native_lines
 
     for _,text,context,locations in scenes:
         offsets = [start for _,start,_ in locations] if parenthetical_roles else ()
@@ -2783,23 +2784,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         works_by_scene = {scene:works_by_frame[frame] for scene,frame in frames_by_scene.items()}
         works_by_block = {block:works_by_scene[scene] for block,scene in block_scenes.items()}
         contacts = planned_contacts(document.blocks,block_scenes,works_by_block,visible_source)
+    passages = SourcePassages(document,unified=identity_revision>=460)
     for scene,blocks in groups:
-        visible = {block.id:visible_source(block) for block in blocks}
-        for block_id in visible.keys() & mail_quotes.keys():
-            first,start,end = mail_quotes[block_id]
-            reading = visible[block_id]
-            visible[block_id] = reading[:first]+' '+reading[first+1:start]+' '*(end-start)+reading[end:]
-        text = '\n\n'.join(visible[block.id] for block in blocks)
-        locations = []
-        position = 0
-        for block in blocks:
-            locations.append((block,position,position+len(block.source)))
-            position += len(block.source)+2
+        text,locations = passages.speaker_context(blocks,continues=continues_report,mail_quotes=mail_quotes)
+        visible = {b.id:text[start:end] for b,start,end in locations}
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
                           resolve_lexical_scope=identity_revision>=457,
                           reported_replies=identity_revision>=458, echo=identity_revision>=459,
+                          joined_reports=identity_revision>=460,
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
                           adverbial_mixed_reports=identity_revision>=120,
@@ -2828,12 +2822,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           postposed_delivery=identity_revision>=320,
                           spluttered_questions=identity_revision>=349)
         native_title_wraps = ()
-        if identity_revision>=99 and document.format=='pdf':
-            from .pdf_layout import adjacent_native_lines
-
+        if identity_revision>=99 and passages.allows_line_links():
             native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                   if source_positions[right.id]==source_positions[left.id]+1
-                                  and adjacent_native_lines(left,right)}
+                                  and passages.between(left,right)>=Continuation.ALIGNED_LINES}
         questioned = {}
         if identity_revision>=102:
             from .cast_quotation_use import questioned_speech
@@ -2903,12 +2895,14 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                if identity_revision>=56 and source_positions[left.id]+1==source_positions[right.id]
                                and continues_native_paragraph(left,right)}
         native_label_wraps = ()
-        if identity_revision>=77 and document.format=='pdf':
+        if identity_revision>=77 and passages.allows_line_links():
             from .dialogue_callbacks import wrapped_report_label
 
             native_label_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
                                   if source_positions[right.id]==source_positions[left.id]+1
-                                  and wrapped_report_label(left,right)}
+                                  and (wrapped_report_label(left,right) or
+                                       passages.unified and end in native_title_wraps
+                                       and left.source.endswith(' the') and right.source[:1].islower())}
         scene_vocal_tags = []
         direct = direct_evidence(
             text, scan.quotations, cue_pattern, actor_pattern, revision=identity_revision,
@@ -3064,7 +3058,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if mention is None and mention_start+3 in native_label_wraps and text[mention_start:mention_start+3]=='the':
                 # Anchor the entity on the printed label. The report below
                 # retains the article and label as two exact source spans.
-                mention_start += 5
+                mention_start = next(start for block,start,end in locations if start>mention_start)
                 mention = next(((block,start) for block,start,end in locations
                                 if start==mention_start and mention_end<=end),None)
             if mention is None and (observed.get('titled_epithet') or observed.get('wrapped_action_subject')):
@@ -3554,7 +3548,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                     text,context,locations,context_roles,context_reports,block_order))
             if identity_revision>=82:
                 subjects = chain(subjects,acknowledged_parent_reports(
-                    text,context,locations,roles,context_reports,ambiguous_names))
+                    text,context,locations,roles,context_reports,ambiguous_names,unified=passages.unified))
             if identity_revision>=108:
                 subjects = chain(identified_reply_subjects(text,context,locations,context_roles,context_reports,block_order),
                                  subjects)
@@ -4067,7 +4061,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         ):
             attribute(fragment,anchor['speaker'],anchor['basis'],report)
             if report.get('titled_epithet'):
-                from .pdf_layout import adjacent_native_lines
+                from .source_passages import adjacent_native_lines
 
                 ids = list(dict.fromkeys(p['block'] for p in (
                     *anchor['parts'],*report['reporting_parts'],*fragment['parts'])))
@@ -4866,7 +4860,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         line_order = list(dict.fromkeys(block for fragment in fragments
                                        for block in fragment.get('native_continuation_blocks',())))
         if identity_revision>=94 and len(fragments)>1 and any(len(f['parts'])>1 for f in fragments):
-            from .pdf_layout import adjacent_native_lines
+            from .source_passages import adjacent_native_lines
 
             covered = set(line_order)|{part['block'] for part in parts}
             ordered = sorted(covered,key=block_order.__getitem__)

@@ -106,3 +106,71 @@ def test_scan_holds_a_word_split_across_two_pages(tmp_path):
     assert not result['utterances']
     assert all('split across source pages' in issue['reason'] for issue in result['issues'])
     assert [issue['location']['page'] for issue in result['issues']]==[1,2]
+
+
+def test_visible_conversation_through_six_importers(tmp_path):
+    """A report can cross a print line without changing reader or model slots."""
+    from audiobook import cast_analysis, dialogue_identity, full_cast, planner
+    from test_epub_reference_sections import package
+
+    paragraphs = ('"Wait," Mara said.', '"Go," Eliot replied.', '"Up?" Jen asked.',
+                  '"No," Diego said.', '"Why?"', '"Try it."',
+                  '''"Go."' "Where?" Eva asked.''', '"Home," Kit replied.', "The sailors' bags were ready.")
+    plain = '\n\n'.join(paragraphs)
+    (tmp_path/'book.txt').write_text(plain.replace(' Mara','\nMara'))
+    (tmp_path/'book.md').write_text(plain)
+    body = ''.join('<p>'+escape(p)+'</p>' for p in paragraphs)
+    (tmp_path/'book.html').write_text('<html><body>'+body+'</body></html>')
+    (tmp_path/'book.epub').write_bytes(package({'body':body}))
+    word = '</w:t></w:r></w:p><w:p><w:r><w:t>'.join(map(escape,paragraphs))
+    write_word(tmp_path/'book.docx',f'<w:t>{word}</w:t>')
+    pdf = Canvas(str(tmp_path/'book.pdf'),invariant=1)
+    pdf.setFont('Helvetica',14)
+    y = 720
+    for paragraph in paragraphs:
+        for line in paragraph.replace(' Mara','\nMara').splitlines():
+            pdf.drawString(64,y,line)
+            y -= 16
+        y -= 12
+    pdf.save()
+
+    prompt = None
+    for path in sorted(tmp_path.glob('book.*')):
+        doc = inspect_source(path,offline=True)
+        result = plan(doc,{'full_cast':True})
+        readers = [u['cast']['label'] for u in result['utterances'] if u['cast']['speaker']!='narrator']
+        assert readers==['Mara','Eliot','Jen','Diego','Eva','Kit'],path
+        graph = full_cast.Analysis(doc,{},identity_revision=dialogue_identity.for_rules(planner.RULES),
+                                   shared_speech=True)
+        source = cast_analysis.Passages(graph)
+        assert source.text==plain
+        for block in doc.blocks:
+            offset = source.starts[block.id]
+            assert source.text[offset:offset+len(block.source)]==block.source.replace('\n',' ')
+        request = source.request(list(cast_analysis.targets(graph)),500,16384)
+        if prompt is None:
+            prompt = request[:2]
+        assert request[:2]==prompt,path
+
+
+def test_speaker_view_keeps_breaks_and_masks_hidden_characters():
+    from audiobook.core import Block
+    from audiobook.source_passages import visible_source
+
+    raw = '“Come,”\nMara said.\n\nWait.'
+    soft = Block('one',raw,{'inline_semantics':[dict(kind='hidden',source_start=8,source_end=12)]})
+    authored = Block('two',raw,{'authored_line_breaks':[7]})
+    assert visible_source(soft,unified=True)=='“Come,”      said.\n\nWait.'
+    assert visible_source(authored,unified=True)==raw
+    assert visible_source(soft)=='“Come,”\n     said.\n\nWait.'
+
+
+def test_saved_readers_keep_the_previously_shipped_context_identity(tmp_path):
+    path = tmp_path/'dialogue.txt'
+    path.write_text('"Wait," Mara said.')
+    doc = inspect_source(path,offline=True)
+    pinned = '0375c1e5b75eeadd14e68d1eca5115ebd141e116ae12d469e98a560ecc2398f5'
+    for n in range(587,591):
+        saved = plan(doc,{'context_implementation':pinned,'full_cast':True},rule_revision=f'faithful-{n}')
+        assert saved['policy']['context_implementation']==pinned
+        assert saved['utterances'][0]['cast']['label']=='Mara'

@@ -9,7 +9,7 @@ from .core import digest
 from .dialogue_context import (HANDOFF, REPORTING_HANDOFF, SUBJECT_CHANGE, addressed_owners, compatible,
                                continues_native_paragraph, named_roles, protected_ownership, vocative)
 from .dialogue_identity import KINSHIP_HEADS, PERSON_TOKEN, TITLES, normalize_name, person_name
-from .pdf_layout import adjacent_native_lines
+from .source_passages import adjacent_native_lines
 
 
 PARENTHESES = re.compile(r'\(([^()]{1,150})\)')

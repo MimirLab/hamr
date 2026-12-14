@@ -80,3 +80,11 @@ The optional setup profiles `speaker-pass` and `speaker-comparison` select a fit
 ## Offline comparison for contributors
 
 The Git checkout includes an [offline attribution comparison](../tools/decision_replay.md). Start with a local plain-text manuscript and a matching checkpoint from enhanced preparation. The tool compares alternative readers only for intact, unresolved turns with conflicting evidence. It checks that the other readers, spoken text and cast survive the comparison. It writes no job changes. Keep the manuscript and checkpoint private.
+
+## Comparing two editions
+
+From reading 592, quotation discovery and the local model use the same visible prose view. A soft wrap can separate dialogue from its reporting verb on the page. The view keeps the original character offsets inside each block and records where each block begins. It masks hidden text, retains authored breaks and checks paragraph evidence before bridging adjacent print lines. A stray apostrophe after a closed line can release a false outer quotation when separate reported paragraphs and a possessive ending support that reading.
+
+When checking two imports, compare the visible text and the speakers in the model's numbered choices. Each edition keeps its own role IDs, source spans and saved decisions. The visible book determines the order of the model's choices. Matching prose and rosters should give matching choices even when file checksums differ. Changing the prose can still change that order.
+
+A title can belong to a successor. A report addressed to the former holder, two distinct people acting together or conflicting given names can prevent a false identity link. For a tentative reading of an isolated speech, the next paragraph can identify the speaker by explicitly describing the end of their speech. The complete cue must fall inside the verified evidence window and the same scene. Listener overrides remain authoritative.

@@ -171,6 +171,11 @@ def completion_readings(blocks, casting, overrides, *, explicit_total=False):
     return result
 
 
+def displayed_title(document, block, fragment, *, unified):
+    # Older saved policies trusted complete display titles in EPUB paragraphs only.
+    return (unified or document.format=='epub') and quoted_display_title(block.source,fragment)
+
+
 def quoted_display_title(source, fragment):
     """Recognize a title printed within a complete item or quest display."""
     if (fragment.get('speaker') is not None or fragment.get('basis') or fragment.get('turn')

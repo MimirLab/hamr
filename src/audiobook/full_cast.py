@@ -482,7 +482,7 @@ class Analysis:
         """Keep an edition's displayed speech independent of human speaker discovery."""
         from collections import defaultdict
 
-        from .cast_displays import quoted_display_title
+        from .cast_displays import displayed_title
 
         if 'source_sha256' not in self.config:
             raise Error('cast_displayed_source', 'Displayed speech assignments need the exact edition source checksum.')
@@ -490,8 +490,8 @@ class Analysis:
         display_titles = defaultdict(list)
         for fragment in self.discovery['quotation_fragments']:
             for part in fragment['parts']:
-                title = (self.document.format=='epub'
-                         and quoted_display_title(self.blocks[part['block']].source,fragment))
+                title = displayed_title(self.document,self.blocks[part['block']],fragment,
+                                        unified=self.discovery['identity_revision']>=460)
                 (display_titles if title else protected)[part['block']].append(part)
         for speaker,role in self.displayed_roles.items():
             if speaker in self.roles or speaker in self.role_redirects or not role.get('voice'):

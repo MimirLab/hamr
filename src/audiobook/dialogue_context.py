@@ -10,7 +10,7 @@ import re
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import digest, loadjson
 from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, in_scene, normalize_name, scene_scope, source_at
-from .pdf_layout import adjacent_native_lines
+from .source_passages import adjacent_native_lines, reading_evidence
 
 
 NARRATED_ACTION = re.compile(
@@ -385,7 +385,7 @@ def protected_ownership(block, part):
         and part['start']<span['source_end'] for span in block.locator.get('inline_semantics',()))
 
 
-def acknowledged_parent_reports(text, quotes, locations, roles, reports, ambiguous_names):
+def acknowledged_parent_reports(text, quotes, locations, roles, reports, ambiguous_names, *, unified=False):
     """Resolve a shared surname through an immediate, witnessed family reply."""
     from .dialogue_identity import KINSHIP_PRESENTATION
 
@@ -444,7 +444,7 @@ def acknowledged_parent_reports(text, quotes, locations, roles, reports, ambiguo
         if any(not continues_native_paragraph(a,b) for (a,_,_),(b,_,_) in pairwise(lines)):
             continue
         end_block = lines[-1][0]
-        if (end_block.locator.get('format')=='pdf'
+        if (reading_evidence(end_block,unified=unified).printed_layout
                 and not adjacent_native_lines(end_block,blocks[contact_part['block']],same_paragraph=False)):
             continue
         parts = [*first['parts'],*tag['reporting_parts'],*last['parts'],contact_part]

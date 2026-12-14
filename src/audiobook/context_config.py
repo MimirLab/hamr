@@ -208,6 +208,9 @@ def implementation(*, unified=True, rule_revision=None):
         return '2092d074fb0d89f1bbf950439ed7d3974090952a2be9b73950f781d2fef8459c'
     if rule_revision=='faithful-586':
         return '30d17af1b8de278383cbf71ffeba14e718ea56ede7441c0b8d94bb2fd7fcd9c0'
+    if rule_revision in (f'faithful-{n}' for n in range(587,591)):
+        # These readers predate the shared quotation and report view.
+        return '0375c1e5b75eeadd14e68d1eca5115ebd141e116ae12d469e98a560ecc2398f5'
     return key({name: filehash(Path(__file__).with_name(name))
                 for name in ('context_config.py','contextual.py','context_grammar.py','context_candidate.py','context_forms.py','context_lexical.py','context_numbers.py',
                              'context_structure.py','context_reviewer.py','context_rules.json','abbreviations.py','boundaries.py','epub_semantics.py','epub_styles.py','linguistic.py','pronunciation.py',

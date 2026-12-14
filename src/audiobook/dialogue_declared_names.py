@@ -215,7 +215,38 @@ def aliases(scenes, reports, bindings):
     return links
 
 
-def titled_readers(roles, fragments, scenes, text, reserved):
+def distinct_holder(title, name, forms, speech, text, observations):
+    """A title can refer to a colleague or successor of the named character."""
+    from .dialogue_context import vocative
+    from .dialogue_titles import interaction
+
+    label = 'the '+title
+    # A repeated surname can conceal a different person absent from the cast.
+    given = {m[1].split()[-2] for _,m in forms if ' ' in m[1]}
+    for _,m in observations(re.compile(rf'\b([A-Z][a-z]+) {name}\b')):
+        # Sentence connectives followed by a surname are not given names.
+        if m[1].lower() not in (title,'and','but','or','nor','for','so','yet') and person_name(m[0]):
+            given.add(m[1])
+    if len(given)>1:
+        return True
+    separated = re.compile(
+        rf'\b(?:(?:{name}|{label}) (?:resigned|retired|stepped down|was replaced|died)|'
+        rf'{name}[’\x27]s (?:successor|replacement)|(?:succeeded|replaced) {name} as (?:the )?{title}|'
+        rf'(?:{label} (?:said|called|replied|spoke|turned)|(?:said|called|replied) {label}) to {name})\b',re.I)
+    if any(separated.search(raw) or interaction(raw,label,name,{}) for raw in text.values()):
+        return True
+    for q in speech:
+        line = ' '.join(text[p['block']][p['start']:p['end']] for p in q['parts'])
+        words = line[1:-1].strip().removesuffix(',')
+        if re.fullmatch(r"[^,]+,\s*(?:sir|madam|miss|ma['’]am)[.!?…]?",words,re.I):
+            continue
+        if (vocative(words,{name:name}) or
+                re.search(rf',\s*{name},\s*(?i:you|your)\b',words)):
+            return True
+    return False
+
+
+def titled_readers(roles, fragments, scenes, text, reserved, *, check_holder=True):
     """Resolve a local title only with a unique book-wide and repeated scene witness."""
     spoken, quoted, names = defaultdict(list), defaultdict(list), defaultdict(set)
     for q in fragments:
@@ -272,7 +303,8 @@ def titled_readers(roles, fragments, scenes, text, reserved):
             if k not in printed:
                 near[scenes.get(k)][k] = witness(k,m)
         for src,scene in local:
-            if len(near[scene])>=2:
+            if len(near[scene])>=2 and not (check_holder and distinct_holder(
+                    title,name,forms,spoken[src],text,observations)):
                 evidence = [*list(printed.values())[:2],*list(near[scene].values())[:2]]
                 yield src,dst,dict(kind='alias',basis='reported_title',role=dst,from_role=src,
                                    forms=[role['label'],roles[src]['label']],evidence=evidence)
@@ -331,7 +363,8 @@ def apply_titles(analysis):
         reserved.update(role for role in merges.values() if isinstance(role,str))
     text = {k:visible_source(b) for k,b in analysis.blocks.items() if not b.issue}
     redirects,links = {},{}
-    for old,new,link in titled_readers(analysis.roles,graph['quotation_fragments'],graph['block_scenes'],text,reserved):
+    for old,new,link in titled_readers(analysis.roles,graph['quotation_fragments'],graph['block_scenes'],text,reserved,
+                                      check_holder=graph['identity_revision']>=460):
         redirects[old] = new
         links[old] = link
     merge_links(analysis,redirects,links)

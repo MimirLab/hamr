@@ -28,9 +28,11 @@ def test_opening_a_parent_does_not_shuffle_later_batches():
 
 
 def cast(text, *, reader=None, revision=planner.RULES, changed=False, reviewed=False,
-         profile=None, rival='paul', narrow=False, lead=None):
+         profile=None, rival='paul', narrow=False, lead=None, after=None):
     paragraphs = ['“I see,” said Alice.', '“Lights!” said Mara.', text,
                   '“Here?” said Mara.', '“A boat,” said Alice.', '“We have time,” said Paul.']
+    if after:
+        paragraphs[3] = after
     if lead:
         paragraphs[1] += ' ' + lead
         paragraphs[4] = '“Time to go,” I said.'
@@ -51,6 +53,9 @@ def cast(text, *, reader=None, revision=planner.RULES, changed=False, reviewed=F
                 runs=[dict(request_sha256='test', targets=list(choices), source=[part])],
                 decisions=choices, proposals={k:{'speaker':review['proposed_speaker']} for k in choices},
                 oversized=[])
+    if after and not narrow:
+        data['runs'][0]['source'].append(dict(block='3',start=0,end=len(after),
+                                              visible_sha256=digest(after.encode())))
     config.update(analysis={**data, 'sha256':key(data)},source_sha256=doc.source_sha256)
     if reviewed:
         p = targets[0]['parts'][0]
@@ -130,3 +135,18 @@ def test_neither_score_can_establish_a_reader_on_its_own(profile, full, reduced)
     scores = {'all':{'a':full},'noSupport':{'a':reduced}}
     row = (2,turn,clue,scores,None,(0,'a'),(4,'a'),None)
     assert local_choice(profile,{'a':'Jo','b':'Nico'},row) is None
+
+
+def test_retrospective_speech_needs_an_immediate_verified_stop():
+    text = '“There is a ship out there.”'
+    stop = 'Mara had been talking in a whisper. Now she paused.'
+    rows,readers = cast(text,reader='paul',after=stop)
+    assert readers==['mara']
+    witness, = rows[0]['attribution_witness']['parts']
+    assert witness['block']=='3' and witness['visible_sha256']==digest(stop[:-1].encode())
+    assert cast(text,reader='paul',after=stop,revision='faithful-590')[1]==['paul']
+    assert cast(text,reader='paul',after=stop,narrow=True)[1]==['paul']
+    assert cast(text,reader='paul',after=stop.replace('Mara','Alice'),reviewed=True)[1]==['mara']
+    for other in ('Mara had been talking yesterday. Now she paused.', 'Mara paused.',
+                  'Mara finished speaking to Alice.', 'Mara had been talking in a whisper. Paul paused.'):
+        assert cast(text,reader='paul',after=other)[1]==['paul']

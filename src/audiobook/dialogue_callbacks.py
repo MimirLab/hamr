@@ -6,7 +6,7 @@ import re
 
 from .core import digest
 from .dialogue_identity import PERSON_TOKEN, address, normalize_name, person_name
-from .pdf_layout import adjacent_native_lines
+from .source_passages import adjacent_native_lines
 
 
 REQUEST = re.compile(

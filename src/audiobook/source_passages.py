@@ -75,6 +75,20 @@ def prose_text(block, *, unified, legacy_layout=True):
     return flatten_layout(block.source) if soft else block.source
 
 
+def visible_source(block, *, unified=False):
+    """Exclude hidden spans from attribution while retaining native offsets."""
+    if unified and soft_wraps(block) and '\n\n' in block.source:
+        # A blank line is stronger evidence than an ordinary layout wrap.
+        text = re.sub(r'(?<!\n)\n(?!\n)', ' ', block.source)
+    else:
+        text = prose_text(block,unified=unified,legacy_layout=False)
+    for span in block.locator.get('inline_semantics',[]):
+        if span['kind']=='hidden':
+            start,end = span['source_start'],span['source_end']
+            text = text[:start]+re.sub(r'[^\r\n]',' ',text[start:end])+text[end:]
+    return text
+
+
 def legacy_prose_scope(block):
     return block.locator.get('format') in ('epub', 'markdown', 'text')
 
@@ -275,6 +289,27 @@ def reading_evidence(block, *, unified):
     return ReadingEvidence(loc.get('format') == 'text',logical,logical or pdf and native_line,pdf,old_quote)
 
 
+def adjacent_native_lines(left, right, *, same_paragraph=True):
+    """Use geometry for reading flow between two native body lines."""
+    a, b = left.locator, right.locator
+    if (left.role != 'body' or right.role != 'body' or left.issue or right.issue
+            or left.chapter != right.chapter or a.get('chapter_id') != b.get('chapter_id')
+            or a.get('format') != 'pdf' or b.get('format') != 'pdf'
+            or not a.get('page') or a['page'] != b.get('page')
+            or 'line' not in a or b.get('line') != a['line'] + 1
+            or not a.get('rect') or not b.get('rect')):
+        return False
+    ax, ay, _, atop = a['rect']
+    bx, by, _, btop = b['rect']
+    height = max(atop - ay, btop - by)
+    advance = (atop + ay - btop - by) / 2
+    a_tag, b_tag = a.get('tagged_paragraph'), b.get('tagged_paragraph')
+    if same_paragraph and a_tag != b_tag:
+        return False
+    max_indent = 2 if a_tag is not None else .24
+    return abs(ax - bx) <= max_indent * height and .85 * height <= advance <= 1.75 * height
+
+
 class SourcePassages:
     """Shared source facts for a single immutable planning view."""
 
@@ -289,8 +324,6 @@ class SourcePassages:
                           if left.locator.get('page') is not None}
 
     def continuation(self, left, right):
-        from .pdf_layout import adjacent_native_lines
-
         a,b = left.locator,right.locator
         if (left.role != 'body' or right.role != 'body' or left.issue or right.issue
                 or left.chapter != right.chapter or a.get('page') != b.get('page')):
@@ -304,8 +337,38 @@ class SourcePassages:
             return Continuation.PARAGRAPH if a.get('tagged_paragraph') is not None else Continuation.ALIGNED_LINES
         return Continuation.PAGE
 
+    def allows_line_links(self):
+        return self.unified or self.legacy_paginated_prose
+
     def between(self, left, right):
         return self.links.get((left.id,right.id),Continuation.NONE)
+
+    def speaker_context(self, blocks, *, continues, mail_quotes=None):
+        """Give the scanner and reviewer the same visible prose at native offsets.
+
+        Only separators between blocks are synthetic. Keep an entry per original
+        block so a report spanning a print wrap retains both source anchors.
+        """
+        chunks, locations = [], []
+        position = 0
+        for block in blocks:
+            text = visible_source(block,unified=self.unified)
+            if mail_quotes and block.id in mail_quotes:
+                first,start,end = mail_quotes[block.id]
+                text = text[:first]+' '+text[first+1:start]+' '*(end-start)+text[end:]
+            if locations:
+                left = locations[-1][0]
+                link = self.between(left,block)
+                separator = '\n\n'
+                if self.unified and (link == Continuation.PARAGRAPH or
+                                     link == Continuation.ALIGNED_LINES and continues(chunks[-1], text)):
+                    separator = ' '
+                chunks.append(separator)
+                position += len(separator)
+            locations.append((block,position,position+len(text)))
+            chunks.append(text)
+            position += len(text)
+        return ''.join(chunks),locations
 
     def authored_paragraphs(self):
         run = []

@@ -13,8 +13,8 @@ from .cast_attribution import (ADDRESSEE_GUIDANCE, AMBIGUOUS_ADDRESSEE_GUIDANCE,
                                covers_attribution_witness, family_report, identify, interrupted_laughter_witness,
                                reported_addressees, speaker_context)
 from .core import Error, digest, fault, key, loadjson, writejson
-from .dialogue_analysis import REPORT_RECEIVER, source_turn_id, visible_source
-from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
+from .dialogue_analysis import REPORT_RECEIVER, continues_report, source_turn_id, visible_source
+from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name, source_role_id
 
 REVISION = 1
 UNCERTAIN = {'adjacent_action','local_reporting_subject','local_reported_turn','nearby_name',
@@ -2350,19 +2350,20 @@ class Passages:
 
     def __init__(self,analysis):
         self.analysis = analysis
-        self.blocks = []
-        self.starts = {}
-        chunks = []
-        cursor = 0
-        for block in analysis.document.blocks:
-            if block.issue:
-                continue
-            source = visible_source(block)
-            self.blocks.append((cursor,cursor+len(source),block.id))
-            self.starts[block.id] = cursor
-            chunks.append(source)
-            cursor += len(source)+2
-        self.text = '\n\n'.join(chunks)
+        from .source_passages import SourcePassages
+
+        passages = SourcePassages(analysis.document,unified=analysis.discovery['identity_revision']>=460)
+        self.text,locations = passages.speaker_context(
+            (b for b in analysis.document.blocks if not b.issue),continues=continues_report)
+        # Preserve edition-specific role IDs in evidence. Derive the model's slot
+        # order from the visible book so repackaging cannot reshuffle its cast.
+        self.slot_order = {}
+        if passages.unified:
+            prose = digest(self.text.encode())
+            self.slot_order = {k:source_role_id(prose,v['label'],v.get('scope_scene'))
+                               for k,v in analysis.roles.items()}
+        self.blocks = [(start,end,b.id) for b,start,end in locations]
+        self.starts = {b.id:start for b,start,_ in locations}
         self.edges = [start for start,_,_ in self.blocks]
         fragments = analysis.discovery['quotation_fragments']
         self.viewpoint_scenes = {row['scene'] for row in fragments if row.get('first_person_report')}
@@ -2419,8 +2420,11 @@ class Passages:
             if not 0<=start<=ranges[0][0]<=ranges[-1][1]<=end<=len(self.text):
                 raise Error('cast_analysis_reply','The requested source window omits a quotation.')
         requested = {f'q{index+1}':row for index,row in enumerate(batch)}
-        allowed = sorted({role for row in batch for role in row['roles']}|
-                         {contrast['speaker'] for row in batch if (contrast:=row.get('viewpoint_contrast'))})
+        eligible = {role for row in batch for role in row['roles']}
+        eligible.update(contrast['speaker'] for row in batch if (contrast:=row.get('viewpoint_contrast')))
+        roster = self.analysis.roles
+        order = self.slot_order.__getitem__ if self.slot_order else None
+        allowed = sorted((role for role in roster if role in eligible), key=order)
         roles = {f'r{index+1}':role for index,role in enumerate(allowed)}
         viewpoint = any(row['scene'] in self.viewpoint_scenes for row in batch)
         if viewpoint:
@@ -2439,7 +2443,6 @@ class Passages:
             pieces.extend((self.text[cursor:a],f'<{slot}>',self.text[a:b],f'</{slot}>'))
             cursor = b
         pieces.append(self.text[cursor:end])
-        roster = self.analysis.roles
         payload = {'roles':{slot:{'name':roster[role]['label'] if slot!='viewpoint' else 'Unnamed viewpoint',
                                    'aliases':roster[role].get('aliases',[])}
                             for slot,role in roles.items()},
@@ -2486,7 +2489,8 @@ class Passages:
         if ambiguous:
             guidance += AMBIGUOUS_ADDRESSEE_GUIDANCE
         system = SYSTEM+guidance+speaker_context(viewpoint,performed)
-        limits = {slot:{'type':'string','enum':['unknown',*(slots[role] for role in row['roles']),
+        limits = {slot:{'type':'string','enum':['unknown',*(slots[r] for r in (
+                  sorted(row['roles'],key=order) if order else row['roles'])),
                   *(['viewpoint'] if row['scene'] in self.viewpoint_scenes and slot not in contrasts else [])]}
                   for slot,row in requested.items()}
         schema = {'type':'object','properties':limits,'required':list(requested),'additionalProperties':False}

@@ -266,6 +266,10 @@ def recover(passages, receipt, eligible, verified, unavailable, conflicts, windo
 
     tag = re.compile(rf'[ \t,—–-]*(?:{SAY} (?P<name>{REPORT_NAME})|(?P<subject>{REPORT_NAME}) {SAY})(?=[ ,.!?…—–-]|$)')
     lead = re.compile(rf'(?:(?:Again|Then|Finally|Now) )?(?P<name>{REPORT_NAME}) (?P<verb>{SAY}|nodded|shrugged|smiled|frowned|laughed|sighed)[.:,][ \t]*')
+    stopped = re.compile(
+        rf'(?P<subject>{REPORT_NAME}) (?:finished speaking[.!]|'
+        r'had been (?:speaking|talking)(?: (?:as|with|in)(?: [a-z]+){1,16})?\. '
+        r'Now (?:he|she|they) (?:stopped|paused|fell silent)\b)')
     analysis = passages.analysis
     roles = analysis.roles
     names = collections.defaultdict(set)
@@ -326,6 +330,23 @@ def recover(passages, receipt, eligible, verified, unavailable, conflicts, windo
         before = text[:start]
         left = before.rfind('\n')+1
         after = text[end:].split('\n',1)[0]
+        # A separate paragraph can explicitly close the preceding speech.
+        # Require the entire report inside the same verified scene and window.
+        if analysis.discovery['identity_revision']>=460 and not before and end==len(text):
+            index = analysis.block_order[k]+1
+            if index<len(analysis.document.blocks):
+                block = analysis.document.blocks[index]
+                if (not block.issue and block.role=='body' and block.chapter==analysis.blocks[k].chapter
+                        and not reviewed[block.id] and not block.locator.get('inline_semantics')
+                        and analysis.discovery['block_scenes'].get(block.id)==q['scene']
+                        and (stop:=stopped.match(visible_source(block,unified=True)))
+                        and in_window(u,block.id,0,stop.end()) and len(names[stop['subject']])==1):
+                    actor, = names[stop['subject']]
+                    if (actor in options[u] and actor!=decisions[u]['speaker']
+                            and not mentions[block.id,0,stop.end('subject')]-{actor}):
+                        cue = proof(dict(block=block.id,start=0,end=stop.end()))
+                        recovered[u] = actor,dict(kind='exchange',parts=[cue],basis='report_subject')
+            continue
         m = tag.match(after)
         if m and re.match(r'[ ,—–-]*(?:and|or|but)\b',after[m.end():]):
             continue

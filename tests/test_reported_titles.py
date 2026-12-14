@@ -57,3 +57,25 @@ def test_reject_ambiguous_or_protected(change):
     if change=='scoped':
         c['roles'][0]['scope_scene']=1
     assert not links(c)
+
+
+@pytest.mark.parametrize('extra',[
+    'Greer turned to the captain.', 'The captain addressed Greer.',
+    'Greer retired. His successor took charge.', 'Martin Greer took command.',
+    '“Come here,” said the captain to Greer.',
+])
+def test_title_does_not_collapse_distinct_holders(extra):
+    assert not links(story(extra))
+
+
+@pytest.mark.parametrize('words, separate',[
+    ('Stop, Greer!', True), ('Wait, Greer, you have my keys!', True),
+    ('I, Greer, take responsibility.', False), ('The officer, Greer, signed it.', False),
+    ('She shouted ‘Go, Greer!’ loudly.', False), ('Greer, sir.', False),
+])
+def test_distinguish_a_listener_from_a_mentioned_name(words, separate):
+    c = story('Yet Greer continued.')
+    c['src'] = c['src'].replace('Time,',words)
+    c['qs'][0]['parts'][0]['end'] = len(words)+2
+    c['blocks']['5'] += len(words)-5
+    assert bool(links(c)) is not separate
