@@ -6,7 +6,7 @@ import re
 
 from .core import digest
 from .dialogue_callbacks import attested_continuation, own_report, spoken
-from .dialogue_context import (COMMAND, NEUTER_ACTOR, addressed_owners, addressed_role, compatible, named_roles,
+from .dialogue_context import (COMMAND, NEUTER_ACTOR, REPORTING_HANDOFF, addressed_owners, addressed_role, compatible, named_roles,
                                protected_ownership)
 from .dialogue_identity import PERSON_TOKEN, name_answer, normalize_name, person_name
 from .dialogue_visits import ENTRY, OBJECT, narrative, weak_owner
@@ -207,6 +207,21 @@ SILENT_CONSIDERATION = re.compile(
     r'[.!?…—–])?[ \t]*')
 
 
+INSPECTING_REACTION = re.compile(
+    rf"\.?[ \t]+(?:Then[ \t]+)?(?P<actor>{EXCHANGE_NAME}) "
+    r"(?:squinted|looked closer|leaned in), (?:inspecting|examining|studying) "
+    rf"(?P<target>{EXCHANGE_NAME}), and "
+    r"(?P<possessive>his|her|their) eyes widened\.[ \t]*")
+SURPRISED_FOLLOWUP = re.compile(r"wait[,.!]\s+.*\byou(?:r|['’]re|['’]ve)?\b",re.I)
+RECOGNITION_ACTION = re.compile(
+    rf"\s*(?P<actor>{EXCHANGE_NAME}) "
+    r"(?:(?:must have|had|seemed to) )?(?:recognized|recognised|noticed) (?:him|her|them)(?: too)?; "
+    rf"when (?P<subject>he|she) saw (?P<target>{EXCHANGE_NAME}),? "
+    r"(?P=subject) (?:stopped cold|froze|went still)\.[ \t]*")
+RECOGNITION_GREETING = re.compile(rf"(?i:is that you)\? (?P<name>{EXCHANGE_NAME})[!?.]?")
+ASK_ACCOUNT = re.compile(r"(?:(?:i need you to|can you|could you|would you) )?tell me\b",re.I)
+
+
 def exchange_witnesses(text, locations, offsets, block_order, start, end):
     covered = locations[bisect_right(offsets,start)-1:bisect_right(offsets,end-1)]
     if any(block_order[a.id]+1!=block_order[b.id] for (a,_,_),(b,_,_) in pairwise(covered)):
@@ -219,6 +234,133 @@ def exchange_witnesses(text, locations, offsets, block_order, start, end):
             return []
         evidence.append({**part,'visible_sha256':digest(text[a:b].encode())})
     return evidence
+
+
+def inspection_followups(text, quotes, locations, reports, roles, block_order, offsets):
+    """Keep the named speaker's reaction to inspecting their addressee."""
+    for previous,reply in pairwise(quotes):
+        first,second = previous['fragment'],reply['fragment']
+        actor = first['speaker']
+        if (actor not in roles or first.get('basis')!='explicit_reporting_clause'
+                or second['speaker'] is not None or second.get('mixed_delimiters')
+                or any(row.get('continued') or row.get('narrative_use') or row.get('spoken_form')
+                       or len(row['parts'])!=1 for row in (first,second))
+                or first['parts'][0]['block']!=second['parts'][0]['block']
+                or reports.get(second['id']) or spoken(text,previous).endswith('?')
+                or not SURPRISED_FOLLOWUP.match(spoken(text,reply))):
+            continue
+        report = own_report(previous,reports)
+        if (not report or not previous['end']<=report['reporting_start']<report['reporting_end']<=reply['start']
+                or text[previous['end']:report['reporting_start']].strip()
+                or not (action:=INSPECTING_REACTION.fullmatch(text,report['reporting_end'],reply['start']))):
+            continue
+        names = named_roles(roles,first['scene'])
+        targets = addressed_owners(action['target'],names)
+        pronoun = {'his':'he','her':'she','their':'they'}[action['possessive']]
+        if (addressed_owners(action['actor'],names)!={actor} or len(targets)!=1
+                or actor in targets or not compatible(roles[actor],pronoun)):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,previous['start'],reply['end']):
+            yield [(second,None)],actor,proof
+
+
+def recognition_greetings(text, quotes, locations, reports, roles, block_order, offsets):
+    """Bind an exclamation and greeting to the subject who recognizes the listener."""
+    for start,followup in pairwise(quotes):
+        first,second = start['fragment'],followup['fragment']
+        if (any(row['speaker'] is not None or row.get('mixed_delimiters') or row.get('continued')
+                or row.get('narrative_use') or row.get('spoken_form') or len(row['parts'])!=1
+                for row in (first,second))
+                or first['parts'][0]['block']!=second['parts'][0]['block']
+                or not (greeting:=RECOGNITION_GREETING.fullmatch(spoken(text,followup)))
+                or not spoken(text,start).endswith(',')
+                or len(spoken(text,start).split())>6 or reports.get(second['id'])):
+            continue
+        report = reports.get(first['id'])
+        if (not report or report.get('voice_source') or report['verb']!='said'
+                or not start['end']<=report['reporting_start']<report['reporting_end']<=followup['start']
+                or text[start['end']:report['reporting_start']].strip()
+                or text[report['reporting_end']:followup['start']].strip() not in ('','.')):
+            continue
+        begin = offsets[bisect_right(offsets,start['start'])-1]
+        action = RECOGNITION_ACTION.fullmatch(text,begin,start['start'])
+        if not action or report['actor'].casefold()!=action['subject']:
+            continue
+        names = named_roles(roles,first['scene'])
+        owners = addressed_owners(action['actor'],names)
+        targets = addressed_owners(action['target'],names)
+        if len(owners)!=1 or len(targets)!=1 or owners==targets:
+            continue
+        actor, = owners
+        if addressed_owners(greeting['name'],names)!=targets or not compatible(roles[actor],action['subject']):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,begin,followup['end']):
+            yield [(first,report),(second,None)],actor,proof
+
+
+def addressed_name_followups(text, quotes, locations, reports, roles, block_order, offsets):
+    """A questioner repeats the answerer's name and continues through a reporting clause."""
+    own = [reports.get(quote['fragment']['id']) for quote in quotes]
+    for i in range(1,len(quotes)-2):
+        question,answer,lead,tail = quotes[i-1:i+3]
+        asked,answered,first,last = (row['fragment'] for row in (question,answer,lead,tail))
+        if (first['speaker'] or last['speaker'] or first['parts'][0]['block']!=last['parts'][0]['block']
+                or not ASK_ACCOUNT.match(spoken(text,tail))
+                or any(q.get('narrative_use') or q.get('continued') or q.get('spoken_form')
+                       or len(q['parts'])!=1 for q in (asked,answered))
+                or not (ack:=ACKNOWLEDGED_NAME.fullmatch(spoken(text,lead)))
+                or not (named:=name_answer(text,quotes,own,i))):
+            continue
+        caller,listener = asked['speaker'],answered['speaker']
+        start = question['start']
+        turns = [(first,own[i+1]),(last,None)]
+        if not caller and i>=2 and not own[i-1]:
+            intro = quotes[i-2]
+            if (intro['fragment'].get('basis')!='self_introduction'
+                    or text[intro['end']:question['start']].strip()):
+                continue
+            caller = intro['fragment']['speaker']
+            start = intro['start']
+            turns.insert(0,(asked,None))
+        elif asked.get('basis') not in ('explicit_reporting_clause','verified_cast_report'):
+            continue
+        reply,report,repeated = own[i:i+3]
+        if (caller not in roles or listener not in roles or caller==listener
+                or answered.get('basis') not in ('self_introduction','verified_cast_report','explicit_reporting_clause')
+                or not reply or not report or reply.get('voice_source') or report.get('voice_source')
+                or report['verb'].split()[0]!='said' or {reply['actor'].casefold(),report['actor'].casefold()}!={'he','she'}
+                or repeated and any(repeated[k]!=report[k] for k in ('actor','reporting_start'))
+                or not compatible(roles[caller],report['actor'].casefold())
+                or not answer['end']<=reply['reporting_start']<reply['reporting_end']<=lead['start']
+                or not lead['end']<=report['reporting_start']<report['reporting_end']<=tail['start']
+                or text[lead['end']:report['reporting_start']].strip()
+                or text[report['reporting_end']:tail['start']].strip(' ,\t')):
+            continue
+        names = named_roles(roles,asked['scene'])
+        if any(addressed_owners(name,names)!={listener} for name in (named[0],ack['name'])):
+            continue
+        between = text[reply['reporting_end']:lead['start']]
+        if (len(between)>360 or NEW_PARTICIPANT.search(between) or REPORTING_HANDOFF.search(between)
+                or re.search(r'\b(?:a|an|the) (?:man|woman|stranger|guard|officer|visitor)\b',between,re.I)
+                or any(actor not in (caller,listener) and re.search(r'\b'+re.escape(label)+r'\b',between)
+                       for label,actor in names.items())):
+            continue
+        if proof:=exchange_witnesses(text,locations,offsets,block_order,start,tail['end']):
+            yield turns,caller,proof
+
+
+def witnessed_followups(scenes, reports, roles, block_order):
+    for _,text,quotes,locations in scenes:
+        if len(quotes)<2:
+            continue
+        offsets = [start for _,start,_ in locations]
+        for rule in (inspection_followups,recognition_greetings,addressed_name_followups):
+            for turns,owner,proof in rule(text,quotes,locations,reports,roles,block_order,offsets):
+                if any(row['speaker'] or row.get('continued') or row.get('narrative_use')
+                       or row.get('spoken_form') or row.get('mixed_delimiters') or len(row['parts'])!=1
+                       or owner in row.get('excluded_speakers',()) for row,_ in turns):
+                    continue
+                yield turns,owner,proof
 
 
 def reciprocal_gaze_replies(scenes, reports, roles, block_order):

@@ -1,7 +1,7 @@
 """Propose identity links with exact source anchors and scoped evidence."""
 
 from bisect import bisect_left, bisect_right
-from collections import defaultdict
+from collections import Counter, defaultdict
 from itertools import pairwise
 import json
 import re
@@ -579,6 +579,130 @@ def exact_narrated_matches(scenes, pattern):
                     if raw==match[0]:
                         yield match,proof
             start = resume
+
+
+PRINTED_PERSON = (rf"(?:(?:{'|'.join(title.title() for title in sorted(TITLES))})\.?[^\S\n]+)?"
+                  rf"{PERSON_TOKEN}(?:[^\S\n]+{PERSON_TOKEN}){{0,2}}")
+FAMILIAR_NAMES = re.compile(
+    rf"\b(?P<left>she|he|{PRINTED_PERSON})\s+and\s+(?P<right>{PRINTED_PERSON})"
+    rf"\s+(?:had\s+)?become\s+(?P<first>{PERSON_TOKEN})\s+and\s+(?P<second>{PERSON_TOKEN})"
+    r"\s+to each other\b")
+THINKER = re.compile(rf"(?<![\w'’-])(?P<name>{PRINTED_PERSON})\s+(?:thought|wondered|reflected)\b"
+                     r"(?!\s+(?:of|about|that)\b)")
+NAMED_PARTICIPANT = re.compile(PRINTED_PERSON)
+QUESTIONED = re.compile(r"\b(?:if|whether|perhaps|maybe|supposed|pretended|seemed)\b", re.I)
+ELAPSED_SECOND = re.compile(r"(?:^|[.!?;]|\n\n)\s*(?:then\s+)?(?:in|for|within)\s+"
+                            r"(?:(?:just|about|half|under|over)\s+)?a\s+$", re.I)
+
+
+def _familiar_pairs(prose, given_form, bound):
+    """Read a narrated change in reciprocal address as a pair of identity questions."""
+    for match in FAMILIAR_NAMES.finditer(prose):
+        before = prose[:match.start()]
+        clause = re.split(r"[.!?;]",before)[-1]
+        if QUESTIONED.search(clause) or GLOSS_UNCERTAINTY.search(clause) or TEMPORARY_GLOSS.search(clause):
+            continue
+        left = bound(match['left'])
+        if match['left'] in ('she','he'):
+            thinkers = [(row,role) for row in THINKER.finditer(before) if (role:=bound(row['name']))]
+            if thinkers:
+                anchor,actor = thinkers[-1]
+                if len(before)-anchor.end()>220 or re.search(r'\b(?:someone|another|stranger|visitor|entered|arrived)\b',before[anchor.end():],re.I):
+                    continue
+                active = {role for _,role in thinkers}
+                active.update(role for name in NAMED_PARTICIPANT.finditer(before,anchor.end())
+                              if (role:=bound(name[0])))
+                if len(active)==1:
+                    left = actor
+        right = bound(match['right'])
+        first,second = (given_form(match[field]) for field in ('first','second'))
+        if (not left or not right or left==right or left==second or right==first
+                or match['first'].casefold()==match['second'].casefold()):
+            continue
+        if first:
+            yield (first,left)
+        if second:
+            yield (second,right)
+
+
+def _title_reused(pattern, text):
+    for match in pattern.finditer(text):
+        if (match['qualifier'].casefold()=='second'
+                and ELAPSED_SECOND.search(text[max(0,match.start()-80):match.start()])):
+            continue
+        return True
+    return False
+
+
+def reciprocal_names(scenes, reports, bindings, roles, fixed, *, distinct=None):
+    """Use a narrator's explicit account of a switch to familiar address."""
+    from .dialogue_context import protected_ownership
+    from .dialogue_titles import interaction
+    from .dialogue_visits import narrative
+
+    if not any('to each other' in text for _,text,_,_ in scenes):
+        return {}
+    forms = defaultdict(set)
+    given = defaultdict(set)
+    for form,scope in bindings:
+        if scope is not None or not person_name(roles[bindings[form,scope]]['label']):
+            continue
+        normalized = normalize_name(form)
+        forms[normalized].add(form)
+        words = normalized.split()
+        if len(words)==1 or len(words)==2 and words[0] in ('lady','sir','lord'):
+            given[words[-1]].add(form)
+
+    def unique(options):
+        return next(iter(options)) if len(options)==1 else None
+
+    def bound(label):
+        return unique(forms.get(normalize_name(label),()))
+
+    def given_form(label):
+        return unique(given.get(normalize_name(label),()))
+
+    candidates = {}
+    for _,text,quotes,locations in scenes:
+        if 'to each other' not in text:
+            continue
+        offsets = [start for _,start,_ in locations]
+        prose = narrative(text,quotes,0,len(text))
+        for block,lo,hi in locations:
+            if 'to each other' not in prose[lo:hi] or protected_ownership(block,{'start':0,'end':hi-lo}):
+                continue
+            for pair in _familiar_pairs(prose[lo:hi],given_form,bound):
+                left,right = (bindings[form,None] for form in pair)
+                if (left==right or left in fixed and right in fixed or distinct and distinct(left,right)):
+                    continue
+                if part:=witness(locations,offsets,text,lo,hi):
+                    candidates.setdefault(pair,part)
+    if not candidates:
+        return {}
+    counts = Counter(form for pair in candidates for form in pair)
+    for pair in list(candidates):
+        if any(counts[form]!=1 for form in pair):
+            del candidates[pair]
+
+    # Veto competing titles and independently witnessed separate people anywhere in the book.
+    replacements = {}
+    for pair in candidates:
+        titles = [r"\s+".join(map(re.escape,form.split())) for form in pair
+                  if normalize_name(form).split()[0] in TITLES]
+        if titles:
+            replacements[pair] = re.compile(r"\b(?P<qualifier>another|new|former|first|second|next)\s+(?:"
+                                             +"|".join(titles)+r")(?![\w'’-])",re.I)
+    for _,text,quotes,_ in scenes:
+        if not candidates:
+            break
+        by_label = defaultdict(list)
+        for quote in quotes:
+            if report:=reports.get(quote['fragment']['id']):
+                by_label[report['actor'].casefold()].append(report)
+        for pair in list(candidates):
+            if interaction(text,*pair,by_label) or pair in replacements and _title_reused(replacements[pair],text):
+                del candidates[pair]
+    return {pair:([proof],'narrated_familiar_name') for pair,proof in candidates.items()}
 
 
 def narrated_name_signs(scenes, reports, bindings):

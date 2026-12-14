@@ -326,7 +326,7 @@ def build(blocks, units, block_scenes, fragments, *, fit_sources=False):
         for turn in cast.get('source_turns') or [cast['occurrence']]:
             turns[role].add(turn)
             owners[turn].add(role)
-        if cast.get('kind')=='displayed_speech':
+        if cast.get('kind') in ('displayed_speech','private_thought'):
             continue
         dialogue_positions.append(index)
         scenes[index] = {block_scenes[block] for block in unit['sources'] if block in block_scenes}

@@ -9,7 +9,9 @@
 - **Reading plain text.** Hamr recognizes more numbered stories and chapters, keeps dialogue after abbreviated years and checks who spoke when a report includes a gesture or a delivery direction.
 - **Voice pitch.** A description just after a line can guide the speaker’s pitch when the speaker is clear. A temporary change such as “high with fear” stays in the scene. Explicit casting choices still take precedence.
 - **Reading aloud.** Hamr follows more interrupted dialogue, distinguishes the questioner from a possible reply and reads more travel times and duration ranges naturally. Verified publisher wrappers and repeated scanned headers stay in the companion.
-- **Saved books.** New plans use reading revision 596. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
+- **Full Cast.** Hamr can connect two familiar names when the narrator explicitly explains who uses them. It also follows short exchanges through a recognition or a repeated name, and can give a direct thought or an unquoted message read aloud to the named character.
+- **Resuming mastering.** Hamr skips redundant progress saves when all the loudness measurements in a batch are already cached.
+- **Saved books.** New plans use reading revision 597. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

@@ -212,12 +212,12 @@ def test_pitch_rebinds_an_actor_and_reaches_the_speech_request_without_reassigni
 def test_saved_pitch_branch_and_later_readers_keep_their_own_casting_rules():
     document,_ = graph()
     policy = {'full_cast':{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}}}
-    for n,identity in [(590,459),(591,459),(592,460),(593,461),(594,462),(595,463),(596,463)]:
+    for n,identity in [(590,459),(591,459),(592,460),(593,461),(594,462),(595,463),(596,463),(597,464)]:
         rule = f'faithful-{n}'
         result = planner.plan(document,policy,rule_revision=rule)
         profile = result['full_cast']['dossiers']['mira']['actor_proposal']['profile']
         assert dialogue_identity.for_rules(rule)==identity
-        assert profile.get('pitch')==('high' if n in (591,596) else None)
+        assert profile.get('pitch')==('high' if n in (591,596,597) else None)
 
 
 @pytest.mark.parametrize(('description','pitch'),[

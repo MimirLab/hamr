@@ -313,6 +313,7 @@ class Analysis:
         self.manual = {}
         self.displayed_roles = {}
         self.displayed = {}
+        self.unquoted = {}
         self.role_redirects = {}
         self.fallbacks = []
         self.projected = {}
@@ -410,6 +411,11 @@ class Analysis:
                              for row in self.discovery['quotation_fragments'] if 'spoken_form' in row}
         if self.displayed_roles:
             self.add_displayed(supplied)
+        if self.discovery['identity_revision']>=464:
+            from .dialogue_self_report import explicit_readings
+
+            for event in explicit_readings(self):
+                self.unquoted.setdefault(event['block'],[]).append(event)
         from .cast import characters
 
         palette = config.get('palette')
@@ -567,7 +573,7 @@ class Analysis:
     def prepare(self, block, spoken, *, reading=None, audit=None, reactions=(), instructions=(), reading_offset=0,
                 semantic=None, projection=None):
         """Project ownership after all source and pronunciation changes finish."""
-        spans = [*self.source_spans(block),*self.displayed.get(block.id,())]
+        spans = [*self.source_spans(block),*self.displayed.get(block.id,()),*self.unquoted.get(block.id,())]
         reading = block.source if reading is None else reading
         semantic = semantic or SpanProjection(block.source, reading, edits=(audit or {}).get('edits'))
         projection = projection or SpanProjection(reading, spoken)
@@ -586,7 +592,7 @@ class Analysis:
             if target is None:
                 self.fallbacks.append({'block':block.id, 'reason':'The source speaker boundary cannot be projected through the completed reading.',
                                        'source_start':span['start'], 'source_end':span['end']})
-                if span.get('basis')=='displayed_speech':
+                if span.get('basis') in ('displayed_speech','private_thought','read_aloud'):
                     continue
                 # A partial attribution could steal a neighbor's words.
                 self.projected[block.id] = []
@@ -627,7 +633,7 @@ class Analysis:
                 # over the same words. Keep delivery independent of ownership.
                 delivery = next((span['delivery'] for span in reversed(projected)
                                  if span['start']<=start and end<=span['end'] and span.get('delivery')),None)
-            kind = (basis if basis=='displayed_speech' else 'dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
+            kind = (basis if basis in ('displayed_speech','private_thought','read_aloud') else 'dialogue' if speaker!=NARRATOR else 'speaker_label' if basis=='tei_speaker'
                     else 'reporting_clause' if basis in ('reporting_clause','narrated_action') else block.role if block.role!='body'
                     else 'narration')
             rows.append({'start':start, 'end':end, 'speaker':speaker, 'kind':kind,
@@ -805,6 +811,7 @@ class Analysis:
                 instruction_source = instruction['source'] if instruction else None
                 edge = {'kind':kind,'reported_turns':reported}
                 if (runs and runs[-1]['end'] not in stops
+                        and (runs[-1]['kind']==kind or not {'private_thought','read_aloud'}.intersection((runs[-1]['kind'],kind)))
                         and (runs[-1]['speaker'],runs[-1]['delivery'],runs[-1]['shared_dialogue'],runs[-1]['instruction'])
                             == (speaker,delivery,shared,instruction_source)):
                     runs[-1]['end'] = end
@@ -1126,6 +1133,7 @@ class Analysis:
                 **({'listener_direction':listener_direction} if listener_direction else {}),
                 'voice_allocation':allocation,
                 'mentions':self.discovery['mentions'],'unresolved':self.discovery['unresolved'],
+                **({'unquoted':[r for rows in self.unquoted.values() for r in rows]} if self.unquoted else {}),
                 'quotation_fragments':self.discovery['quotation_fragments'],
                 'dialogue_turns':self.discovery['dialogue_turns']}
 

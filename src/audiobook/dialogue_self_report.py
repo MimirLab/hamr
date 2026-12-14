@@ -10,7 +10,7 @@ from .cast_displays import (
 from .core import digest
 from .dialogue_analysis import visible_source
 from .dialogue_anonymous import PERSON
-from .dialogue_context import addressed_owners, compatible, named_roles, narration_index, protected_ownership
+from .dialogue_context import COMMAND, addressed_owners, compatible, named_roles, narration_index, protected_ownership
 from .dialogue_identity import PERSON_TOKEN, normalize_name, person_name
 from .interface_readings import (
     ABILITY_RARITY_HEADING, ANNOUNCEMENT, NAMED as NAMED_SKILL_PROGRESSION, RANK_TITLE, RARITY, TITLE_NAME,
@@ -1404,3 +1404,97 @@ def printed_self_reports(document, roles, scenes, fragments, *, reaction_scenes=
                                               encounter_reactions=encounter_reactions,solo_actions=solo_actions,
                                               narrated_decisions=narrated_decisions,
                                               health_alert_reactions=health_alert_reactions)
+
+
+# A direct sentence with an explicit performer. Treat the attribution as
+# narration and keep these events separate from spoken quotation exchanges.
+MENTAL_TAG = re.compile(
+    rf"(?:^|(?<=[.!?])\s+)(?P<body>[A-Z][^.!?;:\n“”\"«»]{{1,235}}?[,!?…])\s+"
+    rf"(?:(?P<subject>{ACTOR}) (?:thought|wondered|mused)(?: to (?:himself|herself))?"
+    rf"|(?:thought|wondered|mused) (?P<inverted>{ACTOR}))[.!?](?=\s|$)")
+DIRECT_LEAD = re.compile(
+    rf"(?:^|(?<=[.!?])\s+)(?P<subject>{ACTOR}) "
+    r"(?:(?P<reading>read|reads|recited) (?:(?:the |a |her |his |their )?"
+    r"(?:system |game |printed |written )?(?:letter|note|notice|message|alert|instructions?|sign|words) )?"
+    rf"(?:aloud|out loud)(?: to {ACTOR})?"
+    r"|(?P<thinking>thought|wondered|mused)(?: to (?:himself|herself))?(?P<silent> in silence| silently| inwardly)?)"
+    r"(?P<mark>[.:])\s*")
+DIRECT_ADDRESS = re.compile(
+    r"(?:I|We|My|Our|You|Your|Please|Stop|Choose|Enter|Select|Don['’]t|Return|Quiet)\b")
+INDIRECT = re.compile(r"\b(?:said|asked|shouted|thought|wondered|wrote|whispered|read|replied)\b")
+
+
+def _direct_sentence(body):
+    return DIRECT_ADDRESS.match(body) or COMMAND.match(body) or DIRECT_QUESTION.fullmatch(body)
+
+
+def _direct_ranges(text, following):
+    for tag in MENTAL_TAG.finditer(text):
+        body = tag['body']
+        if _direct_sentence(body) and not INDIRECT.search(body):
+            yield tag['subject'] or tag['inverted'], 0, tag.span('body'), 'private_thought'
+    for tag in DIRECT_LEAD.finditer(text):
+        if tag['mark']=='.' and not (tag['reading'] or tag['silent']):
+            continue
+        offset = int(tag.end()==len(text))
+        target,start = (following,0) if offset else (text,tag.end())
+        if not target or not target[start].isupper():
+            continue
+        first = next(sentence_spans(target[start:]),None)
+        if not first:
+            continue
+        body = first['text']
+        if (len(body)>240 or re.search(r'["“”«»\n]',body) or INDIRECT.search(body)
+                or not body.endswith(('.','?','!','…'))
+                or not (_direct_sentence(body) or tag['mark']==':' and tag['reading'])):
+            continue
+        yield tag['subject'],offset,(start,start+len(body)),'read_aloud' if tag['reading'] else 'private_thought'
+
+
+def explicit_readings(analysis):
+    """Recover only named, direct thoughts and oral readings in unclaimed prose."""
+    from .cast_displays import LABEL_PROTECTED
+    from .dialogue_identity import bare_name_candidates, bare_reporting_name, bind_names
+
+    blocks = analysis.document.blocks
+    graph = analysis.discovery
+    scenes = graph['block_scenes']
+    quoted = {p['block'] for q in graph['quotation_fragments'] for p in q['parts']}
+    def available(b):
+        return (b.id not in quoted and usable(b) and not analysis.displayed.get(b.id)
+                and not any(x['kind'] in LABEL_PROTECTED for x in b.locator.get('inline_semantics',()))
+                and not analysis.source_spans(b))
+
+    occupied = defaultdict(list)
+    for i,lead in enumerate(blocks):
+        if not re.search(r'\b(?:thought|wondered|mused|aloud|out loud)\b',lead.source) or not available(lead):
+            continue
+        scene = scenes.get(lead.id)
+        if scene is None:
+            continue
+        text = visible_source(lead,unified=True)
+        following = ''
+        if i+1<len(blocks):
+            next_block = blocks[i+1]
+            if (next_block.chapter==lead.chapter and scenes.get(next_block.id)==scene
+                    and available(next_block)):
+                following = visible_source(next_block,unified=True)
+        for label,offset,(start,end),kind in _direct_ranges(text,following):
+            b = blocks[i+offset]
+            if (not bare_reporting_name(label) or label.partition(' ')[0] in ('Then','And','But','If')
+                    or any(start<hi and lo<end for lo,hi in occupied[b.id])):
+                continue
+            owners = bare_name_candidates(label,analysis.roles,scene)
+            if len(owners)==1:
+                actor = next(iter(owners))
+            elif not owners and not any(label in (v['label'],*v.get('aliases',())) for v in analysis.roles.values()):
+                bindings,_ = bind_names({(label,None):label},analysis.roles,analysis.document.source_sha256)
+                actor = bindings.get((label,None))
+            else:
+                continue
+            if not actor:
+                continue
+            occupied[b.id].append((start,end))
+            yield {**part(b,start,end),'speaker':actor,'basis':kind,
+                   'sha256':digest(b.source[start:end].encode()),
+                   'witnesses':[{'block':v.id,'sha256':digest(v.source.encode())} for v in blocks[i:i+offset+1]]}

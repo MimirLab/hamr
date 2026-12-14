@@ -3430,6 +3430,13 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         from .dialogue_titles import title_contractions
 
         contractions = title_contractions(scenes,identity_reports,bindings,block_order,distinct=distinct)
+    if identity_revision>=464:
+        from .character_review import reciprocal_names
+
+        familiar = reciprocal_names(scenes,identity_reports,bindings,roles,initial_roles,distinct=distinct)
+        used = {form for pair in (*source_aliases,*contractions) for form in pair}
+        used.update(form for link in declared_names for form in link['forms'])
+        source_aliases.update((pair,proof) for pair,proof in familiar.items() if used.isdisjoint(pair))
     if identity is not None:
         from .character_review import name_questions, resolve, viewpoint_questions
 
@@ -4793,6 +4800,16 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 if fragment['speaker'] is not None:
                     remove_owned_span(fragment,reports.get(fragment['id']))
                 attribute_exchange(fragment, speaker, proof)
+    if identity_revision>=464:
+        from .dialogue_exchange import witnessed_followups
+
+        for group,owner,proof in witnessed_followups(scenes,reports,roles,block_order):
+            for fragment,report in group:
+                attribute_exchange(fragment,owner,proof,report)
+            if len(group)>1:
+                anchor = group[-2][0]['id']
+                group[-1][0]['repeated_report_anchor'] = anchor
+                narrated_subjects[anchor] = owner
     narrated_action_groups = {}
     if identity_revision>=67:
         from .dialogue_actions import observe
