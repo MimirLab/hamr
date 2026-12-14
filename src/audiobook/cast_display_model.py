@@ -386,7 +386,7 @@ def embedded(texts):
             line = unbox(part[0])
             before = re.split(r'[.!?]',raw[:part.start()].rstrip().rstrip('.'))[-1]
             if (ACCOUNT.search(line) and FIELD.match(line) and len(re.findall(r'\d+',line))>=2
-                    and not OTHER_SOURCE.search(before) and not OTHER_SOURCE.search(line)
+                    and not denied_report(before) and not OTHER_SOURCE.search(before) and not OTHER_SOURCE.search(line)
                     and not (STORY.search(line) or NARRATIVE.search(line) or MACHINE.search(line))):
                 yield i,*part.span()
 

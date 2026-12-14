@@ -389,3 +389,11 @@ def test_real_meter_after_negation_and_before_new_sentence():
     line = lead + 'Mana: 8. 5 hours passed.'
     assert list(model.embedded([line])) == [(0, len(lead), len(lead)+8)]
     assert not list(model.embedded(['The game displayed: Mana: 8.5 hours later.']))
+
+
+def test_brackets_do_not_override_a_negated_issuer():
+    raw = 'The interface never displayed: [HP: 5/10]'
+    assert not list(model.embedded([raw]))
+    assert not model.supported([raw], offers(raw) + [(0, raw.index('['), len(raw))])
+    actual = 'The interface displayed: [HP: 5/10]'
+    assert list(model.embedded([actual])) == [(0,actual.index('['),len(actual))]
