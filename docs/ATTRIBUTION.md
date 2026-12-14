@@ -88,3 +88,7 @@ From reading 592, quotation discovery and the local model use the same visible p
 When checking two imports, compare the visible text and the speakers in the model's numbered choices. Each edition keeps its own role IDs, source spans and saved decisions. The visible book determines the order of the model's choices. Matching prose and rosters should give matching choices even when file checksums differ. Changing the prose can still change that order.
 
 A title can belong to a successor. A report addressed to the former holder, two distinct people acting together or conflicting given names can prevent a false identity link. For a tentative reading of an isolated speech, the next paragraph can identify the speaker by explicitly describing the end of their speech. The complete cue must fall inside the verified evidence window and the same scene. Listener overrides remain authoritative.
+
+### Replaying attribution evidence
+
+From reading 593, HAMR checks each saved model window against the same visible prose it presented to the model. A soft wrap in a text paragraph therefore leaves recovery available throughout an unchanged book. Evidence that cites a particular quotation or reporting phrase uses the original block offsets and visible line breaks. An edited source, an altered window or an invalid citation still triggers the corresponding protection. Saved jobs keep the behavior of their recorded reading revision.

@@ -6,7 +6,7 @@ from copy import copy
 
 from .cast_attribution import (clarification_witness, covers_attribution_witness,
                                directed_reply, paragraph_witness, reporting_witnesses)
-from .core import Error, digest, fault, key
+from .core import Error, fault, key
 
 GUIDE = """Read the exchange as fiction. Identify who actually utters each requested turn.
 Follow interrupted speech, re-entry, newly arrived speakers and monologues. A new paragraph
@@ -88,8 +88,8 @@ def continued_report(passages, target):
     if (matches=={owner} and owner not in passages.addressees(target)
             and not addressed_title(passages,target,owner) and mentions
             and all((m['start'],m['end'],m['entity'])==(a,b,owner) for m in mentions)):
-        return 'continued_report',owner,[{'block':block,'start':left,'end':start-origin,
-            'visible_sha256':digest(text[left:start-origin].encode())}]
+        part = {'block':block,'start':left,'end':start-origin}
+        return 'continued_report',owner,[passages.witness(part)]
 
 
 def links(passages, target, source, *, enriched=False):

@@ -1388,12 +1388,44 @@ def test_surname_scope_declines_an_invalid_candidate_name(tmp_path):
     assert {role['label'] for role in current.roles.values()}=={'Narrator','Vale','Mrs. Vale'}
 
 
-def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch):
+@pytest.mark.parametrize("separator", [" ", "\n", "\r\n"])
+def test_verified_window_survives_text_layout_and_checkpoint(tmp_path,local_model,separator):
+    source = tmp_path/'watch.txt'
+    question = '“Can we really trust him after all these years?”'
+    source.write_bytes(('“I see,” said Jon.\n\n“Lights!” said Mira.\n\n'+question+
+                        '\n\nJon finished speaking.\n\nThe boat was still'+separator+
+                        'moving in the mist.\n\n“No,” said Mira.').encode())
+    doc = inspect_source(source)
+    store = Store(tmp_path/'store')
+    checkpoint = tmp_path/'analysis.json'
+    def prepare():
+        return cast_analysis.prepare(store,doc,{'full_cast':True},'enhanced',checkpoint)
+    policy = prepare()
+    calls = list(local_model)
+    assert prepare()==policy and local_model==calls
+    result = plan(doc,policy)
+    assert result['full_cast']['analysis']['context_changed']==[]
+    assert actor_rows(result,question)==['Jon']
+    assert actor_rows(result,'Jon finished speaking.')==['Narrator']
+    assert not result['full_cast']['analysis']['stale']
+    if separator=='\n':
+        archived = plan(doc,policy,rule_revision='faithful-592')
+        assert archived['full_cast']['analysis']['context_changed']
+        assert actor_rows(archived,question)==['Mira']
+    # An actual edit inside the window still disqualifies the inferred correction.
+    changed = replace(doc,blocks=[replace(b,source=b.source.replace('mist','rain')) for b in doc.blocks])
+    edited = plan(changed,policy)
+    assert edited['full_cast']['analysis']['context_changed']
+    assert actor_rows(edited,question)==['Mira']
+
+
+@pytest.mark.parametrize("join", [" ", "\n"])
+def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_path,local_model,monkeypatch,join):
     from audiobook import cast_tickets
 
     source = tmp_path/'exchange.txt'
     source.write_text(
-        '“We do not have the seal,” said Jon, as Mira met his gaze.\n\n'
+        f'“We do not{join}have the seal,” said Jon, as Mira met his gaze.\n\n'
         '“You what?”\n\n“We only opened yesterday.”\n\n'
         'Mira said, “Let me be clear.”',encoding='utf-8')
     original = local_text.LocalTextRuntime.decide
@@ -1415,6 +1447,11 @@ def test_both_wrong_model_guesses_yield_to_a_named_clarification_exchange(tmp_pa
     result = store.get(job_id)['plan']
     assert actor_rows(result,'“You what?”')==['Mira']
     assert actor_rows(result,'“We only opened yesterday.”')==['Jon']
+    if join=='\n':
+        from audiobook.core import digest
+        proof = result['policy']['full_cast']['analysis']['decisions']
+        first = next(iter(proof.values()))['attribution_review']['witness']['parts'][0]
+        assert first['visible_sha256']==digest('“We do not\nhave the seal,”'.encode())
     decisions = result['policy']['full_cast']['analysis']['decisions'].values()
     assert all(row['attribution_review']['verdict']=='recovered' for row in decisions)
     assert sum(q.get('basis')=='cast_exchange' for q in result['full_cast']['quotation_fragments'])==2

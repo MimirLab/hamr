@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=592
+RULE_NUMBER=593
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205, 330 and 591 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,591),*range(592,RULE_NUMBER+1))

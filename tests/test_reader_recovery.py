@@ -150,3 +150,39 @@ def test_retrospective_speech_needs_an_immediate_verified_stop():
     for other in ('Mara had been talking yesterday. Now she paused.', 'Mara paused.',
                   'Mara finished speaking to Alice.', 'Mara had been talking in a whisper. Paul paused.'):
         assert cast(text,reader='paul',after=other)[1]==['paul']
+
+
+def test_wrap_in_one_prompt_does_not_disable_recovery_in_another(tmp_path):
+    from audiobook.intake import inspect_source
+
+    source = tmp_path/'voyage.txt'
+    source.write_text('\n\n'.join(['“I see,” said Alice.', '“Here,” said Mara.',
+        'The lamp was\nflickering.', '“How much longer?”', 'Mara finished speaking.',
+        'The distant lighthouse shone brightly. '*3, 'The waves broke upon the rocks. '*4,
+        '“The tide will turn at noon.”', 'Alice finished speaking.']),encoding='utf-8')
+    doc = inspect_source(source)
+    analysis = Analysis(doc,{},shared_speech=True,identity_revision=for_rules(planner.RULES))
+    passages = cast_analysis.Passages(analysis)
+    first,second = cast_analysis.targets(analysis)
+    runs,choices = [],{}
+    for target in (first,second):
+        *_,evidence = passages.evidence([target],60,2048)
+        request = key(evidence)
+        runs.append(dict(targets=[target['id']],source=evidence,request_sha256=request))
+        choices[target['id']] = dict(parts=target['proof'],speaker=None,request_sha256=request,
+            attribution_review=dict(verdict='unclear',proposed_speaker=None,reviewed_speaker=None))
+    assert doc.blocks[2].id in {p['block'] for p in runs[0]['source']}
+    assert not {p['block'] for p in runs[0]['source']} & {p['block'] for p in runs[1]['source']}
+    receipt = dict(revision=cast_analysis.REVISION,identity={},profile={},source_sha256=doc.source_sha256,
+                   runs=runs,decisions=choices,oversized=[])
+
+    def readers(rule):
+        policy = dict(full_cast=dict(analysis={**receipt,'sha256':key(receipt)},source_sha256=doc.source_sha256))
+        result = planner.plan(doc,policy,rule_revision=rule)
+        return [u['cast']['label'] for u in result['utterances'] if u['text'].startswith('“')][-2:]
+
+    assert readers('faithful-592')==['Narrator','Narrator']
+    assert readers(planner.RULES)==['Mara','Alice']
+    # A corrupt window is still a veto, even when both model answers abstained.
+    runs[0]['source'][0]['visible_sha256'] = digest(b'wrong')
+    assert readers(planner.RULES)==['Narrator','Narrator']

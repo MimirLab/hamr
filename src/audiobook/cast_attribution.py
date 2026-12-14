@@ -230,8 +230,8 @@ def reporting_witnesses(passages,target):
     for (left,right),speakers in sorted(owners.items()):
         if len(speakers)==1:
             wording = text[left:right]
-            yield next(iter(speakers)),wording,{'block':block,'start':left-origin,'end':right-origin,
-                                               'visible_sha256':digest(wording.encode())}
+            part = {'block':block,'start':left-origin,'end':right-origin}
+            yield next(iter(speakers)),wording,passages.witness(part)
 
 
 def interrupted_laughter_witness(analysis,lead,tail):
@@ -410,9 +410,7 @@ def clarification_witness(passages,target):
         return None
     parts = [*anchor['parts'],{'block':tag['block'],'start':b-offset,'end':block_end-offset},
              *ask['parts'],*answer['parts']]
-    proof = [{**part,'visible_sha256':digest(text[
-        passages.starts[part['block']]+part['start']:passages.starts[part['block']]+part['end']].encode())}
-        for part in parts]
+    proof = [passages.witness(part) for part in parts]
     return (listeners[0] if question else anchor['speaker']),{'kind':'exchange','parts':proof}
 
 
@@ -454,10 +452,7 @@ def directed_reply(passages,target):
     if len(listeners)!=1 or listeners[0]==question['speaker']:
         return None
     parts = [*question['parts'],{'block':block,'start':b-offset,'end':stop-offset},reply]
-    return listeners[0],{'kind':'exchange','parts':[
-        {**part,'visible_sha256':digest(passages.text[
-            passages.starts[part['block']]+part['start']:passages.starts[part['block']]+part['end']].encode())}
-        for part in parts]}
+    return listeners[0],{'kind':'exchange','parts':[passages.witness(part) for part in parts]}
 
 
 def paragraph_witness(passages,target):
@@ -548,10 +543,7 @@ def paragraph_witness(passages,target):
     parts = [{'block':preceding.id,'start':0,'end':len(prose)},*lead['parts'],tag]
     if lead['id']!=target['id']:
         parts.extend(target['parts'])
-    return owner,{'kind':'exchange','paragraph_anchor':lead['id'],'parts':[
-        {**part,'visible_sha256':digest(text[passages.starts[part['block']]+part['start']:
-                                          passages.starts[part['block']]+part['end']].encode())}
-        for part in parts]}
+    return owner,{'kind':'exchange','paragraph_anchor':lead['id'],'parts':[passages.witness(part) for part in parts]}
 
 
 def identify(runtime, passages, candidates, context, *, bounds=None):

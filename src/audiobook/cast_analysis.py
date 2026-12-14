@@ -1796,6 +1796,9 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
             or receipt.get('sha256')!=key({name:value for name,value in receipt.items() if name!='sha256'})):
         raise Error('cast_analysis_receipt','The saved cast analysis does not match this source and receipt revision.')
     choices = receipt['decisions']
+    revision = analysis.discovery['identity_revision']
+    recovery = revision>=459 and choices and conflict_trial is None
+    passages = Passages(analysis) if recovery or (revision>=461 and receipt['runs']) else None
     windows = {}
     window_sources = {}
     altered_windows = set()
@@ -1814,9 +1817,14 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
             if block is None or block.issue or not 0<=part['start']<part['end']<=len(block.source):
                 altered_windows.add(run['request_sha256'])
                 break
-            if block_id not in source_cache:
-                source_cache[block_id] = visible_source(block)
-            if digest(source_cache[block_id][part['start']:part['end']].encode())!=part.get('visible_sha256'):
+            if revision>=461:
+                actual = passages.window_digest(block_id,part['start'],part['end'])
+            else:
+                # Archived plans compared windows against the unjoined source.
+                if block_id not in source_cache:
+                    source_cache[block_id] = visible_source(block)
+                actual = digest(source_cache[block_id][part['start']:part['end']].encode())
+            if actual!=part.get('visible_sha256'):
                 altered_windows.add(run['request_sha256'])
                 break
         else:
@@ -1837,8 +1845,6 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
     receipt_aliases = analysis.discovery.get('receipt_role_aliases',{})
     suggestions = {}
     challenges = []
-    recovery = (analysis.discovery['identity_revision']>=459 and choices and conflict_trial is None)
-    passages = Passages(analysis) if recovery else None
     if receipt.get('speaker_comparison',{}).get('complete'):
         from .cast_decision import review_suggestions
         from .cast_exchange import challenges as review_challenges
@@ -2379,6 +2385,21 @@ class Passages:
         first,last = fragment['parts'][0],fragment['parts'][-1]
         return self.starts[first['block']]+first['start'],self.starts[last['block']]+last['end']
 
+    def window_digest(self,block,start,end):
+        """Bind both creation and replay to the exact text presented to the model."""
+        origin = self.starts[block]
+        return digest(self.text[origin+start:origin+end].encode())
+
+    def witness(self,part):
+        """A cited source span retains original line breaks even in a reflowed prompt."""
+        block,start,end = part['block'],part['start'],part['end']
+        if self.analysis.discovery['identity_revision']>=461:
+            text = visible_source(self.analysis.blocks[block])
+            checksum = digest(text[start:end].encode())
+        else:
+            checksum = self.window_digest(block,start,end)
+        return {**part,'visible_sha256':checksum}
+
     def addressees(self, target):
         from .dialogue_context import addressed_role, named_roles
 
@@ -2495,7 +2516,7 @@ class Passages:
                   for slot,row in requested.items()}
         schema = {'type':'object','properties':limits,'required':list(requested),'additionalProperties':False}
         source = [{'block':block,'start':max(start,a)-a,'end':min(end,b)-a,
-                   'visible_sha256':digest(self.text[max(start,a):min(end,b)].encode())}
+                   'visible_sha256':self.window_digest(block,max(start,a)-a,min(end,b)-a)}
                   for a,b,block in self.blocks[max(0,bisect_right(self.edges,start)-1):bisect_right(self.edges,end)]
                   if a<b and a<end and start<b]
         return system,payload,schema,requested,roles,source
