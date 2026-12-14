@@ -818,3 +818,34 @@ def test_mixed_interruption_requires_a_closed_resumption_before_reading_the_acti
     incomplete = source.removesuffix('”')
     assert not any(q.mixed_delimiters for q in
                    quotations(incomplete,interrupted_quote_beats=True,mixed_quote_bridges=True).quotations)
+
+
+def test_competing_single_marks_boundary():
+    turns = '“Stay,” Ada said.\n\n“Now?” Ira asked.\n\n“Please,” Ada replied.'
+    for word in ("G.P.'s", "J.'s", "Inc.'s", "Ph.D.'s", "'70s", "mid-'70s"):
+        for tail in ("Done.", "The U.K.'s records.", "Ira said, 'Yes.'"):
+            text = f"{word} records.\n\n{turns}\n\n{tail}"
+            old = quotations(text, recover_orphan_apostrophes=True)
+            scan = quotations(text, recover_orphan_apostrophes=True, resolve_lexical_scope=True)
+            assert scan != old and not scan.unresolved
+            expected = ['“Stay,”','“Now?”','“Please,”'] + (["'Yes.'"] if tail.endswith("'") else [])
+            assert [text[q.start:q.end] for q in scan.quotations if q.depth == 0] == expected
+
+
+def test_abbreviations_do_not_erase_reported_nesting_or_real_stops():
+    turns = '“Stay,” Ada said.\n\n“Now?” Ira asked.\n\n“Please,” Ada replied.'
+    for text in (f"Jo read, 'It began.\n\n{turns}\n\nIt ended.'",
+                 f"She wrote, '90s music.\n\n{turns}\n\nThen quiet.'",
+                 f"Jo said, 'Listen. The R.N.'s notes.\n\n{turns}\n\nOver.'",
+                 "“Wait.\n\n“Stay,” said Ada.", "“Stay, please.", "She said. 's it true?"):
+        assert quotations(text,recover_orphan_apostrophes=True,resolve_lexical_scope=True) == quotations(
+            text,recover_orphan_apostrophes=True)
+
+
+def test_recovered_parent_keeps_inner_offsets_and_unfinished_turn():
+    text = "The U.N.'s notes.\n\n“Say ‘please,’ she told me,” said Lee.\n\n“Hold on,"
+    prior = quotations(text, recover_orphan_apostrophes=True)
+    scan = quotations(text, recover_orphan_apostrophes=True, resolve_lexical_scope=True)
+    assert [q.depth for q in scan.quotations] == [0, 1]
+    assert [(q.start, q.end) for q in scan.quotations] == [(q.start, q.end) for q in prior.quotations]
+    assert [u['start'] for u in scan.unresolved] == [text.index('“Hold')]

@@ -77,6 +77,33 @@ NARRATIVE_HANDOFF = re.compile(
 TURN_BEAT = r'(?:looked\s+up|turned\s+(?:back|around)|nodded|opened\s+(?:his|her|their)\s+mouth)\b'
 
 
+VIEWPOINT_ADDRESS = re.compile(
+    rf'(?:^|[.!?]\s+)I (?:{REPORTING_WITNESS.pattern}|spoke|talked) (?:to|at|after) '
+    r'(?:(?:him|her|them|you)|(?:his|her|their|your)(?: [a-z]+){1,3})[.:]\s*$')
+
+
+def viewpoint_lead(passages,target):
+    """An explicit first-person address after the previous turn protects a bare reply."""
+    if (target['scene'] not in passages.viewpoint_scenes or target.get('reporting_parts')
+            or target.get('continued') or target.get('mixed_delimiters') or target.get('spoken_form')):
+        return False
+    index = passages.fragment_indices[target['id']]
+    if not index:
+        return False
+    prior = passages.fragments[index-1]
+    if prior['scene']!=target['scene']:
+        return False
+    a,z = passages.range(target)
+    _,end = passages.range(prior)
+    part, = target['parts']
+    block = passages.analysis.blocks[part['block']]
+    if (part['start'] or part['end']!=len(block.source) or z-a<3
+            or not re.search(r'\b(?:I|we|my|our)\b', passages.text[a:z],re.I)):
+        return False
+    gap = passages.text[end:a].rstrip()
+    return '\n' not in gap and bool(VIEWPOINT_ADDRESS.search(gap))
+
+
 def contrasted_viewpoint(analysis,target,previous):
     """A printed third-person speech tag excludes the established first-person narrator."""
     from .dialogue_analysis import visible_source

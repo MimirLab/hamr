@@ -185,7 +185,7 @@ def test_near_requires_the_selected_reader_to_be_present_in_this_exchange():
 
 
 def test_full_score_only_supplement_needs_the_single_anchored_reader(monkeypatch):
-    import decision_mix
+    from audiobook import dialogue_conflicts as decision_mix
 
     # Isolate the supplement. Neither base arm receives a high no-support score.
     monkeypatch.setattr(decision_mix.Conflict, "suggest", lambda *args, **kwargs: None)
@@ -210,7 +210,7 @@ def test_switch_avoidance_for_one_sided_long_range_votes(monkeypatch):
 
     def check(l, r):
         monkeypatch.setattr(decision_mix, "evidence", lambda *args: [(10, q, None, {}, "x", l, r, None)])
-        return alternatives("", {}, {}, {}, {}, {}, "27B")
+        return alternatives("", {}, {"stale": False}, {"source_sha256": sha("")}, {}, {}, "27B")
 
     assert check((5, "x"), None)["near"] == {"q": "x"}
     assert not check((5, "x"), None)["local"]

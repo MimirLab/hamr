@@ -1,4 +1,11 @@
-# hamr 0.4.9.dev194 — Notes and saved recordings
+# hamr 0.4.9.dev195 — Following the conversation
+
+- **Dialogue boundaries.** A pair of possessive apostrophes can enclose pages of dialogue. Hamr checks the reports inside the apparent quotation before treating those apostrophes as punctuation. It also checks for a change of speaker after a letter or an interrupted line.
+- **Speaker identity.** Repeated introductions and nearby mentions can connect a scene’s title to its named holder. Competing names and saved role choices prevent the link.
+- **Enhanced Full Cast.** Hamr reuses the speaker proposal and review already available. It checks the reporting subject, protects first-person and collective replies, and can fill a disputed turn when the speakers around it provide strong support. This adds no extra model pass.
+- **Saved books.** New plans use reading revision 590. Existing plans retain their recorded revision. To try the new rules on an existing job, use `hamr repair JOB --upgrade-rules` and review the changed passages before resuming.
+
+## Previous update — Notes and saved recordings
 
 - **EPUB listening** keeps identified bibliographic entries and inline citation details in the companion while reading explanatory notes. For a saved book, run `hamr repair JOB --references companion` and then `hamr resume JOB`.
 - **Narration** reads diary timestamps and supported year ranges naturally in prose. New plans use reading revision 587. Use `hamr repair JOB --upgrade-rules` to adopt the new readings on a saved job.

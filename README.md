@@ -69,7 +69,7 @@ Both recordings use **one narrator**, Nigel Thornberry. Listen for the whisper p
 
 **How should Nessa say “Of course”?** Maybe she’s enjoying a trick she pulled off. Maybe the key surprised her just as much as it surprised Otis. A whole book can tell you things about her that these four lines leave open.
 
-1. **Read the whole book.** Hamr follows dialogue tags, actions, forms of address and later introductions. With enhanced analysis, local models revisit uncertain speakers and search across chapters for the details that give each person a history.
+1. **Read the whole book.** Hamr follows dialogue tags, actions, forms of address and later introductions. It can connect “the captain” to a name repeated in the story and distinguish a signed letter from the person reading it aloud. With enhanced analysis, local models revisit uncertain speakers and search across chapters for the details that give each person a history.
 2. **Write a biography.** A childhood home, a stated accent, a reputation and a habit of joking when scared can each shape a voice. Hamr keeps the supporting passages and distinguishes an enduring trait from a voice gone hoarse for one night.
 3. **Cast the part.** A creative pass turns that evidence into a character concept, an imaginative portrait and directions for the voice and phrasing. Imagine a locksmith who treats every boast as an invitation to share the joke. That gives the actor something to play. The invention stays out of the record of who said what.
 4. **Give the actor a voice.** Breeze records a short reference and Hamr checks the spoken words. Automatic casting designs original voices. The 45 familiar voices are yours to select explicitly.
@@ -132,6 +132,8 @@ After speech setup, add the local text and retrieval models for biographies and 
 hamr setup --cast-analysis
 hamr open "My book.epub" --full-cast --cast-analysis enhanced --voice cast:nigel-thornberry
 ```
+
+When two local judgments disagree about a line, Hamr checks the reporting clause and who speaks on either side. For example, in “Wait,” interrupted Maya, “we need the key,” Maya can keep both halves while the narrator reads the interruption. A listener’s explicit speaker assignment takes priority.
 
 Here Nigel narrates the prose. `enhanced` requires the configured analysis models. To try speaker identification without loading them, run `hamr plan "My book.epub" --full-cast --cast-analysis code --json`.
 

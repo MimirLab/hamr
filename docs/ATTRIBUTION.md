@@ -59,6 +59,16 @@ Keep private books, annotation corpora, research programs, recordings and model 
 
 Reading 585 keeps a repeated, corroborated action with its previously reported title in the same scene. A conflicting observation disqualifies that form for the scene. A competing alias, a fixed role or a manual assignment retains its protection. Saved readings through 584 keep the original interpretation.
 
+## Recovering a turn in ordinary Full Cast
+
+Revision 590 keeps the original source offsets when two apparent quotation marks belong to different possessives. Repeated speech tags on separate paragraphs can support that reading. A genuine enclosing quotation still protects its nested dialogue. When a single apparent quotation opens into several turns, proposal and verification group those turns separately and reserve the parent's place so a discovery does not renumber every later batch.
+
+After review, a unique reporting subject can recover an unresolved line. Overriding a tentative reader also requires an exact identity mention in the attached report. A gesture can corroborate an existing proposal. A first-person address before a bare reply or a collective report can disqualify a tentative solo voice. Explicit listener assignments retain priority. Only after verification can repeated title and surname evidence link a local role to a named person. This leaves the original decision menus intact.
+
+For the managed 9B and 27B Vulkan profiles, a remaining disagreement between two possible speakers can use the nearby dialogue already in memory. The resolver checks the same candidate with and without role-frequency features. Both scores must reach 0.90. These thresholds screen candidates. The scores do not estimate the probability of a correct reading. The 9B route requires a firm paragraph witness. The 27B route can also use corroborating nearby or surrounding turns under stricter continuity checks. A newly recovered line never supplies the evidence for another disputed line in the same pass. The two fixed coefficient tables ship with the package and share one checksum with the offline comparison. There is no additional model to install.
+
+Look for the exact supporting parts in the quotation’s `attribution_witness`, or the title evidence in `identity_links`. The original proposal and review stay in the saved analysis. An unresolved line can still use narration. Recheck the final reading after manual edits and role merges.
+
 ## Optional speaker review
 
 For a fresh enhanced preparation, include `"speaker_comparison": {"selective": true}` in the Full Cast configuration. The existing worker considers eligible assigned lines individually. A disagreement can trigger one more reading with neighboring turns. This costs extra inference. Both readings must agree on the alternative before it can appear. They share a model and are fallible.

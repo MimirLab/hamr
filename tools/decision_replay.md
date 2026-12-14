@@ -1,6 +1,6 @@
 # Offline speaker attribution comparison
 
-This experiment compares the ordinary Full Cast plan with alternative ways to fill a narrow kind of unresolved turn. It runs on the existing CPU planner after the managed pass. It loads no models and never writes a job, merges roles, assigns voices or renders audio.
+This experiment compares ways to fill a narrow kind of unresolved turn from the same evidence before automatic conflict resolution. It runs on the existing CPU planner after the managed pass. It loads no models and never writes a job, merges roles, assigns voices or renders audio.
 
 ## Run
 
@@ -13,7 +13,7 @@ PYTHONPATH=src:tools python -m pytest tools/test_decision_exchange.py tools/test
 
 Output contains the baseline and trial plan hashes, changed fragment and role IDs, and elapsed seconds. When several rules produce identical inputs, `first` identifies the timed plan. Count that time once. The tool recognizes the frozen 9B and 27B Bonsai Vulkan profile names. Hardware selection and model scheduling remain the responsibility of the managed runtime.
 
-The experiment computes an unmodified source-only plan and an ordinary enhanced plan. It projects delivered readers back onto the source, using the decision menu before role merges. A target must be a single, intact, unassigned quotation with an actual two-reader disagreement. Protected fallback, listener, hard witness, prior assignment, missing proof or a punctuation-only suffix disqualifies it. Proposed readers must already exist in the roster. The planner checks the receipt and target again. The comparison fails on changes to role records, identity links, the spoken text of any block, the emitted non-whitespace character sequence, or other alphanumeric reader assignments.
+The experiment computes a source-only plan and an enhanced baseline with a deliberately empty trial. This isolates the comparison from automatic turn recovery in revision 590. To see the current product result, plan normally without a trial argument. It projects delivered readers back onto the source, using the decision menu before role merges. A target must be a single, intact, unassigned quotation with an actual two-reader disagreement. Protected fallback, listener, hard witness, prior assignment, missing proof or a punctuation-only suffix disqualifies it. Proposed readers must already exist in the roster. The planner checks the receipt and target again. The comparison fails on changes to role records, identity links, the spoken text of any block, the emitted non-whitespace character sequence, or other alphanumeric reader assignments.
 
 ## Reading the comparisons
 

@@ -9,54 +9,12 @@ guarantee. Proposals still require complete plan and spoken-text checks.
 
 import hashlib
 import json
-import re
-from dataclasses import dataclass
+from audiobook.dialogue_conflicts import Conflict, distance_vote, strands_tail
 
 
 def digest(value):
     raw = json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(raw.encode()).hexdigest()
-
-
-def tokens(label):
-    return {s.casefold() for s in re.findall(r"[^\W\d_]+(?:[’'][^\W\d_]+)*", label)}
-
-
-def strands_tail(block, end):
-    suffix = block[end:].strip()
-    return bool(suffix) and not any(c.isalnum() for c in suffix)
-
-
-def distance_vote(paragraphs):
-    """Input offsets are relative paragraphs inside one scene, firm code witnesses only."""
-    def fixed(offset):
-        return set(paragraphs.get(offset, ()))
-
-    possible = (fixed(-2) | fixed(2)) - (fixed(-1) | fixed(1))
-    return next(iter(possible)) if len(possible) == 1 else None
-
-
-@dataclass(frozen=True)
-class Conflict:
-    target: str
-    pair: tuple[str, str]
-    witness: str
-    anchor: str
-
-    def suggest(self, labels, scores, *, blocked, current, disjoint_names=False):
-        """Fail closed. Do not relabel existing speech or merge overlapping names."""
-        if blocked or current or self.anchor not in self.pair or len(set(self.pair)) != 2:
-            return None
-        if not self.target or not self.witness or self.target == self.witness:
-            return None
-        if any(not k or k == "narrator" or not labels.get(k) for k in self.pair):
-            return None
-        if disjoint_names and tokens(labels[self.pair[0]]) & tokens(labels[self.pair[1]]):
-            return None
-        score = scores.get(self.anchor)
-        if type(score) not in (float, int) or not .90 <= score <= 1:
-            return None
-        return self.anchor
 
 
 def probe(case, arm):

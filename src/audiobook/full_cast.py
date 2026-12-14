@@ -431,6 +431,10 @@ class Analysis:
                 raise Error('series_embodiment_role', 'Choose an original actor for the exact linked role in this edition.')
 
     def apply_role_merges(self):
+        if self.discovery['identity_revision']>=459:
+            from .dialogue_declared_names import apply_titles
+
+            apply_titles(self)
         if 'role_merges' not in self.config:
             return
         from .cast_role_merge import apply, resolve

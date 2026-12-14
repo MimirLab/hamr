@@ -215,14 +215,75 @@ def aliases(scenes, reports, bindings):
     return links
 
 
+def titled_readers(roles, fragments, scenes, text, reserved):
+    """Resolve a local title only with a unique book-wide and repeated scene witness."""
+    spoken, quoted, names = defaultdict(list), defaultdict(list), defaultdict(set)
+    for q in fragments:
+        if q.get('speaker'):
+            spoken[q['speaker']].append(q)
+        for part in q['parts']:
+            quoted[part['block']].append((part['start'],part['end']))
+    for u,role in roles.items():
+        for form in (role['label'], *role.get('aliases',())):
+            names[form].add(u)
+    candidates = defaultdict(list)
+    for u,role in roles.items():
+        scene = role.get('scope_scene')
+        title = re.fullmatch(r'the ([a-z]{3,})',role['label'])
+        if (not title or scene is None or u in reserved or not spoken[u] or role.get('voice')
+                or role.get('brief') or role.get('scope_scenes')
+                or set(role.get('aliases',()))-{role['label']}
+                or any(q['scene']!=scene or q.get('basis')=='manual' for q in spoken[u])):
+            continue
+        candidates[title[1]].append((u,scene))
+
+    def observations(pattern, include_quoted=False):
+        for block,raw in text.items():
+            for m in pattern.finditer(raw):
+                if include_quoted or not any(a<m.end() and m.start()<z for a,z in quoted[block]):
+                    yield block,m
+
+    def witness(block,m):
+        return dict(block=block,start=m.start(),end=m.end(),visible_sha256=digest(m[0].encode()))
+
+    for title,local in candidates.items():
+        rival = re.compile(rf'\b(?:(?:another|other|second|new|different|former|next) {title}|{title}s)\b',re.I)
+        if any(rival.search(raw) for raw in text.values()):
+            continue
+        pair = re.compile(rf'\b{title.capitalize()}[ \t]+((?:[A-Z][a-z]+[ \t]+){{0,2}}([A-Z][a-z]+))\b')
+        forms = list(observations(pair,True))
+        surnames = {m[2] for _,m in forms}
+        if len(surnames)!=1 or len({m[1] for _,m in forms if ' ' in m[1]})>1:
+            continue
+        name, = surnames
+        if len(names[name])!=1:
+            continue
+        dst, = names[name]
+        role = roles[dst]
+        if (dst=='narrator' or dst in reserved or role.get('scope_scene') is not None
+                or role.get('scope_scenes') or role['label'].split()[-1]!=name):
+            continue
+        printed = {k:witness(k,m) for k,m in forms
+                   if not any(a<m.end() and m.start()<z for a,z in quoted[k])}
+        if len(printed)<2:
+            continue
+        near = defaultdict(dict)
+        for k,m in observations(re.compile(rf'\b{name}\b')):
+            if k not in printed:
+                near[scenes.get(k)][k] = witness(k,m)
+        for src,scene in local:
+            if len(near[scene])>=2:
+                evidence = [*list(printed.values())[:2],*list(near[scene].values())[:2]]
+                yield src,dst,dict(kind='alias',basis='reported_title',role=dst,from_role=src,
+                                   forms=[role['label'],roles[src]['label']],evidence=evidence)
+
+
 def apply(analysis, saved_merge_roles=()):
     """Converge identities after source and saved-model attribution resolution.
 
     A roster change must not change which model decisions are eligible, remove
     disagreement flags, or feed a newly merged roster back into the guesser.
     """
-    from .cast_role_merge import apply as apply_merges
-
     graph,roles = analysis.discovery,analysis.roles
     source = analysis.document.source_sha256
     redirects,links = {},{}
@@ -250,6 +311,36 @@ def apply(analysis, saved_merge_roles=()):
         links[drop] = {'kind':'alias','role':keep,'from_role':drop,
                        'forms':[roles[keep]['label'],roles[drop]['label']],
                        'evidence':candidate['evidence'],'basis':candidate['basis']}
+    merge_links(analysis,redirects,links)
+
+
+def apply_titles(analysis):
+    """Link titles only after verification, so speaker menus stay unchanged."""
+    from .dialogue_analysis import visible_source
+
+    graph = analysis.discovery
+    reserved = set(analysis.config.get('roles',{}))
+    reserved.update(analysis.series_background)
+    reserved.update(analysis.series_portrayal)
+    reserved.update(analysis.series_embodiment)
+    reserved.update(graph.get('source_role_aliases',{}).values())
+    reserved.update(row['speaker'] for row in analysis.config.get('spans',()) if 'speaker' in row)
+    merges = analysis.config.get('role_merges')
+    if isinstance(merges,dict):
+        reserved.update(merges)
+        reserved.update(role for role in merges.values() if isinstance(role,str))
+    text = {k:visible_source(b) for k,b in analysis.blocks.items() if not b.issue}
+    redirects,links = {},{}
+    for old,new,link in titled_readers(analysis.roles,graph['quotation_fragments'],graph['block_scenes'],text,reserved):
+        redirects[old] = new
+        links[old] = link
+    merge_links(analysis,redirects,links)
+
+
+def merge_links(analysis,redirects,links):
+    from .cast_role_merge import apply as apply_merges
+
+    graph = analysis.discovery
     if redirects:
         apply_merges(analysis,redirects,identity_links=links)
         aliases = graph.setdefault('source_role_aliases',{})

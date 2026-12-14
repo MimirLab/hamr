@@ -13,9 +13,7 @@ from audiobook.intake import inspect_source
 from audiobook.source_projection import SpanProjection
 from decision_mix import alternatives
 
-WEIGHTS = Path(__file__).with_name("decision_weights.json")
-WEIGHTS_SHA = "b7dd8b24a74a145e3c546c83dee89ebcca033be9108674d797ed761ff21446b1"
-PROFILES = {"bonsai-9b-vulkan": "9B", "bonsai-27b-vulkan": "27B"}
+from audiobook.dialogue_conflicts import WEIGHTS, WEIGHTS_SHA, PROFILES
 
 
 def inputs(doc, receipt):
@@ -157,7 +155,8 @@ def replay(path, checkpoint, arms=None):
         return state
 
     code = baseline(planner.plan(doc, {"full_cast": True}), None)
-    before = planner.plan(doc, policy)
+    # Compare each experimental choice to the same pre-recovery reader.
+    before = planner.plan(doc, policy, conflict_trial=(receipt["sha256"], {}))
     ordinary = baseline(before, receipt)
     mid = time.monotonic()
     choices = alternatives(

@@ -163,3 +163,13 @@ def test_wheel_includes_introductions_beside_original_conditioning_assets(tmp_pa
     del files['audiobook/cast_previews/example.mp3']
     with pytest.raises(ReleaseError, match='Missing public introductions'):
         audit(wheel(tmp_path, files), '0.2.1')
+
+
+@pytest.mark.parametrize('payload',[None,b'{}'])
+def test_speaker_comparison_requires_checked_coefficients(tmp_path,payload):
+    files=contents()
+    files['audiobook/dialogue_conflicts.py']=b'# Speaker comparison.\n'
+    if payload is not None:
+        files['audiobook/decision_weights.json']=payload
+    with pytest.raises(ReleaseError,match='speaker comparison weights'):
+        audit(wheel(tmp_path,files),'0.2.1')

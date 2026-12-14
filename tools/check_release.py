@@ -110,7 +110,7 @@ def audit(path, version):
     for name, data in files.items():
         runtime = name.removeprefix(package) if name.startswith(package) else ''
         allowed_runtime = re.fullmatch(
-            r'audiobook/(?:[a-z_]+\.py|cast\.json|cast_cadence\.json|cast_analysis_assets\.json|embedding_assets\.json|dialogue_context\.json|mastering_levels\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
+            r'audiobook/(?:[a-z_]+\.py|cast\.json|cast_cadence\.json|cast_analysis_assets\.json|decision_weights\.json|embedding_assets\.json|dialogue_context\.json|mastering_levels\.json|catalog\.json|asr_(?:fluid_)?assets\.json|gguf_recipes\.json|context_rules\.json|performance_rules\.json|asr(?:-windows|-fluid)?\.lock|wash-runtime\.lock|agent_guide\.md|cast_assets/[a-z0-9-]+/(?:reference\.wav|voice\.json))'
             r'|hamr/__(?:init|main)__\.py', runtime)
         allowed_metadata = wheel and name.startswith(metadata) and name.removeprefix(metadata) in (
             'METADATA', 'WHEEL', 'RECORD', 'entry_points.txt', 'licenses/LICENSE')
@@ -130,6 +130,10 @@ def audit(path, version):
             for pattern in PRIVATE_TEXT:
                 if pattern.search(data):
                     raise ReleaseError(f'Private path or key pattern found in {name}')
+    if package+'audiobook/dialogue_conflicts.py' in files:
+        weights = files.get(package+'audiobook/decision_weights.json', b'')
+        if hashlib.sha256(weights).hexdigest() != 'b7dd8b24a74a145e3c546c83dee89ebcca033be9108674d797ed761ff21446b1':
+            raise ReleaseError('Missing or changed speaker comparison weights.')
     if package+'audiobook/studio_server.py' in files:
         required = STUDIO_ASSETS | (STUDIO_MEDIA if wheel else set())
         if not {package+name for name in required} <= files.keys():

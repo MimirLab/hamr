@@ -1,7 +1,7 @@
 """Source-preserving observations for whole-book speaker attribution."""
 
 from bisect import bisect_right
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import chain, pairwise
 import re
 
@@ -423,8 +423,11 @@ class Quotation:
 
 @dataclass
 class QuoteScan:
+    # A newly opened span occupies the original parent’s place in model batches.
+    # The recovered children are reviewed together, without shifting later turns.
     quotations: list[Quotation] = field(default_factory=list)
     unresolved: list[dict] = field(default_factory=list)
+    recovered_parents: list[tuple[int,int]] = field(default_factory=list)
 
 
 SINGLE_SPEECH_SIBLING = re.compile(
@@ -492,7 +495,150 @@ def mixed_sibling_report(cues, *, interrupted_gestures=False, balanced_siblings=
     return re.compile(rf'(?:{"|".join(siblings)})(?P<quote>["“][^"“”\r\n]+[.!?…]["”])')
 
 
-def quotations(text, *, recover_orphan_apostrophes=False, causal_elisions=False, **boundary_rules):
+# A single quote after an abbreviated word or before a decade can look like
+# speech. A balanced pair is stronger evidence than a single orphan.
+SHORT_POSSESSIVE = re.compile(r"(?:\b(?:[A-Z][a-z]?\.)+|\b[A-Z][a-z]{1,2}\.)'s\b")
+DECADE = re.compile(r"(?<!\w)'[0-9]{2}s\b")
+TAG_AFTER = re.compile(rf'[ \t]+{REPORT_TAIL}(?=[.,!?…]|$)')
+TAG_BEFORE = re.compile(rf'\b{REPORT_TAIL}[,:][ \t]*$')
+
+
+# An extra tick after a closed paragraph can pair with a plural
+# possessive much later. Only release a parent when the enclosed
+# paragraphs supply independent speech reports.
+TRAILING_TICK = re.compile(r"""[.?!…]["”](')(?=[ \t]*\n)""")
+PARAGRAPH_REPORT = re.compile(
+    rf'[ \t]+(?:(?:{REPORT_SUBJECT}|[Tt]he [a-z]+) '
+    rf'(?:{REPORT_VERB}|remarked|commented|returned|blurted)|'
+    rf'(?:{REPORT_VERB}|remarked|commented|returned) {REPORT_SUBJECT})\b')
+POSSESSIVE_TAIL = re.compile(r"s'[ \t]+[a-z]")
+SIGN_OFF = re.compile(
+    r'(?:Yours (?:faithfully|truly|sincerely)|(?:Faithfully|Sincerely)(?: yours)?),'
+    r'\s*["“][A-Z][A-Za-z. -]{1,64}[.]?["”]$', re.I)
+LETTER_REPLY = re.compile(r'[ \t]+(?:(?:my|his|her|the) [a-z]+|[A-Z][a-z]+) '
+                          rf'(?:{REPORT_VERB}|remarked|observed)\b')
+PREVIOUS_SUBJECT = re.compile(rf'\b({PERSON_TOKEN}) (?:{REPORT_VERB}|remarked|observed),[ \t]*$')
+TURN_ASIDE = re.compile(
+    r'["“](?:(?:And|But|Yet) )?([A-Z][a-z]+) (?:is|was|has|had|will|can|would)\b'
+    r'[^"“”\r\n]{0,180}(?:--|—)["”][ \t]+'
+    r'(the [a-z]+|[A-Z][a-z]+) (?:slipped|stood|rose|stepped|moved|leaned|nodded|turned)\b'
+    r'[^"“”\r\n]{0,110}(?:--|—)["“]')
+
+
+# A short echo followed by an independently reported answer can be
+# a reply across a missing close. Require evidence of both speakers.
+INTERRUPTED_QUESTION = re.compile(
+    rf'\b(?:said|asked|replied|answered) ({PERSON_TOKEN}(?: {PERSON_TOKEN})?)\.\s*$')
+REPORTED_ECHO = re.compile(
+    rf'["“]([A-Z][a-z]+)\?["”] (?:said|asked|replied|answered) '
+    rf'(the [a-z]+|{PERSON_TOKEN}(?: {PERSON_TOKEN})?)\. ["“]I\b')
+
+
+def echo_reply(text, start, position, end):
+    reply = REPORTED_ECHO.match(text, position)
+    if not reply:
+        return False
+    lead = INTERRUPTED_QUESTION.search(text, max(0, start-90), start)
+    if not lead or lead[1] == reply[2]:
+        return False
+    prior = re.split(r'[.!?\n]', text[max(start, end-320):end-1])[-1].lower().split()
+    return 'you' in prior and reply[1].lower() in prior and len(prior) >= 4
+
+
+def changes_turn(text, quote, position, end, echo=False):
+    """Distinguish a new opening from a continued paragraph with a lost closer."""
+    start = quote.start
+    if echo and end > start and text[end-1] == '?':
+        return echo_reply(text, start, position, end)
+    if end <= start or text[end-1] not in '.!?”"':
+        return False
+    if text[end-1] in '”"' and SIGN_OFF.search(text,max(start,end-140),end):
+        # A signed letter followed by a reported comment.
+        finish = quote.end-1
+        return (re.match(r'(?i:(?:my )?dear)\b',text[start+1:start+12]) is not None
+                and finish>position and '\n' not in text[position:finish]
+                and LETTER_REPLY.match(text,finish+1) is not None)
+    # A contrasting action interrupts a third-person reference to
+    # the already reported speaker. A dash or a new name alone cannot split.
+    aside = TURN_ASIDE.match(text,position)
+    if not aside:
+        return False
+    earlier = PREVIOUS_SUBJECT.search(text,max(0,start-100),start)
+    return bool(earlier and earlier[1]==aside[1] and earlier[1]!=aside[2])
+
+
+def lexical_scope(text, scan, *, reported_replies=False):
+    """Test a competing outer scope against the existing quote tree."""
+    marks = {m.end()-2 for m in SHORT_POSSESSIVE.finditer(text)}
+    marks.update(m.start() for m in DECADE.finditer(text))
+    stray = set()
+    if reported_replies:
+        ends = {q.end for q in scan.quotations if not q.depth}
+        stray = {m.start(1) for m in TRAILING_TICK.finditer(text) if m.start(1) in ends}
+        marks.update(stray)
+    if not marks:
+        return set(), set()
+    unresolved = {row['start'] for row in scan.unresolved}
+    ignore = marks & unresolved
+    parents = {}
+    tagged = {}
+    for q in scan.quotations:
+        if q.parent_start in marks and (TAG_AFTER.match(text, q.end) or
+                                       q.parent_start in stray and PARAGRAPH_REPORT.match(text,q.end)):
+            # Repeated fragments in one tagged paragraph are one witness.
+            tagged.setdefault(q.parent_start, set()).add(text.rfind('\n', 0, q.start))
+        if q.start in marks and not (q.continued_at or q.mixed_delimiters or q.missing_opening):
+            parents[q.start] = q
+    remove = set()
+    for start, q in parents.items():
+        end = q.end - 1
+        if len(tagged.get(start, ())) < 2 or text[end] != "'":
+            continue
+        if start in stray:
+            if not POSSESSIVE_TAIL.match(text,end-1):
+                continue
+        elif end in marks:
+            ignore.add(end)
+        elif not (any(u > end for u in unresolved) and TAG_BEFORE.search(text, max(start, end-100), end)):
+            continue
+        # If the second mark actually opens a reported quote, let the
+        # scanner pair it with its own closer.
+        remove.add(start)
+        ignore.add(start)
+    if not ignore:
+        return set(), set()
+    return ignore, remove
+
+
+def quotations(text, *, reported_replies=False, echo=False, **options):
+    """Resolve competing lexical scopes before testing the last continued paragraph."""
+    scan = quotation_scopes(text,reported_replies=reported_replies,**options)
+    if not reported_replies:
+        return scan
+    parts = []
+    for index,q in enumerate(scan.quotations):
+        if q.depth or not q.continued_at or q.mixed_delimiters or text[q.start] not in ('“','"'):
+            continue
+        cut = q.continued_at[-1]
+        end = cut
+        while end > q.start and text[end-1].isspace():
+            end -= 1
+        if not changes_turn(text,q,cut,end,echo):
+            continue
+        if any(child.parent_start==q.start and child.end>end for child in scan.quotations):
+            continue
+        scan.quotations[index] = replace(q,end=end,continued_at=q.continued_at[:-1],mixed_delimiters=True)
+        parts.append(Quotation(cut,q.end,0,None))
+        if not any(a <= q.start < z for a,z in scan.recovered_parents):
+            scan.recovered_parents.append((q.start,q.end))
+    if parts:
+        scan.quotations.extend(parts)
+        scan.quotations.sort(key=lambda q:(q.start,-q.end))
+    return scan
+
+
+def quotation_scopes(text, *, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
+               resolve_lexical_scope=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
@@ -509,20 +655,30 @@ def quotations(text, *, recover_orphan_apostrophes=False, causal_elisions=False,
                 lead = text[text.rfind('\n',0,start)+1:start].rstrip(' \t,')
                 if lead and lead[-1].isalnum():
                     contractions.add(start)
+    removed = set()
+    if resolve_lexical_scope and "'" in text:
+        extra, removed = lexical_scope(text, scan, reported_replies=reported_replies)
+        contractions.update(extra)
     if not contractions:
         return scan
-    # A straight apostrophe at the start of 'tis can be a printed quote.
-    # Only revisit openings that never acquired a closing mark.
     recovered = scan_quotations(text, lexical_openings=contractions, **boundary_rules)
-    closed = {quote.start for quote in scan.quotations}
+    if removed:
+        prior = {row['start'] for row in scan.unresolved}
+        if any(row['start'] not in prior for row in recovered.unresolved):
+            return scan
+    closed = {quote.start for quote in scan.quotations} - removed
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
     for quote in scan.quotations:
+        if quote.start in removed:
+            continue
         same = ranges.get((quote.start,quote.end))
         if (not same or (quote.continued_at,quote.mixed_delimiters,quote.missing_opening)!=
                 (same.continued_at,same.mixed_delimiters,same.missing_opening)):
             return scan
         if (quote.parent_start is None or quote.parent_start in closed) and same.parent_start!=quote.parent_start:
             return scan
+    recovered.recovered_parents.extend((q.start,q.end) for q in scan.quotations
+                                       if q.start in removed and not q.depth)
     return recovered
 
 
@@ -2182,6 +2338,28 @@ def possessive_voice_pair_reports(text, quotes, reports):
                    'basis':'explicit_reporting_clause','voice_source':True}
 
 
+READING_INTRO = re.compile(
+    r'(?m)^(?:(?:This|Here) (?:is|was) the (?:note|letter|message|reply|telegram) (?:(?:that|which) )?)?'
+    r'(?P<subject>I) read(?: (?:it|the (?:note|letter|message|reply|telegram)))?'
+    r'(?: aloud(?: to (?:him|her|them|you))?| to (?:him|her|them|you)(?: aloud)?)'
+    r'(?P<end>[:—]|--)[ \t]*\n\s*\Z')
+
+
+def read_reports(text, quotes, reports):
+    # A written signature is not necessarily the person reading a document aloud.
+    tagged = {row['quote'].start for row in reports}
+    for q in quotes:
+        if q.depth or q.start in tagged or not q.continued_at or not q.mixed_delimiters:
+            continue
+        if not SIGN_OFF.search(text, max(q.start, q.end-140), q.end):
+            continue
+        lead = READING_INTRO.search(text, max(0, q.start-170), q.start)
+        if lead and not any(x.start < lead.start() < x.end for x in quotes):
+            yield dict(quote=q, actor=lead['subject'], verb='read', basis='explicit_reporting_clause',
+                       mention_start=lead.start('subject'), mention_end=lead.end('subject'),
+                       reporting_start=lead.start(), reporting_end=lead.end('end'))
+
+
 def named_voice_restart_reports(text, quotes, reports):
     reported = {row['quote'].start for row in reports}
     for first,last in pairwise(quote for quote in quotes if not quote.depth):
@@ -2551,6 +2729,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     interruption_links = []
     local_families = {}
     scenes = []
+    recovered_parents = []
     turns = {}
     unresolved = []
     groups = []
@@ -2619,6 +2798,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         scan = quotations(text,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,
                           recover_orphan_apostrophes=identity_revision>=104,
+                          resolve_lexical_scope=identity_revision>=457,
+                          reported_replies=identity_revision>=458, echo=identity_revision>=459,
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
                           adverbial_mixed_reports=identity_revision>=120,
@@ -2666,6 +2847,10 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 return []
             return [{'block':block.id,'start':max(start,first)-start,'end':min(end,last)-start}
                     for block,start,end in locations if start<last and first<end]
+        for first,last in sorted(scan.recovered_parents):
+            parent = source_parts(first,last)
+            if parent:
+                recovered_parents.append((parent[0],parent[-1]))
         turn_ids = {}
         local_quotes = {}
         protected = {}
@@ -2731,6 +2916,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             native_title_wraps=native_title_wraps,
             keep_reporting_subject=keep_reporting_subject if identity_revision>=88 else None,
             isolated_vocal_tags=scene_vocal_tags if identity_revision>=445 else None)
+        if identity_revision>=459:
+            direct.extend(read_reports(text,scan.quotations,direct))
         if identity_revision>=305:
             direct.extend(named_voice_restart_reports(text,scan.quotations,direct))
             direct.sort(key=lambda row:row['quote'].start)
@@ -4706,6 +4893,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             if 'reported_turns' in span:
                 span['reported_turns'] = list(dict.fromkeys(turns[item]['turn'] for item in span['reported_turns']))
     return {'roles':roles,'spans':spans,'mentions':mentions,'unresolved':unresolved,
+            **({'recovered_parents':recovered_parents} if recovered_parents else {}),
             **({'declared_name_links':declared_names} if declared_names else {}),
             **({'source_role_aliases':{role:target for role,(target,_) in redirected.items() if target in roles}}
                if identity_revision>=273 and redirected else {}),

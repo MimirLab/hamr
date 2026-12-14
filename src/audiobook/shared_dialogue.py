@@ -11,7 +11,8 @@ NAME = rf"{WORD}(?:[^\S\n]+{WORD}){{0,2}}?"
 NAME_SEAM = r"(?:\s*,\s*(?:and\s+)?|\s+and\s+)"
 PAIR = rf"{NAME}(?:{NAME_SEAM}{NAME})+"
 SUBJECT = rf"(?P<subject>they|{PAIR})"
-VERB = r"(?P<verb>said|replied|answered|responded|asked|whispered|shouted|cried|called|murmured|chorused|exclaimed)"
+SPEAK = r"(?:said|replied|answered|responded|asked|whispered|shouted|cried|called|murmured|chorused|exclaimed)"
+VERB = rf"(?P<verb>{SPEAK})"
 SEQUENTIAL = ('in turn','one after the other','in succession','in sequence','one by one',
               'separately','individually','a moment apart','a second apart')
 CONCURRENT = ('in unison','together','at once','at the same time','simultaneously')
@@ -27,6 +28,18 @@ PAIR_ACTION = re.compile(
     rf"faced)\s+(?P<second>{NAME})\s*[.!?]", re.I)
 JOINT_SUBJECT = re.compile(rf"(?P<subject>{PAIR})\s+(?:waited|arrived|stood|sat|paused|stopped|turned)\b[^.!?]*[.!?]", re.I)
 AFTER_QUOTE = re.compile(rf'\s*[, ]?\s*{ORDER}\b', re.I)
+
+
+# A plural report can rule out solo delivery even when the source never
+# names the individual speakers needed for a shared performance.
+COLLECTIVE = r"(?:both|all)(?: (?:of (?:them|us)|[a-z]+s))?"
+COLLECTIVE_AFTER = re.compile(rf"[ \t,]*(?:{SPEAK} {COLLECTIVE}|(?:{COLLECTIVE}|they both) {SPEAK})(?=[,.!?;:]|$)",re.I)
+COLLECTIVE_BEFORE = re.compile(rf"(?:^|[.!?]\s+){COLLECTIVE} {VERB}[,:]\s*$",re.I)
+
+
+def collective_report(text, part):
+    return bool(COLLECTIVE_AFTER.match(text,part['end']) or
+                COLLECTIVE_BEFORE.search(text, max(0,part['start']-80),part['start']))
 
 
 def names(text, offset):

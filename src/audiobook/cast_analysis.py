@@ -395,6 +395,41 @@ def targets(analysis):
                         part['start']:part['end']].encode())} for part in parts]}
 
 
+def attribution_batches(analysis, pending, width):
+    """Keep unrelated prompts stable when one apparent speech opens into many.
+
+    Reserve one position for the old parent even if it turns out to be a
+    first-person reading. Split at its edges so neither side has to include
+    a long intervening dialogue in its prompt. Both passes use the same rule.
+    """
+    def position(part, edge):
+        return analysis.block_order[part['block']], part[edge]
+
+    offset = 0
+    start = 0
+    for first, last in analysis.discovery.get('recovered_parents', ()):
+        a, z = position(first, 'start'), position(last, 'end')
+        end = start
+        while end < len(pending) and position(pending[end]['parts'][0], 'start') < a:
+            end += 1
+        while start < end:
+            stop = min(end, start + width - offset % width)
+            yield pending[start:stop]
+            offset += stop - start
+            start = stop
+        while end < len(pending) and position(pending[end]['parts'][0], 'start') < z:
+            end += 1
+        for i in range(start, end, width):
+            yield pending[i:min(i+width,end)]
+        offset += 1
+        start = end
+    while start < len(pending):
+        stop = start + width - offset % width
+        yield pending[start:stop]
+        offset += stop - start
+        start = stop
+
+
 def identity_results(receipt, source_sha256):
     if not isinstance(receipt,dict) or 'identity' not in receipt:
         return None
@@ -1802,10 +1837,12 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
     receipt_aliases = analysis.discovery.get('receipt_role_aliases',{})
     suggestions = {}
     challenges = []
+    recovery = (analysis.discovery['identity_revision']>=459 and choices and conflict_trial is None)
+    passages = Passages(analysis) if recovery else None
     if receipt.get('speaker_comparison',{}).get('complete'):
         from .cast_decision import review_suggestions
         from .cast_exchange import challenges as review_challenges
-        passages = Passages(analysis)
+        passages = passages or Passages(analysis)
         suggestions = review_suggestions(passages,eligible,receipt,altered_windows)
         challenges = list(review_challenges(passages,eligible,receipt))
     for identifier,choice in choices.items():
@@ -1831,6 +1868,17 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
                 flagged.append({'fragment':identifier,'parts':target['proof'],**review})
                 if identifier in suggestions:
                     flagged[-1]['suggested_speaker'] = suggestions[identifier]
+            if (recovery and not original['speaker'] and not review.get('witness')
+                    and review['verdict']=='tentative' and speaker and len(target['parts'])==1):
+                from .shared_dialogue import collective_report
+                from .cast_attribution import viewpoint_lead
+                part, = target['parts']
+                if collective_report(visible_source(analysis.blocks[part['block']]),part):
+                    flagged[-1]['reason'] = 'collective_report'
+                    continue
+                if viewpoint_lead(passages,target):
+                    flagged[-1]['reason'] = 'first_person_address'
+                    continue
             if (reported:=review.get('family_report')) and (
                 reported!=family_report(analysis,target) or speaker is not None and speaker not in reported['roles']
             ):
@@ -2178,6 +2226,12 @@ def apply(analysis, receipt=None, *, conflict_trial=None):
             applied_sequence = {identifier for identifier,_ in pending}
             unavailable.difference_update(applied_sequence)
             recovered.update(applied_sequence)
+        source_resolved.update(recovered)
+        flagged = [row for row in flagged if row['fragment'] not in recovered]
+    if recovery and not stale and not context_changed and not altered_windows:
+        from .dialogue_conflicts import recover
+        recovered = recover(passages,receipt,eligible,verified,source_fallbacks,conflicts,window_sources)
+        verified.update(recovered)
         source_resolved.update(recovered)
         flagged = [row for row in flagged if row['fragment'] not in recovered]
     # Private comparison only. No policy or stored analysis can request a trial.
@@ -2919,8 +2973,8 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                     fault('after_cast_analysis_batch')
 
                 width = min(48,max(1,recipe.context//128))
-                for start in range(0,len(pending),width):
-                    propose(pending[start:start+width],1800)
+                for group in attribution_batches(analysis,pending,width):
+                    propose(group,1800)
 
             if source_identification:
                 proposals = receipt['proposals']
@@ -2929,9 +2983,9 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 if any(target['id'] not in receipt['decisions'] for target,_ in candidates):
                     progress('verification',len(candidates))
                     passages = Passages(analysis)
-                    for start in range(0,len(candidates),6):
-                        batch = [(target,speaker) for target,speaker in candidates[start:start+6]
-                                 if target['id'] not in receipt['decisions']]
+                    for group in attribution_batches(analysis,[row for row,_ in candidates],6):
+                        batch = [(row,proposals[row['id']]['speaker']) for row in group
+                                 if row['id'] not in receipt['decisions']]
                         if not batch:
                             continue
                         verify_attributions(acquire(),passages,batch,recipe.context,receipt)
