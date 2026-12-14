@@ -355,3 +355,37 @@ def test_local_extension_keeps_reviewed_voice_and_original_spans():
     extended = cast_displays._recipe(job,[dict(block='b')],role['voice'],{'a'},keep_voice=True)
     assert [s['block'] for s in extended['roles'][cast_displays.ROLE]['displayed_spans']] == ['a','b']
     assert role['displayed_spans'] == [dict(block='a')]
+
+
+@pytest.mark.parametrize('amount', ['8.5', '-0.25%', '14.75/20', '8.25 / 10.5', '1,290.4%'])
+def test_local_meter_cannot_split_a_value_or_take_the_next_sentence(amount):
+    lead = 'The game displayed: '
+    field = 'Health: ' + amount + '.'
+    text = lead + field + ' 5 minutes later, Vera left.'
+    expected = [(0, len(lead), len(lead + field))]
+    bounds = set(model.embedded([text]))
+    assert sorted(bounds) == expected
+    # An earlier, shorter offer used to win the overlap tie.
+    candidates = [(0, len(lead), text.index('.')+1), (0, len(lead), len(text)), *offers(text)]
+    assert model.supported([text], candidates + expected, enclosed=bounds) == expected
+    assert not model.supported([text], candidates + expected, enclosed=bounds, protected=bounds)
+
+
+@pytest.mark.parametrize('lead', ['The game never displayed', 'If the game displayed',
+                                  'The interface had not reported', 'Imagine the game displayed',
+                                  'The system might have issued', 'The game did not display',
+                                  'The game displayed no such notice'])
+def test_local_negation_survives_full_partial_and_separate_offers(lead):
+    lead += ':'
+    value = 'Mana: 8.5.'
+    line = lead + ' ' + value
+    assert not list(model.embedded([line]))
+    assert not model.supported([line], offers(line) + [(0, len(lead)+1, len(line))])
+    assert not model.supported([lead, value], [(1, 0, len(value))])
+
+
+def test_real_meter_after_negation_and_before_new_sentence():
+    lead = 'It never happened again. The interface reported: '
+    line = lead + 'Mana: 8. 5 hours passed.'
+    assert list(model.embedded([line])) == [(0, len(lead), len(lead)+8)]
+    assert not list(model.embedded(['The game displayed: Mana: 8.5 hours later.']))

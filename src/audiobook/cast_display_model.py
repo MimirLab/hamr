@@ -339,9 +339,25 @@ def lists(full, links, accepted, anchors):
 
 # Only independently bounded messages can share a paragraph with a turn.
 # Never infer ownership by subtracting a protected quote from a model offer.
-MESSAGE = re.compile(r'[^.!?]+(?:[.!?]+|$)')
-METER = re.compile(r'[^.!?;:\[\]]{1,40}:\s*[+−-]?\d[\d,./% ]*[.!]?')
+NUMBER = r'[+−-]?\d+(?:,\d{3})*(?:\.\d+)?'
+METER = re.compile(
+    rf'[^.!?;:\[\]]{{1,40}}:\s*{NUMBER}(?:\s*/\s*{NUMBER})?%?(?:[.!?]+(?=\s|$)|\s*$)'
+)
 ACCOUNT = re.compile(r'\b(?:xp|hp|mp|dex|mana|stamina|experience points?)\b',re.I)
+
+
+# A plausible extract inside a hypothetical or denied report is still prose.
+UNISSUED = re.compile(
+    r"\b(?:game|interface|system|quest log|status screen|game menu)\b[^.!?]{0,80}"
+    r"\b(?:display|report|issue|announce|show|send|flash|notification|notice|prompt|message)\b",
+    re.I,
+)
+
+
+def denied_report(text):
+    clause = re.split(r'[.!?]\s+', text.strip())[-1]
+    return ((GAME_SOURCE.search(clause) or UNISSUED.search(clause) or ORIGIN.search(clause))
+            and (NO_ORIGIN.search(clause) or re.search(r"n['’]t\b|\bimagine\b", clause, re.I)))
 
 
 def embedded(texts):
@@ -357,11 +373,12 @@ def embedded(texts):
                 yield i, part.start(1), part.end(3)
         for intro in GAME_SOURCE.finditer(raw):
             sentence = re.split(r'[.!?]',raw[:intro.start()])[-1]
-            if OTHER_SOURCE.search(sentence) or MACHINE.search(sentence) or REFERENCE.match(sentence):
+            if (denied_report(raw[:intro.end()]) or OTHER_SOURCE.search(sentence)
+                    or MACHINE.search(sentence) or REFERENCE.match(sentence)):
                 continue
             start = re.match(r'\s*:?\s*',raw[intro.end():]).end()+intro.end()
-            msg = MESSAGE.match(raw,start)
-            if msg and MECHANIC.search(msg[0]) and METER.fullmatch(msg[0].strip()):
+            msg = METER.match(raw,start)
+            if msg and MECHANIC.search(msg[0]):
                 yield i,start,len(raw[:msg.end()].rstrip())
         for part in re.finditer(r'\[[^\[\]]+\]',raw):
             if raw.strip()==part[0]:
@@ -383,6 +400,9 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     labels = {}
     last = -2
     reference = False
+    boundaries = {}
+    for i,a,b in enclosed:
+        boundaries.setdefault(i, []).append((a,b))
     for i,a,b in sorted(set(candidates)):
         raw = texts[i]
         body = unbox(raw[a:b].strip())
@@ -400,6 +420,12 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
             # The independent issuer check uses local context on each
             # side, so another speaker earlier in this block is allowed.
             accepted.add((i,a,b))
+            continue
+        # A full-paragraph or clipped model offer cannot replace an
+        # independently bounded field, even if that field was reserved.
+        if any(a < end and start < b for start,end in boundaries.get(i, ())):
+            continue
+        if denied_report(before) or denied_report(body.split(':',1)[0]):
             continue
         if (reference or not body or OTHER_SOURCE.search(body) or INTRO.search(body)
                 or MACHINE.search(body) or MACHINE.search(before)):

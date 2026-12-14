@@ -264,6 +264,8 @@ hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
 hamr repair JOB --cast-file displays.json --expect-revision REVISION
 ```
 
+Local review keeps decimal values, percentages and ratios together in reported game meters. Check where each proposed field ends and who speaks before and after it. A denied or hypothetical display can look like a real notice.
+
 Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Omit `--voice` for counts and a few examples. Each invocation runs a fresh local analysis, so review the actual export before repair. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.
 
 When reopening a saved cast, Hamr can use complete Game Interface paragraphs already assigned to verify adjacent fields in the same printed panel. Export with the saved Game Interface voice if the role was created using manual cast spans. The additional source ranges then extend those manual spans under the existing role and voice.
