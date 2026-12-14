@@ -154,3 +154,116 @@ def test_authored_ownership_of_the_description_is_preserved():
     _,analysis=graph(description,spans=[{'block':'description','start':0,'end':len(description),'speaker':'jon',
                                        'expected_source_sha256':digest(description.encode()),'reason':'Authored ownership'}])
     assert not observations(analysis)
+
+
+def test_pitch_rebinds_an_actor_and_reaches_the_speech_request_without_reassigning_words():
+    import json
+
+    from audiobook import cast_actor,cast_analysis,cast_reference
+
+    document,analysis=graph()
+    analysis.roles['jon']['voice']='listener-selected'
+    before=deepcopy(analysis.discovery)
+    biography={'sections':[],'claims':[]}
+    ledger={'revision':cast_actor.REVISION,'profiles':{}}
+    requested=[]
+
+    class Actor:
+        def decide(self,messages,schema,budget):
+            fields=schema['properties']
+            if 'culture' in fields:
+                return {'culture':'Irish','basis':'name','cue':'Mira'},{}
+            if 'pitch' not in fields:
+                return {'placement':'feminine','cue':'Mira'},{}
+            state=json.loads(messages[1]['content'])
+            requested.append((fields['pitch']['enum'],state.get('narrated_voice_example')))
+            answer={k:v['enum'][0] for k,v in fields.items()}
+            if 'mid' in fields['pitch']['enum']:
+                answer['pitch']='mid'
+            return answer,{}
+
+    def inspect(fit):
+        return cast_actor.inspect(analysis.roles['mira'],biography,ledger,source_age=True,
+            casting_inference=True,casting_setting=cast_actor.casting_setting(analysis),
+            source_voice_fit=fit,creature_frames=True,specific_edition_ages=True,
+            register_descriptions=cast_actor.register_descriptions(analysis,'mira',fit))
+
+    def complete(fit):
+        cast_actor.complete(Actor,[('mira',biography)],analysis,ledger,lambda *_:None,
+                            source_registers=True,source_voice_fit=fit)
+
+    analysis.source_voice_fit=planner.CAST_SOURCE_VOICE_FIT['faithful-590']
+    old,new=(cast_analysis.actor_source_fit(analysis,{'role_evidence_revision':rev})
+             for rev in (71,cast_evidence.ROLE_EVIDENCE_REVISION))
+    complete(old)
+    assert inspect(old)['profile']['pitch']=='mid'
+    assert inspect(new)['status']=='needs_refresh'
+    complete(new)
+    proposal=inspect(new)
+    assert proposal['profile']['pitch']=='high'
+    assert 'high pitch' in cast_reference.reference_fields(proposal,44)['instruction']
+    assert requested[-1]==(['high'],document.blocks[1].source)
+    complete(new)
+    assert len(requested)==2
+    assert set(ledger['profiles'])=={'mira'} and analysis.roles['jon']['voice']=='listener-selected'
+    assert analysis.discovery==before
+
+
+@pytest.mark.parametrize(('description','pitch'),[
+    ('The voice was high, almost melodic.','high'),
+    ('The voice sounded low and rough.','low'),
+    ('Mira had a high voice.','high'),
+    ('Mira’s voice was low.','low'),
+])
+def test_current_source_plan_carries_pitch_with_the_exact_owner(description,pitch):
+    document,_=graph(description)
+    policy={'full_cast':{'roles':{'mira':{'label':'Mira'},'jon':{'label':'Jon'}}}}
+    old,new=(planner.plan(document,policy,rule_revision=rule)['full_cast']['dossiers']
+             for rule in ('faithful-590',planner.RULES))
+    assert 'pitch' not in old['mira']['actor_proposal']['profile']
+    proposal=new['mira']['actor_proposal']
+    assert proposal['profile']['pitch']==pitch
+    assert new['jon']==old['jon']
+    assert any(row['block']=='description' for row in proposal['source_evidence'].values())
+
+
+@pytest.mark.parametrize('description',[
+    'The voice was high, shaking.',
+    'The voice was high with fear.',
+    'The voice was high. It returned to normal.',
+    'The voice was low for a moment.',
+    'The voice was not high.',
+    'The voice was higher than usual.',
+    'Mira’s voice was low with anger.',
+    'Mira had a high opinion of them.',
+])
+def test_temporary_or_unrelated_pitch_does_not_set_the_actor(description):
+    _,analysis=graph(description)
+    assert not analysis.observed_registers
+    assert not any(row['dimension']=='register' for row in analysis.named_descriptions.get('mira',()))
+
+
+def test_temporary_delivery_stays_in_the_scene_even_with_an_unqualified_following_sentence():
+    _,analysis=graph(greeting='Shaking with fear, Mira said, “Hello there.”')
+    assert observations(analysis)
+    assert not analysis.observed_registers
+
+
+def test_observed_register_respects_edition_habit_and_conflicting_observations():
+    from audiobook import cast_actor
+
+    _,analysis=graph()
+    role=analysis.roles['mira']
+    observed=analysis.observed_registers['mira']
+    def pitch(brief='',registers=None,rows=observed):
+        projection,_=cast_actor.project({**role,'brief':brief},{'sections':[],'claims':[]},
+            source_voice_fit=28,registers=registers,register_descriptions=rows)
+        return cast_actor.fixed_properties(projection).get('pitch',{}).get('value')
+
+    assert pitch()=='high'
+    assert pitch('Use a low voice for this edition.')=='low'
+    assert pitch(registers={'habit':'low'})=='low'
+    _,other=graph('The voice was low.')
+    conflicting=[*observed,*other.observed_registers['mira']]
+    assert pitch(rows=conflicting) is None
+    assert cast_actor.source_proposal(role,conflicting,[]) is None

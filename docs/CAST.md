@@ -96,6 +96,8 @@ Full-cast planning reads the whole source before selecting chapters. It preserve
 
 A new paragraph with a complete quotation and a named dialogue tag can establish where a preceding interrupted quote ends, even if that quote uses mismatched straight and curly quotation marks. Hamr keeps the printed words and source offsets.
 
+A narrator can describe the voice just after a line. If one speaker clearly owns that line, “The voice was high, almost musical” can guide the actor’s usual pitch. Hamr keeps the line and the description together in the cast report. A change such as “high with fear” stays in the scene. A stated usual register or an explicit casting direction takes precedence. Listen to ordinary dialogue as well as the reference to judge the result.
+
 Automatic casting includes a pronunciation instruction when the story establishes it or a casting brief directs it. When that evidence is absent, the voice request leaves accent open.
 
 When the prose says that a character reads a letter aloud or recites a verse, that character performs the quoted words. The surrounding prose stays with the narrator. The cast report includes the source cue and keeps the borrowed words separate from the reader’s own testimony.

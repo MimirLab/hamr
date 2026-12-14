@@ -2565,6 +2565,10 @@ def accepted_dossier_evidence(analysis, packets, ledger):
 
 def actor_source_fit(analysis, receipt):
     """Select the casting rules independently of the frozen source planner."""
+    # A new analysis can run on a frozen planner. Conversely, upgrading
+    # reading rules can reuse a saved dossier without rewriting its packets.
+    if analysis.source_voice_fit>=19 or receipt.get('role_evidence_revision',0)>=72:
+        return max(28,analysis.source_voice_fit)
     if receipt.get('role_evidence_revision',0)>=27:
         return max(27,analysis.source_voice_fit)
     return analysis.source_voice_fit
@@ -2752,6 +2756,10 @@ def enhanced_policy(store,doc,policy,checkpoint=None,*,shared_speech=False,ident
                 and cast_actor.phrasing_current(prior_actors)
                 and cast_actor.creative_current(prior_actors)
                 and prior_scenes.get('revision')==cast_scene.REVISION and prior_scenes.get('complete'))
+    # A new preparation may reuse the verified speakers and packets, but
+    # must rebind actor designs that now have source pitch evidence.
+    if finished and source_voice_fit>=19 and 5<=saved['receipt'].get('role_evidence_revision',0)<72:
+        finished = False
     if finished and (config.get('narration_requests') or config.get('speech_requests')):
         projection=Analysis(doc,{**config,'analysis':saved['receipt']},shared_speech=shared_speech,
                             identity_revision=identity_revision,source_voice_fit=source_voice_fit)
