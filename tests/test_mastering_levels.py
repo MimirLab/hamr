@@ -57,6 +57,48 @@ def test_measured_calibration_does_not_claim_to_come_from_a_published_book(tmp_p
     assert 'calibration_origin' not in report
 
 
+def test_warm_measurements_do_not_request_repeated_checkpoint_writes(tmp_path):
+    job,takes,receipts,levels,cache = fixture(tmp_path,[('narrator',-20,None)]*64)
+    expected = control.plan(job,takes,receipts,levels,{},cache)
+    def unchanged_checkpoint(_changes):
+        pytest.fail('Reusing measured speech must not rewrite the aggregate cache.')
+    assert control.plan(job,takes,receipts,levels,{},cache,
+                        checkpoint=unchanged_checkpoint) == expected
+
+
+def test_repaired_measurements_survive_checkpoint_interruption_and_resume(tmp_path, monkeypatch):
+    from audiobook.core import loadjson, writejson
+
+    job,takes,receipts,levels,cache = fixture(tmp_path,[('narrator',-20,None)]*64)
+    expected = control.plan(job,takes,receipts,levels,{},cache)
+    identities = [key([control.SPEECH_METER,receipts[i]['sha256'],0,RATE,RATE]) for i in (0,33)]
+    for identity in identities:
+        cache['speech_loudness'][identity] = {'integrated_lufs':'invalid','true_peak_dbtp':-40}
+    measured = []
+    def measure(path,first,last):
+        measured.append(path.name)
+        assert (first,last)==(0,RATE)
+        return {'integrated_lufs':-20,'true_peak_dbtp':-40}
+    monkeypatch.setattr(control,'observe_region',measure)
+    checkpoint_file = tmp_path/'checkpoint.json'
+    def interrupt(changes):
+        writejson(checkpoint_file,changes)
+        raise RuntimeError('Interrupted after a durable checkpoint')
+    with pytest.raises(RuntimeError,match='durable checkpoint'):
+        control.plan(job,takes,receipts,levels,{},cache,checkpoint=interrupt)
+    saved = loadjson(checkpoint_file)
+    assert measured==['u0.pcm']
+    assert saved['speech_loudness'][identities[0]]['integrated_lufs']==-20
+    assert saved['speech_loudness'][identities[1]]['integrated_lufs']=='invalid'
+    checkpoints = []
+    def persist(changes):
+        writejson(checkpoint_file,changes)
+        checkpoints.append(loadjson(checkpoint_file))
+    resumed = control.plan(job,takes,receipts,levels,{},saved,checkpoint=persist)
+    assert resumed==expected and measured==['u0.pcm','u33.pcm']
+    assert len(checkpoints)==1 and checkpoints[0]==expected[2]
+
+
 def test_repeated_outlier_cannot_outvote_independent_ordinary_readings(tmp_path):
     job,takes,receipts,levels,cache=fixture(tmp_path,[('narrator',-20,None),('ada',-33,None),
         ('ada',-34,None),('ada',-20,None),('ada',-20,None),('ada',-20,None)])

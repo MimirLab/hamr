@@ -263,6 +263,7 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
     policy = loadjson(POLICY_FILE)
     observations = dict(cache.get('speech_loudness',{}))
     references = dict(cache.get('reference_loudness',{}))
+    checkpoint_observations = dict(observations) if checkpoint else None
     rows = []
     ordinary = defaultdict(dict)
     reporting = defaultdict(dict)
@@ -313,8 +314,12 @@ def plan(job, takes, receipts, levels, edits, cache, *, checkpoint=None, calibra
         row = {**level,'actor':actor,**reading,'first':first,'last':last,
                'band':band,'scopes':scopes,'local':local}
         rows.append(row)
-        if checkpoint and (index+1)%MEASUREMENT_CHECKPOINT_INTERVAL==0:
+        if (checkpoint and (index+1)%MEASUREMENT_CHECKPOINT_INTERVAL==0
+                and observations != checkpoint_observations):
             checkpoint({'speech_loudness':observations,'reference_loudness':references})
+            # Readings are replaced, not mutated. Keep the previous mapping so
+            # a repaired value under the same cache key also gets checkpointed.
+            checkpoint_observations = dict(observations)
     continued = _continued_levels(units,takes,receipts,rows,edits,observations)
     for index,(unit,receipt,row) in enumerate(zip(units,receipts,rows,strict=True)):
         group = continued.get(index)
