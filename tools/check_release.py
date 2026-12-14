@@ -40,6 +40,8 @@ SPEECH_REVIEW_ASSETS = {f'audiobook/speech_review.{extension}' for extension in 
 CAST_REVIEW_ASSETS = {f'audiobook/cast_review.{extension}' for extension in ('html', 'css', 'js')}
 STUDIO_ASSETS = {f'audiobook/studio/{name}' for name in (
     'index.html', 'studio.css', 'studio.js', 'icons.svg', 'sample.js', 'paper.svg', 'portraits.png', 'bookplates.png',
+    'motion.css', 'publication.js', 'shore.js', 'spirits.js', 'story-motion.js',
+    'starlit-fantasy.png', 'starlit-mystery.png', 'starlit-observatory.png', 'starlit-village.png',
     'source-serif-4-LICENSE.txt', 'source-sans-3-LICENSE.txt', 'source-serif-4-latin-wght-normal.woff2',
     'source-serif-4-latin-wght-italic.woff2', 'source-sans-3-latin-wght-normal.woff2')}
 STUDIO_MEDIA = {f'audiobook/studio/{name}' for name in (

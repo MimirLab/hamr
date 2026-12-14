@@ -173,3 +173,25 @@ def test_speaker_comparison_requires_checked_coefficients(tmp_path,payload):
         files['audiobook/decision_weights.json']=payload
     with pytest.raises(ReleaseError,match='speaker comparison weights'):
         audit(wheel(tmp_path,files),'0.2.1')
+
+
+def test_studio_assets_are_explicit_and_required(tmp_path):
+    from tools.check_release import STUDIO_ASSETS, STUDIO_MEDIA
+
+    root = Path(__file__).resolve().parents[1] / 'src' / 'audiobook' / 'studio'
+    files = contents()
+    files['audiobook/studio_server.py'] = b''
+    files.update({name: b'fixture' for name in STUDIO_ASSETS | STUDIO_MEDIA})
+    # Build the fixture from the shipped UI's entry points as well as the
+    # audit manifest. A new module must be both permitted and required.
+    for name in ('motion.css', 'story-motion.js', 'shore.js', 'publication.js', 'spirits.js',
+                 'starlit-village.png', 'starlit-observatory.png', 'starlit-fantasy.png', 'starlit-mystery.png'):
+        assert (root / name).is_file()
+        files['audiobook/studio/' + name] = b'fixture'
+    assert audit(wheel(tmp_path, files), '0.2.1')['characters'] == 1
+    files['audiobook/studio/unlisted.js'] = b'fixture'
+    with pytest.raises(ReleaseError, match='Unexpected release file'):
+        audit(wheel(tmp_path, files), '0.2.1')
+    del files['audiobook/studio/unlisted.js'], files['audiobook/studio/motion.css']
+    with pytest.raises(ReleaseError, match='Missing Studio assets'):
+        audit(wheel(tmp_path, files), '0.2.1')
