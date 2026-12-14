@@ -276,11 +276,13 @@ class Analysis:
         if config.get('source_sha256', document.source_sha256) != document.source_sha256:
             raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
         from .dialogue_identity import REVISION as identity_current
-        from .text_source import project_chapters, project_illustrations
+        from .text_source import project_apparatus, project_chapters, project_illustrations
 
         revision = identity_revision if identity_revision is not None else identity_current
         if revision>=462:
             document = project_chapters(document)
+        if revision>=463:
+            document = project_apparatus(document)
         if revision>=68:
             document = project_illustrations(document)
         self.document = document

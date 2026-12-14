@@ -793,3 +793,51 @@ def test_unknown_future_rules_refuse_repair_without_changing_saved_payload(job):
     assert s.db.execute('select payload from jobs where id=?',(j['id'],)).fetchone()[0]==before
     assert Path(j['snapshot']).read_bytes()==original
     assert all(valid_clip(s,clip_key(u,j)) for u in j['plan']['utterances'])
+
+
+def test_upgrading_saved_reader_keeps_reviewed_speaker_and_unchanged_clip_keys(tmp_path):
+    from audiobook.jobs import document,finalize_intake
+
+    store = Store(tmp_path/'state')
+    path = tmp_path/'harbor.txt'
+    path.write_text('Project Gutenberg’s The Coast, by Jane Doe\n\n'
+                    '*** START OF THIS PROJECT GUTENBERG EBOOK THE COAST ***\n\n'
+                    '“Stay,” said Iris.\n\n“Come back,” said Maya.\n\n“Of course.”\n\n'
+                    'It is due at Oxford at 11:30.\n\nThe last lantern was still glowing.\n\n'
+                    'End of Project Gutenberg’s The Coast, by Jane Doe\n\n'
+                    '*** END OF THIS PROJECT GUTENBERG EBOOK THE COAST ***\n',encoding='utf-8')
+    jid = create(store,path,policy={'full_cast':{}},output=tmp_path)['job']
+    saved = store.get(jid)
+    doc = document(saved)
+    block = next(b for b in doc.blocks if 'Of course' in b.source)
+    role = next(r['id'] for r in saved['plan']['full_cast']['roles'] if r['label']=='Maya')
+    span = dict(block=block.id,start=0,end=len(block.source),speaker=role,reviewed=True,
+                reason='Reviewed dialogue.',expected_source_sha256=digest(block.source.encode()))
+    config = {'source_sha256':doc.source_sha256,'roles':{role:{'label':'Maya'}},'spans':[span]}
+    saved['backend'] = {'test':'request identities only'}
+    saved['voice'] = {'name':'control','reference_sha256':'0'*64,'transcript':'Control.'}
+    finalize_intake(store,saved,doc,{'full_cast':config},None,None,rule_revision='faithful-594')
+
+    def keys():
+        job = store.get(jid)
+        units = job['plan']['utterances']
+        assert job['document']==doc.json()
+        assert any(u['cast']['label']=='Maya' and u['text']==block.source for u in units)
+        return {u['text']:clip_key(u,job) for u in units}
+
+    original = keys()
+    repair(store,jid,reimport=True)
+    assert keys()==original
+    repair(store,jid,upgrade_rules=True)
+    changed = keys()
+    assert 'It is due at Oxford at eleven thirty.' in changed
+    assert all('End of Project Gutenberg' not in text for text in changed)
+    assert {text for text in original if text not in changed}=={
+        'It is due at Oxford at one one colon three zero.', 'End of Project Gutenberg’s The Coast, by Jane Doe'}
+    assert all(original[text]==changed[text] for text in original.keys() & changed.keys())
+    take = next(u for u in store.get(jid)['plan']['utterances'] if u['text']==block.source)
+    repair(store,jid,retake=take['id'])
+    retaken = keys()
+    assert [text for text in changed if changed[text]!=retaken[text]]==[block.source]
+    repair(store,jid,reimport=True)
+    assert keys()==retaken

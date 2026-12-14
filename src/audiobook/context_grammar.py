@@ -278,6 +278,28 @@ def opening_clock(env, governor):
     return not prefix.strip(' \t"“\'‘') or AFTER_SENTENCE.search(prefix) is not None
 
 
+SCHEDULE = re.compile(
+    r'\b(?i:arriv(?:e[ds]?|ing)|depart(?:ed|s|ing)?|leav(?:es?|ing)|left|return(?:ed|s|ing)?|'
+    r'reach(?:ed|es|ing)?|due|meet(?:s|ing)?|met|expect(?:ed|s|ing)?)'
+    r'(?:\s+you,?\s+then,?)?(?:\s+(?:at|in|from|for|to))?(?:\s+[A-Z][\w’\x27-]*){0,4}$')
+TIME_UNITS = re.compile(r'\s+(seconds|minutes|hours|days|weeks|months|years)\b',re.I)
+
+
+def narrative_time(env, governor):
+    if (not env.resolver.narrative_times or env.header is not None
+            or env.setting('narration_style')=='technical' or env.literal_mention()):
+        return False
+    lead = env.before.rstrip()[:-len(governor)].rstrip()
+    phrase = re.split(r'[.!?;:"“”]',lead)[-1]
+    if IDENTIFIER_RANGE.search(phrase) or env.nearby('identifier') or env.nearby('duration'):
+        return False
+    if re.match(r'\s+(?:that|this|next)\s+(?:morning|afternoon|evening|night)\b',env.after,re.I):
+        return True
+    if governor.casefold().endswith('exactly') and re.match(r'\s+[a-z]+ing\b',env.after):
+        return True
+    return bool(SCHEDULE.search(phrase))
+
+
 def candidates(kind, raw, env):
     if kind=='year_range':
         start,end=re.split(r'[-–—]',raw)
@@ -294,6 +316,15 @@ def candidates(kind, raw, env):
         return context_forms.expand('formula',raw,env)
     if kind in context_lexical.PATTERNS:
         return context_lexical.candidates(kind, raw, env)
+    if (kind=='formula' and env.resolver.narrative_times and env.header is None
+            and env.setting('narration_style')!='technical' and (unit:=TIME_UNITS.match(env.after))
+            and (span:=re.fullmatch(r'(0|[1-9]\d{0,2})-([1-9]\d{0,2})',raw))
+            and int(span[1])<int(span[2]) and not re.search(r'[=+*/−-]\s*$',env.before)
+            and not IDENTIFIER_RANGE.search(env.before) and not env.literal_mention()
+            and not any(env.nearby(group) for group in ('identifier','math','ratio','reference'))):
+        fields = {'start':span[1],'end':span[2],'shared_unit':unit[1]}
+        return [Candidate('measurement_range',fields,
+                          number_spoken(span[1])+' to '+number_spoken(span[2]),('syntax',))]
     if kind in COMPOSITES:
         return context_forms.expand(kind, raw, env)
     if kind=='clock_seconds':
@@ -395,7 +426,7 @@ def candidates(kind, raw, env):
                 or (governor:=env.cue('clock_at')) and (env.cue('clock_daypart',side='right')
                     or env.resolver.explicit_clock_words and CLOCK_DAYPART.match(env.after)
                     or env.cue('clock_transport',side='right') or env.nearby('clock_transport',side='left')
-                    or opening_clock(env,governor)))
+                    or opening_clock(env,governor) or narrative_time(env,governor)))
             if not (suffix or clock_cue or contextual or designator):return [fallback]
             fields={'hour':first,'minute':second,'zone':suffix if suffix in ('UTC','GMT') else None}
             if suffix in ('AM','PM'):

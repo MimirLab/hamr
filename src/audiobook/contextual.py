@@ -304,6 +304,7 @@ class Resolver:
         self.doc=doc
         self.policy=policy
         continuity = int(rule_revision.removeprefix('faithful-')) if rule_revision in CONTINUITY_RULES else 0
+        self.narrative_times=continuity>=595
         self.diary_clocks=continuity>=587
         self.opening_clocks=continuity>=37
         self.explicit_clock_words=continuity>=142
@@ -336,6 +337,12 @@ class Resolver:
             self.implementation = saved
         if rule_revision=='faithful-48' and saved=='f3f7c083534b2e8ca6b0e24d56f79860df32ba191da192908cbe37feb1454221':
             # The earlier build used the same source reader before QA moved shared name handling.
+            self.implementation = saved
+        # Moving a soft-wrap matcher into source_passages changed the file
+        # fingerprint without changing contextual readings in these versions.
+        if rule_revision in ('faithful-592','faithful-593','faithful-594') and saved in (
+                'e783cda6bc0620dea6180095e583384d842a55ee9fbbb36dd978c82dfe7d6634',
+                '39c1a11e050bea3b9e0036390d43af6d297712a1b56ef76bc305782d3861056f'):
             self.implementation = saved
         if saved!=self.implementation:
             raise Error('context_rules_changed','The saved plan uses a different contextual reader.',

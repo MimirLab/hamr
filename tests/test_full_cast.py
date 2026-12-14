@@ -9906,7 +9906,14 @@ def test_scene_opening_full_name_and_short_self_introduction_match_the_named_rep
     assert [word for take in old['utterances'] for word in words(take['text'])]==[
         word for take in new['utterances'] for word in words(take['text'])]
     if not identified:
-        assert old['full_cast']['quotation_fragments']==new['full_cast']['quotation_fragments']
+        before = old['full_cast']['quotation_fragments']
+        after = new['full_cast']['quotation_fragments']
+        archived = plan(doc,{'full_cast':True},rule_revision='faithful-594')
+        assert archived['full_cast']['quotation_fragments']==before
+        # The clerk's question once counted twice for the stranger's
+        # greeting. A failed identity link should leave that reply open.
+        assert after[:1]+after[2:]==before[:1]+before[2:]
+        assert after[1]['parts']==before[1]['parts'] and after[1]['speaker'] is None
         assert old['full_cast'].get('identity_links')==new['full_cast'].get('identity_links')
         return
     cast=new['full_cast']

@@ -157,6 +157,10 @@ Run `hamr plan DOCUMENT --json` before speech setup to inspect the source decisi
 
 In a decision’s `normalization.edits`, the input and output ranges use half-open Unicode code-point offsets. Read input offsets against `source` when `input_basis` is `block_source`. When earlier processing changed the text, use the included `normalization.input`. Output offsets point into `spoken`. These mappings cover the new typed readings. Other transformations have their own provenance, such as note links, PDF locations and abbreviation evidence.
 
+Reading 595 recognizes more travel times in prose, including “Leave Oxford by the 11:15,” and reads “2-3 hours” as “two to three hours” in a duration. Technical settings and evidence of arithmetic, scores or references keep their own readings.
+
+A matching Project Gutenberg sign-off can span lines in plain text. On native PDF pages Hamr also checks the title, byline, paired markers and license before keeping a publisher wrapper in the companion. A scanned running head with a damaged page number needs matching margin positions, an alternating page sequence and a separate heading on that page. Check the first and last spoken passages when reviewing an import.
+
 For an existing job, use `hamr repair JOB --upgrade-rules` to opt into the new spoken rules. Add `--reimport` to pick up importer fixes from the original snapshot. Examine the new review state with `hamr show JOB --content` before resuming.
 
 <a name="audition-dialogue-delivery"></a>

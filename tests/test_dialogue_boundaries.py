@@ -219,3 +219,63 @@ def test_compact_match_keeps_authored_breaks_and_masked_text(tmp_path):
     assert compact_soft_wraps(block,5,masked)==masked
     block.locator['authored_line_breaks'] = True
     assert compact_soft_wraps(block,5,visible)==visible
+
+
+@pytest.mark.parametrize('mark',["'",'?'])
+def test_continued_quote_preserves_the_opening_and_all_independent_reports(tmp_path,mark):
+    passage = ['"Remember the poem.', '"'+mark+"Before the day, the sun will rise.'", '"That is all."']
+    reports = ['"Leave," said Jane.','"Stay," said Ruth.']*28
+    doc = source(tmp_path,*passage,'The day began.',*reports)
+    original = doc.json()
+    result = read(doc)
+    first,*later = result['full_cast']['quotation_fragments']
+    assert first['parts']==[dict(block=b.id,start=0,end=len(b.source)) for b in doc.blocks[:3]]
+    assert owners(result)[1:]==['Jane','Ruth']*28
+    assert all(f['basis']=='explicit_reporting_clause' for f in later)
+    assert [f['parts'][0]['block'] for f in later]==[b.id for b in doc.blocks[4:]]
+    assert doc.json()==original
+    if mark=='?':
+        assert len(read(doc,'faithful-594')['full_cast']['quotation_fragments'])<56
+
+
+def test_long_intact_speech_with_nested_verse_and_contractions_stays_together(tmp_path):
+    doc = source(tmp_path,'"This is the first line.',
+                 *['"She wrote, \'Wait until it’s light.\'']*150,
+                 '"That is the end," said Jane.','"Thank you," said Ruth.')
+    result = read(doc)
+    first,last = result['full_cast']['quotation_fragments']
+    assert [p['block'] for p in first['parts']]==[b.id for b in doc.blocks[:-1]]
+    assert owners(result)==['Jane','Ruth']
+    assert last['parts'][0]['block']==doc.blocks[-1].id
+
+
+@pytest.mark.parametrize('subject,tag,owner',[
+    ('Iris was','she','Iris'),('Maya was','she','Maya'),
+    ('Both women were','she',None),('Iris was','Maya','Maya')])
+def test_restarted_phrase_uses_the_interrupted_report_and_keeps_the_narrator(tmp_path,subject,tag,owner):
+    doc = source(tmp_path,'“We can leave soon,” Iris said. She folded her map.',
+                 '“I heard you,” Maya said.',f'{subject} still hyperventilating.',
+                 f'“Okay,” {tag} gasped, “Okay, everyone, stay together!”','“We have time,” Iris said.')
+    result = read(doc)
+    assert owners(result)==['Iris','Maya',owner,owner,'Iris']
+    if owner:
+        units = [u for u in result['utterances'] if doc.blocks[3].id in u['sources']]
+        assert [u['cast']['label'] for u in units]==[owner,'Narrator',owner]
+        assert units[1]['text']==tag+' gasped,'
+
+
+def test_question_tag_is_not_an_independent_witness_for_a_reply(tmp_path):
+    from audiobook.cast_analysis import targets
+
+    doc = source(tmp_path,'“Will you do it?” asked Alex.',
+                 'A noise came from below. “It is done,” said she. “The gate is closed.”',
+                 '“Well done!” cried Alex.')
+    assert owners(read(doc,'faithful-594'))==['Alex','Alex',None,'Alex']
+    current = read(doc)
+    assert owners(current)==['Alex',None,None,'Alex']
+    reply = current['full_cast']['quotation_fragments'][1]
+    assert reply['id'] in {t['id'] for t in targets(Analysis(doc,{},identity_revision=463))}
+    assert [e['kind'] for e in reply['candidates'][0]['evidence']]==['local_reported_turn']
+    for answer in ('Alex smiled. “Please,” she said.', '“Please,” she added.'):
+        control = source(tmp_path,'“Will you do it?” asked Alex.',answer,'“Please stay!” cried Alex.')
+        assert owners(read(control))==['Alex']*3

@@ -95,6 +95,10 @@ Reading 594 can infer chapters in an unstructured text file when numbered headin
 
 When a story loses many lines of dialogue, inspect the earliest unclosed quotation. A date such as `the summer of '81` can explain a missing stretch. Check the exact start and end of each recovered quotation, any nested speech and the reader assigned after the stretch.
 
+Reading 595 also checks the lines before and after a stray closing apostrophe inside a speech that continues across paragraphs. It keeps the printed punctuation and allows later, independently tagged speech to reach the cast. Check the opening too. It can still need a speaker even when the following replies are clear.
+
+A name attached to a question identifies the questioner. When the next paragraph gives only a pronoun for the reply, Hamr no longer counts that same tag again as a separate nearby mention. The answer can remain open for enhanced analysis. In a single interrupted turn, a repeated phrase around a gasp or pant can link both pieces to a speaker just described as breathless. The narrator still reads the reporting words.
+
 A reporting clause can contain both a person and a direction. In “cried the courier urgently,” check the name span and the narrator's full reporting words separately. A new addressee can invalidate a guess based on turn order. Unassigned speech stays audible with the narrator and remains eligible for the usual evidence checks. A later self-introduction can appear in `naming_observations` as a provisional claim. It does not merge the speaker's identity or replace a selected voice.
 
 ### Replaying attribution evidence

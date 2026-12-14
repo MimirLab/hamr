@@ -388,12 +388,22 @@ def conflicting_reported_pronoun(sequence, pos, scene, role, pronoun):
 
 
 def catches_breath_before_a_command(sequence, pos, scene, row, *, include_opening=False):
-    if row.before.strip() or not CALMS_THE_GROUP.search(row.words()) or not (tag:=BREATHLESS_TAG.fullmatch(gap(row))):
+    if row.before.strip() or not (tag:=BREATHLESS_TAG.fullmatch(gap(row))):
+        return
+    # A speaker restarting their own phrase across a comma-bound report
+    # need not be giving a particular instruction.
+    restart = (sequence.revision>=463 and not row.after.strip()
+               and re.fullmatch(r"[^\W\d_]+(?: [^\W\d_]+){0,2},",row.words(0))
+               and row.words().casefold().startswith(row.words(0).casefold()+' '))
+    order = CALMS_THE_GROUP.search(row.words())
+    if not restart and not order:
         return
     role = person(sequence,scene,CATCHES_BREATH.search(sequence.text(pos-1) or ''))
     if (role and compatible(sequence.roles[role],tag['subject'].casefold())
             and (proof:=sequence.proof(pos-1,pos,scene,{role}))):
         opening = include_opening and not conflicting_reported_pronoun(sequence,pos,scene,role,tag['subject'])
+        if not opening and not order:
+            return
         yield (assignments(role,row) if opening else [(row.quotes[1],role)]),proof,()
 
 

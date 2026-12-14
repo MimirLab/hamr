@@ -1005,6 +1005,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
 
 
 def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repeated_nested_closer=False,
+                    orphan_nested_ends=False,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
                     gesture_report=None,named_cutoff_beats=False,supplemental_mixed_reports=False,
@@ -1119,6 +1120,15 @@ def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repea
                     continue
         if character in ("'", '’'):
             if before.isalnum() and after.isalnum():
+                continue
+            # A trailing apostrophe cannot start a nested passage after
+            # the last word of a continuation when the next paragraph
+            # resumes the outer speech. Leave actual nested pairs intact.
+            if (orphan_nested_ends and character=="'" and before in '.!?'
+                    and len(stack)==1 and stack[0]['continued_at']
+                    and stack[0]['opening'] in ('"','“')
+                    and (resume:=re.match(r'[ \t]*\r?\n(?:[ \t]*\r?\n)+[ \t]*(["“])(?=\S)',text[position+1:position+129]))
+                    and resume[1]==stack[0]['opening']):
                 continue
             if character == "'" and before.isspace() and SPACED_CONTRACTION.match(text, position+1):
                 continue
@@ -2872,7 +2882,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
         text,locations = passages.speaker_context(blocks,continues=continues_report,mail_quotes=mail_quotes)
         visible = {b.id:text[start:end] for b,start,end in locations}
         scan = quotations(text,elided_recipients=identity_revision>=47,
-                          repeated_nested_closer=identity_revision>=96,
+                          repeated_nested_closer=identity_revision>=96,orphan_nested_ends=identity_revision>=463,
                           recover_orphan_apostrophes=identity_revision>=104,
                           resolve_lexical_scope=identity_revision>=457,
                           reported_replies=identity_revision>=458, echo=identity_revision>=459,
@@ -3593,7 +3603,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,
                                semicolon_continuations=identity_revision==62,anonymous_continuations=continuations,
                                restatements=identity_revision>=450,check_participants=identity_revision>=462,
-                               action_wraps=identity_revision>=462)
+                               action_wraps=identity_revision>=462,separate_questions=identity_revision>=463)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue

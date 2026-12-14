@@ -1299,7 +1299,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
                   anonymous_continuations=(), targets=None, restatements=False, check_participants=False,
-                  action_wraps=False):
+                  action_wraps=False, separate_questions=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1501,6 +1501,14 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             elif subject and action and (same_block or pronoun):
                 add(speaker,'local_reporting_subject' if pronoun else 'adjacent_action',witness)
             elif pronoun:
+                # The subject of a question tag is not an independent
+                # nearby mention for a reply in another paragraph.
+                if (separate_questions and not same_block and index and confirmed[previous]==speaker
+                        and observed.get('verb') not in ('added','continued','resumed')
+                        and text[quotes[previous]['end']-2:quotes[previous]['end']-1]=='?'
+                        and (question:=reports.get(quotes[previous]['fragment']['id']))
+                        and question['reporting_start']<=start<end<=question['reporting_end']):
+                    continue
                 add(speaker,'nearby_name',witness,int(first-end>120))
 
         neighbors = []

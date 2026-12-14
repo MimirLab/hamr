@@ -153,6 +153,95 @@ def gutenberg_plain_text(document):
             row.get('publisher')=='Project Gutenberg' for row in document.inventory)
 
 
+def imprint(line):
+    """Title and byline common to a printed Gutenberg opening and sign-off."""
+    normalized = ' '.join(line.split()).casefold()
+    match = re.fullmatch(r"(?:the )?project gutenberg(?: ebook of|['’]s) (.+)",normalized)
+    return match[1] if match else None
+
+
+def native_publisher_body(document):
+    """Recognize an intact, paired publisher envelope on native PDF lines."""
+    blocks = document.blocks
+    markers = [i for i,b in enumerate(blocks) if re.match(r'\*\*\* (?:START|END) OF\b',b.source,re.I)]
+    if len(markers)!=2:
+        return
+    start,end = markers
+    if (blocks[start].locator.get('page')!=1 or
+            not any(b.source.strip()=='*** START: FULL LICENSE ***' for b in blocks[end+1:])):
+        return
+
+    def lines(first, stop):
+        # Never join a marker across a page, column or intervening block.
+        loc = blocks[first].locator
+        if not isinstance(loc.get('line'),int):
+            return
+        for i in range(first,min(stop,first+3)):
+            here = blocks[i].locator
+            if (not here.get('rect') or here.get('page')!=loc.get('page')
+                    or here.get('line')!=loc['line']+i-first
+                    or abs(here['rect'][0]-loc['rect'][0])>4):
+                break
+            yield i+1, ' '.join(' '.join(b.source.split()) for b in blocks[first:i+1])
+
+    def marker(first, kind):
+        for stop,text in lines(first,len(blocks)):
+            if (match:=PUBLISHER_MARKER.fullmatch(text)) and match[1].casefold()==kind:
+                return stop,match[2].casefold()
+        return None,None
+
+    begin,title = marker(start,'start')
+    _,last = marker(end,'end')
+    if (not title or last!=title or end<=begin
+            or not any(b.source.strip().casefold()=='title: '+title for b in blocks[:start])
+            or not any(b.source.startswith('This eBook is for the use of ') for b in blocks[:start])):
+        return
+    for closing in range(max(begin+1,end-3),end):
+        if not blocks[closing].source.startswith('End of '):
+            continue
+        for stop,line in lines(closing,end):
+            if stop!=end or not (book:=imprint(line[7:])) or book.partition(', by ')[0]!=title:
+                continue
+            if not any(imprint(text)==book for _,text in lines(0,start)):
+                continue
+            wrapper = blocks[:begin]+blocks[closing:]
+            native = {p['page'] for p in document.inventory if p.get('route')=='native' and not p.get('rotation')}
+            if all(b.role=='body' and not b.issue and b.locator.get('page') in native for b in wrapper):
+                return range(begin,closing)
+
+
+def publisher_copy(document, indices):
+    """Preserve the imported blocks for source display and previous readers."""
+    return replace(document,blocks=[
+        replace(b,role='furniture',locator={**b.locator,'publisher_section':'wrapper'},
+                evidence=[*b.evidence,'Matching publisher boundaries identify apparatus retained in the companion.'])
+        if i in indices else b for i,b in enumerate(document.blocks)])
+
+
+def project_apparatus(document):
+    blocks = document.blocks
+    if document.format=='pdf':
+        from .pdf_headers import project_scan_headers
+
+        if blocks and re.match(PUBLISHER_OPENING,blocks[0].source.lstrip(),re.I):
+            if body:=native_publisher_body(document):
+                return publisher_copy(document,set(range(body.start)) | set(range(body.stop,len(blocks))))
+        return project_scan_headers(document)
+    if blocks and gutenberg_plain_text(document):
+        # A hard wrap can divide a legacy closing line. Match the entire
+        # byline, and only immediately inside the paired end marker.
+        opening = imprint(blocks[0].source)
+        for i,b in enumerate(blocks):
+            if (i and opening and b.locator.get('publisher_section')=='wrapper'
+                    and (marker:=PUBLISHER_MARKER.fullmatch(b.source.strip()))
+                    and marker[1].casefold()=='end' and marker[2].casefold()==opening.partition(', by ')[0]
+                    and blocks[i-1].role=='body'
+                    and (closing:=re.fullmatch(r'End of (.+)', ' '.join(blocks[i-1].source.split()),re.I))
+                    and imprint(closing[1])==opening):
+                return publisher_copy(document,{i-1})
+    return document
+
+
 SECTION = re.compile(
     r'(?:(?P<kind>(?i:book|volume|part|chapter|story|adventure))\s+)?'
     r'(?P<number>[1-9]\d{0,3}|[IVXLCDM]+)(?P<dot>[.:]?)'
