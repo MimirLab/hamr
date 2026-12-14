@@ -15526,7 +15526,10 @@ def test_auction_briefing_keeps_indirect_report_and_actions_in_narration(deliver
 
 
 @pytest.mark.parametrize('brushed_away_tears', ['Mira', 'Kara'])
-def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_away_tears):
+@pytest.mark.parametrize('target,command,rule', [
+    ('tree','tree','faithful-506'), ('gate','gate','faithful-594'),
+    ('windmill','windmill','faithful-594'), ('tree','bridge','faithful-594')])
+def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_away_tears,target,command,rule):
     lines = [
         'A gap opened in the smoke. There was Mira, panting heavily, looking down.',
         '“Nooo!” She cried. She cradled Ivo’s head. “Stay with me, Ivo! Please!”',
@@ -15535,7 +15538,7 @@ def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_awa
         '“Not… dying,” Ivo croaked. His throat scratched with every word.',
         '“Oh.”',
         '“Will be… fine.”',
-        'He pointed at the tree. “You. Stop. The tree. I’ll catch up…”',
+        f'He pointed at the {target}. “You. Stop. The {command}. I’ll catch up…”',
         'He groaned, lying back. “First… rest…”',
         f'{brushed_away_tears} wiped away tears, sniffling. “Okay…”',
         '“Counting… on you.”',
@@ -15547,12 +15550,14 @@ def test_duel_rescue_follows_the_named_companion_and_wounded_speaker(brushed_awa
         Block(str(pos), line, {}) for pos, line in enumerate(lines)
     ])
     roles = {name.lower(): {'label': name} for name in ('Ivo', 'Mira', 'Kara')}
-    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=rule)
-                     for rule in ('faithful-501', 'faithful-506')]
+    before, after = [plan(doc, {'full_cast': {'roles': roles}}, rule_revision=revision)
+                     for revision in ('faithful-501', rule)]
     old, new = (result['full_cast']['quotation_fragments'] for result in (before, after))
     assert [q['parts'] for q in new] == [q['parts'] for q in old]
-    if brushed_away_tears == 'Kara':
-        assert new == old
+    if brushed_away_tears == 'Kara' or target!=command:
+        if rule=='faithful-506':
+            assert new == old
+        assert [q['speaker'] for q in new]==[q['speaker'] for q in old]
         return
     expected = {'1': ['mira', 'mira'], '7': ['ivo'], '8': ['ivo'], '9': ['mira'], '12': ['ivo']}
     for block, owners in expected.items():

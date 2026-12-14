@@ -638,14 +638,52 @@ def quotations(text, *, reported_replies=False, echo=False, **options):
     return scan
 
 
-def quotation_scopes(text, *, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
+SHORT_YEAR = re.compile(r"(?<!\w)['‘’]\d{2}(?:['’]?s)?(?![\w'’])")
+YEAR_LEAD = re.compile(
+    r'\b(?:in|of|since|from|until|during|around|by|early|late|mid|years?|'
+    r'January|February|March|April|May|June|July|August|September|October|November|December'
+    r"|\d{2}\s+(?:and|to))[,]?\s+$",re.I)
+
+
+ELIDED_LOCATION = re.compile(r"\b(?:to|in|from|at)\s+(?P<place>'[A-Z][a-z]{2,})(?=[.,;:](?:\s|$))")
+
+
+def repeated_elisions(text):
+    # An abbreviated place in a date-bearing account can itself contain
+    # an opening mark. Require repeated prepositional uses, not quoted words.
+    places = {}
+    for match in ELIDED_LOCATION.finditer(text):
+        places.setdefault(match['place'],[]).append(match.start('place'))
+    for positions in places.values():
+        if len(positions)>1:
+            yield from positions
+
+
+def year_apostrophes(text):
+    """A short year needs date context and no matching local close."""
+    for mark in SHORT_YEAR.finditer(text):
+        start = mark.start()
+        if not YEAR_LEAD.search(text[max(0,start-48):start]):
+            continue
+        if re.match(r"[^.\n!?‘'’]{0,80}['’](?!\w)",text[mark.end():]):
+            continue
+        yield start
+
+
+def quotation_scopes(text, *, short_years=False, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
                resolve_lexical_scope=False, joined_reports=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
-    scan = scan_quotations(text, **boundary_rules)
+    lexical = set(year_apostrophes(text)) if short_years else set()
+    scan = scan_quotations(text, lexical_openings=lexical, **boundary_rules)
+    if short_years and scan.unresolved and (places:=set(repeated_elisions(text))):
+        repaired = scan_quotations(text,lexical_openings=lexical|places,**boundary_rules)
+        if {row['start'] for row in repaired.unresolved} < {row['start'] for row in scan.unresolved}:
+            scan = repaired
+            lexical.update(places)
     if not recover_orphan_apostrophes:
         return scan
     contractions = {row['start'] for row in scan.unresolved if LEADING_CONTRACTION.match(text,row['start'])}
@@ -662,7 +700,7 @@ def quotation_scopes(text, *, reported_replies=False, recover_orphan_apostrophes
         contractions.update(extra)
     if not contractions:
         return scan
-    recovered = scan_quotations(text, lexical_openings=contractions, **boundary_rules)
+    recovered = scan_quotations(text, lexical_openings=lexical|contractions, **boundary_rules)
     if removed:
         prior = {row['start'] for row in scan.unresolved}
         if any(row['start'] not in prior for row in recovered.unresolved):
@@ -1312,7 +1350,8 @@ def reporting_actor(match):
     return match
 
 
-def nominal_report_end(actor, *, household_roles=False, established=frozenset(), plain_manner=False):
+def nominal_report_end(actor, *, household_roles=False, established=frozenset(), plain_manner=False,
+                       delivery_suffix=False):
     from .dialogue_identity import person_name
     from .dialogue_titles import OFFICES
     from .performance import ROLE_DETERMINER
@@ -1329,9 +1368,42 @@ def nominal_report_end(actor, *, household_roles=False, established=frozenset(),
                      and person_name(subject[determiner.end():]))
     if (distinct_name or REPORTING_HEAD.search(subject) or head in OFFICES
             or household_roles and head.rsplit('-',1)[-1] in ('master','mistress')
-            or plain_manner and UNAMBIGUOUS_MANNER.fullmatch(actor,adverb.start())):
+            or plain_manner and UNAMBIGUOUS_MANNER.fullmatch(actor,adverb.start())
+            or delivery_suffix and DELIVERY_SUFFIX.fullmatch(actor,adverb.start())):
         return adverb.start()
     return len(actor)
+
+
+DELIVERY_SUFFIX = re.compile(
+    r'\s+(?:(?:very|quite|rather|most|so)\s+[a-z]+ly'
+    r'|[a-z]+(?:ent|ant|ous|ate|ful|less|ive|ing|ed|al|ish|ward|est|abl|ibl)ly'
+    r'|(?:prompt|sad|soft|quiet|angri|cold|slow|quick|firm|loud|sharp|gent|lofti|solemn)ly)$')
+
+
+def complete_subject(text,first,last,verb,*,defer_nominals=False):
+    """Return the exact subject range, or defer an incomplete attachment."""
+    from .performance import REPORT_NAME,ROLE_DETERMINER
+
+    actor = text[first:last]
+    if verb<first and re.match(rf'\s+and\s+{REPORT_NAME}(?=\s*[.!?;:]|$)',text[last:last+140]):
+        return None
+    if verb>first:
+        lead = text[max(0,first-70):first]
+        from .dialogue_actions import REPORT_ADJUNCT
+
+        if re.match(rf'{ROLE_DETERMINER}\s+',actor) and (
+                REPORT_ADJUNCT.search(lead+actor) or re.search(r'\bwhile\s+[a-z]+ing\s+$',lead,re.I)):
+            return None
+        if actor.startswith('this ') and re.search(r'\b[Tt]o\s+$',lead):
+            if not re.fullmatch(REPORT_NAME,DELIVERY_SUFFIX.sub('',actor[5:])):
+                return None
+            first += 5
+            actor = text[first:last]
+    if (manner:=DELIVERY_SUFFIX.search(actor)) and re.fullmatch(REPORT_NAME,actor[:manner.start()]):
+        last = first+manner.start()
+    elif not defer_nominals:
+        last = first+nominal_report_end(actor,household_roles=True,plain_manner=True,delivery_suffix=True)
+    return first,last
 
 
 def reporting_subject(actor, inverted):
@@ -1363,7 +1435,7 @@ REPORTED_ACTION = re.compile(r'\s+[a-z]+ing\s+(?:it|them)\s+(?:up|down|away|out|
 
 def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, fixed, source_sha,
                              *, household_roles=False, known_forms=False, manner_phrases=False, plain_manner=False,
-                             reported_actions=False, consistent_reports=False):
+                             reported_actions=False, consistent_reports=False, delivery_suffix=False):
     """Correct the name of an owned role without changing who owns a quotation."""
     from .dialogue_identity import bind_names
 
@@ -1400,7 +1472,7 @@ def separate_reporting_manner(turns, roles, spans, mentions, bindings, blocks, f
         if name:=actions.get((' '.join(text.split()),scene)):
             return re.match(r'\s+'.join(map(re.escape,name.split())),text).end()
         end = nominal_report_end(text,household_roles=household_roles,established=established,
-                                 plain_manner=plain_manner)
+                                 plain_manner=plain_manner,delivery_suffix=delivery_suffix)
         if manner_phrases and (phrase:=REPORTING_MANNER_PHRASE.search(text[:end])):
             return phrase.start()
         return end
@@ -2218,6 +2290,17 @@ def direct_evidence(text, quotes, cue_pattern, actor_pattern, *, revision=1,
         if revision >= 12 and (manner_cue:=VOCAL_MANNER.search(actor)):
             actor = actor[:manner_cue.start()]
             last = first+len(actor)
+        if revision>=462 and not titled_name and not (keep_reporting_subject and keep_reporting_subject(actor)):
+            span = complete_subject(text,offset+first,offset+last,offset+match.start('verb'),
+                                    defer_nominals=True)
+            if span is None:
+                if not suffix_match and (attached:=attached_preposed_report(
+                        text,previous,quote,native_title_wraps,action_report,adjuncts=True)):
+                    found.append(attached)
+                continue
+            if span!=(offset+first,offset+last):
+                first,last = span[0]-offset,span[1]-offset
+                actor = text[slice(*span)]
         if keep_reporting_subject is not None and not titled_name:
             start,end = reporting_subject(actor,match.start('verb')<match.start('actor'))
             if (start or end!=len(actor)) and not keep_reporting_subject(actor):
@@ -2820,7 +2903,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           discussion_restarts=identity_revision>=313,
                           quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
                           postposed_delivery=identity_revision>=320,
-                          spluttered_questions=identity_revision>=349)
+                          spluttered_questions=identity_revision>=349,short_years=identity_revision>=462)
         native_title_wraps = ()
         if identity_revision>=99 and passages.allows_line_links():
             native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
@@ -2881,7 +2964,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                 prior = ((previous,visible[previous]) if previous and
                          source_positions[previous]+1==source_positions[block.id] else None)
                 for observed in observes(visible[block.id],local_quotes.get(block.id,()),
-                                          protected.get(block.id,()),prior):
+                                          protected.get(block.id,()),prior,inverted_pairs=identity_revision>=462):
                     shared.append({**observed,'block':block,'scene':scene})
                 previous = block.id
         if context:
@@ -3509,7 +3592,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                count_report_continuations=identity_revision>=27,protect_titles=identity_revision>=42,
                                anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,
                                semicolon_continuations=identity_revision==62,anonymous_continuations=continuations,
-                               restatements=identity_revision>=450)
+                               restatements=identity_revision>=450,check_participants=identity_revision>=462)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue
@@ -4096,7 +4179,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                   set(initial_roles)|replaced_roles,document.source_sha256,
                                   household_roles=identity_revision>=49,known_forms=identity_revision>=51,
                                   manner_phrases=identity_revision>=90,plain_manner=identity_revision>=201,
-                                  reported_actions=identity_revision>=454,consistent_reports=identity_revision>=455)
+                                  reported_actions=identity_revision>=454,consistent_reports=identity_revision>=455,
+                                  delivery_suffix=identity_revision>=462)
     if identity_revision>=75:
         from .dialogue_exchange import bodily_replies, echoed_neuter_exchanges
 
@@ -4445,7 +4529,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
             from .dialogue_continuity import recognized_title_speakers
 
             sequence = SourceSequence(document.blocks,block_order,block_scenes,roles,list(turns.values()),
-                                      scoped_transitions=identity_revision>=456)
+                                      scoped_transitions=identity_revision>=456,revision=identity_revision)
             title_handoffs = list(recognized_title_speakers(sequence))
             recognized_title_fragments.update(identifier for _,_,identifiers in title_handoffs for identifier in identifiers)
             title_fragments.update(recognized_title_fragments)

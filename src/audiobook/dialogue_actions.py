@@ -146,7 +146,13 @@ def preposed_reporting_pattern(verb, adverb):
                       r'\s*[:,]?\s*(?:(?:--+|[—–])\s*)?\Z')
 
 
-def attached_preposed_report(text, previous, quote, wraps, pattern):
+REPORT_ADJUNCT = re.compile(
+    r'\b(?:after\s+(?:a|an|the)\s+(?:[a-z-]+\s+){0,2}(?:moment|pause|silence|interval|delay|time)'
+    r'|in\s+an?\s+(?:[a-z-]+\s+){0,3}(?:manner|tone|voice|whisper)'
+    r'|while\s+[a-z]+ing\s+(?:her|his|their|the|a|an)\s+(?:[a-z-]+\s+){0,2}[a-z-]+),?$',re.I)
+
+
+def attached_preposed_report(text, previous, quote, wraps, pattern, *, adjuncts=False):
     start = quote.start
     while (break_at := text.rfind('\n\n',previous,start)) >= 0:
         if break_at not in wraps:
@@ -156,7 +162,7 @@ def attached_preposed_report(text, previous, quote, wraps, pattern):
     else:
         start = previous
     prefix = text[start:quote.start].replace('\n\n','  ')
-    if parsed := _preposed_subject(prefix,pattern):
+    if parsed := _preposed_subject(prefix,pattern,adjuncts=adjuncts):
         subject,spoken = parsed
         first,last = (start+offset for offset in subject.span('actor'))
         return {'quote':quote,'actor':' '.join(subject['actor'].split()),
@@ -167,7 +173,7 @@ def attached_preposed_report(text, previous, quote, wraps, pattern):
     return None
 
 
-def _preposed_subject(prefix, pattern):
+def _preposed_subject(prefix, pattern, *, adjuncts=False):
     """Keep a named subject through its own action into direct speech."""
     if not (spoken := pattern.search(prefix)):
         return None
@@ -177,6 +183,8 @@ def _preposed_subject(prefix, pattern):
     start = starts[-1] if starts else 0
     start = max(start,prefix.rfind(';',start,spoken.start())+1)
     start = PREPOSED_CONNECTIVE.match(prefix,start).end()
+    if adjuncts and (onset:=re.match(r'(?i:at length|at last|afterwards|eventually)\s+',prefix[start:])):
+        start += onset.end()
     starts = [start]
     head = prefix[start:spoken.start()]
     if fronted := FRONTED_ACTION.match(head):
@@ -192,6 +200,13 @@ def _preposed_subject(prefix, pattern):
             return subject,spoken
         if action.startswith(',') and action.endswith(',') and _preposed_gesture(action[1:-1].strip()):
             return subject,spoken
+        if adjuncts and (adjunct:=REPORT_ADJUNCT.search(action)):
+            lead = ' '.join(action[:adjunct.start()].split())
+            if lead.endswith((' and',' but')):
+                action_head = lead.rsplit(None,1)[0].rstrip(',')
+                state = re.fullmatch(r'(?:was|stood|sat) (?:again )?(?:deep |lost )?in (?:thought|silence)',action_head)
+                if state or action_head=='spoke' or FINITE_ACTION.fullmatch(action_head):
+                    return subject,spoken
         if coordinated_preposed_action(action):
             return subject,spoken
     return None

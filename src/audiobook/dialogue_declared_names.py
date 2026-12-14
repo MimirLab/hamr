@@ -19,6 +19,18 @@ NARRATED_NAME = re.compile(
 )
 
 
+def later_declaration(speech):
+    # A later self-introduction is a claim, never an alias by itself.
+    if re.search(r'''["“”‘«»]|(?<!\w)'|['’](?!\w)''',speech):
+        return None
+    claims = [match for boundary in re.finditer(r'[.?!]\s+',speech)
+              if (match:=SELF_NAME.match(speech,boundary.end()))]
+    if len(claims)==1:
+        claim, = claims
+        if not claim[0].startswith('I am ') or len(claim['name'].split())>=2:
+            return claim.span('name')
+
+
 def reported_names(analysis):
     """Retain scoped naming claims without promoting aliases or changing a reader."""
     from .dialogue_analysis import visible_source
@@ -64,10 +76,16 @@ def reported_names(analysis):
         if (matching(text[mention['start']:mention['end']],fragment['scene'])!=[owner]
                 or text[start:start+1] not in ('“','"','‘','«') or text[end-1:end] not in ('”','"','’','»')):
             continue
-        match = REPORTED_NAME.fullmatch(text[start+1:end-1])
-        if not match or not (alias:=person_name(match['alias'])):
+        speech = text[start+1:end-1]
+        match = REPORTED_NAME.fullmatch(speech)
+        if match:
+            first,last = match.span('alias')
+        elif graph['identity_revision']>=462 and (span:=later_declaration(speech)):
+            first,last = span
+        else:
             continue
-        first,last = match.span('alias')
+        if not (alias:=person_name(speech[first:last])):
+            continue
         speakers[fragment['scene'],normalize_name(alias)].add(owner)
         found.append({'claim':'speaker_says_they_are_called','target':fragment['id'],
                       'owner':owner,'claimant':owner,'subject':owner,'scene':fragment['scene'],'alias':alias,

@@ -94,9 +94,15 @@ def test_ztxt_validates_both_stream_endings_and_integrity(tmp_path):
     raw = b'The lighthouse stood watch. The crew was returning safely.'
     data = zlib.compress(raw)
     source = tmp_path/'test.pdb'
+    # Record ownership follows emitted text, independent of encoder buffering.
+    compressor = zlib.compressobj()
+    first = compressor.compress(raw[:24]) + compressor.flush(zlib.Z_SYNC_FLUSH)
+    last = compressor.compress(raw[24:]) + compressor.flush(zlib.Z_FINISH)
     for version in (0x010a,0x012c):
-        source.write_bytes(ztxt([data[:12],data[12:]],len(raw),version=version))
-        assert inspect_source(source).blocks[0].locator['palm_records']==[1,2]
+        for records,owners in (([first,last],[1,2]),([data[:2],data[2:]],[2])):
+            source.write_bytes(ztxt(records,len(raw),version=version))
+            block, = inspect_source(source).blocks
+            assert block.source==raw.decode() and block.locator['palm_records']==owners
     source.write_bytes(ztxt([data[:-1]],len(raw)))
     with pytest.raises(Error,match='stream ending'):
         inspect_source(source)

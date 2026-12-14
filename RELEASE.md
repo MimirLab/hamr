@@ -5,7 +5,9 @@
 - **Enhanced Full Cast.** Hamr reuses the speaker proposal and review already available. It checks the reporting subject, protects first-person and collective replies, and can fill a disputed turn when the speakers around it provide strong support. This adds no extra model pass.
 - **Dialogue across editions.** Hamr uses the visible prose to order speaker choices. A paragraph that wraps differently on the page can keep the same speaker. Hamr preserves intentional line breaks and excludes hidden text from speaker decisions.
 - **Saved evidence.** A soft line wrap could make an unchanged paragraph look edited and prevent Hamr from recovering speakers elsewhere in the book. Hamr now [checks the passage the model saw](docs/ATTRIBUTION.md#replaying-attribution-evidence) and verifies quoted phrases at their original locations.
-- **Saved books.** New plans use reading revision 593. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
+- **Studio.** Setup and Resume reach the requested command. A manual cast shows how many speaking roles still need a voice. Choose voices in the saved draft to clear a pending voice design.
+- **Reading plain text.** Hamr recognizes more numbered stories and chapters, keeps dialogue after abbreviated years and checks who spoke when a report includes a gesture or a delivery direction.
+- **Saved books.** New plans use reading revision 594. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

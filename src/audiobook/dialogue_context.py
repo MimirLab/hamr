@@ -1298,7 +1298,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
-                  anonymous_continuations=(), targets=None, restatements=False):
+                  anonymous_continuations=(), targets=None, restatements=False, check_participants=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1391,6 +1391,37 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             position += 1
         logical_positions.append(position)
         prior_anchor = anchor
+
+    def participants_conflict(index, pair, neighbors):
+        # Two reports can bracket a conversation without identifying its
+        # participants. A third addressee weakens parity, never assigns a turn.
+        left = max((i for i,_,_ in neighbors if i<index),default=index)
+        right = min((i for i,_,_ in neighbors if i>index),default=index)
+        if left==index or right==index:
+            return False
+        while right+1<len(quotes) and logical_positions[right+1]==logical_positions[right]:
+            right += 1
+        for i in range(left,right+1):
+            entry = quotes[i]
+            line = ' '.join(text[entry['start']+1:entry['end']-1].split())
+            if (listener:=vocative(line,names)) and listener not in pair:
+                return True
+            # An introductory word may itself look like a name. Check for
+            # a complete titled address after it, with a second-person clause.
+            tail = line.partition(',')[2].strip()
+            for candidate in (line,tail if re.search(r',\s.*\b(?:you|your)\b',tail) else ''):
+                if called:=address(candidate):
+                    label = called[0]
+                    if normalize_name(label).partition(' ')[0] in TITLES and not addressed_owners(label,names)&pair:
+                        return True
+            # A direct question to an unbound title can be the second
+            # half of a split report. Do not guess the respondent.
+            if (logical_positions[i]==logical_positions[index]+1
+                    and (title:=re.search(r",\s*(sir|madam|ma['’]am)\?$",line,re.I))
+                    and not any(normalize_name(name).startswith(title[1].lower()+' ')
+                                for name,role in names.items() if role in pair)):
+                return True
+        return False
 
     anonymous_positions = logical_positions
     if anonymous_continuations:
@@ -1508,7 +1539,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     if anonymous_pair:
                         neighbors = local
                         pair.add('narrator')
-            if len(pair)==2:
+            if len(pair)==2 and not (check_participants and not anonymous_pair
+                                     and participants_conflict(index,pair,neighbors)):
                 # A proposal must have support on both sides or corroboration
                 # from two confirmed relatives in the same local exchange.
                 proof = {'distinct_roles':sorted(pair)} if trace_alternation else {}

@@ -131,7 +131,7 @@ def described_presentation(label):
 
 def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal=False,
                        narrated_subjects=None, reporting_actions=False, exact_portrayal=False,
-                       described_presentations=False):
+                       described_presentations=False, possessive_kinship=False):
     from .dialogue_analysis import visible_source
     from .dialogue_identity import KINSHIP_PRESENTATION, person_name
 
@@ -198,7 +198,8 @@ def voice_fit_evidence(blocks, fragments, owners, recurring, *, titled_portrayal
             proposed[role].append((value,'reported_subject',part))
         elif described_presentations and (value:=described_presentation(label)):
             proposed[role].append((value,'reported_subject',part))
-        if fragment.get('kinship_report') and (value:=KINSHIP_PRESENTATION.get(label.split()[-1].casefold())):
+        relative = possessive_kinship and re.fullmatch(r'(?:his|her|my|our|their|your)\s+\w+',label,re.I)
+        if (fragment.get('kinship_report') or relative) and (value:=KINSHIP_PRESENTATION.get(label.split()[-1].casefold())):
             add(role,'presentation',value,'reported_subject',part)
         if titled_portrayal and (name:=person_name(label)):
             title,_,surname = name.partition(' ')
@@ -245,7 +246,8 @@ def source_presentation(analysis):
                               titled_portrayal=True,narrated_subjects=discovery['narrated_subjects'],
                               reporting_actions=analysis.source_voice_fit>=10,
                               exact_portrayal=discovery['identity_revision']>=EXACT_PORTRAYAL_REVISION,
-                              described_presentations=discovery['identity_revision']>=DESCRIBED_PRESENTATION_REVISION)
+                              described_presentations=discovery['identity_revision']>=DESCRIBED_PRESENTATION_REVISION,
+                              possessive_kinship=discovery['identity_revision']>=462)
     from .cast_descriptions import NAMED_APPOSITION_REVISION, named_descriptions
 
     appositives = discovery['identity_revision']>=NAMED_APPOSITION_REVISION

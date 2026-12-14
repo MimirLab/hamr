@@ -164,10 +164,16 @@ To remaster an existing book without generating new speech, run `hamr repair JOB
 
 ### Review the cast
 
-To choose the actors yourself, queue the book and open its cast editor.
+In Studio, **Finish casting** shows how many speaking roles still need a voice. **Choose voices** opens the first pending role. A **Narrator preview** plays the narrator's reference while you decide. Pick a voice for each remaining speaker, then start or resume recording. A saved draft keeps its choices when you leave Studio.
+
+For automatically designed voices, set up Full Cast and reopen the source as a new book with **Design original voices** enabled. Setup alone leaves an existing manual draft unchanged. To hear one narrator throughout, open a new book with **One narrator**.
+
+The CLI shows the cast review command with your saved job ID. In JSON, `hamr plan` gives a provisional `casting_preview`. A saved job's `casting.pending_roles` accounts for actual voice choices, including those made after import.
+
+To choose the actors yourself, queue the book with code-based speaker discovery and open its cast editor. The commands below leave the narrator in place for previews until you choose the other voices.
 
 ```sh
-hamr queue 'My book.epub' --full-cast \
+hamr queue 'My book.epub' --full-cast --cast-analysis code \
   --voice cast:the-stanley-parable-narrator --output ~/Audiobooks
 hamr cast review JOB --serve
 ```

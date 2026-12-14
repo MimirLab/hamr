@@ -6,7 +6,7 @@ import re
 from .core import Document, Error, digest
 
 
-PUBLISHER_OPENING = r'(?:The )?Project Gutenberg eBook\b'
+PUBLISHER_OPENING = r"(?:(?:The )?Project Gutenberg eBook\b|Project Gutenberg(?:'|’)s (?=\S))"
 PUBLISHER_MARKER = re.compile(
     r'^\*\*\* (START|END) OF (?:THIS|THE) PROJECT GUTENBERG EBOOK ([^\r\n]+?) \*\*\*[ \t\r]*$',re.I|re.M)
 PUBLISHER_CLOSING = re.compile(r'End of (?:the )?Project Gutenberg eBook of [^\r\n]+',re.I)
@@ -151,6 +151,83 @@ def publisher_layout(text,blocks,markers):
 def gutenberg_plain_text(document):
     return document.format=='text' and any(row.get('kind')=='publisher_layout' and
             row.get('publisher')=='Project Gutenberg' for row in document.inventory)
+
+
+SECTION = re.compile(
+    r'(?:(?P<kind>(?i:book|volume|part|chapter|story|adventure))\s+)?'
+    r'(?P<number>[1-9]\d{0,3}|[IVXLCDM]+)(?P<dot>[.:]?)'
+    r'(?:\s+(?:[—–-]\s*)?(?P<title>[^\n]+))?')
+
+
+def project_chapters(document):
+    """Infer navigation on the reading copy. Leave physical text and inventory intact."""
+    if document.format!='text' or any(
+            b.role=='heading' or b.locator.get('chapter_id') or b.chapter!='Opening'
+            for b in document.blocks):
+        return document
+    from .spoken_forms import roman
+
+    candidates = []
+    for i,block in enumerate(document.blocks):
+        if (block.role!='body' or block.issue or block.locator.get('format')!='text'
+                or len(block.source)>180 or block.source.count('\n')>2):
+            continue
+        label = ' '.join(block.source.split())
+        match = SECTION.fullmatch(label)
+        if not match:
+            continue
+        kind = (match['kind'] or '').lower()
+        number = match['number']
+        ordinal = int(number) if number.isdigit() else roman(number)
+        title = match['title']
+        if not ordinal or title and (title.endswith(('.',',',';')) or re.search(r'\s\d+$',title)):
+            continue
+        if not kind and (number.isdigit() or match['dot']!='.' or not title or not title.isupper()):
+            continue
+        level = 'part' if kind in ('book','part','volume') else 'chapter' if kind=='chapter' else 'story'
+        candidates.append((i,level,ordinal,label))
+
+    # Adjacent entries can be a contents list. A body sequence needs prose
+    # between siblings. Numbering may restart inside each part.
+    starts = {}
+    previous = {}
+    labels = {i for i,_,_,_ in candidates}
+    for i,level,number,label in candidates:
+        if level=='part':
+            previous.pop('chapter',None)
+            previous.pop('story',None)
+        if level in previous:
+            j,prior,name = previous[level]
+            if prior<number and any(k not in labels and b.role=='body' and not b.issue
+                                   and len(b.source.split())>=4
+                                   for k,b in enumerate(document.blocks[j+1:i],j+1)):
+                starts[j] = name
+                starts[i] = label
+        previous[level] = (i,number,label)
+    if not starts:
+        return document
+    blocks = []
+    chapter_id = None
+    for i,block in enumerate(document.blocks):
+        if i in starts:
+            chapter = starts[i]
+            chapter_id = 'text:section:'+block.id
+        if chapter_id and block.role!='furniture':
+            locator = {**block.locator,'chapter_id':chapter_id}
+            if i in starts and not locator.get('inline_semantics'):
+                from .typed_readings import decimal
+
+                # The ordinal is established by its siblings, including when
+                # the story title continues on another physical line.
+                match = SECTION.match(block.source.lstrip())
+                if match and not match['number'].isdigit() and match['kind']:
+                    start = len(block.source)-len(block.source.lstrip())+match.start('number')
+                    locator['inline_semantics'] = [{
+                        'kind':'layout_reading','source':match['number'],'source_start':start,
+                        'source_end':start+len(match['number']),'reading':decimal(str(roman(match['number'])))}]
+            block = replace(block,chapter=chapter,role='heading' if i in starts else block.role,locator=locator)
+        blocks.append(block)
+    return replace(document,blocks=blocks)
 
 
 def project_illustrations(document):
