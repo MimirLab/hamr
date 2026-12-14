@@ -67,6 +67,14 @@ def stale_roles(job):
                   and (voices.get(role) or {}).get('reference_sha256') in (None,narrator))
 
 
+def casting_readiness(plan, job=None):
+    """Count speaking roles only. An unbound plan can only predict pending choices."""
+    pending = stale_roles(job if job is not None else {'plan':plan})
+    policy = plan.get('policy',{}).get('full_cast')
+    return {'pending_roles':pending, 'count':len(pending), 'preview':job is None,
+            'has_analysis':isinstance(policy,dict) and bool(policy.get('analysis'))}
+
+
 def require_current_actors(job):
     if stale_roles(job):
         raise Error('cast_actor_refresh', 'Some character voice designs need to be refreshed.',

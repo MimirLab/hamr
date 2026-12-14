@@ -187,6 +187,23 @@ RESCUE_DENIES_DYING = re.compile(r'not[.… \t]+dying[,.!]', re.I)
 RESCUE_PATIENT_CROAKS = re.compile(rf'[ \t]*(?P<name>{REPORT_NAME}) croaked\.[ \t]*')
 RESCUE_POINTS_AT_TARGET = re.compile(r'(?:He|She) pointed at the (?:tree|monster|creature|enemy)\.[ \t]*')
 RESCUE_BREATHLESS_INSTRUCTION = re.compile(r'You\.[ \t]+(?:Kill|Stop|Finish)\.[ \t]+[^.!?]{3,22}\.', re.I)
+POINTED_OBJECT = re.compile(r'(?:He|She) pointed at the ([a-z]+(?:-[a-z]+)*)\.[ \t]*')
+
+
+def rescue_instruction(row, revision):
+    if not row or row.after.strip() or not (command:=RESCUE_BREATHLESS_INSTRUCTION.match(row.words())):
+        return False
+    if revision<462:
+        return bool(RESCUE_POINTS_AT_TARGET.fullmatch(row.before))
+    # The patient points to the same object they name. An unfamiliar noun
+    # is no reason to change readers. A contradictory direction is.
+    if not (pointed:=POINTED_OBJECT.fullmatch(row.before)):
+        return False
+    target = command[0].split('.')[2].strip().casefold()
+    return target=='the '+pointed[1] or (
+        not target.startswith('the ') and bool(RESCUE_POINTS_AT_TARGET.fullmatch(row.before)))
+
+
 RESCUE_NEEDS_REST = re.compile(r'First[.… \t]+rest[.…!]+', re.I)
 RESCUE_LIES_BACK = re.compile(r'(?:He|She) groaned, (?:laying|lying) back\.[ \t]*')
 RESCUE_WIPES_TEARS = re.compile(rf'(?P<name>{REPORT_NAME}) wiped away tears(?:, sniffling)?\.[ \t]*')
@@ -209,8 +226,7 @@ def speaks_during_duel_rescue(sequence, pos, scene, denial):
             or not RESCUE_CRIES_OUT.fullmatch(comforts.words(0))
             or person(sequence, scene, RESCUE_CRADLES_PATIENT.match(gap(comforts))) != patient
             or person(sequence, scene, RESCUE_STAY_WITH_ME.match(comforts.words())) != patient
-            or not instructs or not RESCUE_POINTS_AT_TARGET.fullmatch(instructs.before)
-            or not RESCUE_BREATHLESS_INSTRUCTION.match(instructs.words()) or instructs.after.strip()
+            or not rescue_instruction(instructs,sequence.revision)
             or not rests or not RESCUE_LIES_BACK.fullmatch(rests.before) or rests.after.strip()
             or not RESCUE_NEEDS_REST.fullmatch(rests.words())
             or not asks or not RESCUE_ACKNOWLEDGES.fullmatch(asks.words()) or asks.after.strip()

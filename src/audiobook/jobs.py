@@ -161,6 +161,18 @@ def prepare_for_speech(store, job, *, refresh_actors=True):
     return result if result['status']!='queued' else None
 
 
+def manual_voice_refresh(job):
+    """Reconcile a code-only pause without touching enhanced design or source repairs."""
+    from .cast_dossier_repair import pending_refresh
+    from .cast_reference import stale_roles
+
+    plan = job['plan']
+    policy = plan['policy'].get('full_cast')
+    if (job.get('cast_dossier_refresh',{}).get('voice_only')
+            and isinstance(policy,dict) and not policy.get('analysis') and not pending_refresh(plan)):
+        return stale_roles(job)
+
+
 def finish_dossier_repair(store,jid):
     from .cast_dossier_repair import refresh
 
@@ -172,7 +184,18 @@ def finish_dossier_repair(store,jid):
         try:
             plan = job['plan']
             pending = job['cast_dossier_refresh']
-            cast = refresh(store,document(job),plan['policy']['full_cast'],plan['rule_revision'],
+            if manual_voice_refresh(job)==[]:
+                # Earlier drafts can have a stale pause after the last choice.
+                with store.lock(wait=True):
+                    job.pop('cast_dossier_refresh')
+                    if (job.get('error') or {}).get('code')=='cast_analysis_setup':
+                        job.update(status='queued',error=None)
+                    if not store.save_if_current(job,stamp):
+                        raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.',
+                                    command(store.root,'resume',jid))
+                return summary(store,store.get(jid))
+            policy = plan['policy']['full_cast']
+            cast = refresh(store,document(job),{} if policy is True else policy,plan['rule_revision'],
                            store.path(job)/'cast-dossier-repair.json',
                            actor_roles=pending['roles'] if pending.get('voice_only') else ())
             return repair(store,jid,cast_policy=cast,_dossier_refresh_from=stamp)
@@ -181,8 +204,14 @@ def finish_dossier_repair(store,jid):
                 if store.get(jid)['updated']!=stamp:
                     raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.',
                                 command(store.root,'resume',jid)) from exc
+                action = exc.action
+                policy = plan['policy']['full_cast']
+                if exc.code=='cast_analysis_setup' and not (isinstance(policy,dict) and policy.get('analysis')):
+                    action = ('Choose voices for the remaining speakers in this draft, then resume.\n'
+                              +command(store.root,'cast','review',jid,'--serve')
+                              +'\nFor original actors, open the source as a new Full Cast book with enhanced analysis.')
                 job.update(status='needs_review',error={'code':exc.code,'message':exc.message,
-                    'action':'\n'.join(filter(None,(exc.action,command(store.root,'resume',jid))))})
+                    'action':'\n'.join(filter(None,(action,command(store.root,'resume',jid))))})
                 store.save(job)
             return summary(store,job)
 
@@ -799,6 +828,11 @@ def summary(store,j):
                                  'first_passages':first,
                                  'export':command(store.root,'excerpt',jid,'--start',uid,'--count','1',
                                                   '--output',f'hamr-review-{jid}-{uid}-r{rev}')}
+    if 'full_cast' in j['plan']:
+        from .cast_reference import casting_readiness
+        result['casting']=casting_readiness(j['plan'],j)
+        if result['casting']['count']:
+            result['casting']['review']=command(store.root,'cast','review',j['id'],'--serve')
     result['mastering']=j.get('mastering','off')
     if fallback:=(j['plan'].get('full_cast') or {}).get('analysis_fallback'):
         action = fallback.get('action')
@@ -2015,7 +2049,16 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         elif cast_playback:
             full_cast.change_playback(store,j,cast_playback)
             if any('voice' in update for update in cast_playback.values()):
+                from .cast_reference import casting_readiness
+
                 continued_dialogue.bind(store,j)
+                if 'casting_preview' in j['plan']:
+                    j['plan']['casting_preview'] = casting_readiness(j['plan'])
+                if (remaining:=manual_voice_refresh(j)) is not None:
+                    if remaining:
+                        j['cast_dossier_refresh']['roles'] = remaining
+                    else:
+                        j.pop('cast_dossier_refresh')
         if rebased_takes or rebased_automatic:
             from collections import Counter
             from .source_rebase import conflict

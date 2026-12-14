@@ -89,6 +89,18 @@ When checking two imports, compare the visible text and the speakers in the mode
 
 A title can belong to a successor. A report addressed to the former holder, two distinct people acting together or conflicting given names can prevent a false identity link. For a tentative reading of an isolated speech, the next paragraph can identify the speaker by explicitly describing the end of their speech. The complete cue must fall inside the verified evidence window and the same scene. Listener overrides remain authoritative.
 
+### Checking a text import
+
+Reading 594 can infer chapters in an unstructured text file when numbered headings form a sequence with prose between them. The original blocks and line numbers survive. Each heading occurrence gets its own ID so a second volume can start at Chapter I again. Inferred navigation keeps the printed contents in the reading. An independently verified publisher layout can still move its contents list to the companion.
+
+When a story loses many lines of dialogue, inspect the earliest unclosed quotation. A date such as `the summer of '81` can explain a missing stretch. Check the exact start and end of each recovered quotation, any nested speech and the reader assigned after the stretch.
+
+Reading 595 also checks the lines before and after a stray closing apostrophe inside a speech that continues across paragraphs. It keeps the printed punctuation and allows later, independently tagged speech to reach the cast. Check the opening too. It can still need a speaker even when the following replies are clear.
+
+A name attached to a question identifies the questioner. When the next paragraph gives only a pronoun for the reply, Hamr no longer counts that same tag again as a separate nearby mention. The answer can remain open for enhanced analysis. In a single interrupted turn, a repeated phrase around a gasp or pant can link both pieces to a speaker just described as breathless. The narrator still reads the reporting words.
+
+A reporting clause can contain both a person and a direction. In “cried the courier urgently,” check the name span and the narrator's full reporting words separately. A new addressee can invalidate a guess based on turn order. Unassigned speech stays audible with the narrator and remains eligible for the usual evidence checks. A later self-introduction can appear in `naming_observations` as a provisional claim. It does not merge the speaker's identity or replace a selected voice.
+
 ### Replaying attribution evidence
 
 From reading 593, HAMR checks each saved model window against the same visible prose it presented to the model. A soft wrap in a text paragraph therefore leaves recovery available throughout an unchanged book. Evidence that cites a particular quotation or reporting phrase uses the original block offsets and visible line breaks. An edited source, an altered window or an invalid citation still triggers the corresponding protection. Saved jobs keep the behavior of their recorded reading revision.

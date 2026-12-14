@@ -69,6 +69,14 @@ def soft_wraps(block):
     return block.role == 'body' and not has_authored_breaks(block)
 
 
+def compact_soft_wraps(block, start, visible):
+    """Count a soft CRLF once for matching, retaining original offsets for evidence."""
+    original = block.source[start:start+len(visible)]
+    if '\r\n' in original and soft_wraps(block) and original.replace('\r\n','  ')==visible:
+        return original.replace('\r\n',' ')
+    return visible
+
+
 def prose_text(block, *, unified, legacy_layout=True):
     """Expose layout wraps to language rules without moving source offsets."""
     soft = soft_wraps(block) if unified else legacy_layout and block.locator.get('format') == 'pdf'

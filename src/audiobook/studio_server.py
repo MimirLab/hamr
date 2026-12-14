@@ -82,6 +82,9 @@ def reading(store, job):
     base = f"book/{job['id']}/{job['revision']}/"
     narrator = job.get('voice') or {}
     full = script.get('full_cast') is not None
+    from .cast_reference import casting_readiness
+    readiness = casting_readiness(script,job) if full else None
+    pending = set(readiness['pending_roles']) if full else set()
     if full:
         roles = cast_review.cast_roles(store, job)['roles']
     else:
@@ -93,6 +96,7 @@ def reading(store, job):
         saved = role.get('saved_voice') or {}
         characters.append({
             'id': role['id'], 'name': role['label'], 'voice': saved.get('name'),
+            'pending': role['id'] in pending,
             'reference': base + 'voice/' + role['id'] if saved else None,
             'accepted': role.get('casting_accepted', False), 'choice': role.get('configured_voice'),
             'portrait': (creative.get('persona') or {}).get('portrait'),
@@ -102,7 +106,10 @@ def reading(store, job):
     characters.sort(key=lambda r: r['id'] != 'narrator')
     positions,verified,_ = jobs.checked_takes(store,job)
     lines = []
+    chapter_by_source = {}
     for unit in script['utterances']:
+        if (unit.get('chapter_id') or '').startswith('text:section:'):
+            chapter_by_source.update(dict.fromkeys(unit['sources'],unit['chapter']))
         performance = unit.get('performance') or unit.get('performance_candidate') or {}
         lines.append({'id': unit['id'], 'text': unit['text'], 'chapter': unit['chapter'],
                       'role': unit.get('cast', {}).get('speaker', 'narrator'), 'blocks': unit['sources'],
@@ -119,7 +126,9 @@ def reading(store, job):
     return {'id': job['id'], 'title': details['title'], 'details':details, 'art':details['art'], 'revision': job['revision'], 'status': job['status'],
             'cover':bool(details['art']),
             'format': document['format'], 'narrator': narrator.get('name'), 'full': full, 'roles': characters, **suggestions,
-            'blocks': [{k: b[k] for k in ('id', 'chapter', 'source', 'role')} for b in document['blocks']],
+            'casting':readiness, 'cast_fallback':script.get('full_cast',{}).get('analysis_fallback'),
+            'blocks': [{'id':b['id'],'chapter':chapter_by_source.get(b['id'],b['chapter']),
+                        'source':b['source'],'role':b['role']} for b in document['blocks']],
             'lines': lines, 'minutes': script['estimated_minutes'], 'chapters': script['chapters'],
             'issues': script['issues'], 'holds': len(job.get('audio_review', [])), 'error': job.get('error'),
             'output': str(jobs.final_path(job)/'book.m4b'), 'download': base+'edition'}
@@ -144,7 +153,7 @@ def import_book(store, source, options, save):
         byline=' · '.join(x for x in (', '.join(authors[:2])+(' et al.' if len(authors)>2 else ''),
                          local.get('journal') or local.get('publisher'),local.get('date')) if x)
         return {'title': title or local.get('title') or script.get('document_title') or doc.title,
-                'byline':byline,'sha': doc.source_sha256,
+                'byline':byline,'casting':script.get('casting_preview'),'sha': doc.source_sha256,
                 'minutes': script['estimated_minutes'], 'chapters': len(script['chapters']),
                 'issues': len(script['issues']), 'sample': [u['text'] for u in script['utterances'][:4]],
                 'roles': [r['label'] for r in script.get('full_cast', {}).get('roles', [])]}

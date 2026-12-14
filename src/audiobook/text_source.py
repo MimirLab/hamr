@@ -6,7 +6,7 @@ import re
 from .core import Document, Error, digest
 
 
-PUBLISHER_OPENING = r'(?:The )?Project Gutenberg eBook\b'
+PUBLISHER_OPENING = r"(?:(?:The )?Project Gutenberg eBook\b|Project Gutenberg(?:'|’)s (?=\S))"
 PUBLISHER_MARKER = re.compile(
     r'^\*\*\* (START|END) OF (?:THIS|THE) PROJECT GUTENBERG EBOOK ([^\r\n]+?) \*\*\*[ \t\r]*$',re.I|re.M)
 PUBLISHER_CLOSING = re.compile(r'End of (?:the )?Project Gutenberg eBook of [^\r\n]+',re.I)
@@ -151,6 +151,172 @@ def publisher_layout(text,blocks,markers):
 def gutenberg_plain_text(document):
     return document.format=='text' and any(row.get('kind')=='publisher_layout' and
             row.get('publisher')=='Project Gutenberg' for row in document.inventory)
+
+
+def imprint(line):
+    """Title and byline common to a printed Gutenberg opening and sign-off."""
+    normalized = ' '.join(line.split()).casefold()
+    match = re.fullmatch(r"(?:the )?project gutenberg(?: ebook of|['’]s) (.+)",normalized)
+    return match[1] if match else None
+
+
+def native_publisher_body(document):
+    """Recognize an intact, paired publisher envelope on native PDF lines."""
+    blocks = document.blocks
+    markers = [i for i,b in enumerate(blocks) if re.match(r'\*\*\* (?:START|END) OF\b',b.source,re.I)]
+    if len(markers)!=2:
+        return
+    start,end = markers
+    if (blocks[start].locator.get('page')!=1 or
+            not any(b.source.strip()=='*** START: FULL LICENSE ***' for b in blocks[end+1:])):
+        return
+
+    def lines(first, stop):
+        # Never join a marker across a page, column or intervening block.
+        loc = blocks[first].locator
+        if not isinstance(loc.get('line'),int):
+            return
+        for i in range(first,min(stop,first+3)):
+            here = blocks[i].locator
+            if (not here.get('rect') or here.get('page')!=loc.get('page')
+                    or here.get('line')!=loc['line']+i-first
+                    or abs(here['rect'][0]-loc['rect'][0])>4):
+                break
+            yield i+1, ' '.join(' '.join(b.source.split()) for b in blocks[first:i+1])
+
+    def marker(first, kind):
+        for stop,text in lines(first,len(blocks)):
+            if (match:=PUBLISHER_MARKER.fullmatch(text)) and match[1].casefold()==kind:
+                return stop,match[2].casefold()
+        return None,None
+
+    begin,title = marker(start,'start')
+    _,last = marker(end,'end')
+    if (not title or last!=title or end<=begin
+            or not any(b.source.strip().casefold()=='title: '+title for b in blocks[:start])
+            or not any(b.source.startswith('This eBook is for the use of ') for b in blocks[:start])):
+        return
+    for closing in range(max(begin+1,end-3),end):
+        if not blocks[closing].source.startswith('End of '):
+            continue
+        for stop,line in lines(closing,end):
+            if stop!=end or not (book:=imprint(line[7:])) or book.partition(', by ')[0]!=title:
+                continue
+            if not any(imprint(text)==book for _,text in lines(0,start)):
+                continue
+            wrapper = blocks[:begin]+blocks[closing:]
+            native = {p['page'] for p in document.inventory if p.get('route')=='native' and not p.get('rotation')}
+            if all(b.role=='body' and not b.issue and b.locator.get('page') in native for b in wrapper):
+                return range(begin,closing)
+
+
+def publisher_copy(document, indices):
+    """Preserve the imported blocks for source display and previous readers."""
+    return replace(document,blocks=[
+        replace(b,role='furniture',locator={**b.locator,'publisher_section':'wrapper'},
+                evidence=[*b.evidence,'Matching publisher boundaries identify apparatus retained in the companion.'])
+        if i in indices else b for i,b in enumerate(document.blocks)])
+
+
+def project_apparatus(document):
+    blocks = document.blocks
+    if document.format=='pdf':
+        from .pdf_headers import project_scan_headers
+
+        if blocks and re.match(PUBLISHER_OPENING,blocks[0].source.lstrip(),re.I):
+            if body:=native_publisher_body(document):
+                return publisher_copy(document,set(range(body.start)) | set(range(body.stop,len(blocks))))
+        return project_scan_headers(document)
+    if blocks and gutenberg_plain_text(document):
+        # A hard wrap can divide a legacy closing line. Match the entire
+        # byline, and only immediately inside the paired end marker.
+        opening = imprint(blocks[0].source)
+        for i,b in enumerate(blocks):
+            if (i and opening and b.locator.get('publisher_section')=='wrapper'
+                    and (marker:=PUBLISHER_MARKER.fullmatch(b.source.strip()))
+                    and marker[1].casefold()=='end' and marker[2].casefold()==opening.partition(', by ')[0]
+                    and blocks[i-1].role=='body'
+                    and (closing:=re.fullmatch(r'End of (.+)', ' '.join(blocks[i-1].source.split()),re.I))
+                    and imprint(closing[1])==opening):
+                return publisher_copy(document,{i-1})
+    return document
+
+
+SECTION = re.compile(
+    r'(?:(?P<kind>(?i:book|volume|part|chapter|story|adventure))\s+)?'
+    r'(?P<number>[1-9]\d{0,3}|[IVXLCDM]+)(?P<dot>[.:]?)'
+    r'(?:\s+(?:[—–-]\s*)?(?P<title>[^\n]+))?')
+
+
+def project_chapters(document):
+    """Infer navigation on the reading copy. Leave physical text and inventory intact."""
+    if document.format!='text' or any(
+            b.role=='heading' or b.locator.get('chapter_id') or b.chapter!='Opening'
+            for b in document.blocks):
+        return document
+    from .spoken_forms import roman
+
+    candidates = []
+    for i,block in enumerate(document.blocks):
+        if (block.role!='body' or block.issue or block.locator.get('format')!='text'
+                or len(block.source)>180 or block.source.count('\n')>2):
+            continue
+        label = ' '.join(block.source.split())
+        match = SECTION.fullmatch(label)
+        if not match:
+            continue
+        kind = (match['kind'] or '').lower()
+        number = match['number']
+        ordinal = int(number) if number.isdigit() else roman(number)
+        title = match['title']
+        if not ordinal or title and (title.endswith(('.',',',';')) or re.search(r'\s\d+$',title)):
+            continue
+        if not kind and (number.isdigit() or match['dot']!='.' or not title or not title.isupper()):
+            continue
+        level = 'part' if kind in ('book','part','volume') else 'chapter' if kind=='chapter' else 'story'
+        candidates.append((i,level,ordinal,label))
+
+    # Adjacent entries can be a contents list. A body sequence needs prose
+    # between siblings. Numbering may restart inside each part.
+    starts = {}
+    previous = {}
+    labels = {i for i,_,_,_ in candidates}
+    for i,level,number,label in candidates:
+        if level=='part':
+            previous.pop('chapter',None)
+            previous.pop('story',None)
+        if level in previous:
+            j,prior,name = previous[level]
+            if prior<number and any(k not in labels and b.role=='body' and not b.issue
+                                   and len(b.source.split())>=4
+                                   for k,b in enumerate(document.blocks[j+1:i],j+1)):
+                starts[j] = name
+                starts[i] = label
+        previous[level] = (i,number,label)
+    if not starts:
+        return document
+    blocks = []
+    chapter_id = None
+    for i,block in enumerate(document.blocks):
+        if i in starts:
+            chapter = starts[i]
+            chapter_id = 'text:section:'+block.id
+        if chapter_id and block.role!='furniture':
+            locator = {**block.locator,'chapter_id':chapter_id}
+            if i in starts and not locator.get('inline_semantics'):
+                from .typed_readings import decimal
+
+                # The ordinal is established by its siblings, including when
+                # the story title continues on another physical line.
+                match = SECTION.match(block.source.lstrip())
+                if match and not match['number'].isdigit() and match['kind']:
+                    start = len(block.source)-len(block.source.lstrip())+match.start('number')
+                    locator['inline_semantics'] = [{
+                        'kind':'layout_reading','source':match['number'],'source_start':start,
+                        'source_end':start+len(match['number']),'reading':decimal(str(roman(match['number'])))}]
+            block = replace(block,chapter=chapter,role='heading' if i in starts else block.role,locator=locator)
+        blocks.append(block)
+    return replace(document,blocks=blocks)
 
 
 def project_illustrations(document):

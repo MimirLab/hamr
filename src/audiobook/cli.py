@@ -84,6 +84,11 @@ def emit(value,json_mode=False):
                 counts+=f' · {references["fallback_roles"]:,} fell back to assigned voices'
             print('Saved character voice references · '+counts)
         if value.get('output'): print(Path(value['output']) / 'book.m4b')
+        if (casting:=value.get('casting')) and casting['count']:
+            print(f'Full Cast · {casting["count"]} pending speaking role(s). Narrator playback is a preview.')
+            print(casting['review'])
+            if not casting['has_analysis']:
+                print('Choose voices here or reopen the source with --full-cast --cast-analysis enhanced for original actors.')
         if fallback:=value.get('cast_analysis_fallback'):
             print('Full Cast used code-based speaker attribution. '+fallback['message'])
             if fallback.get('action'):
@@ -805,6 +810,11 @@ def dispatch(argv=None):
                 while True:
                     p=plan(doc,policy(a),a.aliases); counts={role:sum(b.role==role for b in doc.blocks) for role in ['table','code','note','figure']}
                     print(f'{doc.title} · {len(p["chapters"])} chapters · about {p["estimated_minutes"]} minutes\nRecommended: {p["policy"]["mode"]}. Narrator: {voice or "not selected"}.',file=sys.stderr)
+                    if preview:=p.get('casting_preview'):
+                        count = preview['count']
+                        if count:
+                            step = 'Original voices will be prepared.' if cast_mode=='enhanced' else 'Choose voices before recording.'
+                            print(f'Full Cast preview · {count} pending speaking role(s). {step}',file=sys.stderr)
                     if counts['table']:
                         example=next(b.source for b in doc.blocks if b.role=='table'); print(f'{counts["table"]} tables: {p["policy"]["tables"]}. Example: {example[:220]}',file=sys.stderr)
                         alternative=plan(doc,{**policy(a),'tables':'companion'},a.aliases)

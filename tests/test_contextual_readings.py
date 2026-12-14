@@ -1150,3 +1150,47 @@ def test_clock_comparison_keeps_minutes_seconds_and_meridiem():
     assert 'quantity' in critical(expected,observed.replace(':32',':33'))
     assert 'quantity' in critical(expected,observed.replace(':26',':25'))
     assert 'math_or_unit' in critical(expected,observed.replace('a.m.','p.m.'))
+
+
+@pytest.mark.parametrize('sentence,words',[
+    ('Leave Port Oak by the 11:15.','eleven fifteen'),
+    ('They came back, returning by the 5:14 from the coast.','five fourteen'),
+    ('I shall expect you, then, at Oxford at 11:15.','eleven fifteen'),
+    ('It is due at North Hill at 11:30.','eleven thirty'),
+    ('She found herself at exactly 4:35 walking through town.','four thirty five'),
+    ('We met at 9:12 that morning.','nine twelve'),
+    ('Chief attractions (2-3 hours): the old town.','two to three hours'),
+])
+def test_scheduled_clocks_and_duration_ranges_require_natural_context(sentence,words):
+    result = reading(sentence)
+    assert words in speech(result)
+    event, = events(result)
+    assert selected(event)['kind']==('clock_time' if ':' in event['source'] else 'measurement_range')
+    assert words not in speech(reading(sentence,conventions={'narration_style':'technical'}))
+    assert words not in speech(plan(markdown(sentence.encode()),rule_revision='faithful-594'))
+
+
+@pytest.mark.parametrize('sentence',[
+    'We left the score at 4:35.', 'It is due at 5:74.', 'We left the video at 4:35.',
+    'They left the ratio at 4:35.', 'Reference 4:35.', 'The code is 2-3 hours.',
+    'We read chapter 2-3 hours later.', 'Calculate 2-3 hours.', 'The score was 2-3 hours later.',
+    'Subtract 2-3 hours.', 'They waited 4-2 hours.', 'Wait -2-3 hours.',
+])
+def test_ambiguous_times_and_subtraction_do_not_become_schedules(sentence):
+    current = reading(sentence)
+    assert all(selected(e)['kind'] not in ('clock_time','measurement_range') for e in events(current))
+    assert speech(current)==speech(plan(markdown(sentence.encode()),rule_revision='faithful-594'))
+
+
+@pytest.mark.parametrize('revision',['faithful-592','faithful-593','faithful-594'])
+def test_saved_readers_on_both_sides_of_the_soft_wrap_change_replay(revision):
+    doc = markdown(b'It is due at North Hill at 11:30.')
+    original = plan(doc,rule_revision=revision)
+    for fingerprint in ('e783cda6bc0620dea6180095e583384d842a55ee9fbbb36dd978c82dfe7d6634',
+                        '39c1a11e050bea3b9e0036390d43af6d297712a1b56ef76bc305782d3861056f'):
+        policy = {**original['policy'],'context_implementation':fingerprint}
+        replay = plan(doc,policy,rule_revision=revision)
+        assert replay['policy']['context_implementation']==fingerprint
+        assert speech(replay)==speech(original)
+    with pytest.raises(Error,match='different contextual reader'):
+        plan(doc,{**policy,'context_implementation':'0'*64},rule_revision=revision)

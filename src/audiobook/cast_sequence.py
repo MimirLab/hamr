@@ -181,7 +181,8 @@ class SourceSequence:
     """Keep the exact paragraphs, scene boundaries, and source protections for an exchange."""
 
     def __init__(self, blocks, order, scenes, roles, fragments, *, manual=None,
-                 speaker=None, contenders=None, grounded=None, scoped_transitions=False):
+                 speaker=None, contenders=None, grounded=None, scoped_transitions=False, revision=0):
+        self.revision = revision
         self.scoped_transitions = scoped_transitions
         self.blocks = blocks
         self.order = order

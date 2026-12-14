@@ -467,3 +467,23 @@ def test_nonpainting_pdf_text_admits_an_independent_visual_reading(monkeypatch):
     assert page['ocr_admission']==['nonpainting text layer'] and page['nonpainting_text_regions'][0]['render_mode']==3
     assert '0.80' in page['native_observation'] and '0.08' in page['ocr_observation']
     assert plan(doc)['issues']
+
+
+@pytest.mark.parametrize('closing',["Project Gutenberg’s The Coast, by Jane Doe",
+    'the Project Gutenberg EBook of The Coast, by\r\nJane Doe'])
+def test_legacy_signoff_requires_the_complete_byline_immediately_inside_the_end_marker(tmp_path,closing):
+    path = tmp_path/'legacy.txt'
+    path.write_bytes(('Project Gutenberg’s The Coast, by Jane Doe\n\n'
+                      '*** START OF THIS PROJECT GUTENBERG EBOOK THE COAST ***\n\n'
+                      f'End of {closing}\n\nThe story continues.\n\n'
+                      f'End of {closing}\n\n*** END OF THIS PROJECT GUTENBERG EBOOK THE COAST ***\n').encode())
+    doc = inspect(path)
+    original = doc.json()
+    assert speech(plan(doc,rule_revision='faithful-594')).count('End of')==2
+    current = plan(doc)
+    assert speech(current).count('End of')==1
+    assert 'The story continues.' in speech(current)
+    assert doc.json()==original
+    assert current['decisions'][-2]['action']=='companion'
+    doc.blocks[-2].source = doc.blocks[-2].source.replace('Doe','Jones')
+    assert plan(doc)['decisions'][-2]['action']=='speak'

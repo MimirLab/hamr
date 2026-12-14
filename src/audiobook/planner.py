@@ -5,7 +5,7 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=593
+RULE_NUMBER=595
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205, 330 and 591 for different rules.
 RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,591),*range(592,RULE_NUMBER+1))
@@ -313,6 +313,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         from .pdf_reading_spans import include_font_styles
 
         doc = include_font_styles(doc)
+    if rule_revision in rules_since(594):
+        from .text_source import project_chapters
+
+        doc = project_chapters(doc)
+    if rule_revision in rules_since(595):
+        from .text_source import project_apparatus
+
+        doc = project_apparatus(doc)
     publisher_emphasis = False
     if rule_revision in PUBLISHER_CAPTION_RULES:
         from .text_source import gutenberg_plain_text, project_illustrations
@@ -1120,5 +1128,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         attach_counted_beats(result['utterances'],decisions)
     if mapped:
         bind_sources(result['utterances'],decisions)
+    if casting and rule_revision in rules_since(594):
+        from .cast_reference import casting_readiness
+
+        result['casting_preview'] = casting_readiness(result)
     result['plan_sha256']=key(result)
     return result

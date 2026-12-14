@@ -170,3 +170,83 @@ def test_progress_only_shows_current_plan(tmp_path):
             writejson(checkpoint,{'job_updated':job['updated'],'plan_sha256':sha,
                                   'progress':{'completed_utterances':1,'total_utterances':2}})
             assert studio_server.shelf(store)[0]['completed']==expected
+
+
+def test_setup_and_resume_dispatch_only_the_requested_command(tmp_path,monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    store = Store(tmp_path/'state')
+    calls = []
+    def run(argv, **options):
+        calls.append(argv)
+        return SimpleNamespace(returncode=0,stdout=b'{"status":"queued"}')
+
+    with closing(store.db), studio(store) as url:
+        drafts = []
+        for body in (b'One cold evening.',b'A summer morning.'):
+            preview = upload(url,body,mode='solo')
+            drafts.append(upload(url,body,'queue',sha=preview['sha'],mode='solo')['id'])
+        jid = drafts[0]
+        revision = store.get(jid)['revision']
+        route = 'book/'+jid+'/resume'
+        monkeypatch.setattr(studio_server,'subprocess',SimpleNamespace(run=run,PIPE=-1,DEVNULL=-3))
+        for path,payload,headers in [('setup',{'kind':'unknown'},{}), (route,{'revision':revision+1},{}),
+                (route,{'revision':True},{}), ('setup',{'kind':'cast'},{'Origin':'https://foreign.invalid'})]:
+            with pytest.raises(HTTPError):
+                fetch(url,path,payload,**headers)
+        with store.lock('studio-command'), pytest.raises(HTTPError) as busy:
+            fetch(url,route,{'revision':revision})
+        assert busy.value.code==409 and calls==[]
+        fetch(url,'setup',{'kind':'speech'})
+        fetch(url,'setup',{'kind':'cast'})
+        fetch(url,route,{'revision':revision})
+        prefix = [sys.executable,'-m','hamr','--home',store.root,'--json']
+        assert calls==[prefix+args for args in (['setup','--auto'],['setup','--cast-analysis'],['resume',jid])]
+        assert store.get(drafts[1])['status']=='queued'
+
+
+def test_studio_counts_only_speaking_roles_still_using_the_preview(tmp_path):
+    store = Store(tmp_path/'state')
+    source = '“Wait,” Ada whispered.\n\n“Yes,” Ben replied.'.encode()
+    with closing(store.db), studio(store) as url:
+        preview = upload(url, source)
+        assert preview['casting']['preview'] and preview['casting']['count']==2
+        jid = upload(url, source, 'queue', sha=preview['sha'])['id']
+        route = 'book/'+jid
+        paused = jobs.prepare_for_speech(store,store.get(jid))
+        assert paused['status']=='needs_review'
+        action = store.get(jid)['error']['action']
+        from audiobook.installation import command
+        assert command(store.root,'cast','review',jid,'--serve') in action
+        assert command(store.root,'resume',jid) in action
+        assert 'new Full Cast book' in action
+        for remaining in (2,1,0):
+            book = fetch(url,route)
+            readiness = book['casting']
+            assert readiness['count']==remaining and not readiness['has_analysis']
+            saved = store.get(jid)
+            assert saved['plan']['casting_preview']['count']==remaining
+            assert saved.get('cast_dossier_refresh',{}).get('roles',[])==readiness['pending_roles']
+            assert not readiness['preview']
+            assert jobs.summary(store,store.get(jid))['casting']['count']==remaining
+            assert sorted(row['id'] for row in book['roles'] if row['pending'])==readiness['pending_roles']
+            if not remaining:
+                break
+            operation = {'action':'role','role':readiness['pending_roles'][0],
+                         'voice':'cast:peggy-hill' if remaining==2 else 'cast:nigel-thornberry'}
+            value = {'revision':book['revision'],'operation':operation}
+            change = fetch(url,route+'/preview',value)
+            fetch(url,route+'/apply',{**value,'preview_sha256':change['preview_sha256']})
+        assert jobs.prepare_for_speech(store,store.get(jid)) is None
+        # Earlier versions kept the original voice-only work item after
+        # selecting the last voice. Resume must recover those drafts too.
+        saved = store.get(jid)
+        saved.update(status='needs_review',error={'code':'cast_analysis_setup'},
+                     cast_dossier_refresh={'roles':preview['casting']['pending_roles'],
+                                           'state':'pending','voice_only':True})
+        store.save(saved)
+        assert jobs.prepare_for_speech(store,store.get(jid)) is None
+        resumed = store.get(jid)
+        assert resumed['status']=='queued' and 'cast_dossier_refresh' not in resumed
+        assert resumed['cast_voices']==saved['cast_voices']

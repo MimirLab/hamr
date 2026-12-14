@@ -10,7 +10,7 @@ import re
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import digest, loadjson
 from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, in_scene, normalize_name, scene_scope, source_at
-from .source_passages import adjacent_native_lines, reading_evidence
+from .source_passages import adjacent_native_lines, compact_soft_wraps, reading_evidence
 
 
 NARRATED_ACTION = re.compile(
@@ -1298,7 +1298,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
-                  anonymous_continuations=(), targets=None, restatements=False):
+                  anonymous_continuations=(), targets=None, restatements=False, check_participants=False,
+                  action_wraps=False, separate_questions=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1392,6 +1393,37 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         logical_positions.append(position)
         prior_anchor = anchor
 
+    def participants_conflict(index, pair, neighbors):
+        # Two reports can bracket a conversation without identifying its
+        # participants. A third addressee weakens parity, never assigns a turn.
+        left = max((i for i,_,_ in neighbors if i<index),default=index)
+        right = min((i for i,_,_ in neighbors if i>index),default=index)
+        if left==index or right==index:
+            return False
+        while right+1<len(quotes) and logical_positions[right+1]==logical_positions[right]:
+            right += 1
+        for i in range(left,right+1):
+            entry = quotes[i]
+            line = ' '.join(text[entry['start']+1:entry['end']-1].split())
+            if (listener:=vocative(line,names)) and listener not in pair:
+                return True
+            # An introductory word may itself look like a name. Check for
+            # a complete titled address after it, with a second-person clause.
+            tail = line.partition(',')[2].strip()
+            for candidate in (line,tail if re.search(r',\s.*\b(?:you|your)\b',tail) else ''):
+                if called:=address(candidate):
+                    label = called[0]
+                    if normalize_name(label).partition(' ')[0] in TITLES and not addressed_owners(label,names)&pair:
+                        return True
+            # A direct question to an unbound title can be the second
+            # half of a split report. Do not guess the respondent.
+            if (logical_positions[i]==logical_positions[index]+1
+                    and (title:=re.search(r",\s*(sir|madam|ma['’]am)\?$",line,re.I))
+                    and not any(normalize_name(name).startswith(title[1].lower()+' ')
+                                for name,role in names.items() if role in pair)):
+                return True
+        return False
+
     anonymous_positions = logical_positions
     if anonymous_continuations:
         anonymous_positions = []
@@ -1448,6 +1480,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         for start,end,speaker in prior_mentions:
             lead = text[lower:start].rstrip()
             trail = text[end:first]
+            if action_wraps and '  ' in trail and not writer_report:
+                block,offset,limit = locations[bisect_right(offsets,end)-1]
+                if first<=limit:
+                    trail = compact_soft_wraps(block,end-offset,trail)
             # A name used as an object is weak proximity evidence only.
             subject = not lead or bool(re.search(r'[.!?;:]\s*$',lead))
             speaking_beat = re.match(rf'\s+(?:(?:{actions})\b[^.?!;]{{0,84}}?\band\s+)?(?:{speaking})\b[^.!?;]{{0,22}}[.!?:,]\s*$',trail)
@@ -1465,6 +1501,14 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             elif subject and action and (same_block or pronoun):
                 add(speaker,'local_reporting_subject' if pronoun else 'adjacent_action',witness)
             elif pronoun:
+                # The subject of a question tag is not an independent
+                # nearby mention for a reply in another paragraph.
+                if (separate_questions and not same_block and index and confirmed[previous]==speaker
+                        and observed.get('verb') not in ('added','continued','resumed')
+                        and text[quotes[previous]['end']-2:quotes[previous]['end']-1]=='?'
+                        and (question:=reports.get(quotes[previous]['fragment']['id']))
+                        and question['reporting_start']<=start<end<=question['reporting_end']):
+                    continue
                 add(speaker,'nearby_name',witness,int(first-end>120))
 
         neighbors = []
@@ -1508,7 +1552,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     if anonymous_pair:
                         neighbors = local
                         pair.add('narrator')
-            if len(pair)==2:
+            if len(pair)==2 and not (check_participants and not anonymous_pair
+                                     and participants_conflict(index,pair,neighbors)):
                 # A proposal must have support on both sides or corroboration
                 # from two confirmed relatives in the same local exchange.
                 proof = {'distinct_roles':sorted(pair)} if trace_alternation else {}

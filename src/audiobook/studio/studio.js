@@ -275,8 +275,8 @@ const roleName = id => book.roles.find(r=>r.id===id)?.name || 'Unknown';
 function actorRecording(r, line) {
   const reference = {src:r.reference, title:r.name, subtitle:(r.voice || 'Actor') + ' · Voice reference'};
   return `<div class="recording"><h3>${icon('wave')}Voice reference</h3>
-    <p>${escape(r.voice||'No recording has been saved for this role yet.')}</p>
-    <div class="actions">${r.reference?playButton(reference,'Play voice','primary'):''}
+    <p>${escape(r.pending?'Narrator preview · choose a character voice':r.voice||'No recording has been saved for this role yet.')}</p>
+    <div class="actions">${r.reference?playButton(reference,r.pending?'Play narrator preview':'Play voice','primary'):''}
       ${line?.audio ? playButton(trackFor(line),'Hear in scene'):''}
       ${r.id!=='narrator'?button('edit','edit','Edit casting'):''}</div></div>`;
 }
@@ -290,7 +290,7 @@ function castPage(selected, requested, refresh) {
     `<div class="portrait-options">${button('portrait',null,art?'Change portrait':'Choose portrait','text-link')}${pub.credit(art,true)}</div>`:'';
   const roster = book.roles.map(r=>`<a href="#${book.id}/cast/${encodeURIComponent(r.id)}" data-search="${escape(r.name)}"
     ${r===role?'aria-current="true"':''}>${avatar(r)}<span><b>${escape(r.name)}</b>
-    <small>${escape(r.part||r.voice||'Awaiting voice')}</small></span>${icon('right')}</a>`).join('');
+    <small>${escape(r.pending?'Needs a voice':r.part||r.voice||'Awaiting voice')}</small></span>${icon('right')}</a>`).join('');
   main.innerHTML = `<div class="cast-grid">
     <section class="panel roster"><div class="row"><h2>Characters</h2><span class="count">${book.roles.length}</span></div>
       ${searchBox('Find a character')}<div id="roles">${roster}${noMatch}</div>
@@ -299,8 +299,8 @@ function castPage(selected, requested, refresh) {
     </section>
     <section class="panel character" id="character">
       <div class="profile">${avatar(role)}<div class="identity"><h2>${escape(role.name)}</h2>
-        <i>${escape(role.part||role.voice||'Character voice')}</i>${chooser}</div>
-        ${demo()?badge('Sample cast','spark'):role.accepted?badge('Accepted','check'):role.voice?badge('Voice saved','voices'):''}</div>
+        <i>${escape(role.pending?'Narrator preview':role.part||role.voice||'Character voice')}</i>${chooser}</div>
+        ${demo()?badge('Sample cast','spark'):role.pending?badge('Needs a voice','voices'):role.accepted?badge('Accepted','check'):role.voice?badge('Voice saved','voices'):''}</div>
       ${knot}
       ${role.portrait?`<h3>Creative portrait</h3><p class="prose">${escape(role.portrait)}</p>`:''}
       <section class="directions"><h3>Casting direction</h3>
@@ -408,6 +408,12 @@ function passagePage(source, focus) {
   render();
   $('#results .selected')?.scrollIntoView({block:'center'});
 }
+function castingStep() {
+  const cast=book.casting;
+  if (!cast?.count || ['ready','rendering','assembling','cancelled'].includes(book.status) || recording?.id===book.id) return '';
+  const first=encodeURIComponent(cast.pending_roles[0]);
+  return `<a class="btn primary" href="#${book.id}/cast/${first}">Choose voices</a>`;
+}
 function recordAction() {
   if (book.status==='ready') {
     const edition = {src:book.download.replace('/edition','/stream'), title:book.title, subtitle:'Edition '+book.revision};
@@ -415,6 +421,8 @@ function recordAction() {
   }
   if (['rendering','assembling'].includes(book.status) || recording?.id===book.id)
     return '<a class="btn" href="#jobs">View recording jobs</a>';
+  const casting=castingStep();
+  if (casting && !book.casting.has_analysis) return casting;
   if (!ready()) return '<a class="btn primary" href="#system">Set up speech</a>';
   if (activeTask) return '<a class="btn" href="#jobs">See recording jobs</a>';
   if (book.status==='cancelled') return '';
@@ -423,7 +431,11 @@ function recordAction() {
 function overview(holds) {
   const clips=book.lines.filter(l=>l.audio).length;
   const done=book.status==='ready';
-  const guidance = done?'Your audiobook is ready. Play it here or save a chaptered M4B.':
+  const casting=castingStep();
+  const manual=casting && !book.casting.has_analysis;
+  const guidance = casting ? `${plural(book.casting.count,'speaking role')} still need${book.casting.count===1?'s':''} a voice. The narrator plays as a preview. `+
+    (manual?'Pick voices in this draft. For a new edition, reopen the source and choose One narrator or Full Cast with Design original voices.':
+      'Choose voices or resume to refresh the original actors.') : done?'Your audiobook is ready. Play it here or save a chaptered M4B.':
     book.status==='cancelled'?'This recording was cancelled. Your reading plan is still here.':
     book.status==='needs_review'?'Check the source or resume the saved job to complete verification.':
     !ready()?'Your reading plan is saved. Set up speech on this computer to record it.':
@@ -437,12 +449,13 @@ function overview(holds) {
     const part=chapters.get(line.chapter);
     part.count++; if (line.audio) part.audio++;
   }
-  const heading=done?'Ready to listen':book.status==='needs_review'?'Time for a listen':
+  const heading=casting?'Finish casting':done?'Ready to listen':book.status==='needs_review'?'Time for a listen':
     book.status==='queued'?(ready()?'Ready to record':'Plan saved'):status(book);
-  const next = book.status==='needs_review'?`<a class="btn primary" href="#${book.id}/review">Open review ${icon('arrow')}</a>`:recordAction();
+  const next = manual ? casting+(catalog.analysis?newBook():'<a class="btn" href="#system">Set up Full Cast for new books</a>') : book.status==='needs_review'?`<a class="btn primary" href="#${book.id}/review">Open review ${icon('arrow')}</a>`:recordAction();
   const header=`<section class="panel open-book">${binding(book)}<div><div class="eyebrow">Reading plan · ${escape(status(book))}</div>
     <h2>${escape(heading)}</h2>
     <small>${plural(book.chapters.length,'chapter')} · ${duration(book.minutes)} · ${plural(book.lines.length,'passage')}</small><p>${guidance}</p>
+    ${book.cast_fallback?`<p>${escape(book.cast_fallback.message)}</p>`:''}
     <div class="actions">${next}<a class="text-link" href="#${book.id}/cast">${book.full?'Meet the cast':'Hear narrator'} ${icon('arrow')}</a></div></div></section>`;
   main.innerHTML=`<div class="desk"><div class="featured">${header}
     <section class="panel"><div class="row"><h2>Recording</h2>${button('refresh',null,'Refresh','text-link')}</div>
@@ -800,6 +813,7 @@ function createBook() {
       dialog(data.title, `${data.byline?`<p class="plan-byline">${escape(data.byline)}</p>`:''}<p>${escape(name)} · ${opts.performance==='auto'?'Expressive':'Plain'} · ${duration(data.minutes)}</p>
         <h3>Reading plan</h3><p>${plural(data.chapters,'chapter')} · ${plural(data.issues,'source issue')}</p>
         ${data.roles.length?`<p>Initial cast · ${escape(data.roles.join(', '))}</p>`:''}
+        ${data.casting?.count?`<p>Preview · ${plural(data.casting.count,'speaking role')} pending. ${opts.mode==='enhanced'?'Analysis will refine these choices.':'Choose voices in Cast after saving. The narrator is a preview.'}</p>`:''}
         <small>Reading sample</small><blockquote>${escape(data.sample.join(' ').slice(0,400))}</blockquote>
         <p>Save the source and queue this book locally. ${opts.mode==='enhanced'?'Character analysis starts now. ':''}A running HAMR worker can pick up queued books.</p>
         ${pub.consent()}

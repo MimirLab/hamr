@@ -95,13 +95,17 @@ def names_from_action(match, offset):
     return result
 
 
-def observes(text, quotes, protected, previous=None):
+INVERTED_PAIR = re.compile(rf"\s*{VERB}\s+(?P<subject>{PAIR})(?=\s*[.!?;:]|\s*$)",re.I)
+
+
+def observes(text, quotes, protected, previous=None, *, inverted_pairs=False):
     """Pick direct quoted group clauses and exact reported yes/no replies."""
     for quote_start, quote_end, turn in quotes:
         before = max(0,quote_start-260)
         after = text[quote_end:quote_end+260]
         candidates = [(PRE.search(text[before:quote_start]),before,before),
-                      (POST.match(after) or INVERTED.match(after),quote_end,quote_start)]
+                      (POST.match(after) or INVERTED.match(after)
+                       or (inverted_pairs and INVERTED_PAIR.match(after)),quote_end,quote_start)]
         matches = [(match,offset,prior) for match,offset,prior in candidates if match]
         # A conflicting clause on each side is ordinary dialogue ambiguity.
         if len(matches)!=1:

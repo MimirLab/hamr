@@ -276,9 +276,14 @@ class Analysis:
         if config.get('source_sha256', document.source_sha256) != document.source_sha256:
             raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
         from .dialogue_identity import REVISION as identity_current
-        from .text_source import project_illustrations
+        from .text_source import project_apparatus, project_chapters, project_illustrations
 
-        if (identity_revision if identity_revision is not None else identity_current)>=68:
+        revision = identity_revision if identity_revision is not None else identity_current
+        if revision>=462:
+            document = project_chapters(document)
+        if revision>=463:
+            document = project_apparatus(document)
+        if revision>=68:
             document = project_illustrations(document)
         self.document = document
         self.config = config
@@ -677,9 +682,23 @@ class Analysis:
         ):
             return []
         actor = match['actor'].casefold()
+        if self.discovery['identity_revision']>=462:
+            from .dialogue_analysis import complete_subject
+
+            span = complete_subject(block.source,*match.span('actor'),match.start('verb'))
+            if span is None:
+                return []
+            actor = block.source[slice(*span)].casefold()
         roles = self.source_roles if self.role_redirects else self.roles.values()
+        if self.discovery['identity_revision']>=462:
+            from .dialogue_identity import in_scene, scene_scope
+
+            scene = self.discovery['block_scenes'].get(block.id)
+            roles = (role for role in roles if in_scene(scene_scope(role),scene))
         candidates = [role['id'] for role in roles if actor in {
             name.casefold() for name in [role['label'],*role.get('aliases',[])]}]
+        if self.discovery['identity_revision']>=462 and self.role_redirects:
+            candidates = list(dict.fromkeys(self.role_redirects.get(role,role) for role in candidates))
         if len(candidates) != 1:
             return []
         speaker, = candidates

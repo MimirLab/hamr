@@ -1,6 +1,67 @@
 """Repeated margin labels need folio, position and document recurrence."""
 from collections import defaultdict
+from dataclasses import replace
 import re
+
+
+def project_scan_headers(document):
+    """Corroborate a damaged folio using intact alternating printed headers."""
+    pages = {p['page']:p['size'] for p in document.inventory
+             if p.get('route')=='visual_ocr' and not p.get('rotation') and p.get('size')}
+    if len(pages)<11:
+        return document
+    margins = {}
+    headings = set()
+    for block in document.blocks:
+        page = block.locator.get('page')
+        rect = block.locator.get('rect')
+        if page not in pages or not rect:
+            continue
+        height = pages[page][1]
+        if rect[1]>=height*.92 and rect[3]-rect[1]<=height*.025:
+            # A single combined line is required on every supporting page.
+            margins[page] = block if page not in margins else None
+        elif rect[3]<height*.90 and block.role in ('body','heading') and not block.issue:
+            headings.add((page,block.source.strip().rstrip('.')))
+
+    recovered = {}
+    for page,block in margins.items():
+        if not block or block.role!='body' or block.issue:
+            continue
+        label,_,token = block.source.strip().rpartition(' ')
+        if (not re.fullmatch('[a-z]',token) or token in 'ivxlcdm'
+                or not margin_label(label.split()) or (page,label) not in headings):
+            continue
+        # One offset must predict the folios on both sides of the spread.
+        support = defaultdict(set)
+        for other in range(page-12,page+13):
+            peer = margins.get(other)
+            if (not peer or not peer.locator.get('running_header') or pages[other]!=pages[page]):
+                continue
+            words = peer.source.split()
+            if (other-page)%2:
+                number = decimal_folio(words[0])
+                opposite = ' '.join(words[1:])
+            else:
+                if (' '.join(words[:-1])!=label or
+                        any(abs(x-y)>3 for x,y in zip(block.locator['rect'],peer.locator['rect']))):
+                    continue
+                number = decimal_folio(words[-1])
+                opposite = None
+            if number:
+                support[number+page-other,opposite].add(other)
+        if len(support)!=2 or min(map(len,support.values()))<5:
+            continue
+        folios = {number for number,_ in support}
+        if len(folios)!=1 or (folio:=folios.pop())<1 or (folio,None) not in support or (folio,label) in support:
+            continue
+        proof = {'label':margin_label(label.split()),'occurrences':len(support[folio,None]),
+                 'projected_folio':folio,'alternating_pages':sorted(set.union(*support.values()))}
+        recovered[block.id] = replace(block,role='furniture',locator={**block.locator,'running_header':proof},
+            evidence=[*block.evidence,'Alternating page numbers, margin geometry and a separate heading identify a running header.'])
+    if not recovered:
+        return document
+    return replace(document,blocks=[recovered.get(b.id,b) for b in document.blocks])
 
 
 def margin_label(words):
