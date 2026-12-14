@@ -194,3 +194,28 @@ def test_dense_list_with_nested_titles_cannot_prove_a_body_sequence(tmp_path):
     doc = source(tmp_path,'Book I','Chapter I The First Morning','Chapter II A New Day',
                  'Book II','Chapter I The First Morning','Chapter II Another New Day')
     assert project_chapters(doc) is doc
+
+
+@pytest.mark.parametrize('wrap',[' ','\n','\r\n'])
+def test_soft_wrap_counts_once_at_action_length_limit(tmp_path,wrap):
+    action = ' and sat down at the bench with his pad in his hand and a bundle of notes before him.'
+    # The matcher allows 84 characters between the action and its final stop.
+    assert len(action.rstrip('.'))==84
+    line = 'Daniel rose'+action.replace(' and a ',wrap+'and a ')+' “Wait here,” he said.'
+    doc = source(tmp_path,'“Leave,” said Daniel.',line)
+    plan = read(doc)
+    assert owners(plan)[-1]=='Daniel'
+    part = plan['full_cast']['quotation_fragments'][-1]['parts'][0]
+    assert line[part['start']:part['end']]=='“Wait here,”'
+
+
+def test_compact_match_keeps_authored_breaks_and_masked_text(tmp_path):
+    from audiobook.source_passages import compact_soft_wraps
+
+    block, = source(tmp_path,'Mira turned\r\nand waited.').blocks
+    visible = 'turned  and waited.'
+    assert compact_soft_wraps(block,5,visible)=='turned and waited.'
+    masked = visible.replace('and','   ')
+    assert compact_soft_wraps(block,5,masked)==masked
+    block.locator['authored_line_breaks'] = True
+    assert compact_soft_wraps(block,5,visible)==visible

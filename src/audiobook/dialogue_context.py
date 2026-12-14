@@ -10,7 +10,7 @@ import re
 from .cast_spoken_forms import WRITING_ACTION, WRITTEN_REPORT, writing_subject
 from .core import digest, loadjson
 from .dialogue_identity import PERSON_TOKEN, SELF_NAME, TITLES, address, in_scene, normalize_name, scene_scope, source_at
-from .source_passages import adjacent_native_lines, reading_evidence
+from .source_passages import adjacent_native_lines, compact_soft_wraps, reading_evidence
 
 
 NARRATED_ACTION = re.compile(
@@ -1298,7 +1298,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   action_context=False, description_roles=None, report_modifiers=False,
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
-                  anonymous_continuations=(), targets=None, restatements=False, check_participants=False):
+                  anonymous_continuations=(), targets=None, restatements=False, check_participants=False,
+                  action_wraps=False):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1479,6 +1480,10 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         for start,end,speaker in prior_mentions:
             lead = text[lower:start].rstrip()
             trail = text[end:first]
+            if action_wraps and '  ' in trail and not writer_report:
+                block,offset,limit = locations[bisect_right(offsets,end)-1]
+                if first<=limit:
+                    trail = compact_soft_wraps(block,end-offset,trail)
             # A name used as an object is weak proximity evidence only.
             subject = not lead or bool(re.search(r'[.!?;:]\s*$',lead))
             speaking_beat = re.match(rf'\s+(?:(?:{actions})\b[^.?!;]{{0,84}}?\band\s+)?(?:{speaking})\b[^.!?;]{{0,22}}[.!?:,]\s*$',trail)
