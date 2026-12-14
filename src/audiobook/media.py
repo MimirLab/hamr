@@ -1,6 +1,7 @@
 """Read back audiobook presentation and metadata independently of encode exit."""
 from . import scratch as runtime_scratch
 import io
+import re
 import json
 import subprocess
 import tempfile
@@ -15,6 +16,30 @@ CHAPTER_PROFILE='quicktime-track-only'
 FIELDS={'title','authors','narrator','series','series_part','cover'}
 
 
+ART_ID = re.compile(r'art-[a-f0-9]{64}')
+
+
+def artwork(directory, identifier):
+    """Read a pinned JPEG from this job only, independently of Studio's cache."""
+    if not ART_ID.fullmatch(identifier):
+        raise Error('artwork', 'Invalid artwork identifier.')
+    path = directory / (identifier+'.jpg')
+    try:
+        if (directory.is_symlink() or directory.is_junction() or path.is_symlink()
+                or not path.is_file() or path.stat().st_size > 12*1024*1024):
+            raise ValueError
+        raw = path.read_bytes()
+        if identifier != 'art-'+digest(raw):
+            raise ValueError
+        with Image.open(io.BytesIO(raw), formats=['JPEG']) as image:
+            if image.width*image.height > 20_000_000:
+                raise ValueError
+            image.verify()
+        return raw
+    except (ValueError, OSError, Image.DecompressionBombError) as exc:
+        raise Error('artwork', 'The selected artwork is missing or changed. Choose the cover again.') from exc
+
+
 def merge_overrides(previous,update):
     if not isinstance(update,dict) or set(update)-FIELDS-{'inherit'}:raise Error('metadata_format','Metadata must contain supported fields or an inherit list.')
     inherited=update.get('inherit',[])
@@ -25,7 +50,7 @@ def merge_overrides(previous,update):
     for field,value in update.items():
         if field=='inherit':continue
         valid=value is None or (isinstance(value,list) and all(isinstance(v,str) and v.strip() and '\0' not in v for v in value) if field=='authors' else isinstance(value,str) and '\0' not in value)
-        if field=='cover':valid=value in (None,'source')
+        if field=='cover':valid=value in (None,'source') or (isinstance(value,str) and ART_ID.fullmatch(value))
         if not valid:raise Error('metadata_format','Invalid metadata value for '+field)
         result[field]=value
     return result
@@ -74,7 +99,14 @@ def tag_publication(path,job):
     audio['----:com.apple.iTunes:AUDIOBOOK_ID']=[MP4FreeForm(job['id'].encode())]
     audio['----:com.apple.iTunes:SOURCE_SHA256']=[MP4FreeForm(job['document']['source_sha256'].encode())]
     audio.tags.pop('covr',None);cover=source.get('cover');cover_sha=None
-    if cover and overrides.get('cover','source') is not None:
+    selected_cover=overrides.get('cover','source')
+    if selected_cover and ART_ID.fullmatch(selected_cover):
+        raw=artwork(Path(job['snapshot']).parent, selected_cover)
+        audio['covr']=[MP4Cover(raw,imageformat=MP4Cover.FORMAT_JPEG)]
+        cover_sha=digest(raw)
+        if (job.get('cover_credit') or {}).get('id')==selected_cover:
+            selected['cover_credit']=job['cover_credit']
+    elif cover and selected_cover is not None:
         try:
             raw,kind=source_cover(job)
             audio['covr']=[MP4Cover(raw,imageformat=kind)];cover_sha=digest(raw)

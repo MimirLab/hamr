@@ -1,3 +1,5 @@
+import {createIllustration, listener} from './story-motion.js';
+import {publication} from './publication.js';
 import {sample, readings} from './sample.js';
 
 const $ = selector => document.querySelector(selector);
@@ -22,10 +24,23 @@ const clock = n => (n>=3600?Math.floor(n/3600)+':':'')+`${String(Math.floor(n/60
 const titleCase = str => str[0].toUpperCase() + str.slice(1).replaceAll('_',' ');
 const pages = ['books','series','voices','jobs','system'];
 const tabs = ['overview','source','cast','performance','review','editions'];
-let catalog, book, role, passage, tab, view, generation = 0, messageTimer, refreshTimer;
+let catalog, book, role, passage, tab, view, generation = 0, messageTimer;
 let queue = [], index = 0, lastPreview, activeTask = '', narrator = '';
 // Keep a book in this tab while its reader browses voices. Never persist draft manuscripts.
 let draft = {};
+$('.raven').outerHTML=listener;
+const raven=$('.raven');
+const {illustration, nextShape, nextSetting, showInk}=createIllustration($('#motion-preview select'));
+$('.banner').prepend(illustration);
+const visible=new IntersectionObserver(entries=>{
+  for (const e of entries) e.target.classList.toggle('offstage',!e.isIntersecting);
+});
+visible.observe(raven);
+visible.observe(illustration);
+const reduced=matchMedia('(prefers-reduced-motion: reduce)');
+let recording=null, offline=false, pollTimer, readingTask='', playMotion=true;
+try {playMotion=localStorage.getItem('studio-motion')!=='off';} catch {}
+const motionPreview=()=>['#system/preview','#system/sky'].includes(location.hash);
 const demo = () => book?.id === 'sample';
 const ready = () => catalog.engine && catalog.checks;
 const status = b => ({rendering:'Recording checkpoint',assembling:'Assembly checkpoint'})[b.status] || titleCase(b.status);
@@ -40,6 +55,7 @@ async function request(path, init) {
   return data;
 }
 const post = (path, value) => request(path,{method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(value)});
+const pub=publication({$,all,escape,button,binding,dialog,modal,post,request,notice,busy,navigate,current:()=>({catalog,book,role})});
 function notice(text) {
   clearTimeout(messageTimer);
   $('#notice').hidden = false;
@@ -51,6 +67,7 @@ function dialog(title, body) {
      <button type="button" class="icon" data-act="dismiss" aria-label="Close dialog">${icon('x')}</button></div>
      ${body}<p class="error" role="alert"></p>`;
   if (!modal.open) modal.showModal();
+  modal.scrollTop=0;
 }
 function problem(error) {
   const target = modal.open ? $('#modal .error') : $('#form-error');
@@ -59,10 +76,15 @@ function problem(error) {
 }
 function header(title, subtitle, crumb = '') {
   document.title = title + ' · hamr';
-  $('#head').innerHTML = `<div class="banner"><div class="heading">
+  $('.banner .heading').innerHTML = `
     ${crumb ? `<div class="crumb"><a href="#books">Books</a>${icon('right')}${escape(crumb)}</div>` : ''}
-    <h1>${escape(title)}</h1><p>${escape(subtitle)}</p></div>${view==='new'||(view==='books' && !catalog?.hasBooks)?'':newBook()}</div>
-    ${view==='book' ? `<nav class="tabs" aria-label="Book">${nav(tabs,tab,book.id+'/')}</nav>` : ''}`;
+    <h1>${escape(title)}</h1><p>${escape(subtitle)}</p>`;
+  // Keep the sky and its clock in place through navigation and checkpoint refreshes.
+  $('.banner .btn')?.remove();
+  if (view!=='new' && (view!=='books' || catalog?.hasBooks)) $('.banner').insertAdjacentHTML('beforeend',newBook());
+  $('#head .tabs')?.remove();
+  if (view==='book') $('#head').insertAdjacentHTML('beforeend',
+    `<nav class="tabs" aria-label="Book">${nav(tabs,tab,book.id+'/')}</nav>`);
   $('#main-nav').innerHTML = nav(pages, view==='book'||view==='new'?'books':view, '');
   const strip=$('.tabs'), active=$('.tabs [aria-current]');
   if (active) strip.scrollLeft=active.offsetLeft-strip.clientWidth/2;
@@ -70,7 +92,7 @@ function header(title, subtitle, crumb = '') {
 function bookHeader() {
   header(book.title, demo() ? 'A sample story · Read by Nigel Thornberry' :
     [book.full?'Full Cast':'Single narrator',book.narrator, 'Revision ' + book.revision].filter(Boolean).join(' · '),
-    demo() ? 'Sample book' : book.format.toUpperCase());
+    demo() ? 'Sample book' : book.details.article?'Research article':book.format.toUpperCase());
 }
 function listFilter(container, input) {
   const rows = all(container+' [data-search]');
@@ -152,6 +174,7 @@ function syncPlayer() {
   $('#player').hidden = !track;
   highlight();
   document.body.classList.toggle('listening', !!track);
+  listenAlong();
   $('#play').innerHTML = icon(playing?'pause':'play');
   $('#play').ariaLabel = playing?'Pause':'Play';
   $('#next').hidden = queue.length < 2;
@@ -221,13 +244,21 @@ $('#close').onclick = () => {
   queue=[]; index=0; audio.pause(); audio.removeAttribute('src'); audio.load(); syncPlayer();
 };
 $('#back').innerHTML = icon('back'); $('#next').innerHTML = icon('next'); $('#close').innerHTML = icon('x');
+function listenAlong() {
+  const playing=!audio.paused && !audio.ended && audio.readyState>=3;
+  raven.classList.toggle('hearing',playing);
+  raven.classList.toggle('attentive',playing || motionPreview() ||
+    (view==='book' && ['source','cast','performance','review'].includes(tab)));
+}
+audio.onplaying=audio.onwaiting=listenAlong;
 audio.onplay=audio.onpause=syncPlayer;
 audio.ontimeupdate=audio.ondurationchange=timeUpdate;
 audio.onvolumechange=volume;
 volume();
 
 function avatar(r) {
-  return `<span aria-hidden="true" class="avatar ${demo()?r.id:'ink-'+book.roles.indexOf(r)%4}">${demo()?'':escape(r.name[0])}</span>`;
+  const picture=book.details?.portraits[r.id];
+  return `<span aria-hidden="true" class="avatar ${demo()?r.id:'ink-'+book.roles.indexOf(r)%4}">${demo()?'':escape(r.name[0])}${pub.image(book,picture)}</span>`;
 }
 function samplePlayback() {
   if (tab==='cast' && ['ivo','ferry'].includes(role.id)) return `<div class="recording">
@@ -249,11 +280,14 @@ function actorRecording(r, line) {
       ${line?.audio ? playButton(trackFor(line),'Hear in scene'):''}
       ${r.id!=='narrator'?button('edit','edit','Edit casting'):''}</div></div>`;
 }
-function castPage(selected, requested) {
+function castPage(selected, requested, refresh) {
   role = book.roles.find(r=>r.id===selected) || book.roles[demo()?1:0];
   const query=$('.roster #search')?.value || '';
   const lines = book.lines.filter(l=>l.role===role.id);
   passage = lines.find(l=>l.id===requested && requested) || lines.find(l=>l.audio) || lines[0];
+  const art=book.details?.artwork[book.details.portraits[role.id]];
+  const chooser=!demo() && role.id!=='narrator'?
+    `<div class="portrait-options">${button('portrait',null,art?'Change portrait':'Choose portrait','text-link')}${pub.credit(art,true)}</div>`:'';
   const roster = book.roles.map(r=>`<a href="#${book.id}/cast/${encodeURIComponent(r.id)}" data-search="${escape(r.name)}"
     ${r===role?'aria-current="true"':''}>${avatar(r)}<span><b>${escape(r.name)}</b>
     <small>${escape(r.part||r.voice||'Awaiting voice')}</small></span>${icon('right')}</a>`).join('');
@@ -264,8 +298,8 @@ function castPage(selected, requested) {
         <a class="text-link" href="#voices">Explore voices ${icon('arrow')}</a>`:book.full?advanced('cast'):'<a class="text-link" href="#voices">Explore voices</a>'}</div>
     </section>
     <section class="panel character" id="character">
-      <div class="profile">${avatar(role)}<div><h2>${escape(role.name)}</h2>
-        <i>${escape(role.part||role.voice||'Character voice')}</i></div>
+      <div class="profile">${avatar(role)}<div class="identity"><h2>${escape(role.name)}</h2>
+        <i>${escape(role.part||role.voice||'Character voice')}</i>${chooser}</div>
         ${demo()?badge('Sample cast','spark'):role.accepted?badge('Accepted','check'):role.voice?badge('Voice saved','voices'):''}</div>
       ${knot}
       ${role.portrait?`<h3>Creative portrait</h3><p class="prose">${escape(role.portrait)}</p>`:''}
@@ -286,7 +320,7 @@ function castPage(selected, requested) {
     rosterList.scrollTop=current.offsetTop-rosterList.clientHeight/2;
     rosterList.scrollLeft=current.offsetLeft-rosterList.clientWidth/2;
   }
-  if (selected && matchMedia('(max-width: 760px)').matches) $('#character').scrollIntoView({block:'start'});
+  if (selected && !refresh && matchMedia('(max-width: 760px)').matches) $('#character').scrollIntoView({block:'start'});
 }
 function sourceSide(lines) {
   const pos = lines.indexOf(passage);
@@ -379,6 +413,8 @@ function recordAction() {
     const edition = {src:book.download.replace('/edition','/stream'), title:book.title, subtitle:'Edition '+book.revision};
     return `${audio.canPlayType('audio/mp4') ? playButton(edition,'Play edition','primary') : ''}<a class="btn" href="${book.download}" download>${icon('download')}Save M4B</a>`;
   }
+  if (['rendering','assembling'].includes(book.status) || recording?.id===book.id)
+    return '<a class="btn" href="#jobs">View recording jobs</a>';
   if (!ready()) return '<a class="btn primary" href="#system">Set up speech</a>';
   if (activeTask) return '<a class="btn" href="#jobs">See recording jobs</a>';
   if (book.status==='cancelled') return '';
@@ -391,6 +427,8 @@ function overview(holds) {
     book.status==='cancelled'?'This recording was cancelled. Your reading plan is still here.':
     book.status==='needs_review'?'Check the source or resume the saved job to complete verification.':
     !ready()?'Your reading plan is saved. Set up speech on this computer to record it.':
+    book.status==='rendering'?'The recording checkpoint tracks saved passages.':
+    book.status==='assembling'?'HAMR is preparing the audiobook edition.':
     book.status==='queued'?'Your plan is saved. Check the voices or start recording.':
     'Review your saved work. HAMR can reuse matching recordings when you resume.';
   const chapters = new Map();
@@ -411,6 +449,7 @@ function overview(holds) {
       ${details([['Saved clips',clips.toLocaleString()+' of '+book.lines.length.toLocaleString()],['Characters',book.roles.length],['For review',holds]])}
       <a class="text-link" href="#${book.id}/${holds?'review':'performance'}">${holds?'Review issues':'Explore performance'} ${icon('arrow')}</a>
     </section></div>
+    ${pub.panel()}
     <section class="panel chapters"><div class="row"><h2>Chapters</h2>${chapters.size>6?searchBox('Find a chapter'):''}</div>
       ${[...chapters].map(([name,c])=>`<a href="#${book.id}/performance/${c.first}" data-search="${escape(name)}">
       <b>${escape(name)}</b><small>${plural(c.count,'passage')} · ${c.audio} recorded</small>${icon('right')}</a>`).join('')||'<p>No passages planned yet.</p>'}
@@ -434,8 +473,8 @@ function scenePage() {
       ${button('choose','voices','Use this narrator','text-link','cast:nigel-thornberry')}</aside></div>`;
   highlight();
 }
-function bookPage(id, focus) {
-  if (tab==='cast') return castPage(id,focus);
+function bookPage(id, focus, refresh) {
+  if (tab==='cast') return castPage(id,refresh?passage?.id||focus:focus,refresh);
   if (tab==='performance'||tab==='source') return passagePage(tab==='source',id);
   if (demo()) {
     if (tab==='overview') return scenePage();
@@ -460,27 +499,35 @@ function bookPage(id, focus) {
   const edition = `<h2>Edition ${book.revision}</h2><p>${book.status==='ready'?'Your chaptered audiobook is saved here.':'HAMR will save the finished M4B and companion together on this computer.'}</p>
     <code>${escape(book.output)}</code>
     ${book.error?`<p class="error">${escape(book.error.message)} ${escape(book.error.action)}</p>`:''}
-    <div class="actions">${recordAction()}${holds?`<a class="btn" href="#${book.id}/review">Review issues</a>`:''}</div>`;
+    <div class="actions">${recordAction()}${holds?`<a class="btn" href="#${book.id}/review">Review issues</a>`:''}</div>
+    <hr><h3>Publication details</h3><p>Review the Studio title, authors, series and cover before saving them with your audio.</p>
+    <div class="actions">${button('editionReview',null,'Apply to audiobook')}<a class="text-link" href="#${book.id}/overview">Edit in Overview</a></div>`;
   main.innerHTML = `<div class="columns"><section class="panel"><div class="row"><h2>Reading plan</h2>${button('refresh',null,'Refresh','text-link')}</div>
     ${metrics}<a class="text-link" href="#${book.id}/cast">Meet the cast ${icon('arrow')}</a></section>
     <section class="panel">${tab==='review'?issues:edition}</section></div>`;
 }
-// Use the book’s own cover when available. Decorative bindings stay in Studio.
+// Derive cloth, plate and ornament independently from the original source.
 function binding(b) {
-  const n = !b.id ? 1 : 1 + [...b.title].reduce((h,c)=>(31*h+c.codePointAt(0))>>>0,0)%3;
-  return `<span class="binding plate-${n}" aria-hidden="true">
+  const d=b.details||b, seed=parseInt(d.seed||'24',16);
+  return `<span class="binding plate-${seed%3+1} cloth-${(seed>>4)&7} cut-${(seed>>8)&3} ${d.article?'paper-cover':''}" aria-hidden="true">
     <span class="plate"></span><strong>${escape(b.title)}</strong>
-    ${b.cover?`<img alt="" loading="lazy" src="book/${b.id}/${b.revision}/cover">`:''}</span>`;
+    ${d.authors?.length?`<i>${escape(d.authors[0])}</i>`:''}${pub.image(b,b.art)}</span>`;
 }
 document.addEventListener('error',e=>{
-  if(e.target.matches?.('.binding img')) e.target.remove();
+  const img=e.target;
+  if (img.matches?.('.art-choice img')) {
+    const option=img.closest('.art-choice');
+    option.querySelectorAll('button').forEach(btn=>btn.disabled=true);
+    option.querySelector('[aria-pressed]').textContent='Image unavailable';
+  } else if (img.matches?.('.binding img,.avatar img,.author-picture,.candidate img')) img.remove();
 },true);
 const chapterCount = b => Array.isArray(b.chapters)?b.chapters.length:b.chapters;
-const bookInfo = b => [b.narrator,plural(chapterCount(b),'chapter'),b.full?'Full Cast':'One narrator'].filter(Boolean).join(' · ');
+const byline = b => b.authors?.length>2?b.authors[0]+' et al.':b.authors?.join(' & ');
+const bookInfo = b => [pub.headline(b,byline(b)),b.narrator && 'Read by '+b.narrator,plural(chapterCount(b),'chapter'),b.full?'Full Cast':'One narrator'].filter(Boolean).join(' · ');
 function checkpoint(b) {
   if (b.status!=='rendering' || !b.total) return '';
   const n = b.completed || 0;
-  return `<div class="checkpoint"><small>Last checkpoint · ${n.toLocaleString()} of ${b.total.toLocaleString()} passages</small>
+  return `<div class="checkpoint" data-recording="${b.id}"><small>Last checkpoint · ${n.toLocaleString()} of ${b.total.toLocaleString()} passages</small>
     <progress aria-label="Recorded passages" value="${n}" max="${b.total}"></progress></div>`;
 }
 const tutorial = `<section class="panel lantern">
@@ -501,9 +548,12 @@ function currentBook(b) {
     ${b.status==='ready'?'Listen & save':b.status==='needs_review'?'Review':'Cast'} ${icon('arrow')}</a></div></div></section>`;
 }
 function bookRow(b,jobs) {
-  return `<a class="book-row" data-search="${escape(b.title+' '+b.narrator+' '+status(b))}" href="#${b.id}/overview">
+  const imprint=[b.journal || b.series,b.date?.match(/\b\d{4}\b/)?.[0]].filter(Boolean).join(' · ');
+  const summary=[byline(b),imprint].filter(Boolean);
+  return `<a class="book-row" data-search="${escape([b.title,bookInfo(b),b.authors,status(b),b.topics,b.isbn,b.doi,b.publisher].join(' '))}" href="#${b.id}/overview">
     ${binding(b)}<span><b>${escape(b.title)}</b>
-    <small>${escape(bookInfo(b))} · ${escape(b.format.toUpperCase())}</small>
+    <small class="book-info">${escape(bookInfo(b))} · ${escape(b.article?'Article':b.format.toUpperCase())}</small>
+    ${jobs?'':`<small class="shelf-byline">${(summary.length?summary:[b.narrator?'Read by '+b.narrator:b.format.toUpperCase()]).map(x=>`<span>${escape(x)}</span>`).join('')}</small>`}
     ${checkpoint(b)}${jobs?`<small>${new Date(b.updated*1000).toLocaleString()} · Revision ${b.revision} · ${b.id}</small>`:''}</span>
     ${badge(status(b),b.status==='ready'?'check':'')}${icon('right')}</a>`;
 }
@@ -516,7 +566,7 @@ async function library(jobs, token) {
   catalog.hasBooks=!!rows.length;
   const many = rows.length>1;
   const books = `<section class="panel library"><div class="row"><h2>${jobs?'Jobs':'All books'} <span class="count">${rows.length}</span></h2>
-    ${rows.length?searchBox('Search title, voice or status'):''}
+    ${rows.length?searchBox('Title, author, series, topic or ID'):''}
     ${jobs?button('refresh',null,'Refresh','text-link'):button('layout','grid','Covers')}</div>
     ${!rows.length?`<div class="empty">${icon('books')}<h3>No recordings in progress</h3>
       <p>Start with a file or a few words.</p>${newBook()}</div>`:''}
@@ -533,9 +583,7 @@ async function library(jobs, token) {
     toggle.onclick=()=>{coverView=!coverView; layout();};
     layout();
   }
-  if (jobs && (activeTask || rows.some(r=>['rendering','assembling'].includes(r.status) && Date.now()/1000-r.updated<86400))) {
-    refreshTimer = setTimeout(()=>{ if (!$('#search')?.value && !main.contains(document.activeElement)) navigate(true); },6000);
-  }
+
 }
 let coverView = true;
 const starred = new Set();
@@ -621,7 +669,9 @@ async function series(token) {
     } catch(e) {problem(e);}
   };
 }
-function system() {
+function system(refresh) {
+  // Preview links stay on System. Leave unfinished settings in their inputs.
+  if (!refresh && $('.motion-controls')) return;
   header('System','Local audiobook studio · hamr '+catalog.version);
   main.innerHTML = `<div class="columns"><section class="panel"><h2>Speech setup</h2>
     ${details([['Engine',catalog.engine || 'Not configured'],['Speech checks',catalog.checks?'Configured':'Not configured'],
@@ -631,7 +681,12 @@ function system() {
       ${!catalog.analysis?button('setup','download','Set up Full Cast','','cast'):''}${button('refresh',null,'Refresh','text-link')}</div></section>
     <section class="panel"><h2>On this computer</h2><p>Books, references and listening decisions stay in your local HAMR library. Keep the studio running during setup and recording.</p>
     <p>The private address changes at launch. Close the studio with Ctrl+C in its terminal.</p>
-    ${knot}<h3>Supported imports</h3><p>${catalog.formats.join(' · ')} · up to 256 MB</p></section></div>`;
+    ${knot}<h3>Supported imports</h3><p>${catalog.formats.join(' · ')} · up to 256 MB</p></section>${pub.settingsPanel()}
+    <section class="panel motion-controls"><h2>Studio motion</h2>
+      <p>Stars trace animals over the lake. They come to life in gold as HAMR works. The raven listens along during playback and review.</p>
+      <div class="actions"><a class="btn" href="#system/preview">Preview animation</a>
+        <button type="button" class="text-link" data-act="toggleMotion"></button></div>
+      <small id="motion-info"></small></section></div>`;
 }
 
 function createBook() {
@@ -647,6 +702,7 @@ function createBook() {
     <label id="paste">Or paste text<textarea id="writing" rows="5" placeholder="It began with a knock at the door…"></textarea></label>
     <label id="title-field" hidden>Book title<input id="title" maxlength="90" placeholder="My story"></label>
     <small id="draft-note" hidden>Kept in this tab while you browse. Reloading clears the draft.</small>
+    <label class="option" id="private-file" hidden><input id="private-book" type="checkbox"> Keep this document private</label>
     </section><section class="panel reading-options"><div class="eyebrow">Step 2 of 2</div><h2>Choose a reading</h2>
     <label>Narrator<select id="voice" required><option value="">Choose a voice</option>${voiceOptions()}</select></label>
     <div class="row"><div class="audition"></div><a class="text-link" href="#voices">${icon('listen')}Browse voices</a></div>
@@ -665,12 +721,14 @@ function createBook() {
   let chosen=draft.file;
   writing.value=draft.text||'';
   $('#title').value=draft.title||'';
+  $('#private-book').checked=!!draft.private;
   cast.value=draft.mode && draft.mode!=='solo'?'roles':'solo';
   design.checked=catalog.analysis && draft.mode==='enhanced';
   style.value=draft.style||'auto';
   function remember() {
     const mode = cast.value==='roles' && design.checked?'enhanced':cast.value;
-    draft={file:chosen,text:writing.value,title:$('#title').value,mode,style:style.value};
+    $('#private-file').hidden=!chosen;
+    draft={file:chosen,private:$('#private-book').checked,text:writing.value,title:$('#title').value,mode,style:style.value};
     $('#title-field').hidden=$('#draft-note').hidden=!(chosen||writing.value.trim());
     $('#filename').textContent=chosen?.name || 'Choose a book or drop it here';
     $('#title').placeholder=chosen?'Use title from file':'My story';
@@ -711,28 +769,46 @@ function createBook() {
   form.onsubmit = event => {
     event.preventDefault();
     $('#form-error').textContent='';
-    const title = $('#title').value.trim() || (chosen ? undefined : 'My story');
+    if (readingTask) return notice('A document is already being prepared.');
+    const title = $('#title').value.trim() || undefined;
     const manuscript = chosen || (writing.value.trim() && new File([writing.value],'story.txt'));
     if (!manuscript || !manuscript.size || manuscript.size>catalog.maxUpload)
       return problem(new Error('Choose a nonempty file up to 256 MB or paste your story.'));
-    const opts={name:manuscript.name, title, mode:draft.mode, performance:draft.style, voice:voice.value};
+    const opts={name:manuscript.name, private:!chosen || draft.private, title, mode:draft.mode, performance:draft.style, voice:voice.value};
     function send(path, sha) {
+      readingTask=path==='plan'?'Reading document':opts.mode==='enhanced'?'Preparing Full Cast':'Saving reading plan';
+      if (path==='queue') {
+        dialog(readingTask,`<div class="import-scene"></div>
+          <p>${opts.mode==='enhanced'?'Finding speakers and preparing voices locally. This can take a while.':'Saving the document and its reading plan.'}</p>
+          <small>Keep Studio open while this finishes.</small>
+          <button type="button" class="text-link" data-act="toggleMotion"></button>`);
+        $('.import-scene').append(illustration);
+      }
+      showTask();
       return request(path,{method:'POST',headers:{'Content-Type':'application/octet-stream',
-        'X-Hamr-Book':encodeURIComponent(JSON.stringify({...opts,sha}))},body:manuscript});
+        'X-Hamr-Book':encodeURIComponent(JSON.stringify({...opts,sha}))},body:manuscript})
+        .finally(()=>{
+          readingTask='';
+          if (illustration.parentElement!==$('.banner')) $('.banner').prepend(illustration);
+          showTask();
+        });
     }
     const name = voice.selectedOptions[0].text;
     busy(event.submitter,'Reading your book…',async()=>{
       const data = await send('plan');
       if (!form.isConnected) return;
-      dialog(data.title, `<p>${escape(name)} · ${opts.performance==='auto'?'Expressive':'Plain'} · ${duration(data.minutes)}</p>
+      dialog(data.title, `${data.byline?`<p class="plan-byline">${escape(data.byline)}</p>`:''}<p>${escape(name)} · ${opts.performance==='auto'?'Expressive':'Plain'} · ${duration(data.minutes)}</p>
         <h3>Reading plan</h3><p>${plural(data.chapters,'chapter')} · ${plural(data.issues,'source issue')}</p>
         ${data.roles.length?`<p>Initial cast · ${escape(data.roles.join(', '))}</p>`:''}
-        <blockquote>${escape(data.sample.join(' ').slice(0,400))}</blockquote>
+        <small>Reading sample</small><blockquote>${escape(data.sample.join(' ').slice(0,400))}</blockquote>
         <p>Save the source and queue this book locally. ${opts.mode==='enhanced'?'Character analysis starts now. ':''}A running HAMR worker can pick up queued books.</p>
+        ${pub.consent()}
         <div class="actions"><button id="save" class="primary">${icon('plus')}Add to queue</button>${button('dismiss',null,'Back')}</div>`);
       $('#save').onclick=event=>busy(event.currentTarget,'Saving…',async()=>{
+        await pub.rememberConsent();
         const result = await send('queue',data.sha);
-        draft={}; catalog.hasBooks=true; modal.close(); location.hash=result.id+'/overview';
+        if(result.warning) notice(result.warning);
+        draft={}; catalog=await request('catalog'); catalog.hasBooks=true; modal.close(); location.hash=result.id+'/overview';
       });
     });
   };
@@ -747,6 +823,7 @@ async function busy(btn, label, work) {
 async function runTask(path, value, label) {
   if (activeTask) return notice('Already running · '+activeTask);
   activeTask=label;
+  pollActivity();
   modal.close();
   audio.pause();
   showTask();
@@ -756,23 +833,139 @@ async function runTask(path, value, label) {
     notice(result.status==='needs_review'?'Recording paused for review.':label+' · '+titleCase(result.status || 'complete'));
   } catch(e) { problem(e); }
   finally {
-    activeTask=''; showTask();
+    activeTask=''; pollActivity(); showTask();
     if (['system','book','jobs','books'].includes(view) && !modal.open) navigate(true);
   }
 }
-function showTask() {
-  $('#task')?.remove();
-  if (!activeTask) return;
-  const task=document.createElement('div');
-  task.id='task'; task.setAttribute('role','status'); task.textContent=activeTask+'… Keep Studio open.';
-  if (activeTask.startsWith('Recording ')) {
-    const link = document.createElement('a');
-    link.href='#jobs'; link.textContent=' View jobs';
-    task.append(link);
+function showMotion(processing) {
+  const preview=motionPreview(), still=!playMotion || reduced.matches;
+  const controls=$('#motion-preview');
+  const entering=preview && controls.hidden;
+  controls.hidden=!preview;
+  const launch=$('.motion-controls .btn');
+  if (launch) {
+    launch.href=preview?'#system':'#system/preview';
+    launch.textContent=preview?'End preview':'Preview animation';
   }
-  $('#head').after(task);
+  // A visual rehearsal never replaces live job information or changes the job.
+  document.body.classList.toggle('still',still);
+  showInk(preview ? location.hash==='#system/preview' : processing);
+  if (preview) {
+    for (const a of all('#motion-preview .scenes a')) {
+      if (a.hash===location.hash) a.setAttribute('aria-current','page');
+      else a.removeAttribute('aria-current');
+    }
+    if (entering && document.activeElement===launch) $('#motion-preview [aria-current]').focus({preventScroll:true});
+    $('#motion-preview [data-act=nextShape]').hidden=reduced.matches;
+    $('#motion-preview span').hidden=!reduced.matches;
+  }
+  for (const pause of all('.motion-toggle')) {
+    pause.hidden=reduced.matches || (preview && !!pause.closest('#task'));
+    pause.ariaLabel=pause.title=still?'Resume motion':'Pause motion';
+    pause.innerHTML=icon(still?'play':'pause');
+  }
+  for (const toggle of all('.motion-controls [data-act=toggleMotion],#modal [data-act=toggleMotion]')) {
+    toggle.textContent=playMotion?'Pause motion':'Resume motion';
+    toggle.disabled=reduced.matches;
+  }
+  if ($('#motion-info')) $('#motion-info').textContent=reduced.matches?'Your device requests reduced motion.':
+    'Preview the artwork without starting a recording.';
 }
+
+function showTask() {
+  const pending=catalog?.activity?.pending.length;
+  const busy=recording || activeTask || readingTask || pending;
+  const stopped=offline || recording?.stale;
+  let task=$('#task');
+  if (!busy) { task?.remove(); showMotion(false); return; }
+  if (!task) {
+    task=document.createElement('div');
+    task.id='task';
+    task.innerHTML=`<div class="work-label">${icon('wave')}<b role="status"></b><span></span></div>
+      <div class="work-stats"><progress aria-label="Recorded passages"></progress><span></span><small></small></div>
+      <a></a><button class="icon motion-toggle" data-act="toggleMotion"></button>`;
+    $('#head').after(task);
+  }
+  showMotion(!stopped || !!readingTask || !!activeTask || (!!pending && !offline));
+  task.classList.toggle('stale',!!stopped);
+  const phase=offline?'Updates unavailable':recording?.stale?'No recent checkpoint':
+    recording?recording.status==='assembling'?'Assembling audiobook':'Recording':
+    readingTask || activeTask || 'Finding publication details';
+  const label=$('#task b');
+  if (label.textContent!==phase) label.textContent=phase;
+  $('#task .work-label span').textContent=recording?.title || (activeTask?'Keep Studio open':'');
+  const stats=$('#task .work-stats'), meter=$('#task progress');
+  stats.hidden=!recording;
+  if (recording) {
+    const {done,total,age,status}=recording;
+    meter.hidden=!total || status==='assembling';
+    if (!meter.hidden) { meter.max=total; meter.value=done; }
+    $('#task .work-stats span').textContent=meter.hidden?'':done.toLocaleString()+' of '+total.toLocaleString()+' passages';
+    $('#task small').textContent=offline?'Last known progress':(recording.checkpoint?'Saved ':'Started ')+
+      (age<10?'just now':age<60?age+'s ago':age<3600?Math.floor(age/60)+'m ago':age<86400?Math.floor(age/3600)+'h ago':Math.floor(age/86400)+'d ago');
+    for (const bar of all('[data-recording="'+recording.id+'"]')) {
+      if (!total) continue;
+      bar.querySelector('progress').max=total;
+      bar.querySelector('progress').value=done;
+      bar.querySelector('small').textContent='Last checkpoint · '+done.toLocaleString()+' of '+total.toLocaleString()+' passages';
+    }
+  }
+  const link=$('#task a');
+  link.hidden=!recording;
+  if (recording) {
+    link.href=view==='jobs'?'#'+recording.id+'/overview':'#jobs';
+    link.textContent=view==='jobs'?'Book':'Jobs';
+  }
+}
+let polling=false, refreshPending=false;
+async function pollActivity() {
+  clearTimeout(pollTimer);
+  if (document.hidden || polling) return;
+  polling=true;
+  try {
+    const before=recording;
+    const activity=await request('activity',{signal:AbortSignal.timeout(15000)});
+    recording=activity.recording;
+    offline=false;
+    if (catalog) {
+      const previous=catalog.activity, next=activity.enrichment;
+      const detailsReady=book?previous.pending.includes(book.id) && !next.pending.includes(book.id):
+        previous.finished!==next.finished;
+      catalog.activity=next;
+      const changed=before?.id!==recording?.id || before?.status!==recording?.status;
+      if (detailsReady && ['book','books','system'].includes(view)) refreshPending=true;
+      if (changed && (view==='jobs' || view==='books' || (book && [before?.id,recording?.id].includes(book.id)))) {
+        refreshPending=true;
+      }
+      if (refreshPending && !modal.open && !$('#search')?.value && !activeTask &&
+          !(view==='system' && main.contains(document.activeElement)) &&
+          (view!=='book' || ['overview','cast','editions'].includes(tab))) {
+        refreshPending=false;
+        navigate(true);
+      }
+    }
+  } catch { offline=true; }
+  finally {
+    polling=false;
+    showTask();
+    if (!document.hidden) pollTimer=setTimeout(pollActivity,
+      catalog?.activity.pending.length || refreshPending?1800:recording || activeTask || offline?6000:20000);
+  }
+}
+document.addEventListener('visibilitychange',()=>{
+  document.body.classList.toggle('motion-hidden',document.hidden);
+  pollActivity();
+});
+reduced.addEventListener('change',showTask);
 const actions = {
+  ...pub.actions,
+  nextShape:()=>nextShape(),
+  nextSetting:()=>nextSetting(),
+  toggleMotion:()=>{
+    playMotion=!playMotion;
+    try { localStorage.setItem('studio-motion',playMotion?'on':'off'); } catch {}
+    showTask();
+  },
   star, cue, listen:playFrom, dismiss:()=>modal.close(), refresh:()=>navigate(true), edit:editCasting,
   discard:()=>{draft={};},
   choose:btn=>{narrator=btn.dataset.value;location.hash='new';},
@@ -789,7 +982,7 @@ const actions = {
   install:btn=>runTask('setup',{kind:btn.dataset.value},'Setting up models'),
   resume:()=>dialog('Start recording?',`<p>Record and check <b>${escape(book.title)}</b> on this computer using the saved reading plan. This can take a while. HAMR reuses matching takes.</p>
     <code>${escape(book.output)}</code><div class="actions">${button('start','voices','Start recording','primary')}${button('dismiss',null,'Cancel')}</div>`),
-  start:()=>runTask('book/'+book.id+'/resume',{revision:book.revision},'Recording '+book.title)
+  start:()=>runTask('book/'+book.id+'/resume',{revision:book.revision},'Preparing recording')
 };
 function move(delta) {
   const lines=book.lines.filter(l=>l.role===role.id);
@@ -802,13 +995,21 @@ document.addEventListener('click',event=>{
   const btn=event.target.closest('[data-act]');
   if (btn) actions[btn.dataset.act]?.(btn);
 });
+modal.addEventListener('close',()=>{
+  if (modal.contains(illustration)) $('.banner')?.prepend(illustration);
+});
 $('.skip').onclick=event=>{event.preventDefault(); main.focus();};
 async function navigate(refresh=false) {
   const token=++generation;
-  clearTimeout(refreshTimer);
+  if (modal.contains(illustration)) $('.banner').prepend(illustration);
   if (modal.open) modal.close();
   if (!refresh) window.scrollTo(0,0);
   modal.replaceChildren();
+  // Leave preview immediately, even when the next page has a long library read.
+  if (!$('#motion-preview').hidden && !motionPreview()) {
+    showTask();
+    listenAlong();
+  }
   try {
     if (!catalog) main.innerHTML='<p role="status">Opening your studio…</p>';
     if (!catalog || refresh) catalog=await request('catalog');
@@ -818,27 +1019,34 @@ async function navigate(refresh=false) {
       id='books';
       history.replaceState(null,'','#books');
     }
+    if (refreshPending && book && id===book.id && ['overview','cast','editions'].includes(section)) refresh=true;
+    refreshPending=false;
     view = id==='new' || pages.includes(id) ? id : 'book';
     if (view==='book') {
       tab=tabs.includes(section)?section:'overview';
       if (refresh || book?.id!==id) {
         if (!/^(sample|[a-f0-9]{16})$/.test(id)) throw new Error('Unknown book.');
-        main.innerHTML='<p role="status">Opening the book…</p>';
+        if (book?.id!==id) main.innerHTML='<p role="status">Opening the book…</p>';
         const data=id==='sample'?sample:await request('book/'+id);
         if (token!==generation) return;
         book=data;
       }
-      bookHeader(); bookPage(selected,focus);
+      bookHeader(); bookPage(selected,focus,refresh);
       if (demo() && !queue.length && !refresh) listen(readings,0,false);
     } else {
       book=null;
       if (view==='new') createBook();
       else if (view==='voices') voices();
-      else if (view==='system') system();
+      else if (view==='system') system(refresh);
       else if (view==='series') await series(token);
       else await library(view==='jobs',token);
     }
     syncPlayer();
+    showTask();
+    if (catalog.activity.pending.length || recording || book?.status==='rendering' || view==='jobs') {
+      clearTimeout(pollTimer);
+      pollTimer=setTimeout(pollActivity,1200);
+    }
   } catch(error) {
     if (token!==generation) return;
     view='books'; header('Studio','Your local audiobook library');
@@ -848,3 +1056,4 @@ async function navigate(refresh=false) {
 }
 window.addEventListener('hashchange',()=>navigate());
 navigate();
+pollActivity();

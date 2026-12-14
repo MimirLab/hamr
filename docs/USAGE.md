@@ -10,7 +10,7 @@ On the bookshelf, open **The Lantern at the Ford** by selecting the title. Choos
 
 Use the stars in **Voices** to build a **Shortlist**. You can compare the introductions and find the starred voices at the top of both narrator and casting menus. The shortlist and unsaved draft stay in the open tab until you reload or close it.
 
-1. Choose **New book**. Drop in a single EPUB, PDF, DOCX, ODT, RTF, FB2, HTML, Markdown or text file up to 256 MB, or paste a story and give it a title. Use [the command line](INTAKE.md) for larger books, folders and multi-file projects.
+1. Choose **New book**. Drop in a single EPUB, PDF, DOCX, ODT, RTF, FB2, HTML, Markdown, text or single-file JATS article (including XML and NXML) up to 256 MB, or paste a story and give it a title. Use [the command line](INTAKE.md) for larger books, folders and multi-file projects.
 2. Pick a narrator and listen. **Browse voices** lets you try other narrators while keeping the draft in this tab. Choose **Resume draft** to pick it up again or **Cancel** to discard it. For one voice throughout, choose **One narrator**. For a speaking cast, choose **Full Cast**. Manual casting starts with the narrator reading every part. With local analysis configured, you can also choose **Design original voices**. **System** offers optional local analysis for designing original voices.
 3. **Preview reading plan** gives an initial estimate and highlights source issues. **Add to queue** saves the original and reading plan. Enhanced analysis can revise the initial cast at this step. A separately running queue worker can pick up the book.
 4. On **Cast**, choose a role, read its source passage and listen to its saved voice if available. **Edit casting** lets you audition a replacement voice and preview affected passages before you apply a change. A brief records direction. Changing a brief alone does not replace the voice. The full editor lets you correct speakers, review references and request a recast.
@@ -18,9 +18,35 @@ Use the stars in **Voices** to build a **Shortlist**. You can compare the introd
 6. Pick a chapter in **Overview** to go to its first passage in **Performance**. **Play through this page** plays the available takes in order from the one you select. It stops at the end of the visible results page.
 7. **Review** links to the detailed listening tools. Use **Editions** to save the finished M4B or play it in a browser that supports AAC in MP4. The companion and source stay in the displayed edition folder.
 
-When you have several books, switch between **List** and **Covers** or search by title, voice or status. Studio uses the original EPUB cover when available. Decorative bindings for other books appear only in Studio.
+Switch between **List** and **Covers** or search the shelf by title, author, series, topic, publication identifier, narrator or recording status. [Artwork and publication details](#artwork-and-publication-details) explains how to identify an edition and choose a cover.
 
 Studio uses the same state directory as the command line. Use `hamr --home DIRECTORY studio` to choose another library. The Series screen browses registered volumes. Use [series commands](CAST.md#build-a-series-dossier) to register books and link characters.
+
+### Following a recording
+
+While Studio is idle, twelve animals take shape among the stars above the lake. The order changes after each round. During import, matching and recording, the same animals cross the sky in gold, taking a different path with each visit. A sound wave follows every third animal. The listener tilts its head and blinks during playback and review.
+
+The waterfront changes every 90 seconds, dissolving over 12 seconds between the village, a fairy-tale castle, a gaslit mystery town and a science-fiction observatory. Each has its own boat and reflections. The paintings live in Studio and the cycle runs independently of your book. Watch the smoke above the roofs and the waterfall on the left. Small visitors appear more often in the animation preview.
+
+In **System → Studio motion → Preview animation**, switch between **Night sky** and **Recording**. Choose **Next setting** to visit a different shore. Under **Jump to…**, choose a spirit or try **Around the lake** to see a detail like the shooting star or the elusive lake serpent. Pause before choosing to inspect a moment up close. **Next shape** steps through the spirits. You can also use **Jump to…** to browse still illustrations with reduced motion enabled. Previewing leaves recording jobs and their checkpoint messages alone. **End preview** returns the banner to the library’s current state. Studio remembers your motion preference in this browser and shows still artwork when your device requests reduced motion.
+
+During recording the progress bar counts saved passages. A separate label shows the age of the latest checkpoint. When no new checkpoint has arrived for two minutes, Studio stops the animation and shows **No recent checkpoint**. Long passages and final assembly can take time. Check **Jobs** before deciding whether to resume. The sound wave is decorative.
+
+### Artwork and publication details
+
+Studio starts with the document’s own details and embedded cover. It can use headings, bylines, a short excerpt and a distinctive binding even when the book has never been published. Open **Overview → Edit** to correct details. Studio prefers your edits and the document’s own synopsis or abstract. If those are missing, a confirmed publication can supply a short description from Open Library, OpenAlex or Crossref. Follow the credit to the public record. If there is no description, Studio labels the opening passage as an excerpt. Online descriptions stay in Studio, separate from the script, casting and audiobook tags. Manual edits survive refreshes. Use **Reset edits** to return to the source and matching results.
+
+On your first import, choose whether to use online matching for this library. You can change this in **System → Artwork & metadata**. Leave it off for offline use. **Keep this document private** excludes a file from online matching. Pasted text starts private. A book’s **Sources & privacy** panel controls its individual setting.
+
+With matching enabled, Studio looks for an ISBN, DOI or a title and author with a publication imprint. It sends those search terms to the enabled providers. Open Library supplies book records and covers. OpenAlex and Crossref supply research metadata. For a matched book, Studio can use public work and image identifiers with Wikidata, Wikimedia Commons and supported fan wikis. It compares public character names to roles on your computer. It never sends manuscript passages, private character records or audio. An optional OpenAlex key is stored locally in this library’s Studio settings.
+
+- **Identify book** lets you enter public search terms yourself, select an edition or dismiss a mismatch. Try a specific ISBN or DOI when a title has several matches.
+- **Choose cover** lets you choose another image, upload one, return to the embedded cover or use a designed binding. The binding is a Studio decoration. Choosing it removes the cover from the proposed audiobook tags.
+- **Cast → Choose portrait** previews each picture as it appears in the cast. Tall images start at the top. Select **Adjust crop** to tap a point on the original, drag the portrait or use the sliders. **Apply crop** keeps the original available. Select **Use initials** to hide the picture. Artist and provider details appear with the image when available. Pictures never influence character identity, biography, voice direction or dialogue.
+- **System → Refresh library artwork and metadata** checks existing books in the background. Work runs while Studio is open. If a provider is unavailable, keep listening and retry later. Turning off matching leaves saved artwork available.
+- **Local AI synopses and topics** uses the configured local analysis model for unmatched documents. The model reads an opening excerpt. Review the result in Overview. This setting works independently of online matching.
+
+Studio changes stay in your library until you choose **Editions → Apply to audiobook**. Review the proposed title, authors, series, volume and cover. Select only the changes you want and confirm that you may use a chosen image. For a finished book, Studio verifies the previous edition and recordings before copying the audio into a new edition. It checks the new tags and audio packets, keeps the old folder and records cover credits in the new report. Keep Studio and any queue worker on the same build when using custom covers.
 
 ## Make your first book
 

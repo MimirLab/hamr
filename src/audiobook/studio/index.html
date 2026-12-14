@@ -7,6 +7,7 @@
   <title>hamr · Audiobook studio</title>
   <link rel="icon" href="hamr-listener.png">
   <link rel="stylesheet" href="studio.css">
+  <link rel="stylesheet" href="motion.css">
   <script type="module" src="studio.js"></script>
 </head>
 <body>
@@ -21,7 +22,19 @@
     <img class="raven" src="hamr-listener.png" alt="">
   </aside>
   <div id="workspace">
-    <header id="head"></header>
+    <header id="head">
+      <div class="banner"><div class="heading"></div></div>
+      <div id="motion-preview" role="group" aria-label="Animation preview" hidden>
+        <strong>Animation preview</strong>
+        <div class="scenes"><a href="#system/sky">Night sky</a><a href="#system/preview">Recording</a></div>
+        <select aria-label="Jump to a spirit or detail"><option value="" disabled selected>Jump to…</option></select>
+        <button class="text-link" data-act="nextShape">Next shape</button>
+        <button class="text-link" data-act="nextSetting">Next setting</button>
+        <button class="icon motion-toggle" data-act="toggleMotion"></button>
+        <span hidden>Reduced motion</span>
+        <a href="#system">End preview</a>
+      </div>
+    </header>
     <main id="content" tabindex="-1"></main>
   </div>
   <footer id="player" aria-label="Audio player" hidden>

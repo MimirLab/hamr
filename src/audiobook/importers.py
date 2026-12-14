@@ -303,6 +303,13 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
             if refined:role=str(refined[0]).strip()
         if name and role in (None,'aut','author'):creators.append(name)
         elif name:contributors.append({'name':name,'role':role})
+    publication = {}
+    for tag,field in [('publisher','publisher'),('date','date'),('subject','topics'),('description','synopsis')]:
+        values = [str(s).strip() for s in opf.xpath('//*[local-name()="metadata"]/*[local-name()=$tag]/text()',tag=tag)
+                  if str(s).strip()]
+        if values:
+            publication[field] = values[:30] if field=='topics' else values[0][:1600]
+    if publication:metadata['publication']=publication
     if creators:metadata['authors']=creators
     if contributors:metadata['contributors']=contributors
     identifiers=[str(x).strip() for x in opf.xpath('//*[local-name()="metadata"]/*[local-name()="identifier"]/text()') if str(x).strip()]
@@ -769,6 +776,14 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
     except Exception: raise Error('unreadable_pdf','PDF is protected, damaged or unsupported.')
     out=[]; inventory=[];outlines=[]
     producer=doc.get_metadata_value('Producer')
+    # Preserve PDF properties as hints only. A PDF author can be an account name.
+    publication = {}
+    if title:=doc.get_metadata_value('Title').strip():
+        publication['title'] = title[:240]
+    if keywords:=doc.get_metadata_value('Keywords').strip():
+        publication['topics'] = re.split('[,;]',keywords)[:20]
+    if author:=doc.get_metadata_value('Author').strip():
+        publication['authors'] = [author[:240]]
     visual=Observer(ocr_cache,ocr_config)
     tagged=TaggedTables()
     for index,item in enumerate(doc.get_toc()):
@@ -1035,7 +1050,8 @@ def pdf(data:bytes|Path,ocr_cache:Path|None=None,ocr_config=None)->Document:
     if any(e.get('status')=='geometry_fallback' for p in inventory for e in p.get('tagged_table_observations',())):
         warnings.append('Some PDF table tags could not be bound to the visible content. The visible reading and original remain available.')
     if any(e.get('status')=='unresolved' for e in outlines):warnings.append('Some PDF outline destinations lack a unique matching heading or qualified coordinates. All prose remains in source order; chapter navigation needs review.')
-    return Document('PDF document','pdf',digest(data) if isinstance(data,bytes) else filehash(data),out,inventory=inventory,warnings=warnings)
+    return Document('PDF document','pdf',digest(data) if isinstance(data,bytes) else filehash(data),out,inventory=inventory,warnings=warnings,
+                    metadata={'publication':publication} if publication else {})
 
 ADAPTERS={'.md':markdown,'.markdown':markdown,'.epub':epub,'.pdf':pdf,'.txt':plain}
 

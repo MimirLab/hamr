@@ -1229,6 +1229,8 @@ def _publish(store,j,*,record_run_metrics,rejected_replies,force_reply_alignment
     takes_sha256=take_receipt_signature(receipts)
     previous=j.get('metadata_repackage');previous_hash=None
     if previous and previous.get('takes_sha256')!=takes_sha256:
+        if previous.get('require_copy'):
+            raise Error('edition_changed', 'The recordings differ from the verified edition.')
         # The same reading plan can use new audio after an updated speech binding.
         previous=None
         j.pop('metadata_repackage',None)
@@ -1590,6 +1592,57 @@ def automatic_take_selections(job):
                 or 'seed' not in entry and (automatic_only or entry.get('revision')==job['revision']))}
 
 
+def previous_edition(j):
+    old_output, old_plan = final_path(j), j["plan"]["plan_sha256"]
+    previous=None
+    if verify_publication(old_output,j):
+        manifest=loadjson(old_output/'manifest.json')
+        signature=manifest.get('takes_sha256')
+        if not signature:
+            signature=j.get('audio_gate_approved_takes') if j.get('audio_gate_approved_plan')==old_plan else None
+        if signature:
+            previous={'audio':str(old_output/'book.m4b'),'sha256':manifest['files']['book.m4b'],
+                      'plan_sha256':old_plan,'takes_sha256':signature}
+    return previous
+
+
+@job_scope
+def apply_publication(store, jid, revision, update, credit=None, *, expected_status):
+    """Only a verified stream copy may replace a ready edition in Studio."""
+    from .core import check_revision
+    from .media import artwork, merge_overrides
+
+    with store.lock('pipeline'), store.lock():
+        job = store.get(jid)
+        check_revision(job, revision)
+        if (job['status'] != expected_status or job['status'] not in ('queued','ready','paused','needs_review')
+                or needs_preparation(job)):
+            raise Error('edition_busy', 'The job changed or is busy. Refresh before applying details.')
+        job['metadata_overrides'] = merge_overrides(job.get('metadata_overrides',{}), update)
+        if 'cover' in update:
+            job.pop('cover_credit',None)
+            if (update['cover'] or '').startswith('art-'):
+                artwork(store.path(job), update['cover'])
+                job['cover_credit'] = credit
+        if job['status']=='ready':
+            previous = previous_edition(job)
+            if (not previous or not job.get('clips') or
+                    job.get('audio_gate') and checked_signature(job)!=previous['takes_sha256']):
+                raise Error('edition_changed', 'Verify the previous edition and its speech checks before repackaging.')
+            if job.get('mastering')=='natural':
+                previous['report_sha256']=loadjson(final_path(job)/'manifest.json')['files']['report.json']
+            job['metadata_repackage'] = dict(previous, require_copy=True)
+            job['revision'] += 1
+            if final_path(job).exists():
+                raise Error('output_collision', 'The next edition folder is already in use.')
+            publish(store, job)
+            job.pop('metadata_repackage')
+        else:
+            job['revision'] += 1
+        store.save(job)
+        return {'revision':job['revision'], 'status':job['status']}
+
+
 @job_scope
 def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,reimport=False,upgrade_rules=False,document_policy=None,metadata=None,chapters=None,*,expect_revision=None,context=None,context_review=None,context_reviewer=None,automatic=None,performance_mode=None,mastering_mode=None,cast_policy=None,cast_preview=False,expected_cast_preview=None,cast_operation=None,_dossier_refresh_from=None,references=None):
     with store.lock():
@@ -1641,15 +1694,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                 legacy_target = target
             planned,_=planned_reviews(store,j)
             blocked_reading=planned.get(retake,[])
-        previous=None
-        if verify_publication(old_output,j):
-            manifest=loadjson(old_output/'manifest.json')
-            signature=manifest.get('takes_sha256')
-            if not signature:
-                signature=j.get('audio_gate_approved_takes') if j.get('audio_gate_approved_plan')==old_plan else None
-            if signature:
-                previous={'audio':str(old_output/'book.m4b'),'sha256':manifest['files']['book.m4b'],
-                          'plan_sha256':old_plan,'takes_sha256':signature}
+        previous=previous_edition(j)
         if mastering_mode is not None:
             if mastering_mode not in mastering.MODES:
                 raise Error('mastering_mode', 'Choose natural or off for mastering.')

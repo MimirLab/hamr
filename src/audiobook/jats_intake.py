@@ -224,6 +224,18 @@ def read_jats(root,builder,part,*,collect_resources=False):
         article, = articles
         meta = article.find('front/article-meta')
         if meta is not None:
+            publication = {'kind':'article'}
+            for field, node in [('journal',article.find('front/journal-meta/journal-title-group/journal-title')),
+                                ('publisher',article.find('front/journal-meta/publisher/publisher-name')),
+                                ('date',meta.find('pub-date/year'))]:
+                if node is not None and element_text(node):
+                    publication[field] = element_text(node)
+            if topics:=[element_text(n) for n in meta.findall('kwd-group/kwd')]:
+                publication['topics'] = topics[:30]
+            abstract = meta.find('abstract')
+            if abstract is not None and element_text(abstract):
+                publication['synopsis'] = element_text(abstract)[:1200]
+            doc.metadata['publication'] = publication
             node = meta.find('title-group/article-title')
             if node is not None and (title:=element_text(node)):
                 doc.title = title

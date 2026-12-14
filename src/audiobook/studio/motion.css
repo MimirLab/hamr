@@ -1,0 +1,482 @@
+/* The star field ends just above the nearest ridge. Both use the same
+   coordinates, including when a long title makes the banner taller. */
+.story-motion {--horizon:31%;position:absolute;inset:0;z-index:-1;pointer-events:none}
+.banner .story-motion,.banner .night-sky {position:relative;display:grid;grid-template-columns:subgrid;grid-area:1/1/2/-1;align-self:stretch}
+.panorama,.night-sky,.horizon,.distant-stars,.panorama::before,.panorama::after {position:absolute;inset:0;width:100%;height:100%}
+.panorama {overflow:hidden;isolation:isolate;background:#041426;container-type:size}
+.panorama::before {content:"";background:radial-gradient(ellipse at 55% 50%,#27507941,transparent 58%),
+  url(starlit-village.png) center top / 142% 360%;mask-image:linear-gradient(#000 32%,transparent 72%)}
+.valley {position:absolute;inset:var(--horizon) 0 auto;height:100%}
+.lamplight {position:absolute;inset:0;width:100%;height:100%;z-index:1}
+.settings {mask-image:radial-gradient(ellipse 6.1% 18% at 38% 57%,#000 67%,transparent),
+  radial-gradient(ellipse 24% 35% at 77% 52%,#000 67%,transparent)}
+.ripples {opacity:.34}
+.warmth {mix-blend-mode:screen}
+.shore.pending {opacity:0}
+.shore:not(.pending):last-child {animation:chapter 90s linear}
+.shore.dissolve:last-child {animation:chapter 90s linear,settle 12s ease-in-out}
+.shore.visit:last-child {animation:chapter 90s linear,settle 1.6s ease-in-out}
+@keyframes chapter {from,to {visibility:visible}}
+@keyframes settle {from {opacity:0} to {opacity:1}}
+.glints path {opacity:.4;animation:shimmer 4.8s ease-in-out infinite alternate}
+.glints path:nth-child(2) {animation-duration:3.7s;animation-delay:-2.7s}
+.glints path:nth-child(3) {animation-duration:5.7s;animation-delay:-3.1s}
+.glints path:nth-child(4) {animation-duration:3.3s;animation-delay:-5.2s}
+@keyframes shimmer {
+  0% {opacity:.18;transform:translate(-4px,-1px)}
+  46% {opacity:.78;transform:translate(2px,1px)}
+  100% {opacity:.24;transform:translate(6px,3px)}
+}
+/* The wind bends the column about its root. Eddies rise through it. */
+.breeze {animation:veer 13s ease-in-out infinite}
+@keyframes veer {
+  0%,100% {transform:skewX(3deg)}
+  36% {transform:skewX(-8deg)}
+  70% {transform:skewX(-2deg)}
+}
+.wisp {stroke-dasharray:28 6 12 4;animation:waft 9s linear infinite}
+.wisp.fine {animation-duration:7s;animation-delay:-3s;opacity:.74}
+@keyframes waft {to {stroke-dashoffset:-100}}
+.eddy {opacity:0;animation:billow 8s linear infinite}
+.eddy:nth-of-type(2) {animation-delay:-2s}
+.eddy:nth-of-type(3) {animation-delay:-4s}
+.eddy:nth-of-type(4) {animation-delay:-6s}
+@keyframes billow {
+  0% {transform:translate(0,0) scale(.18);opacity:0}
+  14% {transform:translate(7px,-16px) scale(.66);opacity:.95}
+  29% {transform:translate(16px,-34px) scale(.86);opacity:.7}
+  46% {transform:translate(12px,-54px) scale(1.1);opacity:.57}
+  68% {transform:translate(33px,-79px) scale(1.4);opacity:.29}
+  100% {transform:translate(60px,-123px) scale(1.8);opacity:0}
+}
+.falls {stroke-width:2.6;opacity:.34}
+.falls path:not(.foam) {stroke-dasharray:7 16 4 12 12 49;animation:cascade 2.7s linear infinite}
+.falls path:nth-child(2) {animation-duration:3.1s;animation-delay:-1.4s}
+.falls path:nth-child(3) {animation-delay:-.76s;opacity:.58}
+.falls path:nth-child(4) {animation-duration:2.2s}
+@keyframes cascade {to {stroke-dashoffset:-100}}
+.foam {animation:pool 3.8s ease-in-out infinite alternate;transform-origin:506px 425px}
+@keyframes pool {from {transform:scaleX(.65);opacity:.26} to {transform:scaleX(1.3);opacity:.78}}
+/* Keep the painted shoreline and wildlife aligned across mobile crops.
+   Stars pass behind the wings, even during a constellation. */
+.foreground {position:absolute;inset:0;container-type:size;overflow:hidden;z-index:2}
+.wildlife {position:absolute;inset:0}
+.wildlife:empty {animation:quiet var(--rest) linear}
+.ink .wildlife.due:empty {animation-duration:5s}
+@keyframes quiet {from,to {visibility:visible}}
+.visitor {position:absolute;animation:sighting var(--crossing,2.8s) linear both}
+.visitor.returning {transform:scaleX(-1)}
+@keyframes sighting {0%,100% {opacity:0} 8%,87% {opacity:.94}}
+.visitor.wood {top:73%;height:9%}
+.visitor.inlet {top:72%;height:14%}
+.flyby {position:absolute;width:clamp(10px,1vw,18px);overflow:visible;
+  animation:cross-lake var(--crossing) linear both,glide var(--crossing) ease-in-out both}
+.flyby.bat {width:clamp(7px,.7vw,12px);animation-name:cross-lake,forage}
+@keyframes cross-lake {from {left:0} to {left:95%}}
+@keyframes glide {
+  0% {top:49%;transform:rotate(-7deg)}
+  34% {top:12%;transform:rotate(-2deg)}
+  77% {top:84%;transform:rotate(6deg)}
+  100% {top:34%;transform:rotate(-11deg)}
+}
+@keyframes forage {
+  0% {top:60%;transform:rotate(-5deg)}
+  32% {top:21%;transform:rotate(1deg)}
+  63% {top:67%;transform:rotate(4deg)}
+  100% {top:27%;transform:rotate(-6deg)}
+}
+.flyby.bat :is(.near-pinions,.far-pinions) {transform-origin:20px 15px;animation:flit .43s ease-in-out infinite}
+.flyby.owl :is(.near-pinions,.far-pinions) {transform-origin:21px 16px;animation:soar 2.35s ease-in-out infinite}
+.flyby.owl .far-pinions {animation-name:bank;animation-delay:-.04s}
+.flyby.bat .far-pinions {animation-delay:-.025s}
+@keyframes soar {
+  0%,100% {transform:rotate(-17deg) scaleY(.81)}
+  11% {transform:rotate(7deg)}
+  24% {transform:rotate(-65deg) scaleY(.61)}
+  42% {transform:rotate(-8deg) scaleY(.84)}
+}
+@keyframes bank {
+  0%,100% {transform:scaleY(.61)}
+  11% {transform:scaleY(.94)}
+  24% {transform:scaleY(-.55)}
+  42% {transform:scaleY(.72)}
+}
+@keyframes flit {
+  0%,100% {transform:scaleY(.9)}
+  43% {transform:scaleY(-.74)}
+  72% {transform:scale(.79,.25)}
+}
+.visitor.lake {top:96.2%}
+.breach {position:absolute;width:clamp(37px,4.5vw,75px);overflow:visible;transform:translate(-50%,-76.667%)}
+/* Constant horizontal velocity, gravity on the vertical axis. The surface
+   hides the fish as its nose enters, leaving the second set of rings. */
+.swim {animation:travel 1s linear both}
+.leap {animation:leap 1s both}
+.turning-fish {animation:dive 1s linear both}
+@keyframes travel {from {transform:translateX(10px)} to {transform:translateX(90px)}}
+@keyframes leap {
+  0%,100% {transform:translateY(60px);animation-timing-function:cubic-bezier(.33,.67,.67,1)}
+  50% {transform:translateY(26px);animation-timing-function:cubic-bezier(.33,0,.67,.33)}
+}
+.flank {animation:roll 1s ease-in-out both}
+@keyframes roll {0%,31%,64%,100% {opacity:0} 48% {opacity:.85}}
+.flick-tail {transform-origin:-7px 1px;animation:fin .38s ease-in-out 2}
+@keyframes fin {0%,100% {transform:rotate(7deg)} 50% {transform:rotate(-17deg)}}
+@keyframes dive {0% {transform:rotate(-60deg)} 50% {transform:rotate(0)} 100% {transform:rotate(60deg)}}
+.takeoff {--impact:.08s;opacity:.65}
+.landing {--impact:.86s}
+.ring {animation:widen 1.65s var(--impact) ease-out both}
+.ring.echo {animation-delay:calc(var(--impact) + .16s)}
+@keyframes widen {0% {opacity:0;transform:scale(.08)} 8% {opacity:.65} 100% {opacity:0;transform:scale(1.45)}}
+.spray {animation:droplets .46s var(--impact) ease-out both}
+.takeoff .spray {animation-duration:.35s}
+@keyframes droplets {
+  0% {transform:scale(.18);opacity:0}
+  44% {transform:translateY(-9px) scale(.85);opacity:.78;animation-timing-function:ease-in}
+  100% {transform:translateY(-2px) scale(1.35);opacity:0}
+}
+.visitor.deep {top:92.5%;--crossing:10s}
+.lake-serpent {position:absolute;width:clamp(18px,2.3vw,34px);animation:surface-swim var(--crossing) linear both}
+@keyframes surface-swim {
+  from {transform:translate(-88%,-80%)}
+  to {transform:translate(-12%,-80%)}
+}
+.lake-serpent .neck {animation:surface var(--crossing) ease-in-out both}
+.lake-serpent .back {animation:surface 7s 2.4s ease-in-out both}
+@keyframes surface {
+  0%,85%,100% {transform:translateY(27px)}
+  30% {transform:translateY(0)}
+  49% {transform:translateY(2px)}
+}
+.wash {animation:part-water var(--crossing) ease-in-out both;transform-origin:60px 32px}
+@keyframes part-water {
+  0%,100% {opacity:0;transform:scaleX(.28)}
+  34%,74% {opacity:.63;transform:scaleX(1)}
+}
+.firefly {position:absolute;left:20%;top:50%;z-index:2;width:1.5px;height:1.5px;border-radius:50%;
+  background:#ffed99;box-shadow:0 0 3px 1px #d7d66988,0 0 7px 2px #c8cb5326;
+  animation:wander 39s ease-in-out infinite alternate,signal 21s -2s ease-in-out infinite}
+.firefly:nth-child(2) {left:51%;top:52%;animation-duration:53s,29s;animation-delay:-29s,-16s}
+@keyframes wander {
+  0% {transform:translate(-9px,5px)}
+  22% {transform:translate(8px,-5px)}
+  43% {transform:translate(13px,3px)}
+  74% {transform:translate(-3px,-8px)}
+  100% {transform:translate(4px,-5px)}
+}
+@keyframes signal {
+  0%,11%,21%,27%,35%,69%,78%,100% {opacity:0}
+  16% {opacity:.74}
+  30% {opacity:.48}
+  73% {opacity:.63}
+}
+/* From the boathouse to the last mooring post and back. */
+.visitor.pier {--crossing:22s;left:61.5%;width:6%;bottom:calc(44.06% - var(--horizon));height:4.42%}
+.keeper {position:absolute;bottom:0;height:100%;overflow:visible;transform:translateX(-50%);
+  animation:rounds var(--crossing) linear both}
+@keyframes rounds {
+  0%,100% {left:100%}
+  33%,67% {left:0}
+}
+/* Six strides each way, with a pause to lift the lantern. */
+.keeper .boot {transform-origin:0 -12px;animation:stride 1.2s 6,stride 1.2s 14.8s 6}
+.keeper .boot:nth-child(2) {animation-direction:reverse}
+@keyframes stride {25% {transform:rotate(27deg)} 75% {transform:rotate(-27deg)}}
+.keeper .coat {animation:turn-home var(--crossing) steps(1) both}
+@keyframes turn-home {0% {transform:scaleX(1)} 63%,100% {transform:scaleX(-1)}}
+.keeper .handheld {animation:carry var(--crossing) ease-in-out both}
+@keyframes carry {0%,60% {transform:translateX(0)} 66%,100% {transform:translateX(20px)}}
+.keeper .lamp {animation:lift-lantern var(--crossing) ease-in-out both,
+  lantern-swing 1.2s 6,lantern-swing 1.2s 14.8s 6;transform-origin:-10px -17px}
+@keyframes lantern-swing {25% {rotate:12deg} 75% {rotate:-12deg}}
+@keyframes lift-lantern {
+  0%,33%,59%,100% {transform:translateY(0)}
+  39%,55% {transform:translateY(-4px)}
+}
+.pines {opacity:.58}
+.bough {animation:rustle 11s ease-in-out infinite}
+.pines>g:nth-child(even) .bough {animation-duration:13s;animation-delay:-2.7s}
+.pines>g:nth-child(3n) .bough {animation-duration:9s;animation-delay:-4.5s}
+.bough>g:nth-child(3n) .needles {animation:rustle 6.3s -1s ease-in-out infinite}
+@keyframes rustle {
+  0%,100% {transform:rotate(-1deg)}
+  36% {transform:rotate(1.8deg)}
+  56% {transform:rotate(.5deg)}
+  72% {transform:rotate(1.2deg)}
+}
+.horizon,.paint {opacity:.61;filter:contrast(1.13) saturate(1.12)}
+.horizon {
+  mask-image:linear-gradient(transparent,#000a 22% 42%,#000 54%,#000d 68%)}
+.panorama::after {content:"";background:linear-gradient(90deg,#031424b8,#05183277 14%,transparent 38%,transparent 84%,#03152545),
+  linear-gradient(#04112580,transparent 50%,#04162b0d 89%,#04162b4d)}
+.distant-stars {height:71%;mask-image:linear-gradient(90deg,#0005,#000 30%,#000 87%,#0007)}
+.fixed-stars path:nth-child(1) {stroke:#b9cddd;stroke-width:.68;opacity:.10}
+.fixed-stars path:nth-child(2) {stroke:#eef2fa;stroke-width:1;opacity:.235}
+.fixed-stars path:nth-child(3) {stroke:#fff1ce;stroke-width:1.25;opacity:.43}
+.fixed-stars path:nth-child(4) {stroke:#fff2d1;stroke-width:1.75;opacity:.68}
+
+/* Only the wisps diffuse light. Leave the rest of the sky sharp. */
+.cirrus {position:absolute;left:0;top:7%;width:22%;height:13%;opacity:.25;
+  background:#49779c3d;mix-blend-mode:screen;backdrop-filter:blur(1.5px) brightness(1.42);
+  mask-image:radial-gradient(ellipse 34% 17% at 34% 59%,#000,transparent),
+    radial-gradient(ellipse 20% 32% at 42% 46%,#000,transparent),
+    radial-gradient(ellipse 26% 22% at 66% 42%,#000,transparent),
+    radial-gradient(ellipse 23% 20% at 73% 27%,#0009,transparent),
+    radial-gradient(ellipse 19% 10% at 77% 60%,#000a,transparent),
+    radial-gradient(ellipse 24% 14% at 24% 71%,#000c,transparent);
+  animation:cloudbank 283s -183s linear infinite}
+.cirrus.near {top:33%;width:31%;height:19%;opacity:.31;--edge:330%;scale:1 -1;
+  backdrop-filter:blur(4px) brightness(1.62);animation-duration:167s;animation-delay:-61s}
+@keyframes cloudbank {
+  from {transform:translate(-102%,0)}
+  to {transform:translate(var(--edge,460%),-18%)}
+}
+.meteor {position:absolute;width:clamp(21px,3vw,44px);height:1px;transform-origin:0 0}
+.meteor i {display:block;height:100%;background:linear-gradient(90deg,transparent,#90bad86b 61%,#ffedc5);
+  animation:shoot 1.28s linear both}
+.meteor i::after {content:"";position:absolute;right:0;top:-.5px;width:2px;height:2px;border-radius:50%;
+  background:#fff3d7;box-shadow:0 0 4px #bcdfff}
+@keyframes shoot {
+  0% {opacity:0;transform:translateX(-40%) scaleX(.18)}
+  31% {opacity:.84}
+  57% {opacity:.65;transform:translateX(70%) scaleX(1)}
+  100% {opacity:0;transform:translateX(234%) scaleX(.28)}
+}
+
+/* The middle track is the opening between the heading and the action. */
+.moon,.star-map,.ink-work {position:absolute;inset:0;grid-area:1/2/2/3;min-width:0}
+.moon {width:10%;height:41%;left:90%;top:2%}
+.star-map {width:100%;height:50%}
+.stream {position:absolute;width:100%;height:100%;mask-image:linear-gradient(90deg,transparent,#000 12%,#000 88%,transparent)}
+.horizon,.paint,.moonlight,.moon-track {transition:opacity 1.1s}
+.ink .horizon,.ink .paint {opacity:.32}
+.ink .moonlight,.ink .moon-track {opacity:.62}
+.story-motion:not(.ink) .ink-work,.form:not(.chosen),.sounding :is(.wake,.cinders),
+.ink-work:not(.sounding) .music {display:none}
+.ink-work {transition:opacity .8s ease-out}
+@starting-style {.ink-work {opacity:0}}
+
+.constellation {animation:outline 16s var(--seek) ease-in-out both}
+.thread {stroke-dasharray:100;animation:trace 16s var(--seek) ease-in-out both}
+@keyframes outline {0%,84%,100% {opacity:0} 18%,48% {opacity:1}}
+@keyframes trace {0%,6% {stroke-dashoffset:100} 27%,100% {stroke-dashoffset:0}}
+.flight,.song {mix-blend-mode:lighten}
+.plan-byline {color:var(--teal);font:600 1.13rem var(--serif)}
+.import-scene {position:relative;isolation:isolate;aspect-ratio:3;margin:1rem 0;border-radius:8px;overflow:hidden}
+#modal:has(.import-scene) .text-link {margin-top:.75rem}
+
+/* The arc and all four trails share a distance clock. Flip the drawing
+   as well as the tangent on the journey back, so its head stays up. */
+.ink-work {--ease:cubic-bezier(.28,.11,.72,.94)}
+.form {position:absolute;top:0;left:0;aspect-ratio:304/220;overflow:visible;
+  offset-anchor:50% 50%;offset-rotate:auto;offset-distance:50%}
+/* A direct opacity animation rasterizes the whole drawing before it banks
+   in Chromium. Fade the vector at its final angle to keep fine cuts sharp. */
+@property --spirit-opacity {syntax:"<number>";inherits:false;initial-value:1}
+.form,.music {opacity:var(--spirit-opacity,1);animation:passage var(--pass) var(--seek) var(--ease) both}
+.form.westbound {offset-rotate:auto 180deg;transform:scaleX(-1)}
+.form.upright {offset-rotate:0deg}
+.form.wave {left:8%;width:84%;height:100%;overflow:hidden}
+@keyframes passage {
+  0% {--spirit-opacity:0;offset-distance:0%}
+  13%,81% {--spirit-opacity:1}
+  100% {--spirit-opacity:0;offset-distance:100%}
+}
+.wake {position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.wake path {stroke-dasharray:var(--length) 200;animation:follow var(--pass) var(--seek) var(--ease) both}
+.wake path:nth-child(1) {--length:53;--end:-47;--light:.70}
+.wake path:nth-child(2) {--length:26;--end:-74;--light:.92}
+.wake path:nth-child(3) {--length:43;--end:-57;--light:.73}
+.wake path:nth-child(4) {--length:44;--end:-56;--light:.65;stroke-dasharray:1 2 1 6 3 2 1 8 3 9 1 2 5 200}
+@keyframes follow {
+  0% {opacity:0;stroke-dashoffset:var(--length)}
+  24%,79% {opacity:var(--light)}
+  100% {opacity:0;stroke-dashoffset:var(--end)}
+}
+.carving {fill:url(#leaf);stroke-linejoin:round;stroke-linecap:round}
+.carving .cut {fill:#112b3d}
+.carving .bronze {fill:#bd702f}
+.carving .gleam {fill:none;stroke:#fff2b6;stroke-width:1.9}
+.carving .filigree {fill:none;stroke:#f6be64;stroke-width:2.6}
+/* The wing drives down quickly, recovers folded, then glides. The head
+   keeps looking ahead while the tail compensates for the stroke. */
+.owl-wing {transform-origin:168px 87px;animation:row 2.45s ease-in-out infinite}
+.owl-wing.far {animation-delay:-.12s;opacity:.77}
+.owl-head {transform-origin:221px 88px;animation:scan 3.7s ease-in-out infinite}
+.steer {transform-origin:118px 112px;animation:steer 2.45s -.14s ease-in-out infinite}
+@keyframes row {
+  0%,100% {transform:rotate(7deg)}
+  16% {transform:rotate(-37deg) scaleY(.76)}
+  28% {transform:rotate(-19deg) scale(.88,.57)}
+  47% {transform:rotate(11deg)}
+  68% {transform:rotate(1deg) scaleY(.91)}
+}
+@keyframes scan {0%,75%,100% {transform:rotate(-2deg)} 40%,55% {transform:rotate(9deg)}}
+@keyframes steer {0%,100% {transform:rotate(3deg)} 25% {transform:rotate(-9deg)}}
+.sway {animation:sway 2.9s -.5s ease-in-out infinite}
+@keyframes sway {
+  0%,100% {transform:rotate(calc(var(--turn) * -.18))}
+  42% {transform:rotate(var(--turn))}
+  76% {transform:rotate(calc(var(--turn) * .09))}
+}
+[data-spirit=Horse] {--stride:1.27s}
+[data-spirit=Hare] {--stride:1.68s}
+[data-spirit=Boar] {--stride:1.08s}
+[data-spirit] .sway {animation-duration:var(--stride,2.9s)}
+[data-spirit] .haunch {animation-delay:-.32s}
+[data-spirit] .ears {animation-duration:2.4s;animation-delay:-.05s}
+[data-spirit] .coils {animation-duration:1.85s;animation-delay:-.16s}
+[data-spirit] .tail {animation-duration:2.15s}
+[data-spirit=Salmon] .flukes {animation-duration:1.16s;animation-delay:-1.3s}
+[data-spirit=Salmon] .sway:not(.flukes) {animation-duration:2.32s}
+[data-spirit=Fox] .sway:first-child {animation-duration:1.97s}
+.swan-wing {animation:wing-beat 3.6s -.7s ease-in-out infinite}
+.wing {transform-origin:836px 186px;animation:wing-beat 3.1s ease-in-out infinite}
+@keyframes wing-beat {
+  0%,100% {transform:rotate(3deg)}
+  16% {transform:rotate(-24deg) scaleY(.76)}
+  38% {transform:rotate(6deg)}
+  69% {transform:rotate(1deg)}
+}
+/* A single breath or call per crossing. The whale strokes up to the
+   surface, blows at the crest and trails its fin on the way back down. */
+.whale-tail,.pectoral,.spout,.muzzle,.jaw,.stag {
+  animation:var(--gesture) var(--pass) var(--seek) ease-in-out both}
+.whale-tail {--gesture:sound}
+.pectoral {--gesture:trim}
+.spout {--gesture:blow;stroke-dasharray:100}
+@keyframes sound {
+  0%,100% {transform:rotate(3deg)}
+  24% {transform:rotate(-9deg)}
+  52%,60% {transform:rotate(2deg)}
+  85% {transform:rotate(9deg)}
+}
+@keyframes trim {0%,100% {transform:rotate(3deg)} 50% {transform:rotate(-6deg)}}
+@keyframes blow {0%,35% {stroke-dashoffset:100} 49%,54% {stroke-dashoffset:0} 72%,100% {stroke-dashoffset:-100}}
+.muzzle {--gesture:lift;transform-origin:1060px 355px}
+.jaw {--gesture:howl;transform-origin:1242px 240px}
+@keyframes howl {0%,90%,100% {transform:rotate(-3deg)} 39%,61% {transform:rotate(4deg)}}
+.stag {--gesture:lift;transform-origin:104px 164px}
+@keyframes lift {0%,100% {transform:rotate(1deg)} 40%,62% {transform:rotate(-4deg)}}
+.antlers {stroke-dasharray:220;animation:grow 2.65s ease-out -.9s both}
+@keyframes grow {from {stroke-dashoffset:220} to {stroke-dashoffset:0}}
+.wave rect {transform-origin:0 110px;animation:song 1.6s ease-in-out alternate infinite}
+.wave rect:nth-child(3n) {animation-delay:-1.1s}
+.wave rect:nth-child(4n+1) {animation-delay:-.8s}
+.wave rect:nth-child(5n+2) {animation-delay:-.38s}
+@keyframes song {0% {transform:scaleY(.36)} 60% {transform:scaleY(1.1)} 100% {transform:scaleY(.65)}}
+.tracer {stroke-dasharray:10 2 1 3 20 64;animation:flow 5.5s linear infinite}
+@keyframes flow {to {stroke-dashoffset:-100}}
+.cinders {position:absolute;inset:0}
+.cinders i {position:absolute;left:0;top:0;offset-path:var(--course);offset-rotate:0deg;
+  background:#ffdc82;border-radius:50%;width:2px;height:2px;box-shadow:0 0 4px #ffb341;
+  animation:embers var(--pass) var(--seek) var(--ease) both, drift 2.6s var(--phase) ease-in-out infinite alternate}
+@keyframes embers {
+  0% {opacity:0;offset-distance:0%}
+  25% {opacity:.82}
+  100% {opacity:0;offset-distance:var(--stop)}
+}
+@keyframes drift {
+  0% {transform:translateY(var(--lift)) scale(.62)}
+  100% {transform:translateY(calc(var(--lift) * -.45)) scale(1.22)}
+}
+/* The pivot is under the headphones. The perch and body are stationary. */
+.raven {aspect-ratio:1278/1230;overflow:visible}
+.raven .blink {opacity:0;transform-origin:530px 285px}
+.raven .turn {transform-origin:547px 452px}
+.raven .ear-feather {transform-origin:841px 497px}
+.attentive .turn {animation:consider 15s ease-in-out infinite}
+.attentive .ear-feather {animation:flick 7.5s ease-in-out infinite}
+.attentive .blink {animation:blink 9s infinite}
+.hearing .echo path {animation:echo 2.4s ease-in-out infinite}
+.echo path:nth-child(2) {animation-delay:.28s}
+.echo path:nth-child(3) {animation-delay:.56s}
+@keyframes blink {
+  0%,9%,15%,52%,71%,95%,100% {opacity:0;transform:scaleY(.1)}
+  10%,13%,53%,69%,96%,97% {opacity:1;transform:scaleY(1)}
+}
+@keyframes consider {
+  0%,100% {transform:rotate(0)}
+  12%,22% {transform:rotate(7deg) translate(7px,12px)}
+  34%,47% {transform:rotate(-6deg)}
+  60%,67% {transform:rotate(5deg) translateY(9px)}
+  76%,86% {transform:rotate(-2deg)}
+}
+@keyframes flick {0%,64%,86%,100% {transform:rotate(0)} 71% {transform:rotate(-10deg)} 80% {transform:rotate(4deg)}}
+@keyframes echo {0%,90%,100% {opacity:.32} 33% {opacity:1}}
+/* Let a listener pause exactly where they are, including between beats. */
+:is(.motion-hidden,.still) :is(.raven,.story-motion) *, .offstage.story-motion *, .offstage.raven * {animation-play-state:paused!important}
+.still .story-motion * {transition:none}
+@media(prefers-reduced-motion:reduce) {
+  :is(.raven,.story-motion) * {animation:none!important}
+  .wake,.cinders,.wildlife,.firefly,.meteor,.cirrus {display:none}
+}
+
+#motion-preview {display:flex;align-items:center;justify-content:center;flex-wrap:wrap;gap:.3rem 1rem;
+  padding:.52rem .75rem;background:var(--night) var(--paper);background-blend-mode:soft-light;color:var(--cream);font-size:.95rem}
+#motion-preview strong {font:620 1.05rem var(--serif)}
+#motion-preview .scenes {display:flex;gap:.25rem;padding:.16rem;background:#00101d66;border:1px solid #f5ce864d;border-radius:.6rem}
+#motion-preview .scenes a {text-decoration:none;font-weight:570;padding:.3rem .74rem;border-radius:.42rem}
+#motion-preview [aria-current] {background:var(--gold);color:var(--ink)}
+#motion-preview .scenes a:hover:not([aria-current]),#motion-preview .icon:hover {background:#ffffff1a}
+#motion-preview select {width:auto;color:var(--cream);background-color:#0a2633;border-color:#f5ce8666;
+  padding:.34rem .5rem;font-size:inherit;cursor:pointer}
+#motion-preview button {color:var(--gold)}
+#motion-preview :focus-visible {outline-color:var(--gold)}
+
+/* A checkpoint describes saved work. The artwork is not the indicator. */
+#task {position:sticky;top:0;z-index:2;display:flex;gap:1.15rem;align-items:center;justify-content:center;padding:.68rem var(--gap);font-size:.95rem;
+  background:var(--paper),linear-gradient(105deg,#103040,#1a4948,#103040);color:var(--cream);
+  background-blend-mode:soft-light,normal;border-bottom:2px solid #be9054}
+#task .glyph {color:var(--gold);width:1.35rem;height:1.35rem}
+#task .work-label {display:flex;align-items:center;gap:.65rem;min-width:0}
+#task .work-label b {font-family:var(--ui);letter-spacing:0;font-size:1em;flex:none;max-width:100%}
+#task .work-label span {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#task .work-stats {display:flex;gap:.8rem;align-items:center;font-variant-numeric:tabular-nums;flex:none}
+#task progress {appearance:none;width:clamp(6rem,12vw,15rem);background:#ffffff3d;border:none;height:.42rem;border-radius:1rem;overflow:hidden;margin:0}
+#task progress::-webkit-progress-bar {background:transparent}
+#task progress::-webkit-progress-value {background:var(--gold);border-radius:1rem}
+#task progress::-moz-progress-bar {background:var(--gold)}
+#task small {color:#fde4bd;font-size:.92em;margin:0}
+#task a {font-weight:650;color:var(--cream);flex:none}
+#task.stale {background:#60412e}
+#task .text-link {color:var(--gold);min-height:26px;white-space:nowrap}
+#task .text-link:hover {color:white}
+#task .motion-toggle {margin-left:.25em;min-height:30px;min-width:30px}
+#task .motion-toggle:hover {background:#ffffff1a}
+.blurb {border-top:1px solid var(--line);padding-top:1rem;margin-top:1rem}
+.blurb p {font:1.06rem/1.5 var(--serif);margin:.35rem 0}
+.blurb-label {display:flex;align-items:baseline;gap:.9em;font-weight:650;color:var(--teal)}
+.blurb-label small {font-size:.86rem;font-weight:450}
+#synopsis:not(.expanded):has(+button) {display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:4;overflow:hidden}
+.blurb button {font-size:.9em}
+.motion-controls p {color:var(--muted)}
+@media(max-width:1050px) {
+  #rail:has(.raven.attentive) .brand {color:transparent;text-shadow:none}
+  #rail:has(.raven.attentive) .brand svg {visibility:hidden}
+  #rail .raven.attentive {display:block;position:absolute;inset:2% auto auto .35rem;width:min(16%,6rem);height:96%;margin:0}
+  #task {gap:.5rem .95rem;flex-wrap:wrap}
+}
+@media(max-width:559px) {
+  /* Reserve the shoreline below the action and the flight path above it. */
+  .banner:has(.btn) {min-height:164px}
+  .banner .btn {align-self:center;margin-block:0}
+  .banner :is(.valley,.wildlife) {--art-width:clamp(100%,300cqh,135%);width:var(--art-width);left:calc((100% - var(--art-width)) * .66)}
+  .banner:has(.btn) .ink-work {bottom:62%}
+  .banner:has(.btn) .star-map {height:37%}
+  .banner .star-map {height:44%}
+  .distant-stars {opacity:.77}
+  .banner .moon {width:13%;height:24%;left:87%}
+}
+@media(max-width:760px) {
+  #motion-preview {font-size:.89rem;gap:.12rem .65rem;padding:.36rem}
+  #motion-preview strong {font-size:.88rem}
+  #motion-preview .scenes a {padding:.28rem .46rem}
+  #task {font-size:.89rem;gap:.45rem .8rem;padding:.5rem .8rem}
+  #task .work-label {flex:1 1 60%}
+  #task .work-stats {order:2;flex:1 0 100%;justify-content:space-between}
+  #task progress {flex:1;min-width:2rem;width:2rem}
+  #task .motion-toggle {margin:0}
+  #task .glyph {width:1.1rem;height:1.1rem}
+  #task .work-stats {font-size:.93em}
+}

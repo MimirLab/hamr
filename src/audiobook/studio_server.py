@@ -10,18 +10,20 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from urllib.parse import unquote
 import webbrowser
 
 from . import __version__, cast, cast_review, cast_setup, checks_setup, jobs, local_review, scratch, volumes
-from .core import Error, check_revision, loadjson
+from .core import Error, check_revision, loadjson, regular_file_stamp
 from .intake import inspect_source
 from .planner import plan
+from . import studio_enrichment as enrich, studio_publication as pub
 
 ASSETS = Path(__file__).with_name('studio')
 MEDIA = {'html': 'text/html', 'js': 'text/javascript', 'css': 'text/css', 'svg': 'image/svg+xml',
          'woff2': 'font/woff2', 'png': 'image/png', 'mp3': 'audio/mpeg'}
-SOURCES = {'.txt', '.md', '.epub', '.pdf', '.docx', '.odt', '.rtf', '.fb2', '.html', '.htm'}
+SOURCES = {'.txt', '.md', '.epub', '.pdf', '.docx', '.odt', '.rtf', '.fb2', '.html', '.htm', '.jats', '.nxml', '.xml'}
 MAX_UPLOAD = 256 * 1024 * 1024
 
 
@@ -39,6 +41,7 @@ def catalog(store):
     return {'hasBooks': has_books, 'voices': voices, 'default': library['default_voice'], 'version': __version__,
             'engine': loadjson(settings).get('profile') if settings.is_file() else None,
             'analysis': bool(cast_setup.active(store)), 'checks': bool(checks_setup.configured(store)),
+            'enrichment':enrich.settings(store.root), 'providers':enrich.sources.PROVIDERS,
             'formats': sorted(SOURCES), 'maxUpload': MAX_UPLOAD}
 
 
@@ -51,17 +54,25 @@ def shelf(store):
         json_type(payload,'$.plan.full_cast'),
         json_type(payload,'$.document.metadata.cover')='object' AND json_type(payload,'$.metadata_overrides.cover') IS NOT 'null',
         json_extract(payload,'$.progress.completed_utterances'),
-        json_extract(payload,'$.progress.total_utterances'), json_extract(payload,'$.plan.plan_sha256') FROM jobs ORDER BY updated DESC""")
+        json_extract(payload,'$.progress.total_utterances'), json_extract(payload,'$.plan.plan_sha256'),
+        json_extract(payload,'$.document.source_sha256'), json_extract(payload,'$.metadata_overrides'),
+        json_extract(payload,'$.document.metadata.authors'),json_extract(payload,'$.document.metadata.series'),
+        json_extract(payload,'$.document.metadata.series_part') FROM jobs ORDER BY updated DESC""")
     books = []
-    for jid,status,updated,title,revision,voice,fmt,count,kind,cover,done,total,sha in rows:
+    for jid,status,updated,title,revision,voice,fmt,count,kind,cover,done,total,sha,source,overrides,authors,series,part in rows:
         if status == 'rendering':
             progress = jobs.render_progress(store.root/'jobs'/jid,
                 {'status': status, 'updated': updated, 'plan': {'plan_sha256': sha}})
             done = progress.get('completed_utterances', done)
             total = progress.get('total_utterances', total)
-        books.append(dict(id=jid, status=status, updated=updated, title=title, revision=revision,
+        meta = {'authors':json.loads(authors or '[]'),'series':series,'series_part':part, 'cover':cover}
+        data = pub.state(store.root/'jobs'/jid,source)
+        info = pub.display(data, {'document':{'title':title,'metadata':meta},
+                                  'metadata_overrides':json.loads(overrides or '{}')})
+        info.pop('synopsis',None)
+        books.append(dict(id=jid, status=status, updated=updated, **info, revision=revision,
                           narrator=voice, format=fmt, chapters=count, full=kind=='object',
-                          completed=done, total=total, cover=bool(cover)))
+                          completed=done, total=total, cover=bool(info['art'])))
     return books
 
 
@@ -104,9 +115,9 @@ def reading(store, job):
         if leads:
             suggestions = {'reader_pairs': len({(x['incumbent'], x['alternative']) for x in leads}),
                            'reader_lines': len(leads)}
-    title = job.get('metadata_overrides', {}).get('title') or document['title']
-    return {'id': job['id'], 'title': title, 'revision': job['revision'], 'status': job['status'],
-            'cover': bool(document.get('metadata',{}).get('cover')) and job.get('metadata_overrides',{}).get('cover', 'source') is not None,
+    details = pub.detail(pub.record(store,job),job)
+    return {'id': job['id'], 'title': details['title'], 'details':details, 'art':details['art'], 'revision': job['revision'], 'status': job['status'],
+            'cover':bool(details['art']),
             'format': document['format'], 'narrator': narrator.get('name'), 'full': full, 'roles': characters, **suggestions,
             'blocks': [{k: b[k] for k in ('id', 'chapter', 'source', 'role')} for b in document['blocks']],
             'lines': lines, 'minutes': script['estimated_minutes'], 'chapters': script['chapters'],
@@ -127,7 +138,13 @@ def import_book(store, source, options, save):
     if not save:
         doc = inspect_source(source, store.root/'extractions', offline=True)
         script = plan(doc, policy)
-        return {'title': title or script.get('document_title') or doc.title, 'sha': doc.source_sha256,
+        local,_,_=pub.local_details({'format':doc.format,'title':doc.title,'metadata':doc.metadata,
+                                    'blocks':[vars(b) for b in doc.blocks[:60]]})
+        authors=local.get('authors',[])
+        byline=' · '.join(x for x in (', '.join(authors[:2])+(' et al.' if len(authors)>2 else ''),
+                         local.get('journal') or local.get('publisher'),local.get('date')) if x)
+        return {'title': title or local.get('title') or script.get('document_title') or doc.title,
+                'byline':byline,'sha': doc.source_sha256,
                 'minutes': script['estimated_minutes'], 'chapters': len(script['chapters']),
                 'issues': len(script['issues']), 'sample': [u['text'] for u in script['utterances'][:4]],
                 'roles': [r['label'] for r in script.get('full_cast', {}).get('roles', [])]}
@@ -142,6 +159,27 @@ def import_book(store, source, options, save):
                          metadata={'title':title} if title else None,
                          cast_analysis='enhanced' if mode == 'enhanced' else None)
     return {'id': result['job']}
+
+
+def recording_status(directory, jid, attempt):
+    stamp=attempt['updated']
+    progress=attempt['initial']
+    checkpoint=None
+    if attempt['status']=='rendering':
+        try:
+            modified=regular_file_stamp(directory/jobs.RENDER_PROGRESS_FILE)[3]/1e9
+            checkpoint=jobs.render_progress(directory,attempt)
+            if checkpoint:
+                progress=checkpoint
+                stamp=max(stamp,modified)
+        except OSError:
+            pass
+    done,total=progress.get('completed_utterances'),progress.get('total_utterances')
+    if type(done) is not int or type(total) is not int or not 0<=done<=total or not total:
+        done=total=None
+    age=max(0,int(time.time()-stamp))
+    return {'id':jid,'title':attempt['title'],'status':attempt['status'],
+            'done':done,'total':total,'age':age,'stale':age>=120,'checkpoint':bool(checkpoint)}
 
 
 class StudioRequest(local_review.Request):
@@ -166,7 +204,7 @@ class StudioRequest(local_review.Request):
                 self.json(200, result)
         except Error as exc:
             self.json(409, {'error': exc.message, 'action': exc.action})
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, StopIteration, AttributeError):
             self.json(400, {'error': 'Check the book and the selected options, then try again.'})
         except (BrokenPipeError, ConnectionResetError):
             pass
@@ -184,7 +222,14 @@ class StudioRequest(local_review.Request):
                     return self.clip(path.read_bytes(), 'audio/mpeg')
                 return self.reply(200, path.read_bytes(), MEDIA[path.suffix[1:]])
         if route == 'catalog':
-            return catalog(self.store)
+            return {**catalog(self.store), 'activity':self.server.enrichment.status()}
+        if route == 'activity':
+            return self.server.activity(self.store)
+        if route == 'enrichment':
+            return self.server.enrichment.status()
+        if match := re.fullmatch(r'book/([a-f0-9]{16})/art/(art-[a-f0-9]{64})',route):
+            from .media import artwork
+            return self.reply(200,artwork(self.store.root/'jobs'/match[1],match[2]),'image/jpeg')
         if route == 'books' or route.startswith('book/'):
             # This connection serves one GET. Let the OS read ahead through large
             # saved plans on archive drives without changing the library on disk.
@@ -203,16 +248,19 @@ class StudioRequest(local_review.Request):
             return self.reference(cast.resolve_voice(self.store, match[1]))
         if match := re.fullmatch(r'book/([a-f0-9]{16})', route):
             return reading(self.store, self.store.get(match[1]))
-        if match := re.fullmatch(r'book/([a-f0-9]{16})/(\d{1,10})/(edition|stream|cover|voice/[\w:-]+|take/u\d+)', route):
+        if match := re.fullmatch(r'book/([a-f0-9]{16})/(\d{1,10})/(edition|stream|cover|original|voice/[\w:-]+|take/u\d+)', route):
             job = self.store.get(match[1])
             check_revision(job, int(match[2]))
             kind, _, item = match[3].partition('/')
             if kind in ('edition', 'stream'):
                 return self.edition(job, download=kind=='edition')
-            if kind == 'cover':
+            if kind in ('cover','original'):
                 from zipfile import BadZipFile
                 from .media import source_cover
-                if job.get('metadata_overrides',{}).get('cover','source') is not None:
+                selected = 'source' if kind=='original' else pub.display(pub.record(self.store,job),job)['art']
+                if selected and selected!='source':
+                    return self.reply(200,pub.media.artwork(self.store.path(job),selected),'image/jpeg')
+                if selected:
                     try:
                         data, _ = source_cover(job, max_bytes=12*1024*1024)
                     except (Error, OSError, ValueError, KeyError, BadZipFile):
@@ -319,14 +367,41 @@ class StudioRequest(local_review.Request):
                         raise ValueError
                     dest.write(chunk)
                     size -= len(chunk)
-            return import_book(self.store, source, options, save)
+            result = import_book(self.store, source, options, save)
+            if save:
+                job = self.store.get(result['id'])
+                try:
+                    data = pub.record(self.store,job)
+                    data['private'] = bool(options.get('private') or name=='story.txt')
+                    pub.save(self.store.path(job),data)
+                    cfg = enrich.settings(self.store.root)
+                    if cfg['summaries'] or (cfg['online'] and pub.public_query(data,job['document'],name)):
+                        self.server.enrichment.schedule(self.store,job['id'])
+                except (Error,ValueError,TypeError,OSError):
+                    result['warning']='Book saved. Refresh its details from Overview.'
+            return result
 
     def submit(self, route):
         if route in ('plan','queue'):
             return self.upload(route == 'queue')
+        if match := re.fullmatch(r'book/([a-f0-9]{16})/art',route):
+            size = int(self.headers.get('Content-Length','0'))
+            if (self.headers.get('Origin')!='http://'+self.server.address or not 0<size<=pub.MAX_IMAGE
+                    or self.headers.get_content_type()!='application/octet-stream'):
+                raise Error('image','Choose a JPEG, PNG or WebP image up to 12 MB.')
+            options = json.loads(unquote(self.headers.get('X-Hamr-Art','')))
+            if not isinstance(options,dict) or options.get('action')!='art':
+                raise ValueError
+            return enrich.submit(self.server.enrichment,self.store,match[1],options,self.rfile.read(size))
         value = self.read_json()
+        if route=='enrichment/settings':
+            return enrich.configure(self.store,value)
+        if route=='enrichment/refresh':
+            return self.server.enrichment.schedule(self.store)
+        if match := re.fullmatch(r'book/([a-f0-9]{16})/details',route):
+            return enrich.submit(self.server.enrichment,self.store,match[1],value)
         if route == 'setup' and value.get('kind') in ('speech','cast'):
-            return self.command('setup', '--auto' if value['kind']=='speech' else '--cast-analysis')
+            return self.run_cli('setup', '--auto' if value['kind']=='speech' else '--cast-analysis')
         if match := re.fullmatch(r'book/([a-f0-9]{16})/(preview|apply|resume)', route):
             jid, action = match.groups()
             revision = value.get('revision')
@@ -334,7 +409,7 @@ class StudioRequest(local_review.Request):
                 raise ValueError
             if action == 'resume':
                 check_revision(self.store.get(jid), revision)
-                return self.command('resume', jid)
+                return self.run_cli('resume', jid)
             operation = value['operation']
             if action == 'preview':
                 result = cast_review.preview(self.store, jid, revision, operation)
@@ -343,7 +418,7 @@ class StudioRequest(local_review.Request):
             return {'id': jid}
         self.json(404, {'error':'Unknown action.'})
 
-    def command(self, *args):
+    def run_cli(self, *args):
         # Retain normal CLI signal handling, checks, pipeline locks and recovery.
         with self.store.lock('studio-command'):
             result = subprocess.run([sys.executable, '-m', 'hamr', '--home', self.store.root, '--json', *args],
@@ -359,11 +434,43 @@ class StudioServer(local_review.Server):
     """Close the existing detailed review servers with this Studio session."""
 
     def __init__(self, *args):
+        self.enrichment = enrich.Worker()
+        self.attempt = {}
         self.editors = {}
         self.verified = {}
         self.resources = ExitStack()
         self.lock = threading.Lock()
         super().__init__(*args)
+
+    def activity(self, store):
+        """Poll the light status columns and live checkpoint, never recheck audio."""
+        db=store.db
+        result={'enrichment':self.enrichment.status(), 'recording':None}
+        # A single writer owns recording. Prefer its latest attempt over abandoned rows.
+        active=db.execute("SELECT id,status FROM jobs WHERE status IN ('rendering','assembling')").fetchall()
+        row=active[0] if active else None
+        if len(active)>1:
+            row=db.execute("""SELECT id,status FROM jobs WHERE status IN ('rendering','assembling')
+                              ORDER BY updated DESC LIMIT 1""").fetchone()
+        if not row:
+            self.attempt={}
+            return result
+        jid,status=row
+        event=db.execute('SELECT max(rowid) FROM events').fetchone()[0]
+        attempt=self.attempt
+        if attempt.get('key')!=(jid,status,event):
+            db.execute('PRAGMA mmap_size=536870912')
+            row=db.execute("""SELECT updated,json_extract(payload,'$.plan.plan_sha256'),
+                COALESCE(json_extract(payload,'$.metadata_overrides.title'),json_extract(payload,'$.document.title')),
+                json_extract(payload,'$.progress') FROM jobs WHERE id=? AND status=?""",(jid,status)).fetchone()
+            if not row:
+                return result
+            stamp,plan,title,progress=row
+            attempt={'key':(jid,status,event),'status':status,'updated':stamp,'plan':{'plan_sha256':plan},
+                     'title':title,'initial':json.loads(progress or '{}')}
+            self.attempt=attempt
+        result['recording']=recording_status(store.root/'jobs'/jid,jid,attempt)
+        return result
 
     def review(self, store, kind, jid):
         from . import cast_review_server, speech_review_server
@@ -380,6 +487,7 @@ class StudioServer(local_review.Server):
 
     def server_close(self):
         super().server_close()
+        self.enrichment.close()
         with self.lock:
             self.resources.close()
 
