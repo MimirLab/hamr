@@ -5831,3 +5831,73 @@ def test_contextual_speech_requires_its_adjacent_source_report(gap,include_tag,o
     if include_tag:
         proof.append({'evidence':'e','start':start,'end':end})
     assert witnessed_participant_speech(row,speech,proof) == expected
+
+
+def test_saved_voice_observation_reaches_an_upgraded_actor_without_repeating_attribution(
+    tmp_path,local_model,monkeypatch,
+):
+    from audiobook import cast_evidence, dialogue_identity, planner
+    from audiobook.cast_dossier_repair import reading_layout
+
+    source=tmp_path/'greeting.txt'
+    source.write_text('Mira said, “Come inside.”\n\nThe voice was high, almost musical.\n\n'
+                      'Jon said, “Thank you.”',encoding='utf-8')
+    doc=inspect_source(source)
+    store=Store(tmp_path/'state')
+    checkpoint=tmp_path/'checkpoint.json'
+    def prepare(rule):
+        return cast_analysis.enhanced_policy(store,doc,{'full_cast':{}},checkpoint,
+            identity_revision=dialogue_identity.for_rules(rule),
+            source_voice_fit=planner.CAST_SOURCE_VOICE_FIT[rule],shared_speech=True)
+
+    with monkeypatch.context() as old:
+        old.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',71)
+        prior=prepare('faithful-590')
+    original=plan(doc,prior,rule_revision='faithful-590')
+    roles={r['label']:r['id'] for r in original['full_cast']['roles']}
+    mira,jon=roles['Mira'],roles['Jon']
+    def proposal(reading,role):
+        return reading['full_cast']['dossiers'][role]['actor_proposal']
+
+    assert proposal(original,mira)['profile']['pitch']!='high'
+    upgraded=plan(doc,prior)
+    assert proposal(upgraded,mira)['status']=='needs_refresh'
+    assert proposal(upgraded,jon)['profile']==proposal(original,jon)['profile']
+    local_model.clear()
+    current=plan(doc,prepare(planner.RULES))
+    assert proposal(current,mira)['profile']['pitch']=='high'
+    assert proposal(current,jon)['profile']==proposal(original,jon)['profile']
+    assert current['policy']['full_cast']['analysis']['actors']['profiles'][jon]==(
+        prior['full_cast']['analysis']['actors']['profiles'][jon])
+    assert reading_layout(original)==reading_layout(current)
+    assert not any('requested' in event for event in local_model if isinstance(event,dict))
+    assert plan(doc,prior,rule_revision='faithful-590')==original
+
+
+def test_register_upgrade_preserves_the_neighbor_reference_seed(tmp_path,local_model,monkeypatch):
+    from audiobook import cast_evidence,cast_reference
+
+    source=tmp_path/'greeting.txt'
+    source.write_text('Mira said, “Come inside.”\n\nThe voice was high, almost musical.\n\n'
+                      'Jon said, “Thank you.”',encoding='utf-8')
+    store=Store(tmp_path/'state')
+    with monkeypatch.context() as old:
+        old.setattr(cast_evidence,'ROLE_EVIDENCE_REVISION',71)
+        old.setattr(jobs,'RULES','faithful-590')
+        jid=jobs.create(store,source,'cast:james-burke',{'full_cast':{}},cast_analysis='auto')['job']
+    before=store.get(jid)['plan']['full_cast']
+    roles={r['label']:r['id'] for r in before['roles']}
+    mira,jon=roles['Mira'],roles['Jon']
+    initial=before['dossiers'][jon]['actor_proposal']
+    assert initial.get('reference_seed_offset')
+    jobs.repair(store,jid,upgrade_rules=True)
+    pending=store.get(jid)
+    assert cast_reference.stale_roles(pending)==[mira]
+    assert pending['plan']['full_cast']['dossiers'][jon]['actor_proposal']==initial
+    jobs.prepare_for_speech(store,pending)
+    refreshed=store.get(jid)['plan']['full_cast']['dossiers']
+    assert refreshed[mira]['actor_proposal']['profile']['pitch']=='high'
+    # Their relative contrast can change. The actor and its recorded inputs cannot.
+    neighbor=refreshed[jon]['actor_proposal']
+    for field in ('profile','input_sha256','reference_seed_offset','reference_direction'):
+        assert neighbor[field]==initial[field]

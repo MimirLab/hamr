@@ -5,10 +5,10 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=595
+RULE_NUMBER=596
 RULES=f'faithful-{RULE_NUMBER}'
-# Separate development branches used 184 through 205, 330 and 591 for different rules.
-RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,591),*range(592,RULE_NUMBER+1))
+# Separate development branches used 184 through 205 and 330 for different rules.
+RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
 
 
 def rules_since(start):
@@ -17,12 +17,15 @@ def rules_since(start):
 
 CITATION_READINGS=rules_since(587)
 SHARED_SPEECH_RULES=rules_since(52)
+# Pitch evidence first ran on the 591 branch. Readers 592–595 were built
+# without it and must replay their original actor designs.
 CAST_SOURCE_VOICE_FIT = {
     f'faithful-{number}':level
     for first,last,level in ((42,43,1),(44,54,2),(55,58,3),(59,60,4),
                              (61,62,5),(63,64,6),(65,103,7),(104,104,8),(105,105,9),(106,118,10),
                              (119,119,11),(120,124,12),(125,129,13),(130,130,14),(131,132,15),
-                             (133,152,16),(153,337,17),(338,RULE_NUMBER,CREATURE_VOICE_FIT))
+                             (133,152,16),(153,337,17),(338,590,CREATURE_VOICE_FIT),
+                             (591,591,19),(592,595,CREATURE_VOICE_FIT),(596,RULE_NUMBER,19))
     for number in RULE_NUMBERS if first<=number<=last
 }
 BREEZE_ACTION_RULES=rules_since(548)

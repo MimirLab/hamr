@@ -903,6 +903,18 @@ class Analysis:
         return source_presentation(self)
 
     @cached_property
+    def voice_observations(self):
+        from .cast_evidence import associated_voice_observations
+
+        return associated_voice_observations(self)
+
+    @cached_property
+    def observed_registers(self):
+        from .cast_descriptions import observed_registers
+
+        return observed_registers(self)
+
+    @cached_property
     def source_registers(self):
         from .cast_dossier import source_registers
 
@@ -969,11 +981,17 @@ class Analysis:
                 if role in dossiers and self.name_actor_forms:
                     dossiers[role]['form_evidence'] = descriptions
         receipt = self.config.get('analysis',{})
+        from .cast_analysis import actor_source_fit
+        fit = actor_source_fit(self,receipt)
+        if fit>=28:
+            for role,rows in self.observed_registers.items():
+                if role in dossiers:
+                    dossiers[role].setdefault('voice_fit_evidence',[]).extend(rows)
         scene_direction = None
         biographies = {}
         if ledger := receipt.get('dossier'):
             from . import cast_actor, cast_claims, cast_persona
-            from .cast_analysis import accepted_dossier_evidence, actor_source_fit, dossier_packets
+            from .cast_analysis import accepted_dossier_evidence, dossier_packets
 
             if ledger.get('revision') not in cast_claims.READABLE_REVISIONS:
                 raise Error('cast_analysis_receipt','This character dossier has an unsupported revision.')
@@ -994,7 +1012,7 @@ class Analysis:
                                                registers=(self.source_registers.get(role)
                                                           if receipt.get('role_evidence_revision',0)>=26 else None),
                                                source_age=self.source_voice_fit>=9,
-                                               source_voice_fit=actor_source_fit(self,receipt),
+                                               source_voice_fit=fit,
                                                series=self.series_portrayal.get(role,()),
                                                series_body=self.series_embodiment.get(role),
                                                name_actor_forms=self.name_actor_forms,
@@ -1002,8 +1020,7 @@ class Analysis:
                                                specific_edition_ages=specific_edition_ages,
                                                casting_inference=role_inference,
                                                casting_setting=casting_setting(self) if role_inference else '',
-                                               register_descriptions=(*self.named_descriptions.get(role,()),
-                                                                      *self.named_bodies.get(role,())),
+                                               register_descriptions=cast_actor.register_descriptions(self,role,fit),
                                                pronunciation_witnesses=pronunciation.get(role,()),
                                                identity_witnesses=self.source_voice_introductions.get(role,())):
                     field = ('actor_analysis' if self.source_voice_fit>=17

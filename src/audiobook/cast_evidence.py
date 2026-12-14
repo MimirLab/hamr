@@ -10,7 +10,7 @@ from .core import key
 
 
 EVIDENCE_CHARS = 760
-ROLE_EVIDENCE_REVISION = 71
+ROLE_EVIDENCE_REVISION = 72
 NON_FACTUAL_SPEECH = {'performed_text','unverified_dialogue'}
 INDEFINITE_REFERENCE = re.compile(
     r'(?:one|another|other|others|someone|somebody|anyone|anybody|everyone|everybody|'
@@ -1102,7 +1102,7 @@ def packets(analysis, context, semantic=None, *, role_evidence_revision=0):
     # Keep the evidence IDs of earlier saved dossiers stable during playback and repair.
     named_subjects = role_evidence_revision>=3
     actions = described_actions(analysis) if role_evidence_revision>=10 else {}
-    voice_observations = associated_voice_observations(analysis) if role_evidence_revision>=70 else {}
+    voice_observations = analysis.voice_observations if role_evidence_revision>=70 else {}
     attached,corpus = scan(analysis, bool(semantic) or role_evidence_revision>=13,
                            viewpoint_evidence=named_subjects or bool(semantic and semantic.get('revision',0)>=3),
                            exact_named_subjects=named_subjects,authored_quotations=role_evidence_revision>=4,

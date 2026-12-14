@@ -137,6 +137,41 @@ VOICE_QUALIFIER = re.compile(
     r'(?:with|from) (?:rage|anger|fear|pain))\b',re.I)
 
 
+TEMPORARY_DELIVERY = re.compile(
+    r'\b(?:whisper\w*|shout\w*|scream\w*|shriek\w*|squeak\w*|trembling|shaking|'
+    r'frightened|panicked|disguis\w*|impersonat\w*)\b',re.I)
+PLAIN_VOICE = re.compile(
+    r"(?:(?P<has>\s+(?:has|had) a )|['’]s voice (?:was|is) )(?:(?P<degree>very) )?"
+    r'(?P<pitch>high|low|deep)(?:[- ]pitched)?(?(has) voice)(?=[.!]?\s*$)',re.I)
+
+# A standalone description can guide casting without asserting a permanent
+# habit. Match the entire sentence so a cause, comparison or time limit
+# cannot be silently dropped from the observation.
+OBSERVED_PITCH = re.compile(
+    r'\s*The voice (?:was|is|sounded) (?:(?:very|quite|rather) )?'
+    r'(?P<pitch>high|low|deep)(?:[- ]pitched)?'
+    r'(?:(?:,\s*(?:and )?| and )(?:almost |slightly )?'
+    r'(?:melodic|musical|clear|bright|soft|smooth|rough|husky|gravelly|rasping|nasal|breathy))?'
+    r'[.!]?\s*',re.I)
+
+
+def observed_registers(analysis):
+    """Reuse the verified turn and its narrator span without changing either."""
+    result = defaultdict(list)
+    for role,windows in analysis.voice_observations.items():
+        for anchor,cue in windows:
+            source = cue['source']
+            match = OBSERVED_PITCH.fullmatch(source['text'])
+            turn = anchor['source']['text'][:anchor['speech'][0]['start']]
+            if (not match or VOICE_QUALIFIER.search(analysis.blocks[source['block']].source)
+                    or VOICE_QUALIFIER.search(turn) or TEMPORARY_DELIVERY.search(turn)):
+                continue
+            result[role].append({'dimension':'register','scope':'observed_voice',
+                                 'value':'high' if match['pitch'].casefold()=='high' else 'low',
+                                 'source':source,'related_sources':[anchor['source']]})
+    return result
+
+
 def introduced_voice(analysis, block, witnesses):
     """Read a direct description of the voice just introduced by narration."""
     if visible_source(block)!=block.source:
@@ -279,7 +314,9 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
     if not by_name:
         return {}
     names = [r'\s+'.join(map(re.escape,name.split())) for name in sorted(by_name,key=lambda name:(-len(name),name))]
-    name_pattern = re.compile(r'\s*(?P<name>'+'|'.join(names)+r')(?![\w\u2019\x27-])',re.I)
+    boundary = (r"(?=['’]s voice |[^\w’'-]|$)" if analysis.source_voice_fit>=19
+                else r"(?![\w’'-])")
+    name_pattern = re.compile(r'\s*(?P<name>'+'|'.join(names)+r')'+boundary,re.I)
     excluded = defaultdict(list)
     for fragment in analysis.discovery['quotation_fragments']:
         for part in fragment['parts']:
@@ -358,6 +395,9 @@ def named_descriptions(analysis, *, bodies=False, possessives=False, ages=False,
                 dimension,value = 'presentation',PRESENTATION[match['noun'].casefold()]
             elif match := VOICE.match(text,subject.end(),end):
                 dimension,value = 'register',REGISTER[match['pitch'].casefold()]
+            elif (analysis.source_voice_fit>=19 and (match:=PLAIN_VOICE.match(text,subject.end(),end))
+                  and not VOICE_QUALIFIER.search(text)):
+                dimension,value = 'register','high' if match['pitch'].casefold()=='high' else 'low'
             elif possessives and (match := OWN_ACTION.match(text,subject.end(),end)):
                 scope = 'possessive_action'
                 possessive = next(item for item in match.groups() if item is not None)

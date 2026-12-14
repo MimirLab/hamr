@@ -7,7 +7,9 @@
 - **Saved evidence.** A soft line wrap could make an unchanged paragraph look edited and prevent Hamr from recovering speakers elsewhere in the book. Hamr now [checks the passage the model saw](docs/ATTRIBUTION.md#replaying-attribution-evidence) and verifies quoted phrases at their original locations.
 - **Studio.** Setup and Resume reach the requested command. A manual cast shows how many speaking roles still need a voice. Choose voices in the saved draft to clear a pending voice design.
 - **Reading plain text.** Hamr recognizes more numbered stories and chapters, keeps dialogue after abbreviated years and checks who spoke when a report includes a gesture or a delivery direction.
-- **Saved books.** New plans use reading revision 594. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
+- **Voice pitch.** A description just after a line can guide the speaker’s pitch when the speaker is clear. A temporary change such as “high with fear” stays in the scene. Explicit casting choices still take precedence.
+- **Reading aloud.** Hamr follows more interrupted dialogue, distinguishes the questioner from a possible reply and reads more travel times and duration ranges naturally. Verified publisher wrappers and repeated scanned headers stay in the companion.
+- **Saved books.** New plans use reading revision 596. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

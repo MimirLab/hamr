@@ -459,7 +459,14 @@ def repeated_pronunciation(reply, accent):
     return echoed
 
 
+def register_descriptions(analysis, role, fit):
+    return (*getattr(analysis,'named_descriptions',{}).get(role,()),
+            *getattr(analysis,'named_bodies',{}).get(role,()),
+            *(getattr(analysis,'observed_registers',{}).get(role,()) if fit>=28 else ()))
+
+
 def project(role, biography, revision=REVISION, *, narration=(), registers=None, source_age=False,
+            register_descriptions=(),
             source_voice_fit=0, series_body=None, pronunciation_witnesses=(), identity_witnesses=(),
             creature_frames=False, specific_edition_ages=False, casting_inference=False,
             casting_setting=''):
@@ -573,6 +580,12 @@ def project(role, biography, revision=REVISION, *, narration=(), registers=None,
             and row['basis']=='narrator_assertion'
             and claims[identifier].get('source_observation',{}).get('register') in ('low','high')}
         narrated_register.update(registers or {})
+        if source_voice_fit>=28:
+            for row in register_descriptions:
+                if row['dimension']=='register' and row['scope']!='observed_voice':
+                    narrated_register[key(row['source'])[:24]] = row['value']
+            if observed:=[row for row in register_descriptions if row['scope']=='observed_voice']:
+                result['observed_registers'] = observed
         if narrated_register:
             result['narrated_register'] = narrated_register
         if narrated_texture:={
@@ -858,6 +871,11 @@ def fixed_properties(projection):
                 if specific in matches:
                     matches = {specific:[identifier for ids in matches.values() for identifier in ids]}
                     break
+        # A neutral narrator observation supplies a casting default only
+        # where no edition, durable or habitual register has been established.
+        if property_name=='pitch' and not matches:
+            for row in projection.get('observed_registers',()):
+                matches[row['value']].append(key(row['source'])[:24])
         if property_name=='placement' and not matches:
             for row in presentation:
                 matches[row['value']].append(key(row['source'])[:24])
@@ -1164,6 +1182,10 @@ def request(runtime, projection, *, compact=False, original=None, avoid=None, ac
         state['observed_vocal_range'] = projection['vocal_range'][:2 if compact else 4]
         if fixed:
             state['explicit_voice_properties'] = {name:item['value'] for name,item in fixed.items()}
+        for row in projection.get('observed_registers',()):
+            if key(row['source'])[:24] in fixed.get('pitch',{}).get('sources',()):
+                state['narrated_voice_example'] = row['source']['text']
+                break
         if body:
             state['established_vocal_body'] = {'type':projection['body']['name'],'properties':body}
         if narrator_presentation:=projection.get('narrator_presentation'):
@@ -1348,7 +1370,8 @@ def marked_register(descriptions, fixed):
     pitch = fixed.get('pitch',{})
     if 'edition' in pitch.get('sources',()):
         return None
-    descriptions = [row for row in descriptions if row['dimension']=='register']
+    descriptions = [row for row in descriptions if row['dimension']=='register'
+                    and row.get('scope')!='observed_voice']
     sources = [row['source'] for row in descriptions if row.get('degree')=='very']
     values = {row['value'] for row in descriptions}
     if pitch:
@@ -1393,6 +1416,10 @@ def source_proposal(role, descriptions, recurring, *, allow_placement=False, ser
                 if trait in mapping:
                     add('pitch' if dimension=='register' else dimension,mapping[trait],row)
 
+    if 'pitch' not in observations:
+        for row in descriptions:
+            if row['scope']=='observed_voice':
+                add('pitch',row['value'],row)
     fixed = {name:{'value':value,'sources':sources} for name,options in observations.items()
              if len(options)==1 for value,sources in options.items()}
     body = fixed.pop('body',None)
@@ -1882,6 +1909,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
         role = analysis.roles[identifier]
         registers = analysis.source_registers.get(identifier) if source_registers else None
         inputs = dict(narration=analysis.source_presentations.get(identifier,()),
+                      register_descriptions=register_descriptions(analysis,identifier,fit),
                       registers=registers,source_age=fit>=9,source_voice_fit=fit,
                       series_body=series_bodies.get(identifier),creature_frames=creature_frames,
                       specific_edition_ages=specific_edition_ages,
@@ -2026,9 +2054,7 @@ def complete(acquire, biographies, analysis, ledger, checkpoint, *, source_regis
             role = analysis.roles[identifier]
             proposal = inspect(role, biographies[identifier], ledger, **inputs,
                 source_portrayal=analysis.source_voice_fit>=3, series=series.get(identifier,()),
-                name_actor_forms=getattr(analysis,'name_actor_forms',False), character_frame=False, vocal_body=False,
-                register_descriptions=(*getattr(analysis,'named_descriptions',{}).get(identifier,()),
-                                       *getattr(analysis,'named_bodies',{}).get(identifier,())))
+                name_actor_forms=getattr(analysis,'name_actor_forms',False), character_frame=False, vocal_body=False)
             if not proposal or proposal['status'] != 'proposed' or role.get('voice'):
                 continue
             frame = cast_character_frame.compile_frame(proposal.get('creative_casting'),
@@ -2155,7 +2181,7 @@ def inspect(role, biography, ledger, *, source_portrayal=False, narration=(), re
     casting_inference = casting_inference or creative_enabled(ledger,role['id'])
     row = ledger['profiles'][role['id']]
     projection,scene = project(role,biography,projection_revision(ledger,row),narration=narration,
-                               registers=registers,source_age=source_age,
+                               registers=registers,register_descriptions=register_descriptions,source_age=source_age,
                                source_voice_fit=source_voice_fit,series_body=series_body,
                                pronunciation_witnesses=pronunciation_witnesses,identity_witnesses=identity_witnesses,
                                creature_frames=creature_frames,specific_edition_ages=specific_edition_ages,

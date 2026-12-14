@@ -170,7 +170,7 @@ def test_saved_readers_keep_the_previously_shipped_context_identity(tmp_path):
     path.write_text('"Wait," Mara said.')
     doc = inspect_source(path,offline=True)
     pinned = '0375c1e5b75eeadd14e68d1eca5115ebd141e116ae12d469e98a560ecc2398f5'
-    for n in range(587,591):
+    for n in range(587,592):
         saved = plan(doc,{'context_implementation':pinned,'full_cast':True},rule_revision=f'faithful-{n}')
         assert saved['policy']['context_implementation']==pinned
         assert saved['utterances'][0]['cast']['label']=='Mara'

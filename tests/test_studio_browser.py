@@ -591,6 +591,7 @@ def test_manual_cast_points_to_pending_voice_in_saved_book(tmp_path):
         page.locator('.open-book').get_by_text('Choose voices',exact=True).click()
         pw.expect(page.locator('#character')).to_contain_text('Narrator preview')
         pw.expect(page.locator('#character')).to_contain_text('Needs a voice')
+        pw.expect(page.locator('#character [data-act=portrait]')).to_be_visible()
         pw.expect(page.locator('#character')).not_to_contain_text('Voice saved')
         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
         assert not errors
