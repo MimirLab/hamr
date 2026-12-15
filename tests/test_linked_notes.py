@@ -278,3 +278,39 @@ def test_missing_table_note_only_holds_a_spoken_note(tmp_path):
     companion = plan(document,{'notes':'companion'})
     assert not companion['issues']
     assert 'Harbor; Status: Quiet.' in companion['utterances'][0]['text']
+
+
+@pytest.mark.parametrize('cached',[True,False])
+def test_citation_projection_rebuilds_linked_details_on_the_reading_copy(cached):
+    from test_epub_reference_sections import epub,package,words
+
+    doc=epub(package({'story':
+        '<p>(Mana 2048)</p><p>The rising (Easter 1916) mattered. '
+        'The release (Windows 2000, 45) ran (see Ellis 1986; Smith 1999).'
+        '<a epub:type="noteref" href="#n">1</a></p>'
+        '<aside epub:type="footnote" id="n"><p>The (Model 2001) upgrade. '
+        '[<span role="doc-biblioref">32</span>]</p></aside>'}))
+    link=doc.blocks[1].links[0]
+    assert 'Model' not in link['reading_without_citations']
+    if not cached:
+        link.pop('reading_without_citations')
+    before=doc.json()
+    for rule in ('faithful-577','faithful-598','faithful-599'):
+        previous=plan(doc,{'epub_citations':True},rule_revision=rule)
+        assert 'Mana' not in words(previous)
+        updated=plan(doc,{'epub_citations':2},rule_revision=rule)
+        assert 'Mana' in words(updated) and 'Model' in words(updated)
+    for cast in ({},{'full_cast':{}}):
+        result=plan(doc,cast)
+        text=words(result)
+        assert all(label in text for label in ('Mana','Easter','Windows','Model','upgrade'))
+        assert '32' not in text and 'Ellis' not in text
+        row=result['decisions'][1]
+        assert 'companion' in row['reason']
+        span,=row['companion_citations']
+        proof,=span['evidence']
+        assert row['source'][proof['source_start']:proof['source_end']]=='(see Ellis 1986; Smith 1999)'
+    assert 'Ellis' in words(plan(doc,{'references':'speak'}))
+    assert doc.json()==before
+    link.update(reading='A complete archived explanation.',reading_without_citations='A')
+    assert 'complete archived explanation' in words(plan(doc))

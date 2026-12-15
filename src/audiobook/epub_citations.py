@@ -54,18 +54,29 @@ def reference_details(text):
                 or INLINE_LOCATOR.search(label))
 
 
-def spans(text, authored=()):
-    ranges = {(span['source_start'], span['source_end']) for span in authored
+SCHOLARLY = re.compile(r'^\([Ss]ee [^;]+;|\bet al\.|\bpp?\.?[ \t]+\d')
+
+
+def spans(text, authored=(), *, supported=False):
+    ranges = {(span['source_start'], span['source_end']):span.get('citation_kind','citation') for span in authored
               if span['kind'] == 'citation'
               and (span.get('citation_kind')!='reference' or reference_details(span['source']))
               and text[span['source_start']:span['source_end']] == span['source']}
     protected = [(span['source_start'], span['source_end']) for span in authored
                  if span['kind'] in ('literal', 'note_reference', 'hidden')]
-    ranges.update(match.span() for match in PARENTHETICAL.finditer(text)
-                  if not DATE_OR_PROSE.match(match[0])
-                  and not any(a < match.end() and match.start() < b for a, b in protected))
+    if supported and protected:
+        ranges={span:kind for span,kind in ranges.items()
+                if not any(a<span[1] and span[0]<b for a,b in protected)}
+    for match in PARENTHETICAL.finditer(text):
+        if DATE_OR_PROSE.match(match[0]) or any(a < match.end() and match.start() < b for a,b in protected):
+            continue
+        # A name and a year (even followed by a bare number) can be prose.
+        if supported and not SCHOLARLY.search(match[0]):
+            continue
+        ranges.setdefault(match.span(),'parenthetical')
     expanded = []
     for start,end in ranges:
+        evidence = dict(kind=ranges[start,end],source_start=start,source_end=end)
         left = len(text[:start].rstrip(' \t'))
         right = end+len(text[end:])-len(text[end:].lstrip(' \t'))
         while left and right<len(text) and (text[left-1],text[right]) in (('(',')'),('[',']')):
@@ -74,25 +85,32 @@ def spans(text, authored=()):
             right = end+len(text[end:])-len(text[end:].lstrip(' \t'))
         if right==len(text) or text[right] in '.,;:!?':
             start,end = left,right
-        expanded.append((start,end))
+        expanded.append((start,end,evidence))
     merged = []
-    for start,end in sorted(expanded):
-        if merged and start<=merged[-1][1]:
-            merged[-1]=(merged[-1][0],max(end,merged[-1][1]))
+    for start,end,evidence in sorted(expanded,key=lambda entry:entry[:2]):
+        if merged and start<=merged[-1]['source_end']:
+            span=merged[-1]
+            span['source_end']=max(end,span['source_end'])
+        elif start<end:
+            span=dict(kind='citation',source_start=start,source_end=end)
+            merged.append(span)
         else:
-            merged.append((start,end))
-    return [{'kind': 'citation', 'source_start': a, 'source_end': b, 'source': text[a:b]}
-            for a, b in merged if a < b]
+            continue
+        if supported:
+            span.setdefault('evidence',[]).append(evidence)
+    for span in merged:
+        span['source']=text[span['source_start']:span['source_end']]
+    return merged
 
 
-def reference_content(block, chapter):
+def reference_content(block, chapter, *, supported=False):
     """Use the saved extraction too, including EPUBs extracted before citation spans."""
     if block.locator.get('format') != 'epub' or block.role not in ('body', 'caption', 'note'):
         return False, []
     text = block.source
     if block.locator.get('bibliography_entry') or (NOTES.fullmatch((chapter or '').strip()) and bibliography_entry(text)):
         return True, []
-    inline = spans(text, block.locator.get('inline_semantics', ()))
+    inline = spans(text, block.locator.get('inline_semantics', ()),supported=supported)
     # Citation-only parentheticals and explicit inline citation wrappers can be
     # the entire contents of an ordinary Notes paragraph.
     cursor = 0

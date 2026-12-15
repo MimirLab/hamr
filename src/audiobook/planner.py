@@ -17,6 +17,7 @@ def rules_since(start):
 
 LAYOUT_READINGS=('faithful-598',*rules_since(600))
 CITATION_READINGS=rules_since(587)
+SUPPORTED_READINGS=rules_since(600)
 SHARED_SPEECH_RULES=rules_since(52)
 # Pitch evidence first ran on the 591 branch. Readers 592–595 were built
 # without it and must replay their original actor designs.
@@ -613,6 +614,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 utterances[-1]['authored_pause_samples']=12000
             if include_source:
                 utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[block.id]))
+    supported_citations=rule_revision in SUPPORTED_READINGS or policy.get('epub_citations')==2
+    note_destinations=None
     formula_blocks = set() if projected_source else None
     for b in doc.blocks:
         b=with_silenced_images(b,silenced_images)
@@ -628,6 +631,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         publisher_caption=b.locator.get('publisher_caption') and b.id not in overrides
         if publisher_caption:
             reason=b.evidence[-1]
+        omit_citations = (effective['references']=='companion' and b.locator.get('format')=='epub'
+                          and (rule_revision in CITATION_READINGS or policy.get('epub_citations'))
+                          and b.id not in overrides)
+        if supported_citations and omit_citations and b.links:
+            from .source_notes import reproject_links
+            if note_destinations is None:
+                note_destinations={'source.html#'+item.id:item for item in doc.blocks}
+            b=reproject_links(b,note_destinations)
         source_readings = SourceReadings(b)
         source_issue = b.issue
         if rule_revision in CONTINUITY_RULES and (flow := b.locator.get('flow_review')):
@@ -697,13 +708,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import counted_beat_readings
 
             counted_beats = counted_beat_readings(b,[*occupied,*rank_modifiers,*decorative_face])
-        omit_citations = (effective['references']=='companion' and b.locator.get('format')=='epub'
-                          and (rule_revision in CITATION_READINGS or policy.get('epub_citations'))
-                          and b.id not in overrides)
         citation_only, citations = False, []
         if omit_citations:
             from .epub_citations import NOTES, reference_content
-            citation_only, citations = reference_content(b,block_chapter or '')
+            citation_only, citations = reference_content(b,block_chapter or '',supported=supported_citations)
         reading_projection = {} if casting or mapped else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
@@ -892,6 +900,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if citations:
             decisions[-1]['companion_citations']=citations
+            if supported_citations and action=='speak' and reason=='Preserve authored content and qualifiers.':
+                decisions[-1]['reason']='Read the prose and keep the marked citation details in the companion.'
         if mapping is not None and mapping.layers:
             decisions[-1]['reading_map']=mapping.layers
         if prefix:
