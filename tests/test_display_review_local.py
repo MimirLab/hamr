@@ -1040,3 +1040,73 @@ def test_a_location_between_sentences_does_not_imply_a_change_in_reader():
     rows = ["The game supplied each line. A timer ticked in between.",
             "Quest update: Visit the coast.", "Only two ships remain.", "Quest reward: 12 XP."]
     assert model.supported(rows,offers(*rows)[1:],links={2,3})==offers(*rows)[1:]
+
+
+@pytest.mark.parametrize('lead', [
+    'The actor imitated the interface.', 'The children painted these words on a gate.',
+    'She dictated a note.', 'I thought to myself.', 'It was a mock notification.',
+    'The guard yelled.', 'Those were the words of my dream.',
+])
+def test_display_source_outweighs_reward_language(lead):
+    notice = 'You have received 68 XP.'
+    assert not model.supported([lead,notice], [(1,0,len(notice))])
+    joined = lead+' '+notice
+    assert not model.supported([joined], [(0,len(lead)+1,len(joined))])
+
+
+@pytest.mark.parametrize('split', [False,True])
+def test_local_review_keeps_closed_notices_in_mixed_prose(split):
+    lines = ['She blinked.', 'Your rank increased to 8.', 'You have gained a new ability.', 'He left.']
+    text = ' '.join(lines)
+    a,b = text.index('Your'),text.index(' He')
+    spans = [(0,a,b)]
+    if split:
+        spans = [(0,a,a+len(lines[1])),(0,text.index('You have'),b)]
+    assert model.supported([text],spans)==spans
+
+
+def test_local_review_closes_wide_offer_at_saved_reader_and_narration(monkeypatch):
+    from types import SimpleNamespace
+    left,right = 'You have received 38 XP.', 'You have earned 4 skill points.'
+    aside = 'The shopkeeper coughed.'
+    text = f"{left} Mira's jaw dropped. {aside} {right}"
+    a = text.index(aside)
+    saved = dict(block='b',start=a,end=a+len(aside),speaker='narrator')
+    block = SimpleNamespace(id='b',chapter=1,source=text,role='body',locator={},issue=None)
+    monkeypatch.setattr('audiobook.jobs.document',lambda job:SimpleNamespace(blocks=[block]))
+    monkeypatch.setattr(model,'session',lambda store:nullcontext(None))
+    monkeypatch.setattr(model,'proposals',lambda *args,**kw:offers(text))
+    job = {'plan':dict(utterances=[],policy={'full_cast':{'spans':[saved]}},decisions=[],
+                       full_cast=dict(quotation_fragments=[]))}
+    spans = []
+    cast_displays.supplement(job,spans,None)
+    assert [text[p['start']:p['end']] for p in spans]==[left,right]
+    # Moving the reservation into a clause must not expose a clipped sentence.
+    saved.update(start=text.index('received'),end=a+len(aside))
+    spans.clear()
+    cast_displays.supplement(job,spans,None)
+    assert not spans
+
+
+def test_separate_progress_needs_an_adjacent_verified_award():
+    change,award = 'Your rank rose to 17.', 'You have earned 41 XP.'
+    lines = [change,award]
+    assert model.supported(lines,offers(*lines))==offers(*lines)
+    first = offers(*lines)[0]
+    assert first not in model.supported(lines,offers(*lines),chapters=[1,2])
+    assert first not in model.supported(lines,offers(*lines),protected=[offers(*lines)[1]])
+    interrupted = [change,'She paused.',award]
+    assert first not in model.supported(interrupted,[first,(2,0,len(award))])
+
+
+@pytest.mark.parametrize('notice',['[Quest completed: The Bridge.]','[Quest completed: The Bridge]'])
+def test_notice_ends_before_a_possessive_narrative_beat(notice):
+    text = notice+' The captain’s lantern flickered. “At last!”'
+    offer = (0,0,text.index(' “'))
+    assert model.supported([text],[offer])==[(0,0,len(notice))]
+
+
+def test_explicit_system_answer_is_not_a_person_reporting_speech():
+    texts = ['The System answered immediately.', 'You have received 68 XP.']
+    offer = (1,0,len(texts[1]))
+    assert model.supported(texts,[offer])==[offer]

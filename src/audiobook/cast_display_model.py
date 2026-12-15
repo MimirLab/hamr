@@ -1095,7 +1095,8 @@ def confirmation(raw, body):
 # A narrator can qualify or retract the apparent source of an entire
 # quotation, even when the model returned one item per line.
 EXAMPLE = re.compile(
-    r"\b(?:examples?|sample text|recital|mock (?:alert|message|display|broadcast)|from (?:the |a )?script|"
+    r"\b(?:imitat\w+|mimick\w+|(?:paint|carv|inscrib)\w* (?:the |these |those )?(?:words|letters|message)|"
+    r"(?:of|from) (?:my|his|her|their|our) dream|examples?|sample text|recital|mock (?:alert|notification|message|display|broadcast)|from (?:the |a )?script|"
     r"rehears\w+|pretend\w*|(?:in|from) (?:a|the|\w+) dream|"
     r"(?:poster|notebook) (?:showed|illustrated|read)|in (?:\w+ )?notebook|no such (?:message|notice))\b", re.I)
 RETRACTION = re.compile(
@@ -1135,7 +1136,16 @@ def message_context(texts, candidates, chapters):
             lead = texts[i-1]
         if not tail and j+1<len(texts) and (not chapters or chapters[j+1]==chapters[j]):
             tail = texts[j+1]
+        # A quoted example, an unmarked speaking turn or a private thought
+        # can use exactly the same words as a real game notification.
+        last = re.split(r'[.!?]\s+',lead.strip())[-1]
         if (EXAMPLE.search(report_scope(lead)) or RETRACTION.match(tail)
+                or (not GAME_SOURCE.search(last) and not re.match(r'(?:the )?(?:system|game|interface|hud)\b',last,re.I)
+                    and not re.search(r'[“”"«»‘’]',last)
+                    and (REPORT.match(last) or re.search(
+                    r'\b(?:thought (?:to \w+self|silently)|spoke|dictated|muttered|yelled|said)'
+                    r'(?: (?:the |these |those |a )?(?:words|message|note))?[.:!]?$',
+                    last,re.I)))
                 or re.search(r"\b(?:the )?(?:first|last|rest) (?:was|were|is|are) (?:mine|hers|his|ours)\b",lead,re.I)):
             for k in run:
                 rejected.update(by_line[k])
@@ -1220,12 +1230,12 @@ def transaction(line, boxed):
 
 def handoff(line):
     """Close a notice at an independent narrative beat, even inside a broad offer."""
-    for boundary in re.finditer(r"(?<=[.!?])\s+(?=[A-Z])",line):
+    for boundary in re.finditer(r"(?<=[.!?\]])\s+(?=[A-Z])",line):
         tail = line[boundary.end():]
         if REPORT.match(tail):
             return boundary.start()
-        if re.match(r"(?:The |A |An )?[\w’-]+ (?:[\w’-]+ ){0,2}"
-                    r"(?:\w{3,}ed|went|came|ran|fell|stood|sat|saw|took|bent)\b",tail):
+        if re.match(r"(?:The |A |An )?[\w'’-]+ (?:[\w'’-]+ ){0,2}"
+                    r"(?:\w{3,}ed|went|came|ran|fell|stood|sat|saw|took|bent|left|said|spoke)\b",tail):
             sentence = re.split(r"[.!?]\s+",tail,1)[0]
             if not (ADDRESS.search(sentence) or MECHANIC.search(sentence) or FIELD.match(sentence)
                     or RESULT.search(sentence)):
@@ -1302,6 +1312,13 @@ def measured(raw, a, b, line):
 def message_spans(rows, texts, links, chapters, accepted):
     """Use both ends of one proposal. Never chain a new inference into another."""
     owners = {i for i,(a,b,_) in rows.items() if (i,a,b) in accepted}
+    # An addressed numerical change and its independently verified award
+    # can arrive as separate proposals. Do not bridge an intervening turn.
+    for i,(_,_,line) in rows.items():
+        if (i+1 in owners and (not chapters or chapters[i]==chapters[i+1])
+                and RECEIPT.match(rows[i+1][2]) and MECHANIC.search(rows[i+1][2])
+                and re.fullmatch(r'your (?:rank|level|skill level) (?:increased|rose) to \d+[.!]?',line,re.I)):
+            yield i,*rows[i][:2]
     for run in linked_runs(rows, links, chapters):
         lo,hi = run[0],run[-1]
         lead = report_scope(texts[lo-1]) if lo and (not chapters or chapters[lo]==chapters[lo-1]) else ''
@@ -1485,7 +1502,64 @@ def refine(texts, accepted, protected):
             yield i,a,b
 
 
+def closed_parts(text, spans):
+    """Split only at independent statements, never inside a reported clause."""
+    # The exchange reader needs the intact question and reply, including
+    # any unoffered words between them. A closed field followed by a
+    # narrative action before the reply already has an independent end.
+    if reply := ANSWER.search(text):
+        end = handoff(text)
+        if end>=reply.start() or not text[:end].endswith(']'):
+            return []
+    parts = list(partitions(text, spans))
+    if all(text[a:b].rstrip('”"').endswith(('.', '!', '?', ']', '…')) for a,b in parts[:-1]):
+        return parts
+    return []
+
+
 def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected=(), chapters=None):
+    """Evaluate closed offers in reading order, then restore exact source offsets."""
+    by_row = {}
+    for i,a,b in sorted(set(candidates)):
+        by_row.setdefault(i, []).append((a,b))
+    rows, positions, sections, offers = [], [], [], []
+    fixed, blocked, original, adjacent = set(), set(), set(), set()
+    for i,text in enumerate(texts):
+        spans = by_row.get(i, ())
+        if i in links:
+            adjacent.add(len(rows))
+        if i in anchors:
+            original.add(len(rows))
+        # Preserve embedded fields, overlapping alternatives and prompts
+        # that need their original player response for validation.
+        parts = []
+        if spans and i not in anchors and not any(
+                (i,a,b) in enclosed or CONFIRM_ALLOCATION.fullmatch(text[a:b]) for a,b in spans):
+            parts = closed_parts(text, spans)
+        if len(parts)>1 and set(spans).issubset(set(parts)):
+            # Keep a later narrative beat as context outside the offer.
+            chosen = {(a,b if (i,a,b) in protected else a+handoff(text[a:b])) for a,b in spans}
+            pieces = ((a,b,[(a,b)] if (a,b) in chosen else []) for a,b in partitions(text, chosen))
+        else:
+            pieces = [(0,len(text),spans)]
+        for lo,hi,local in pieces:
+            k = len(rows)
+            rows.append(text[lo:hi])
+            positions.append((i,lo))
+            sections.append(chapters[i] if chapters else 0)
+            for a,b in local:
+                item = (k,a-lo,b-lo)
+                offers.append(item)
+                if (i,a,b) in protected:
+                    blocked.add(item)
+                if (i,a,b) in enclosed:
+                    fixed.add(item)
+    result = supported_rows(rows, offers, original, links=adjacent, enclosed=fixed,
+                            protected=blocked, chapters=sections)
+    return [(positions[k][0],positions[k][1]+a,positions[k][1]+b) for k,a,b in result]
+
+
+def supported_rows(texts, candidates, anchors, *, links, enclosed, protected, chapters):
     """Require game semantics on the message or an uninterrupted display run."""
 
     candidates = set(candidates)

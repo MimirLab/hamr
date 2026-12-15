@@ -660,6 +660,23 @@ def supplement(job, spans, store, *, assigned=()):
                 'fragment' in p and skill_title(by_id[key].source[a:b],a,p['fragment']))
             for p in reserved.get(key,()))
 
+    # A broad offer may straddle an existing reading. Keep the reserved
+    # words as context, and test complete statements on either side anew.
+    def split_offers(proposed):
+        for i,a,b in proposed:
+            key = blocks[i].id
+            if (key in reserved and key not in held and key not in titles
+                    and (i,a,b) not in enclosed and conflicts(key,a,b)):
+                cuts = [(max(a,p['start'])-a,min(b,p['end'])-a) for p in reserved[key]
+                        if a < p['end'] and p['start'] < b]
+                parts = model.closed_parts(texts[i][a:b], cuts)
+                if len(parts)>1:
+                    for lo,hi in parts:
+                        yield i,a+lo,a+hi
+                    continue
+            yield i,a,b
+
+    offers = list(split_offers(offers))
     protected = set()
     for i,a,b in offers:
         key = blocks[i].id
