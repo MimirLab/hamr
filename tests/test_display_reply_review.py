@@ -237,3 +237,50 @@ def test_skill_title_is_a_name_only_within_an_intact_numeric_breakdown():
     assert not skill_title(line+' She replied.',offset,q)
     assert not skill_title(line.replace('skill','says '),offset,q)
     assert not skill_title(line,offset+1,q)
+
+
+@pytest.mark.parametrize('answer,consequence,expected', [
+    ('Yes','accepted',True), ('Y','accepted',True), ('No','rejected',True),
+    ('Yes','rejected',False), ('No','accepted',False), ('Maybe','accepted',False),
+])
+def test_binary_choice_survives_an_intervening_reaction(answer,consequence,expected):
+    rows = ['Accept? Y/N','Ada hesitated.',f'“{answer},” she said.',f'[Quest {consequence}.]']
+    def selected(rows):
+        return list(model.decisions(rows,[True,False,False,True],[2]*4))
+    assert bool(selected(rows))==expected
+    for interruption in ['I read from the manual.', '“No.”', 'She imagined the game.', 'The screen switched off.']:
+        assert not selected([rows[0],interruption,*rows[2:]])
+    assert not list(model.decisions(rows,[True]*4,[2,2,2,3]))
+
+
+def test_confirmation_within_a_mixed_paragraph_preserves_the_speaker():
+    t = ['[Yes/No]. “Yes.” [You have selected skill Focus.] She smiled.']
+    s=t[0]
+    parts = [(0,0,8),(0,s.index('[You'),s.index(' She'))]
+    assert set(model.exchange_spans(t,parts,None))==set(parts)
+    assert not list(model.exchange_spans(t,parts[:1],None))
+
+
+def test_lookup_requires_a_confirming_set_of_offered_status_fields():
+    t = ['Ada decided to use Identify.', '“Identify!”',
+         '[Name: Mara]', '[Species: Elf]', '[Class: Scribe]', '[Level: 8]']
+    assert list(model.lookup(t,[True]*6,None))==[2,3,4,5]
+    assert not list(model.lookup(t,[True]*5+[False],None))
+    assert not list(model.lookup(t,[True]*6,[1,1,2,2,2,2]))
+    assert not list(model.lookup(t[:3]+[t[5]]*3,[True]*6,None))
+
+
+@pytest.mark.parametrize('lead,expected', [
+    ('Ada decided to use Identify.',True),
+    ('Ada examined the list before deciding to give Identify a try.',True),
+    ('Ada decided to use Sense.',False),
+    ('Ada never decided to use Identify.',False),
+    ('Ada asked Ben to use Identify.',False),
+    ('Ada watched Ben deciding to use Identify.',False),
+    ('Ada quietly prepared to use Identify.',False),
+    ('Ada prepared to use Identify on someone else.',False),
+])
+def test_command_is_independent_of_machine_voice(lead,expected):
+    rows = [lead, '“Identify!”','[Name: Mara]', '[Class: Scribe]']
+    assert bool(list(cast_replies.proposals(rows,{2,3},{1:[{}]},[1]*4)))==expected
+    assert not list(cast_replies.proposals(rows,{2},{1:[{}]},[1]*4))

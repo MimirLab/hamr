@@ -453,7 +453,9 @@ PASSIVE_ADVICE = re.compile(
 ANSWER = re.compile(
     r'["“«][^"“”»\n]+["”»](?:\s+(?:I|[A-Z][\w’-]*|he|she|they) '
     r'(?:replied|said|answered|called|asked|confirmed|whispered)\b[^.!?"]{0,45}[.!?])?')
+BINARY = r"(?:[·•*-]\s*)?(?:accept|confirm|proceed)\?\s*(?:yes\s*/\s*no|y\s*/\s*n)\b"
 EVENT = re.compile(
+    r'(?i:'+BINARY+r')|' +
     r'(?i:\[yes\]\s*\[no\])|\[[^\[\]\n]+\]|' + ANSWER.pattern +
     r'|(?i:\byes\s*/\s*no\b|\b[\w-]+: [\w-]+ \d+\s*/\s*\d+\b|'
     r'\b(?:choose|select|assign|pick|enter|accept)\b[^.!?“"”]{1,70}[.!?])')
@@ -494,7 +496,8 @@ def exchange_units(texts, offers):
                 cuts.append(m.span())
             for m in EVENT.finditer(text):
                 if (m.start() and text[:m.start()].rstrip()[-1:] not in '.!?]”"'
-                        and not m[0].startswith('[') and not any(b <= m.start() and not text[b:m.start()].strip() for a,b in spans)):
+                        and not m[0].startswith('[')
+                        and not any(b <= m.start() and not text[b:m.start()].strip() for a,b in cuts)):
                     continue
                 if (not m.start() or text[m.start()-1].isspace()) and (
                         m.end()==len(text) or text[m.end()].isspace()):
@@ -613,6 +616,67 @@ def selection_chain(rows, covered, sections):
             yield from indices
 
 
+def decisions(rows, covered, sections):
+    """Link an offered binary prompt to a matching game consequence.
+
+    A brief reaction may separate them. Keep every intervening word with
+    its original reader and require exactly one affirmative or negative turn.
+    """
+    for i,raw in enumerate(rows):
+        question = unbox(raw.rstrip('.'))
+        if not re.fullmatch(rf"(?:{BINARY}|yes\s*(?:/|\]\s*\[)\s*no)",question,re.I):
+            continue
+        for j in range(i+2,min(i+5,len(rows))):
+            if sections and sections[j]!=sections[i]:
+                break
+            result = unbox(rows[j])
+            if not covered[j] or not MECHANIC.search(result):
+                continue
+            if not covered[i] and not (j==i+2 and re.fullmatch(r'quest (?:accepted|declined|rejected)[.!]?',result,re.I)):
+                continue
+            outcome = re.match(r'^(?:quest |you (?:have )?)(accepted|selected|declined|rejected)\b',result,re.I)
+            if not outcome:
+                continue
+            if outcome[1].lower()=='selected' and not re.match(r'you (?:have )?selected (?:a |the )?(?:skill|class|ability|race|item|quest)\b',result,re.I):
+                break
+            context = rows[max(0,i-1):j+1]
+            if (any(BREAK.search(t) or OTHER_SOURCE.search(t) or denied_report(t) or MACHINE.search(t)
+                    or REFERENCE.match(t) for t in context) or STORY.search(result) or NARRATIVE.search(result)):
+                break
+            turns = [t for t in rows[i+1:j] if RESPONSE.search(t)]
+            if len(turns)!=1 or not ANSWER.fullmatch(turns[0]):
+                break
+            answer = RESPONSE.match(turns[0])[1].strip(' .,!?').casefold()
+            positive = outcome[1].casefold() in ('selected','accepted')
+            if answer not in (('yes','y','accept','confirm') if positive else ('no','n','decline','reject')):
+                break
+            if any(re.search(r'\b(?:answered|told|claimed|said|asked|replied|spoke|wrote|typed|silently|mouth(?:ed)?|signed|mimicked)\b',t,re.I)
+                   for t in rows[i+1:j] if t!=turns[0]):
+                break
+            yield i
+            yield j
+            break
+
+
+def lookup(rows, covered, sections):
+    """Require independently offered fields before admitting a game lookup."""
+    for i,line in enumerate(rows):
+        if not covered[i] or not re.fullmatch(r'\[Name: [^“”"!?]{1,50}(?:\s*\(\?+\))?\]',line,re.I):
+            continue
+        fields=[]
+        for j in range(i+1,min(i+7,len(rows))):
+            if not covered[j] or (sections and sections[i]!=sections[j]) or not (
+                    m:=re.fullmatch(r'\[(Race|Class|Level|Title|HP|MP|Rank|Species): [\w ?/+.-]{1,48}\]',rows[j],re.I)):
+                break
+            fields.append(m[1].casefold())
+        if (len(set(fields))<3 or not {'level','hp','mp'}.intersection(fields)
+                or i<2 or not RESPONSE.fullmatch(rows[i-1]) or (sections and sections[i-2]!=sections[i])
+                or any(OTHER_SOURCE.search(t) or BREAK.search(t) or denied_report(t)
+                       for t in rows[max(0,i-3):i])):
+            continue
+        yield from range(i,i+len(fields)+1)
+
+
 def exchange_spans(texts, offers, chapters):
     # Evaluate a reply against independent, source-bounded acts.
     # Only consider independently delimited prompts and outcomes. Never use
@@ -621,7 +685,7 @@ def exchange_spans(texts, offers, chapters):
     rows = [texts[i][a:b] for (i,a,b),_ in units]
     sections = [chapters[i] for (i,a,b),_ in units] if chapters else None
     coverage = [covered for _,covered in units]
-    for match in (connected_messages, selection_chain):
+    for match in (connected_messages, selection_chain, decisions, lookup):
         for k in match(rows,coverage,sections):
             yield units[k][0]
     for k,answer in enumerate(rows):
@@ -734,10 +798,6 @@ def interrupted(texts, full, chapters, advice=None):
         if i+2 in full and continuous(max(0,i-1), i+2):
             reply = RESPONSE.findall(texts[i+1])
             result = full[i+2][2]
-            if (reply and re.search(r'\b(?:yes|no|accept|decline|reject|confirm)\b', reply[-1], re.I)
-                    and re.fullmatch(r'yes\s*[]/| ]+\[?no\??', line, re.I)
-                    and re.fullmatch(r'quest (?:accepted|declined|rejected)[.!]?', result, re.I)):
-                yield from emit(i, i+2)
             if reply and SELECTION.match(line) and (MECHANIC.search(result) or MECHANIC.search(line)):
                 # An explanation of the selected option may begin with its
                 # inflected name. Require a direct address or a player mechanic.

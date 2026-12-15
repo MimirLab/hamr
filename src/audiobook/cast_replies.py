@@ -109,6 +109,25 @@ LOCATED = re.compile(
     r"(?:me|us|them|him|her)(?:[.!?]|, [a-z -]+ing(?: [^.!?]{1,72})?[.!?])$")
 
 
+def activation(texts, displays, chapters, i, spoken):
+    """Link a spoken skill to its stated user, away from ambiguous commands."""
+    if (i+2 not in displays or chapters[i+2]!=chapters[i] or not re.match(
+            r'^\[(?:Class|Level|HP|Race|Rank|Species|Title|MP): ',texts[i+2],re.I)):
+        return
+    if not (
+            re.match(r'^\[Name: ',texts[i+1],re.I) and re.fullmatch(r'[A-Z][\w-]{2,24}[.!]?',spoken)):
+        return
+    sentence = re.split(r'(?<=[.!?])\s+',texts[i-1])[-1]
+    actor = re.match(rf'^({PERSON_TOKEN}) ',sentence)
+    if (not actor or actor[1] in DAYS or not person_name(actor[1]) or NONVOCAL.search(sentence)
+            or re.search(r"\b(?:not|never|if|would|could|but|instead|she|he|they|asked|told|hoped|wanted|heard|watched|saw|while|voice|stranger|someone)\b|n['’]t",sentence,re.I)):
+        return
+    skill = re.escape(spoken.rstrip('.!'))
+    if re.fullmatch(rf"{re.escape(actor[1])} (?:decided|resolved|prepared|(?:read|studied|checked|reviewed|examined) [a-z -]{{1,90}} before deciding) to "
+                    rf"(?:(?:try|use|activate|cast) {skill}|give {skill} a try)(?: on [a-z -]+)?[.]",sentence):
+        return actor[1]
+
+
 def proposals(texts, displays, quotes, chapters):
     """The evidence must identify the *speaker*, apart from a menu selection."""
     for i, parts in quotes.items():
@@ -120,6 +139,9 @@ def proposals(texts, displays, quotes, chapters):
         if not speech or i-1 not in displays and i+1 not in displays:
             continue
         if any(p.search(t) for p in (OTHER_SOURCE, HANDOFF, BREAK) for t in texts[i-1:i+2]):
+            continue
+        if i+1 in displays and (actor:=activation(texts,displays,chapters,i,speech[1])):
+            yield actor, [i], 'Named user chose this exact spoken skill before the identification result.'
             continue
         # A named reporting clause can identify a reply even when the
         # addressee or location kept the ordinary tag parser from using it.
