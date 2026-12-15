@@ -345,6 +345,37 @@ def profiles(run, full, owners):
             yield i,*full[i][:2]
 
 
+def linked_records(full, links, chapters, accepted):
+    """Recover a linked transaction without giving every nearby line its voice."""
+    if not links:
+        return
+    occupied = {i for i, _, _ in accepted}
+    members = {}
+    for i, (a, b, line) in full.items():
+        # A fragment with a supported reading cannot vouch for the whole row.
+        if i in occupied and (i, a, b) not in accepted:
+            continue
+        if (not impersonal(line) or COMMAND.match(line) or HAND_BACK.search(line)
+                or line.endswith('?') or handoff(line) != len(line)):
+            continue
+        game = MECHANIC.search(line)
+        event = RESULT.search(line) or FIELD.match(line)
+        measured = VALUE.search(line) and not line.isdecimal()
+        # Name and dialogue can look exactly like a field and its value.
+        if ':' in line and not game and not VALUE.fullmatch(line):
+            continue
+        if (game and (event or ADDRESS.search(line)) or measured or REWARD.match(line)
+                or (event and ADDRESS.search(line))):
+            members[i] = bool(game and event)
+
+    for run in linked_runs(members, links, chapters):
+        if len(run) < 2 or not any(i in occupied and members[i] for i in run):
+            continue
+        for i in run:
+            if i not in occupied:
+                yield i, *full[i][:2]
+
+
 def lists(full, links, accepted, anchors, texts, chapters):
     """Treat grouped proposals as supporting evidence, never as ownership."""
     owners = {i for i,a,b in accepted} | set(anchors)
@@ -1611,6 +1642,14 @@ def supported_rows(texts, candidates, anchors, *, links, enclosed, protected, ch
             continue
         if denied_report(before) or denied_report(body.split(':',1)[0]):
             continue
+        # Direct address by itself does not establish who is speaking.
+        # A hypothetical followed by another independent statement needs
+        # its own evidence before either panel or gap filling can use it.
+        first, *rest = re.split(r'[.!?]\s+', body, maxsplit=1)
+        if (rest and ADDRESS.search(first) and UNREAL.search(first) and not (
+                MECHANIC.search(body) or RESULT.search(body) or FIELD.match(body)
+                or PROMPT.match(body) or ADDRESS.search(rest[0]))):
+            continue
         if (reference or not body or OTHER_SOURCE.search(body)
                 or MACHINE.search(body) or MACHINE.search(before)):
             continue
@@ -1723,6 +1762,7 @@ def supported_rows(texts, candidates, anchors, *, links, enclosed, protected, ch
                 accepted.add((i,a,b))
             elif panel and (mechanical or shape or PROMPT.match(line) or CONTINUATION.search(line)):
                 accepted.add((i,a,b))
+    accepted.update(linked_records(complete, links, chapters, accepted))
     accepted.update(lists(complete, links, accepted, anchors, texts, chapters))
     # A run of empty categories may be printed with their empty values
     # in sequence. Require one explicit null per heading between fields.

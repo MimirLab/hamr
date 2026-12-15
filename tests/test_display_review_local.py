@@ -1118,3 +1118,45 @@ def test_unrelated_resemblance_does_not_disclaim_a_later_award():
     assert model.supported(texts,[offer])==[offer]
     texts[0] = 'The scout mimicked the system voice.'
     assert not model.supported(texts,[offer])
+
+
+@pytest.mark.parametrize('lines', [
+    ['Level up:', 'Current level: 35', 'Maximum level: 40'],
+    ['You have earned 17 XP.', 'Duelists defeated: 7'],
+    ['Bonus reward:', 'You have earned 17 XP.'],
+    ['You have earned 17 XP.', '+15% Throwing Speed'],
+])
+def test_whole_linked_record_recovers_adjacent_fields(lines):
+    spans = offers(*lines)
+    assert model.supported(lines, spans, links=set(range(1, len(lines)))) == spans
+
+
+@pytest.mark.parametrize('aside', [
+    'You might be watching a replay. Check the archive.',
+    'You could be viewing an imitation. Visit the official channel.',
+])
+def test_address_in_a_hypothetical_is_not_an_issued_instruction(aside):
+    rows = ['Quest complete: The lake', 'Reward: 17 HP', aside, 'Reward: 10 XP.']
+    spans = offers(*rows)
+    assert model.supported(rows, spans, links={1,2,3}) == spans[:2] + spans[3:]
+    rows[2] = 'You might be out of mana. Use the shrine.'
+    assert model.supported(rows, offers(*rows), links={1,2,3}) == offers(*rows)
+
+
+@pytest.mark.parametrize('interruption', ['Mina: Hold still', 'She blinked.', '500', 'Wait!'])
+def test_linked_record_cannot_propagate_through_a_bystander(interruption):
+    rows = ['You have earned 17 XP.', interruption, 'Speed: 15']
+    spans = offers(*rows)
+    assert model.supported(rows, spans, links={1,2}) == spans[:1]
+
+
+def test_linked_record_requires_an_intact_proposed_and_unreserved_transaction():
+    rows = ['You have earned 17 XP.', 'Duelists defeated: 7']
+    first, second = spans = offers(*rows)
+    assert model.supported(rows, spans) == [first]
+    assert model.supported(rows, spans, links={1}, chapters=[1,2]) == [first]
+    assert model.supported(rows, spans, links={1}, protected={first}) == []
+    assert model.supported(rows, spans, links={1}, protected={second}) == [first]
+    assert model.supported(rows, [first], links={1}) == [first]
+    for intro in ('He read the notice aloud.', 'An example from a game manual.'):
+        assert not model.supported([intro, *rows], offers(intro, *rows)[1:], links={2})

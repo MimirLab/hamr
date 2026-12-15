@@ -270,6 +270,8 @@ For conversations, save the preview once. It includes the exact proposed message
 
 A notice can share a paragraph with narration. Local review checks complete statements on either side of an existing reader assignment separately. Check both ends of the notice in the preview. A saved choice stays with its reader, and a reply or a character reading a message aloud can interrupt the game voice.
 
+When the local model proposes one continuous transaction, the preview can include a heading or a measured result alongside an independently supported game notice. For example, a level change and the new level can stay together. Check the text immediately before and after each addition. A player can repeat an award or imagine the next notice, and the suggested range can still include the wrong words. This check uses the existing proposals and requires no extra model pass.
+
 With local review, a proposed stat confirmation can bring back measured attributes separated by commentary. HAMR checks linked announcements for a System issuer and direct address. It also checks neighboring profile fields and bracketed ability descriptions for a shared game panel. Inspect the exact text in the preview, especially when someone is quoting a manual. The preview leaves the job unchanged.
 ```sh
 hamr cast displays JOB --local > preview.json
