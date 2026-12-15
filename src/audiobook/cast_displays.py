@@ -4,7 +4,7 @@ from itertools import chain, groupby, pairwise
 from pathlib import Path
 import re
 
-from .core import Error, digest, filehash
+from .core import Error, digest, filehash, key
 from .dialogue_identity import CHAPTER, person_name
 from .importers import epub
 from .source_math import MATH_SPANS
@@ -592,11 +592,26 @@ def structured_inspection_and_notices(source_blocks, groups):
             yield block,'Graded item and description in the printed catalogue.'
 
 
+def character_ranges(plan, sources):
+    """Other readers use spoken offsets. Hold a whole block only if projection fails."""
+    from .source_projection import SpanProjection
+
+    spoken = {d['block']:d['spoken'] for d in plan.get('decisions',())}
+    projections = {}
+    for u in plan['utterances']:
+        if u.get('cast',{}).get('speaker') in (None,'narrator',ROLE):
+            continue
+        for p in u['cast']['reading_parts']:
+            block = p['block']
+            if block not in projections:
+                projections[block] = SpanProjection(spoken[block],sources[block])
+            yield block,projections[block].span(p['start'],p['end'])
+
+
 def supplement(job, spans, store, *, assigned=()):
     """Consider local suggestions only for otherwise unassigned body passages."""
     from . import cast_display_model as model
     from .jobs import document
-    from .source_projection import SpanProjection
 
     doc = document(job)
     blocks = doc.blocks
@@ -612,25 +627,17 @@ def supplement(job, spans, store, *, assigned=()):
         for p in q['parts']:
             title = displayed_title(doc, by_id[p['block']], q, unified=cast.get('identity_revision',0)>=460)
             (titles if title else reserved)[p['block']].append({**p,'fragment':q})
-    spoken = {d['block']:d['spoken'] for d in plan['decisions']}
     held = {b.id for b in blocks if b.issue or b.role!='body' or b.locator.get('speech_owner')}
     held.update(d['block'] for d in plan['decisions'] if d.get('action','speak')!='speak')
     for b in blocks:
         for part in b.locator.get('inline_semantics',()):
             if part['kind'] in LABEL_PROTECTED or part['kind']=='speech_owner':
                 reserved[b.id].append(dict(start=part['source_start'],end=part['source_end']))
-    projections = {}
-    for u in plan['utterances']:
-        if u.get('cast',{}).get('speaker') not in (None,'narrator',ROLE):
-            for p in u['cast']['reading_parts']:
-                # Reading offsets may be in expanded speech, not raw source.
-                key = p['block']
-                if key not in projections:
-                    projections[key] = SpanProjection(spoken[key], by_id[key].source)
-                if bounds := projections[key].span(p['start'],p['end']):
-                    reserved[key].append(dict(start=bounds[0],end=bounds[1]))
-                else:
-                    held.add(key)
+    for block,bounds in character_ranges(plan,{b.id:b.source for b in blocks}):
+        if bounds:
+            reserved[block].append(dict(start=bounds[0],end=bounds[1]))
+        else:
+            held.add(block)
 
     links = set()
     with model.session(store) as runtime:
@@ -663,6 +670,63 @@ def supplement(job, spans, store, *, assigned=()):
                           reason='Local game display with supporting game language.'))
 
 
+def _review(job, spans):
+    from .cast_replies import candidates
+
+    blocks = {b['id']:b for b in job['document']['blocks']}
+    additions = [dict(**r,text=blocks[r['block']]['source'][r['start']:r['end']]) for r in spans]
+    examples = [dict(block=r['block'],chapter=blocks[r['block']]['chapter'],cue=True,
+                     text=r['text']) for r in additions[:4]]
+    styles = [dict(style='',eligible=len(spans),protected=0,cue_count=len(spans),
+                   suggested_style=False,examples=examples)] if spans else []
+    config = job['plan']['policy']['full_cast']
+    base = config if isinstance(config,dict) else {}
+    preview = dict(schema_version=2, job=job['id'], revision=job['revision'],
+                   plan_sha256=job['plan']['plan_sha256'], source_sha256=job['document']['source_sha256'],
+                   styles=styles, additions=additions)
+    # Resolve replies over the same union of saved and newly proposed ranges
+    # regardless of how a previous display was assigned.
+    recipe = dict(roles=base.get('roles',{}),spans=[*base.get('spans',()),
+                  *(dict(**s,speaker=ROLE) for s in spans)])
+    preview['reply_candidates'] = list(candidates(job,recipe,key(preview)))
+    return {**preview,'review_sha256':key(preview)}
+
+
+def reviewed(store, job, review, voice, voices, existing):
+    """Export an exact saved review without acquiring the text model again."""
+    from .cast_replies import include
+    from .jobs import repair
+
+    if not isinstance(review,dict) or review.get('schema_version')!=2:
+        raise Error('cast_display_review','Supply the JSON preview from cast displays --local.')
+    original = dict(review)
+    checksum = original.pop('review_sha256',None)
+    if (key(original)!=checksum or original.get('job')!=job['id'] or original.get('revision')!=job['revision']
+            or original.get('plan_sha256')!=job['plan']['plan_sha256']
+            or filehash(Path(job['snapshot']))!=job['document']['source_sha256']):
+        raise Error('cast_display_review','The job, revision, source or review changed. Preview it again.')
+    try:
+        spans = [{k:r[k] for k in ('block','start','end','expected_source_sha256','reason')}
+                 for r in review['additions']]
+        current = _review(job,spans)
+    except (TypeError,KeyError,ValueError,IndexError) as exc:
+        raise Error('cast_display_review','Invalid saved display review.') from exc
+    if current!=review:
+        raise Error('cast_display_review','The display evidence or cast changed. Preview it again.')
+    if spans:
+        recipe = _recipe(job,spans,voice,assigned_interface_blocks(job),keep_voice=True)
+    else:
+        base = job['plan']['policy']['full_cast']
+        role = base.get('roles',{}).get(ROLE) if isinstance(base,dict) else None
+        if not (voices or existing) or (role.get('voice') if isinstance(role,dict) else role)!=voice:
+            raise Error('cast_display_empty','Select a reply and retain the existing display voice.')
+        recipe = {**base,'source_sha256':job['document']['source_sha256']}
+    if voices or existing:
+        recipe = include(recipe,current['reply_candidates'],voices,existing)
+    checked = repair(store,job['id'],cast_policy=recipe,expect_revision=job['revision'],cast_preview=True)
+    return {**recipe,'display_review':{k:checked[k] for k in ('job','revision','preview_sha256')}}
+
+
 def inspect(job, *, styles=(), voice=None, local=None):
     """Keep automatic model proposals in explicit local review only."""
     if local is not None:
@@ -677,16 +741,7 @@ def inspect(job, *, styles=(), voice=None, local=None):
         assigned = assigned_interface_blocks(job)
         supplement(job,spans,local,assigned=assigned)
         if not voice:
-            blocks = {b['id']:b for b in saved['blocks']}
-            examples = [dict(block=r['block'],chapter=blocks[r['block']]['chapter'],cue=True,
-                             text=blocks[r['block']]['source'][r['start']:r['end']]) for r in spans[:4]]
-            report = [dict(style='',eligible=len(spans),protected=0,cue_count=len(spans),
-                           suggested_style=False,examples=examples)] if spans else []
-            from .cast_replies import eligible
-            replies = [dict(name=name, spans=targets) for name,targets in eligible(
-                job,dict(roles={ROLE:dict(displayed_spans=spans)}))] if spans else []
-            return dict(schema_version=1,job=job['id'],revision=job['revision'],
-                        source_sha256=saved['source_sha256'],styles=report,reply_candidates=replies)
+            return _review(job,spans)
         return _recipe(job,spans,voice,assigned,keep_voice=True)
 
     from .interface_readings import is_skill_announcement
@@ -794,7 +849,7 @@ def _recipe(job, spans, voice, assigned, *, keep_voice=False):
     existing = roles.get(ROLE)
     if existing is not None and (not isinstance(existing,dict) or 'displayed_spans' not in existing):
         saved_voice = existing.get('voice') if isinstance(existing,dict) else existing
-        if not assigned or saved_voice!=voice:
+        if not (assigned or keep_voice and any(s['speaker']==ROLE for s in recipe.get('spans',()))) or saved_voice!=voice:
             raise Error('cast_display_role','Reuse the assigned Game Interface voice to extend its manual cast spans.')
         additions = [{**span,'speaker':ROLE,'reviewed':True} for span in spans]
         return {**recipe,'spans':[*recipe['spans'],*additions]}

@@ -3,8 +3,8 @@ from collections import defaultdict
 import re
 
 from .cast_display_model import BREAK, MECHANIC, OTHER_SOURCE, RESPONSE, SELECTION, partitions, unbox
-from .cast_displays import ROLE, saved_assignments
-from .core import Error, digest
+from .cast_displays import ROLE, character_ranges, saved_assignments
+from .core import Error, digest, key
 from .boundaries import DAYS
 from .dialogue_identity import PERSON_TOKEN, person_name
 
@@ -172,33 +172,142 @@ def proposals(texts, displays, quotes, chapters):
         yield from _avatar_replies(texts, displays, quotes, chapters, i, speech[1].rstrip('!.'))
 
 
+def confirmed_actor(before, reply, after):
+    """Identify the decision maker. The receipt must begin at an accepted display."""
+    if any(pattern.search(t) for t in (before,after) for pattern in (HANDOFF,OTHER_SOURCE,BREAK,NONVOCAL)):
+        return
+    if re.fullmatch(r'(?:yes|y|confirm)[.!]?',reply,re.I):
+        # A named decision, a repeated selection on the receipt and the
+        # same person's reaction. A nearby name alone proves none of them.
+        intent = re.search(
+            rf"(?:^|[.!?”\"] )({PERSON_TOKEN}) (?:agreed|consented|confirmed|nodded in agreement)[.!] "
+            r"\[(?:Would you like to|Do you want to) (?:choose|select|learn|unlock) ([^.?\[\]]{1,80})\?"
+            r"[^\[\]]*\] \[(?:Yes/No|Y/N)\][.!]?$",before)
+        if not intent:
+            return
+        actor, choice = intent.groups()
+        if re.match(r"^\[You (?:have )?(?:selected|learned|unlocked) (?:the )?(?:skill|ability|class|item) "
+                    + re.escape(choice) + r"[.!][^\[\]]*\] " + re.escape(actor)
+                    + r" (?:waited|sat|watched|looked|checked|smiled|stared|grinned)\b",after):
+            return actor,'The named decision and reaction surround a matching choice and receipt.'
+    if not re.fullmatch(r'(?:(?:fine|okay|yes|well)[.,!] )?I accept(?: the quest)?[.!]?',reply,re.I):
+        return
+    # Do not transfer a player's acceptance to the answering machine.
+    # Check the same registered participant on both sides, an explicit
+    # reading action, and a following system response, not a person tag.
+    result = re.match(r'^(?:The )?(?:System|Interface|Game) (?:answered|responded|replied)'
+                      r'(?: before [^.!?“”"]{1,60})?[.!] \[Quest Accepted[.!]?\] Participant: '
+                      rf'({PERSON_TOKEN}(?: {PERSON_TOKEN})?)\b',after)
+    if not result:
+        return
+    full = result[1]
+    actor = full.split()[0]
+    registrations = re.findall(r'\bParticipant: ('+PERSON_TOKEN+r'(?: '+PERSON_TOKEN+r')?)\b',before)
+    reader = re.search(r'\b'+re.escape(actor)+r' (?:read|reviewed|studied) the quest\b',before)
+    if not reader or registrations!=[full] or not re.search(r'\[Quest Offered[.!]?\]',before[:reader.start()],re.I):
+        return
+    # A different actor can take the floor even while the named player
+    # remains the registered beneficiary. Exclude dialogue from this check.
+    beats = RESPONSE.sub(' ',before[reader.end():])
+    if SPEECH.search(beats) or re.search(r'\b(?:I|we|my|our|POV|perspective|viewpoint)\b',beats,re.I):
+        return
+    for subject in re.findall(r'\b('+PERSON_TOKEN+r') (?=[a-z]+(?:ed|ing)\b)',beats):
+        if subject not in (actor,'She','He','They') and person_name(subject):
+            return
+    if re.search(r'\b(?:on behalf|the other|another|switched|interrupted|butted in|accepted for|instead|overrode)\b',before,re.I):
+        return
+    return actor,'The same participant read the quest and is confirmed by the system after the spoken acceptance.'
+
+
+def decision_witness(blocks, boundaries, i, part, quote):
+    """Join prose across paragraph breaks but not across a change of chapter."""
+    a,b = part['start'],part['end']
+    text = blocks[i]['source']
+    match = RESPONSE.fullmatch(text[a:b])
+    if not match or not re.search(r'\b(?:accept|confirm|y|yes)\b',match[1],re.I):
+        return
+    # A system answering a human is a competing reading only when an
+    # explicit transaction witness is present. Leave every other tag alone.
+    if quote['speaker'] and (quote.get('basis')!='explicit_reporting_clause'
+            or quote.get('surface_label') not in ('The System','The Game','The Interface')):
+        return
+    chapter = blocks[i].get('chapter')
+    left = [text[:a]]
+    for k in range(i-1,max(-1,i-33),-1):
+        if blocks[k].get('chapter')!=chapter:
+            break
+        left.append(blocks[k]['source'])
+    before = ' '.join(reversed(left)).strip()
+    if 'accept' in match[1].casefold():
+        before = before[before.rfind('[Quest Offered]'):] if '[Quest Offered]' in before else before
+    else:
+        before = before[-500:]
+    right = []
+    receipt_at = None
+    for k in range(i,min(len(blocks),i+6)):
+        if blocks[k].get('chapter')!=chapter:
+            break
+        start = b if k==i else 0
+        for lo,hi in sorted(boundaries[k]):
+            if lo>=start and receipt_at is None:
+                receipt_at = sum(len(s)+1 for s in right) + lo-start
+        right.append(blocks[k]['source'][start:])
+    after = ' '.join(right)
+    end = after.find(']')
+    if end<0 or after.find('[')!=receipt_at:
+        return
+    after = after[:end+100].strip()
+    return confirmed_actor(before,match[1],after)
+
+
 def eligible(job, recipe):
-    """Add exact review spans only. Never redirect an existing role or split a turn."""
+    """Find witnessed occurrences. Identity and casting are separate review decisions."""
     blocks = job['document']['blocks']
     texts = [b['source'] for b in blocks]
     positions = {b['id']:i for i,b in enumerate(blocks)}
     plan = job['plan']
     cast = plan['full_cast']
-    held = {positions[p['block']] for p in saved_assignments(plan)}
-    held.update(positions[p['block']] for u in plan['utterances']
-                if u.get('cast',{}).get('speaker') != 'narrator' for p in u['cast']['reading_parts'])
-    rows = recipe['roles'][ROLE]
-    if not isinstance(rows, dict):
-        return
+    reserved = defaultdict(list)
+    for p in saved_assignments(plan):
+        reserved[p['block']].append((p['start'],p['end']))
+    held = set()
+    occupied = defaultdict(list)
+    for block,bounds in character_ranges(plan,{b['id']:b['source'] for b in blocks}):
+        if bounds:
+            occupied[block].append(bounds)
+        else:
+            held.add(positions[block])
     # Reconstruct the logical turns from proven display spans. Several turns
     # may share a paragraph, but every reply keeps the original quote offsets.
     boundaries = defaultdict(list)
-    for s in rows.get('displayed_spans',()):
-        boundaries[positions[s['block']]].append((s['start'],s['end']))
+    role = recipe['roles'].get(ROLE)
+    if isinstance(role,dict):
+        for row in role.get('displayed_spans',()):
+            boundaries[positions[row['block']]].append((row['start'],row['end']))
+    for row in recipe.get('spans',()):
+        if row['speaker']==ROLE:
+            boundaries[positions[row['block']]].append((row['start'],row['end']))
     quotations = defaultdict(dict)
+    # Manual and authored spans always win, including explicit narration.
     for q in cast['quotation_fragments']:
         for p in q['parts']:
             i = positions[p['block']]
-            if (q['speaker'] or q['kind'] != 'quotation' or len(q['parts']) != 1
-                    or q['continued'] or q['mixed_delimiters']):
+            block = blocks[i]
+            a,b = p['start'],p['end']
+            if (len(q['parts'])!=1 or q['continued'] or q['mixed_delimiters']
+                    or q['kind'] not in ('quotation','dialogue')):
                 held.add(i)
-            else:
-                a,b = p['start'],p['end']
+                continue
+            if (i not in held and block.get('role')=='body' and not block.get('issue')
+                    and (q['speaker'] or not any(x<b and a<y for x,y in occupied[p['block']]))
+                    and not block['locator'].get('inline_semantics') and not block['locator'].get('speech_owner')
+                    and not any(x<b and a<y for x,y in reserved[p['block']])
+                    and (witness:=decision_witness(blocks,boundaries,i,p,q))):
+                actor,why = witness
+                if person_name(actor) and actor not in DAYS:
+                    yield actor,[dict(**p,reviewed=True,reason=why,expected_source_sha256=digest(texts[i][a:b].encode()))]
+                    continue
+            if not q['speaker'] and q['kind']=='quotation':
                 # Keep terms embedded in explanatory prose with that prose.
                 if (not texts[i][:a].strip() or texts[i][:a].rstrip()[-1] in '.!?]”"'
                         or any(hi<=a and not texts[i][hi:a].strip() for _,hi in boundaries[i])):
@@ -215,59 +324,75 @@ def eligible(job, recipe):
             units.append(text[a:b])
             parents.append(i)
             chapters.append(blocks[i].get('chapter'))
-    found = list(proposals(units, displays, parts, chapters))
-    names = [name.casefold() for name,_,_ in found]
-    taken = {n.casefold() for r in cast['roles'] for n in (r['label'], *r.get('aliases', ()))}
-    for name, targets, why in found:
-        if name.casefold() in taken or names.count(name.casefold()) != 1:
-            continue
+    for name, targets, why in proposals(units, displays, parts, chapters):
         spans = []
         for j in targets:
             i = parents[j]
             block = blocks[i]
             if (i in held or block.get('role') != 'body' or block.get('issue')
                     or block['locator'].get('inline_semantics') or block['locator'].get('speech_owner')):
-                break
+                continue
             for q in parts[j]:
                 p = q['parts'][0]
                 raw = texts[i][p['start']:p['end']]
-                if not RESPONSE.fullmatch(raw):
-                    break
-                spans.append(dict(**p, reviewed=True, reason=why, expected_source_sha256=digest(raw.encode())))
-            else:
-                continue
-            break
-        else:
-            if spans:
-                yield name, spans
+                ranges = reserved[p['block']] + occupied[p['block']]
+                if RESPONSE.fullmatch(raw) and not any(a<p['end'] and p['start']<b for a,b in ranges):
+                    spans.append(dict(**p, reviewed=True, reason=why, expected_source_sha256=digest(raw.encode())))
+        if spans:
+            yield name, spans
 
 
-def include(job, recipe, voice):
-    """A bare voice is unambiguous only for a single eligible respondent."""
-    choices = dict(eligible(job, recipe))
-    if not choices:
-        if any('=' in item for item in ([voice] if isinstance(voice,str) else voice)):
-            raise Error('cast_reply_voice','No named respondent is eligible in this review.')
-        return recipe
-    assigned = {}
-    occupied = {v.get('voice') if isinstance(v,dict) else v for v in recipe['roles'].values()}
-    occupied.add('narrator')
-    for spec in ([voice] if isinstance(voice, str) else voice):
-        name, sep, value = spec.partition('=')
-        if not sep:
-            if len(choices) != 1:
-                raise Error('cast_reply_voice', 'Choose a voice by name with NAME=VOICE for ' + ', '.join(choices))
-            name, value = next(iter(choices)), spec
-        if name not in choices or name in assigned or not value.strip() or value!=value.strip() or value in occupied:
-            raise Error('cast_reply_voice', 'Use a distinct voice for each eligible respondent.')
-        assigned[name] = value
-        occupied.add(value)
+def candidates(job, recipe, binding):
+    """A name locates possible cast entries. Only the reviewer can link identities."""
+    roles = defaultdict(list)
+    for role in job['plan']['full_cast']['roles']:
+        if role['id'] in ('narrator',ROLE) or role.get('voice') in (None,'narrator'):
+            continue
+        for label in dict.fromkeys(n.casefold() for n in (role['label'],*role.get('aliases',()))):
+            roles[label].append(dict(id=role['id'],label=role['label'],voice=role['voice']))
+    rows = job['document']['blocks']
+    positions = {b['id']:i for i,b in enumerate(rows)}
+    owners = {(p['block'],p['start'],p['end']):q['speaker']
+              for q in job['plan']['full_cast']['quotation_fragments'] for p in q['parts']}
+    for name, spans in eligible(job,recipe):
+        for span in spans:
+            i = positions[span['block']]
+            b = rows[i]
+            a,z = span['start'],span['end']
+            left = (rows[i-1]['source']+' ' if i else '')+b['source'][:a]
+            right = b['source'][z:]+(' '+rows[i+1]['source'] if i+1<len(rows) else '')
+            yield dict(choice=key([binding,name,span])[:16],name=name,span=span,
+                       chapter=b.get('chapter'),text=b['source'][a:z],before=left[-180:],after=right[:180],
+                       current_speaker=owners.get((b['id'],a,z)) or 'narrator',
+                       possible_roles=roles[name.casefold()])
+
+
+def include(recipe, choices, voices, existing):
+    """Each choice names exact words. Grouping occurrences is an explicit decision."""
+    available = {item['choice']:item for item in choices}
     roles = dict(recipe['roles'])
-    spans = list(recipe.get('spans', ()))
-    for name, selection in assigned.items():
-        role = 'player:' + digest((recipe['source_sha256']+name).encode())[:24]
-        if role in roles:
-            raise Error('cast_reply_voice','Retain the existing role for this respondent.')
-        roles[role] = dict(label=name, voice=selection)
-        spans.extend(dict(**p, speaker=role) for p in choices[name])
-    return {**recipe, 'roles': roles, 'spans': spans}
+    occupied = {v.get('voice') if isinstance(v,dict) else v for v in roles.values()}
+    occupied.update(r['voice'] for item in choices for r in item['possible_roles'])
+    spans = list(recipe.get('spans',()))
+    for reuse, specs in ((False, voices),(True, existing)):
+        for spec in specs:
+            ids, sep, value = spec.partition('=')
+            selected = [available.pop(k,None) for k in ids.split(',')]
+            if not sep or not value.strip() or value != value.strip() or not all(selected):
+                raise Error('cast_reply_choice','Use each exact choice ID once from this saved review.')
+            if reuse:
+                if not all(any(r['id']==value for r in item['possible_roles']) for item in selected):
+                    raise Error('cast_reply_role','Confirm a listed role ID for each selected reply.')
+                role = value
+            else:
+                names = {item['name'] for item in selected}
+                if len(names)!=1 or value in occupied or value=='narrator':
+                    raise Error('cast_reply_voice','Choose a distinct voice for one named respondent.')
+                locations = sorted((s['block'],s['start'],s['end']) for s in (r['span'] for r in selected))
+                role = 'player:' + key([recipe['source_sha256'],selected[0]['name'],locations])[:24]
+                if role in roles:
+                    raise Error('cast_reply_role','This reply already has a role.')
+                roles[role] = dict(label=names.pop(), voice=value)
+                occupied.add(value)
+            spans.extend(dict(**item['span'],speaker=role) for item in selected)
+    return {**recipe,'roles':roles,'spans':spans}

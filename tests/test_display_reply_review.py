@@ -123,14 +123,14 @@ def test_silent_excerpt_and_unrelated_quest():
     assert not list(model.exchange_spans(texts,[(0,0,8),(2,0,15)],None))
 
 
-def test_explicit_respondents_stay_separate(monkeypatch):
+def test_explicit_respondents_stay_separate():
     from audiobook.core import Error
-    monkeypatch.setattr(cast_replies, 'eligible', lambda j, r: [('Ada', [{}]), ('Kai', [{}])])
+    choices = [dict(choice=n, name=n, span=dict(block=n,start=1,end=4), possible_roles=[]) for n in ('Ada','Kai')]
     recipe = dict(roles={cast_replies.ROLE:dict(voice='system')}, source_sha256='bound')
     for bad in [['one'], ['Ada=one','Kai=one'], ['Kai=system'], ['Ada=one','Ada=two'], ['Eve=one']]:
         with pytest.raises(Error):
-            cast_replies.include({},recipe,bad)
-    output = cast_replies.include({},recipe,['Kai=one','Ada=two'])
+            cast_replies.include(recipe,choices,bad,[])
+    output = cast_replies.include(recipe,choices,['Kai=one','Ada=two'],[])
     assert [output['roles'][row['speaker']]['voice'] for row in output['spans']] == ['one','two']
     assert len(recipe['roles']) == 1
 
@@ -291,3 +291,76 @@ def test_direct_decision_agrees_with_following_consequence(answer,ok):
     rows = ['[Would you like to accept?]','[Yes] [No]',f'“{answer}”','[Quest accepted]']
     offers = [(i,0,len(line)) for i,line in enumerate(rows)]
     assert bool(list(model.exchange_spans(rows,offers,None)))==ok
+
+
+def test_conflicting_names_and_aliases_require_explicit_identity():
+    from audiobook.core import Error
+    roles = [dict(id='cast:a',label='Ariana',voice='voice1',aliases=['Aria']),
+             dict(id='cast:b',label='Aria',voice='voice2')]
+    source = ['Skill gained!', '“I am Aria.”', 'Aria introduced herself.']
+    blocks = [dict(id=str(i),source=t,role='body',locator={},chapter=1+i//3)
+              for i,t in enumerate(source*2)]
+    quotes = [dict(parts=[dict(block=i,start=0,end=len(source[1]))],kind='quotation',
+                   speaker=None,scene=n,continued=False,mixed_delimiters=False)
+              for n,i in enumerate(('1','4'))]
+    job = dict(plan=dict(policy=dict(full_cast=True),utterances=[],
+                         full_cast=dict(roles=roles,quotation_fragments=quotes)),document=dict(blocks=blocks))
+    assigned = [dict(block=i,start=0,end=len(source[0]),speaker=cast_replies.ROLE) for i in ('0','3')]
+    recipe = dict(roles={cast_replies.ROLE:'system'},spans=assigned,source_sha256='bound')
+    a,b = choices = list(cast_replies.candidates(job,recipe,'a'))
+    assert a['choice']!=b['choice']
+    assert [r['id'] for r in a['possible_roles']]==['cast:a','cast:b']
+    result = cast_replies.include(recipe,choices,[],[a['choice']+'=cast:b',b['choice']+'=cast:a'])
+    assert [s['speaker'] for s in result['spans'][2:]]==['cast:b','cast:a']
+    assert result['roles']==recipe['roles']
+    with pytest.raises(Error):
+        cast_replies.include(recipe,choices,[],[b['choice']+'=cast:c'])
+    with pytest.raises(Error):
+        cast_replies.include(recipe,choices,[a['choice']+'=voice3'],[a['choice']+'=cast:a'])
+    # Repeating the name doesn't link the two occurrences.
+    separate = cast_replies.include(recipe,choices,[a['choice']+'=new1',b['choice']+'=new2'],[])
+    assert len({s['speaker'] for s in separate['spans'][2:]})==2
+    together = cast_replies.include(recipe,choices,[a['choice']+','+b['choice']+'=new1'],[])
+    assert len({s['speaker'] for s in together['spans'][2:]})==1
+
+
+@pytest.mark.parametrize('change', ['none','different reaction','different selection','handoff','negative'])
+def test_binary_reply_has_two_matching_witnesses(change):
+    before = 'Tara consented. [Do you want to learn Fire Step?] [Y/N]'
+    after = '[You learned skill Fire Step!] Tara smiled.'
+    if change=='different reaction':
+        after = after.replace('Tara','Bruce')
+    if change=='different selection':
+        after = after.replace('Fire','Ice')
+    if change=='handoff':
+        before += ' Bruce took over.'
+    if change=='negative':
+        before = before.replace('consented','never consented')
+    assert bool(cast_replies.confirmed_actor(before,'Y!',after))==(change=='none')
+
+
+def test_participant_response_needs_the_same_contract_reader_and_result():
+    before = '[Quest Offered] Participant: Nina Vale. Nina studied the quest.'
+    after = 'The Interface responded. [Quest Accepted] Participant: Nina Vale.'
+    assert cast_replies.confirmed_actor(before,'I accept!',after)[0]=='Nina'
+    for altered in ['Mara studied the quest.', 'Nina handed it to another player.',
+                    'Nina read the quest silently.', 'Nina thought about it.']:
+        assert not cast_replies.confirmed_actor(before.replace('Nina studied the quest.',altered),'I accept!',after)
+    for change in [' My turn.', ' Omar stepped forward.', ' She answered for him.']:
+        assert not cast_replies.confirmed_actor(before+change,'I accept!',after)
+    for altered in [after.replace('Vale','Jones'),after.replace('Interface','innkeeper'),
+                    after.replace('Accepted','Declined')]:
+        assert not cast_replies.confirmed_actor(before,'I accept!',altered)
+
+
+def test_point_allocation_in_mixed_offer_stops_before_prose():
+    t = 'Choose your class. You have 12 points. He stared at the screen.'
+    found = model.supported([t],[(0,0,len(t))])
+    assert ' '.join(t[a:b] for _,a,b in found)=='Choose your class. You have 12 points.'
+    assert not model.supported([t],[])
+    prefix = 'Congratulations! You receive +1 class bonus to Strength at each level. '
+    joined = prefix+t.split(' He')[0]
+    ranges = model.supported([joined],[(0,0,len(joined))])
+    assert any(joined[a:b]=='Choose your class.' for _,a,b in ranges)
+    assert any(joined[a:b]=='You have 12 points.' for _,a,b in ranges)
+    assert not model.supported(['He read the manual aloud.',t],[(1,0,len(t))])

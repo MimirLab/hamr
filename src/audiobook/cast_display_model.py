@@ -679,7 +679,43 @@ def lookup(rows, covered, sections):
         yield from range(i,i+len(fields)+1)
 
 
-def exchange_spans(texts, offers, chapters):
+# A single proposal can include the next sentence of narration. Bound a
+# point-allocation prompt at its own instructions rather than accepting the
+# entire proposal or discarding the prompt with the narrative tail.
+ALLOCATION = re.compile(
+    r'You (?:have|receive|can (?:spend|assign|allocate)) [1-9]\d* (?:attribute |stat |skill )?points[.!]'
+    r'(?: (?:Use|Spend|Allocate|Assign) them (?:wisely|carefully|now)[.!])?'
+    r'(?: (?:Once|After) (?:the |your )?(?:character|avatar) is (?:created|confirmed), '
+    r'(?:no (?:further )?changes are (?:possible|allowed)|you cannot [^.!?]{1,40})[.!])?',re.I)
+
+
+def issued_fields(rows, covered, sections):
+    """Require a field and its own supporting transaction on the same side of speech."""
+    for i,line in enumerate(rows[:-1]):
+        if not covered[i] or sections and sections[i]!=sections[i+1]:
+            continue
+        if i and (OTHER_SOURCE.search(rows[i-1]) or REFERENCE.match(rows[i-1])
+                  or denied_report(rows[i-1]) or MACHINE.search(rows[i-1])):
+            continue
+        # A model range may end at a paragraph break before the percentage
+        # field. Only extend an explicit numeric game reward, never its prose.
+        if (re.search(r'\bRewards?: [^.!?]*\d+\s*(?:xp|exp|points?)[.!]?$',line,re.I)
+                and not (STORY.search(line) or NARRATIVE.search(line) or OTHER_SOURCE.search(line))
+                and (field:=re.match(r"(?i:quest|party|guild|team) [\w'’ -]{1,40}: ?[+-]?\d+(?:\.\d+)?%"
+                                    r"(?=$| [A-Z][a-z])",rows[i+1]))):
+            yield i+1,field.end()
+        if not covered[i+1]:
+            continue
+        if (SELECTION.match(line) and not (STORY.search(line) or NARRATIVE.search(line))
+                and (limit:=ALLOCATION.match(rows[i+1]))):
+            yield i,len(line)
+            yield i+1,limit.end()
+        if re.fullmatch(r'\[Quest (?:Accepted|Offered|Declined|Completed|Failed)[.!]?\]',line,re.I):
+            if re.match(r'^(?:Participant|Issuer|Objective|Reward|Quest ID|Experience):',rows[i+1],re.I):
+                yield i,len(line)
+
+
+def exchange_spans(texts, offers, chapters, *, fields=None):
     # Evaluate a reply against independent, source-bounded acts.
     # Only consider independently delimited prompts and outcomes. Never use
     # an arbitrary leftover from a paragraph containing a protected turn.
@@ -687,6 +723,10 @@ def exchange_spans(texts, offers, chapters):
     rows = [texts[i][a:b] for (i,a,b),_ in units]
     sections = [chapters[i] for (i,a,b),_ in units] if chapters else None
     coverage = [covered for _,covered in units]
+    if fields is not None:
+        for k,length in issued_fields(rows,coverage,sections):
+            (i,a,_),_ = units[k]
+            fields.append((i,a,a+length))
     for match in (connected_messages, selection_chain, decisions, lookup):
         for k in match(rows,coverage,sections):
             yield units[k][0]
@@ -931,7 +971,8 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
         possible.setdefault(i,[]).append((a,b,body))
 
     accepted.update(interrupted(texts, complete, chapters, advice))
-    accepted.update(part for part in exchange_spans(texts, candidates, chapters)
+    fields = []
+    accepted.update(part for part in exchange_spans(texts, candidates, chapters,fields=fields)
                     if part not in protected)
     accepted.update(counted(texts, complete))
     headings(possible, labels, anchors)
@@ -1030,4 +1071,9 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
         if j in links and j in owners and j-i <= 3:
             for k in range(i,j):
                 accepted.add((k,*complete[k][:2]))
+    # A supported heading must not shorten an already accepted row at its
+    # start. A following independent instruction can still survive if a
+    # shorter notice wins the overlap at the beginning of the paragraph.
+    starts = {(i,a) for i,a,_ in accepted}
+    accepted.update(p for p in fields if p not in protected and p[:2] not in starts)
     return sorted(accepted)

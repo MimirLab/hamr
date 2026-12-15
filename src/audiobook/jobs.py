@@ -1683,6 +1683,14 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         from .core import check_revision
         j=store.get(jid)
         check_revision(j,expect_revision)
+        display_review = isinstance(cast_policy,dict) and 'display_review' in cast_policy
+        if display_review:
+            cast_policy = dict(cast_policy)
+            review = cast_policy.pop('display_review')
+            if (not isinstance(review,dict) or review.get('job')!=j['id']
+                    or review.get('revision')!=j['revision'] or not isinstance(review.get('preview_sha256'),str)):
+                raise Error('cast_display_review','Use the reviewed recipe on its original job and revision.')
+            expected_cast_preview = review['preview_sha256']
         if _dossier_refresh_from is not None and j['updated']!=_dossier_refresh_from:
             raise Error('pipeline_plan_changed','The saved cast changed during dossier repair.')
         recast = cast_operation is not None and cast_operation.get('action')=='recast'
@@ -2083,6 +2091,9 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
                         + command(store.root,'show',jid,'--content'))
         if cast_preview or expected_cast_preview is not None:
             from .cast_review import changes
+            if display_review and any(j.get('cast_voices',{}).get(k)!=v
+                                      for k,v in cast_before.get('cast_voices',{}).items()):
+                raise Error('cast_display_review','This change would replace an existing cast voice.')
             checked = changes(cast_before,j,cast_policy,reference_refresh=reference_refresh)
             if cast_preview:
                 return checked

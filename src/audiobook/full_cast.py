@@ -273,6 +273,8 @@ class Analysis:
             config = {}
         if not isinstance(config, dict):
             raise Error('cast_policy', 'Full-cast settings must be a JSON object.')
+        if 'review_sha256' in config or 'display_review' in config:
+            raise Error('cast_display_review','Export the saved display review and repair its original job.')
         if config.get('source_sha256', document.source_sha256) != document.source_sha256:
             raise Error('cast_source_changed', 'The cast file belongs to different source bytes.')
         from .dialogue_identity import REVISION as identity_current

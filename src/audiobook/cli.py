@@ -457,8 +457,11 @@ def parser():
     z.add_argument('job')
     z.add_argument('--style',action='append',default=[],help='Use this exact paragraph style in the proposed cast recipe')
     z.add_argument('--local',action='store_true',help='Look for additional game messages with the configured local text model')
-    z.add_argument('--reply-voice', action='append', metavar='[NAME=]VOICE',
-                   help='Experimental. Choose a new respondent voice. Repeat with distinct NAME=VOICE pairs for multiple respondents.')
+    z.add_argument('--from-review',type=Path,help='Use a saved local display preview without another model pass')
+    z.add_argument('--reply-voice',action='append',default=[],metavar='CHOICE=VOICE',
+                   help='Give a reply a new voice. Join choice IDs with commas only for the same person.')
+    z.add_argument('--reply-role',action='append',default=[],metavar='CHOICE=ROLE_ID',
+                   help='Confirm a reply belongs to an existing cast member and keep their voice.')
     z.add_argument('--voice',help='Export proposed display spans for this chosen voice')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('review',help='Review and edit a saved cast')
@@ -917,12 +920,16 @@ def dispatch(argv=None):
             elif a.cast_command=='displays':
                 from .cast_displays import inspect as displays
 
-                if a.reply_voice and not (a.voice and a.local):
-                    raise Error('cast_reply_voice','Reply review requires --local and --voice.')
-                result = displays(j,styles=a.style,voice=a.voice,local=s if a.local else None)
-                if a.reply_voice:
-                    from .cast_replies import include
-                    result = include(j,result,a.reply_voice)
+                if a.from_review:
+                    from .cast_displays import reviewed
+
+                    if not a.voice or a.style or a.local:
+                        raise Error('cast_display_review','Use --from-review with --voice alone or with reply selections.')
+                    result = reviewed(s,j,loadjson(a.from_review),a.voice,a.reply_voice,a.reply_role)
+                else:
+                    if a.reply_voice or a.reply_role:
+                        raise Error('cast_reply_voice','Save cast displays JOB --local and select by choice ID with --from-review.')
+                    result = displays(j,styles=a.style,voice=a.voice,local=s if a.local else None)
                 emit(result,True)
             elif a.cast_command=='dossier':
                 from .cast_dossier import inspect as dossier

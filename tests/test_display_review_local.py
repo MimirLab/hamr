@@ -496,3 +496,65 @@ def test_unasserted_report_cannot_be_revived_by_a_meter(lead):
     raw = lead + ': [Mana: 3/10]'
     assert not list(model.embedded([raw]))
     assert not list(model.supported([raw], [(0, raw.index('['), len(raw))]))
+
+
+def test_exact_reply_selection_survives_saved_displays_and_repeat_review(tmp_path,monkeypatch):
+    from copy import deepcopy
+    source = tmp_path / 'input.txt'
+    scene = 'Skill gained!\n\n“I am Mara.”\n\nMara introduced herself.'
+    source.write_text('“Let’s go,” Mara said.\n\n'+scene+'\n\nTwo days passed.\n\n'+scene, encoding='utf8')
+    store = Store(tmp_path / 'jobs')
+    system = 'cast:hal-9000'
+    try:
+        jid = create(store,source,'cast:brock-samson',{'full_cast':True})['job']
+        actor, = [r['id'] for r in store.get(jid)['plan']['full_cast']['roles'] if r['label']=='Mara']
+        repair(store,jid,cast_policy={'roles':{actor:'cast:garak'}})
+        job = store.get(jid)
+        calls = []
+        def proposals(texts,runtime,**kw):
+            calls.append(1)
+            return [(i,0,len(t)) for i,t in enumerate(texts) if t=='Skill gained!']
+        monkeypatch.setattr(model,'session',lambda store:nullcontext(None))
+        monkeypatch.setattr(model,'proposals',proposals)
+        report = cast_displays.inspect(job,local=store)
+        with pytest.raises(Error):
+            repair(store,jid,cast_policy=report)
+        a,b = report['reply_candidates']
+        assert a['text']==b['text']=='“I am Mara.”'
+        assert a['choice']!=b['choice'] and a['possible_roles'][0]['id']==actor
+        spec = a['choice']+'='+actor
+        invalid = deepcopy(report)
+        invalid['reply_candidates'][0]['span']=b['span']
+        with pytest.raises(Error,match='changed'):
+            cast_displays.reviewed(store,job,invalid,system,[],[spec])
+        monkeypatch.setattr(model,'proposals',lambda texts,runtime,**kw: proposals(texts,runtime)[1:])
+        different = cast_displays.inspect(job,local=store)
+        with pytest.raises(Error):
+            cast_displays.reviewed(store,job,different,system,[],[spec])
+        selected = cast_displays.reviewed(store,job,report,system,[],[spec])
+        assert len(calls)==2 and store.get(jid)==job
+        tampered = deepcopy(selected)
+        tampered['spans'][0]['block']=b['span']['block']
+        with pytest.raises(Error):
+            repair(store,jid,cast_policy=tampered)
+        assert store.get(jid)==job
+        repair(store,jid,cast_policy=selected)
+        current = store.get(jid)
+        assert current['cast_voices'][actor]==job['cast_voices'][actor]
+        with pytest.raises(Error):
+            repair(store,jid,cast_policy=selected)
+        with pytest.raises(Error):
+            cast_displays.reviewed(store,current,report,system,[],[spec])
+        monkeypatch.setattr(model,'proposals',lambda *a,**kw: [])
+        second = cast_displays.inspect(current,local=store)
+        remaining, = second['reply_candidates']
+        assert not second['additions'] and remaining['span']==b['span']
+        follow = cast_displays.reviewed(store,current,second,system,[],[remaining['choice']+'='+actor])
+        assert follow['roles']==selected['roles']
+        repair(store,jid,cast_policy=follow)
+        end = store.get(jid)
+        assert end['cast_voices']==current['cast_voices']
+        assert not cast_displays.inspect(end,local=store)['reply_candidates']
+        assert [s['speaker'] for s in end['plan']['policy']['full_cast']['spans']]==[actor,actor]
+    finally:
+        store.db.close()

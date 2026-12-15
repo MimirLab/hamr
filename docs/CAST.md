@@ -264,19 +264,25 @@ hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
 hamr repair JOB --cast-file displays.json --expect-revision REVISION
 ```
 
-To check a conversation, start with the preview. Look for `reply_candidates` in the JSON. Each candidate includes the name, exact source ranges and the reason for connecting those words to that person. A named speech report or a spoken name confirmed during character creation can identify a respondent. A menu choice alone leaves the reader unchanged.
+For conversations, save the preview once. It includes the exact proposed messages in `additions`. Under `reply_candidates`, check the words, nearby prose, chapter, current speaker and the reason for suggesting a respondent. A reply can follow a prompt already assigned to the game voice.
 
 ```sh
-hamr cast displays JOB --local
-hamr cast displays JOB --local --voice cast:hal-9000 --reply-voice Miri=cast:garak > conversation.json
+hamr cast displays JOB --local > preview.json
+hamr cast displays JOB --from-review preview.json --voice cast:hal-9000 --reply-role CHOICE=ROLE_ID > conversation.json
 hamr repair JOB --cast-file conversation.json --expect-revision REVISION
 ```
 
-Replace Miri with a name from your preview. Supply `--reply-voice NAME=VOICE` once per respondent you want to cast. Use different voices. A bare voice works for one eligible person. Omitting the option exports only the display changes. Check the exported `spans` and `displayed_spans` side by side before running repair. A prompt and a result may share a paragraph with spoken words. A complete numerical game breakdown can include a quoted skill name. The surrounding explanation and a character’s report should keep their own readers.
+Copy `CHOICE` from that reply’s `choice` field and `ROLE_ID` from `possible_roles`. Check that the character really is the same person. A matching name or alias only identifies options. If the current speaker is a character, choosing a different role will replace that reading for the selected words. Explicitly assigned words stay protected.
+
+* To cast a new person, use `--reply-voice CHOICE=cast:garak` in place of `--reply-role`. A bare voice or character name can no longer select words.
+* To assign several replies to one person, join their IDs with commas, as in `--reply-role FIRST,SECOND=ROLE_ID`. Repeat the option separately for different people, even if they share a name. Give new people distinct voices.
+* Leave uncertain replies out. Exporting includes **all** proposed display additions. Check them before applying. If you need to edit the displays, use the editable display-only export above and make a fresh preview after that repair.
+
+`--from-review` uses the saved proposal without another model call. Use its original job and revision. Leave both JSON files intact. HAMR checks the preview against the saved reading and checks the resulting cast and speech requests again on repair. If the evidence, selection or job changes, create a new preview and check the new IDs. Keep these files private because they contain book text.
 
 Local review keeps decimal values, percentages and ratios together in reported game meters. Check where each proposed field ends and who speaks before and after it. A denied or hypothetical display can look like a real notice.
 
-Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Omit `--voice` for counts and a few examples. Each invocation runs a fresh local analysis, so review the actual export before repair. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.
+Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Each invocation of `--local` runs a fresh analysis. Omit `--voice` to save the review for later selection. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.
 
 When reopening a saved cast, Hamr can use complete Game Interface paragraphs already assigned to verify adjacent fields in the same printed panel. Export with the saved Game Interface voice if the role was created using manual cast spans. The additional source ranges then extend those manual spans under the existing role and voice.
 
