@@ -531,6 +531,8 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                     table_cells=[r.find_all(['th','td']) for r in node.find_all('tr')]
                     loc['rows']=[[html_text(c).strip() for c in row] for row in table_cells]
             out.append(block(text,loc,role,chapter,['EPUB spine occurrence and DOM element'],issue,links)); found+=1
+            if role=='code' and node.name=='pre':
+                loc.setdefault('exact',str(node))
             if paragraph_styles is not None and role=='body' and node.name=='p':
                 styles = ' '.join(sorted(set(node.get('class','').split())))
                 styled = any(child.name in ('b','strong') or child.get('class')
@@ -538,7 +540,7 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                 paragraph_styles[(occurrence,path,ranks[id(node)])] = styles,styled
             if role in ('body','heading') and id(node) in grouped:
                 loc['heading_group'] = grouped[id(node)]
-            bind_ordered(out[-1],node,ordered_items)
+            bind_ordered(out[-1],node,ordered_items,ranks=ranks)
             if node.find_parent('blockquote') is not None:out[-1].locator['block_quote']=True
             if leaves and text==base_text and role in ('body','heading','caption'):
                 loc['text_leaves']=leaves
@@ -651,7 +653,7 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                     ordinals = [s for s in spans if s['kind']==HEADING_ORDINAL]
                     if ordinals and heading==text:
                         b.role = 'heading'
-                bind_ordered(b,container,ordered_items)
+                bind_ordered(b,container,ordered_items,ranks=ranks)
                 if leaves and role=='body' and plain==text:loc['text_leaves']=leaves
                 out.append(b); positions[b.id]=first_rank; fallback_ids.add(b.id); found+=1
         # Container pseudo-elements fall outside paragraph extraction. Preserve

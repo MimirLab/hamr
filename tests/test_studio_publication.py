@@ -268,3 +268,15 @@ def test_activity_uses_current_checkpoints_and_quiets_stale_work(tmp_path,monkey
         monkeypatch.setattr(studio_server.StudioRequest,'run_cli',lambda self,*a:calls.append(a) or {'status':'paused'})
         fetch(url,'book/'+jid+'/resume',{'revision':job['revision']})
         assert calls==[('resume',jid)]
+
+
+def test_edition_byline_requires_the_matching_printed_title_and_author():
+    doc = {'format':'pdf','title':'PDF document',
+           'metadata':{'publication':{'title':'Songs, by Moonlight, by Ana West'},'authors':['Scanner']},
+           'blocks':[{'role':'body','locator':{},'source':line} for line in [
+               'Project Gutenberg’s Songs, by Moonlight, by Ana West',
+               'Title: Songs, by Moonlight','Author: Ana West','SONGS, BY','MOONLIGHT','By Ana West']]}
+    assert pub.local_details(doc)[0]=={'authors':['Ana West'],'title':'Songs, by Moonlight'}
+    assert doc['metadata']['authors']==['Scanner']
+    doc['blocks'][-1]['source']='Translated by Ana West'
+    assert pub.local_details(doc)[0]=={'authors':['Scanner'],'title':'Songs, by Moonlight, by Ana West'}

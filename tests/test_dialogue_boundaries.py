@@ -279,3 +279,144 @@ def test_question_tag_is_not_an_independent_witness_for_a_reply(tmp_path):
     for answer in ('Alex smiled. “Please,” she said.', '“Please,” she added.'):
         control = source(tmp_path,'“Will you do it?” asked Alex.',answer,'“Please stay!” cried Alex.')
         assert owners(read(control))==['Alex']*3
+
+
+@pytest.mark.parametrize('start,end',[
+    ("We met on 'Change.", "He sent 'em home."),
+    ("We were two 'prentices.", "We worked to our hearts' content."),
+    ("We were two 'prentices.", "Night fell.")])
+def test_elisions_cannot_own_two_independent_tagged_paragraphs(tmp_path,start,end):
+    doc = source(tmp_path,start,'"Listen," said Nora.','"Wait," said Iris.',end)
+    before = doc.json()
+    result = read(doc)
+    assert owners(result)==['Nora','Iris']
+    for q,b in zip(result['full_cast']['quotation_fragments'],doc.blocks[1:3],strict=True):
+        part, = q['parts']
+        assert part['block']==b.id and b.source[part['start']:part['end']]==b.source.split(' said')[0]
+    assert doc.json()==before
+    assert owners(read(doc,'faithful-597'))!=['Nora','Iris']
+
+
+def test_nested_dialect_does_not_delay_a_continued_speech_close(tmp_path):
+    doc = source(tmp_path,'"I am sure; \'tis late.', '"Stand back!" said Iris.',
+                 'The crew fell silent.', '"\'Tis true," said Nora.', '"I agree," said Pat.')
+    result = read(doc)
+    assert owners(result)==['Iris','Nora','Pat']
+    assert [len(q['parts']) for q in result['full_cast']['quotation_fragments']]==[2,1,1]
+    assert owners(read(doc,'faithful-597'))==['Nora','Pat']
+    # A quoted imperative with a real closing mark remains intact.
+    doc = source(tmp_path,"'Change the lock,' said Iris.",'"Read the word \'Change\' again," said Pat.')
+    assert owners(read(doc))==owners(read(doc,'faithful-597'))==['Iris','Pat']
+
+
+def test_letter_signature_never_offers_narration_for_reassignment(tmp_path):
+    doc = source(tmp_path,'"I am, dear Madam,\n"Your most obedient\n"humble servant,\n"JOHN RIVERS."',
+                 'She unfolded the letter.','"Hello!" said Nina.')
+    result = read(doc)
+    assert owners(result)[-1]=='Nina'
+    assert not any(p['block']==doc.blocks[1].id
+                   for q in result['full_cast']['quotation_fragments'] for p in q['parts'])
+    assert any('She unfolded' in u['text'] and u['cast']['label']=='Narrator' for u in result['utterances'])
+
+
+def test_same_title_and_surname_cannot_establish_two_speakers(tmp_path):
+    def scene(first,last):
+        return source(tmp_path,f'"Hurry," said {first}.','"There is a storm."',
+                      '"It is near."',f'"We know," said {last}.')
+    doc = scene('Mr. Stone','Mr. Alan Stone')
+    assert owners(read(doc,'faithful-597'))[1:3]==['Mr. Alan Stone','Mr. Stone']
+    assert owners(read(doc))==['Mr. Stone',None,None,'Mr. Alan Stone']
+    for first,last in [('Mr. Stone','Mrs. Stone'),('Mr. Ben Stone','Mr. Alan Stone')]:
+        distinct = scene(first,last)
+        assert owners(read(distinct))==[first,last,first,last]
+
+
+@pytest.mark.parametrize('lead,line,owner',[
+    ('Nora turned her eyes to his face.', '"Perhaps," he replied.',None),
+    ('Nora turned her eyes to his face.', '"Perhaps," she replied.','Nora'),
+    ('Nora opened the door.', '"You have been busy, Nora," he said.',None),
+    ('Nora opened the door.', '"You have been busy," she said.','Nora')])
+def test_local_pronoun_witnesses_check_both_proximity_and_later_exchange(tmp_path,lead,line,owner):
+    doc = source(tmp_path,'"Come in," said Nora.',lead,line,'"Thank you," said Nora.')
+    assert owners(read(doc,'faithful-597'))[1]=='Nora'
+    assert owners(read(doc))==['Nora',owner,'Nora']
+
+
+def test_verse_end_cannot_open_a_turn_for_the_next_speaker():
+    from audiobook.importers import epub
+    from test_epub_reference_sections import package
+    doc = epub(package({'book':"""<pre>The moon is rising high,
+The clouds are turning white.
+The birds are flying by,
+The lamps are burning bright.'
+
+[The next stanza follows.]
+The meadow lies below,
+The river runs in sight.</pre>
+<p>'Sing it again!' cried Nora.</p>"""}))
+    result = read(doc)
+    assert owners(result)==['Nora']
+    assert all(u['cast']['label']=='Narrator' for u in result['utterances'] if doc.blocks[0].id in u['sources'])
+    assert any('meadow' in u['text'] for u in result['utterances'])
+
+
+@pytest.mark.parametrize('straight',[False,True])
+def test_possessive_inside_dialogue_preserves_owners_and_solo_whisper(tmp_path,straight):
+    def form(text):
+        return text.replace('‘',"'").replace('’',"'") if straight else text
+
+    for raw in ('‘Tell the girls’ mother I’m sorry,’ whispered Mara, ‘and keep the lantern low.’',
+                '‘She left the girls’ mother at the boys’ school,’ whispered Mara.',
+                '‘I saw James’ car,’ whispered Mara.'):
+        text=form(raw)
+        doc=source(tmp_path,text)
+        before=doc.json()
+        result=read(doc)
+        count=2 if 'lantern' in raw else 1
+        assert owners(result)==['Mara']*count
+        assert [q['delivery'] for q in result['full_cast']['quotation_fragments']]==['whisper']*count
+        unit,=planner.plan(doc)['utterances']
+        cue=unit['performance_candidate']
+        assert cue['recipe']=='whisper' and cue['speech']==text==unit['text']
+        assert 'ʼ' not in cue['synthesis']
+        assert doc.json()==before
+    wrapped=source(tmp_path,form('‘Tell the girls’ mother'),form('I am sorry,’ whispered Mara.'))
+    assert owners(read(wrapped))==['Mara']
+    unit,=planner.plan(wrapped)['utterances']
+    assert unit['performance_candidate']['recipe']=='whisper'
+    nested=source(tmp_path,form('“He said, ‘I saw the girls’ mother,’” whispered Mara.'))
+    assert owners(read(nested))==['Mara']
+    for text,owner in [('‘Mind the boats’ said Ivo.','Ivo'),('‘Send the girls’ whispered Mara.','Mara')]:
+        assert owners(read(source(tmp_path,form(text))))==[owner]
+
+
+@pytest.mark.parametrize('first,last',[('Chapter One','Chapter Two'),('PART TWENTY-ONE','PART TWENTY-TWO'),
+                                       ('Prologue','Epilogue')])
+def test_non_numeric_headings_need_a_body_between_siblings(tmp_path,first,last):
+    prose='The sun rose above the river.'
+    doc=source(tmp_path,first,prose,last,'The boat reached the sea.')
+    before=doc.json()
+    assert planner.plan(doc)['chapters']==read(doc)['chapters']==[first,last]
+    assert read(doc,'faithful-599')['chapters']==['Opening']
+    assert doc.json()==before
+    assert read(source(tmp_path,first,last,prose))['chapters']==['Opening']
+
+
+def test_a_later_elision_does_not_confirm_a_possessive():
+    from audiobook.boundaries import possessive_apostrophes
+
+    for text in ("We 'd jes' as well be goin' home.","One of the 'ups and downs' out o' the way."):
+        assert not list(possessive_apostrophes(text))
+
+
+def test_structural_list_boundaries_do_not_split_sentence_continuations(tmp_path):
+    from test_epub_reference_sections import epub,package
+
+    doc=epub(package({'story':'<ul><li>Milk</li><li><p>Eggs</p></li><li>Bread</li></ul><p>Then she left.</p>'}))
+    for result in (planner.plan(doc),read(doc)):
+        assert [u['text'] for u in result['utterances']]==['Milk','Eggs','Bread','Then she left.']
+        assert [u['sources'] for u in result['utterances']]==[[b.id] for b in doc.blocks]
+    for left,right in [('She expected','Alice to return.'),('The winning team was','New York.'),
+                       ('The names were:','Alice and Bob.'),('“I know','the way,” she said.')]:
+        unit,=planner.plan(source(tmp_path,left,right))['utterances']
+        assert unit['text']==left+' '+right

@@ -15,11 +15,31 @@ def target(reference):
     return reference.get('target_href',reference.get('href')) or ''
 
 
+def reproject_links(block, destinations):
+    """Rebuild shortened readings only when the saved full reading can be reproduced."""
+    from dataclasses import replace
+
+    def project(link):
+        if link.get('kind')!='note' or link.get('reference_only'):
+            return link
+        complete=link.get('reading',link['text'])
+        # The primary link preserves paragraph boundaries lost on some standalone targets.
+        primary=Block('',link['text'],{'format':'epub','inline_semantics':link.get('inline_semantics',[])},'note')
+        parts=[primary,*(destinations.get(key) for key in link.get('destinations',())
+                         if key!=link.get('destination'))]
+        shortened=complete
+        if all(parts) and ' '.join(filter(None,map(note_text,parts)))==complete:
+            shortened=' '.join(filter(None,(note_text(part,omit_citations=True,supported=True) for part in parts)))
+        return {**link,'reading_without_citations':shortened}
+
+    return replace(block,links=[project(link) for link in block.links])
+
+
 def finish_sentence(text):
     return text if text.endswith(('.', '!', '?')) else text+'.'
 
 
-def note_text(block,*,terminal=False,omit_citations=False):
+def note_text(block,*,terminal=False,omit_citations=False,supported=False):
     """Project the visible text of note paragraphs and list items."""
     from .epub_semantics import reading
 
@@ -28,7 +48,7 @@ def note_text(block,*,terminal=False,omit_citations=False):
             return reading(fragment).strip()
         from .epub_citations import reference_content
 
-        citation_only,citations=reference_content(fragment,'Notes')
+        citation_only,citations=reference_content(fragment,'Notes',supported=supported)
         if citation_only:
             return ''
         return reading(fragment,extra_spans=[{**span,'kind':'hidden'} for span in citations]).strip()

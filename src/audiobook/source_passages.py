@@ -1,6 +1,6 @@
 """Prepare prose and reading relationships from the evidence supplied by intake."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from enum import IntEnum
 import re
 
@@ -47,6 +47,57 @@ class Continuation(IntEnum):
 def has_authored_breaks(block):
     return block.locator.get('authored_line_breaks') or any(
         span['kind'] == 'line_break' for span in block.locator.get('inline_semantics', ()))
+
+
+def lineated_verse(source, preceding):
+    """Require verse evidence beyond indentation in a literal layout."""
+    lines = [s.strip() for s in source.splitlines() if s.strip()]
+    if len(lines)<2 or re.search(r'[\d{}=|<>\\/#@\t]|'
+                                r'(?m:^\s*[-*+>$]|[^\s] {3,}\S)|\b(?:Dear|Yours|Sincerely|Regards)\b',source):
+        return False
+    words = [re.findall(r"[^\W\d_]+",line) for line in lines]
+    if any(not row or len(row)>18 for row in words):
+        return False
+    # Short excerpts need a recital cue or a rhyming couplet. A shaped
+    # poem may have only a few words per line, but still runs as prose.
+    capital = sum(row[0][0].isupper() for row in words)
+    if capital*3<len(lines)*2:
+        return bool(len(lines)>=12 and sum(map(len,words))>=30 and
+                    len(re.findall(r'[.,!?]',source))>=4 and
+                    re.search(r'\b(?:tale|poem|verse|song)\b[^.!?]{0,80}:',preceding,re.I))
+    if sum(map(len,words))<3*len(lines) or not re.search(r'[,!?.:]',source):
+        return False
+    if len(lines)<=3:
+        return bool(re.search(r'\b(?:sing|sang|song|verse|words|in this way)\b[^.!?]{0,48}$',preceding,re.I)
+                    or len(words[0][-1])>=2 and words[0][-1].lower()[-2:]==words[1][-1].lower()[-2:])
+    return (sum(len(row)>=4 for row in words)*2>=len(lines)
+            and any(re.search(r"[,;:]$|[a-z]$",line) for line in lines[:-1])
+            and bool(re.search(r'\b(?:I|you|we|he|she|they|my|his|her|your|their|the|a)\b',source,re.I))
+            and len(re.findall(r'[,!?.:]',source))>=2)
+
+
+def project_verse(document):
+    """Retain the physical block and offsets, using the authored-lines reader."""
+    blocks = list(document.blocks)
+    for i,b in enumerate(blocks):
+        loc = b.locator
+        if (b.role!='code' or b.issue
+                or any(s['kind']!='font_style' for s in loc.get('inline_semantics',()))
+                or not re.fullmatch(r'<pre(?: xml:space="preserve"| class="(?:content|verse)")?>[^<>]+</pre>',
+                                    re.sub(r'</?(?:i|em|b|strong)>','',loc.get('exact','')),re.I)):
+            continue
+        directive = re.match(r'\[verse\]\r?\n',b.source)
+        start = directive.end() if directive else 0
+        if not lineated_verse(b.source[start:],blocks[i-1].source[-100:] if i else ''):
+            continue
+        loc = {**loc,'authored_line_breaks':True}
+        if directive:
+            loc['inline_semantics']=[*loc.get('inline_semantics',()),{'kind':'hidden','source_start':0,'source_end':start,
+                                      'source':directive[0],'disposition':'companion',
+                                      'evidence':'Printed verse layout directive.'}]
+        blocks[i] = replace(b,role='body',locator=loc,
+                            evidence=[*b.evidence,'Verse in preformatted layout. Retain the printed lines.'])
+    return replace(document,blocks=blocks)
 
 
 def authored_verse_links(blocks):

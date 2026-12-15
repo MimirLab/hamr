@@ -2,9 +2,10 @@
 import re
 
 from calendar import monthrange
+from decimal import Decimal
 
 from . import context_numbers
-from .context_candidate import Candidate, Component, exact_components, literal, number_spoken
+from .context_candidate import Candidate, Component, exact_components, literal, number_spoken, numeric_fields
 from .spoken_forms import DIGITS as DIGIT_WORDS, ONES, TENS, identifier, ordinal, roman
 
 CURRENCIES = {'USD': 'U S dollar', 'CAD': 'Canadian dollar', 'AUD': 'Australian dollar',
@@ -49,12 +50,66 @@ ATOMS = re.compile(r'('+ELEMENT+r')([0-9₀-₉]{0,3})')
 SUBSCRIPT_DIGITS = str.maketrans('₀₁₂₃₄₅₆₇₈₉','0123456789')
 HAN_DIGITS = dict(zip('零一二三四五六七八九','0123456789'))
 SCALE_WORDS = {'thousand':1000,'million':10**6,'billion':10**9,'trillion':10**12}
+PRICE_AMOUNT = rf'(?:{context_numbers.SPACE_GROUPS}(?:[.,][0-9]{{1,12}})?|[0-9]{{1,12}}(?:[.,][0-9]{{1,12}}){{0,4}})'
+PRICE_SCALE = r'(?:[ \t]+(?i:'+'|'.join(SCALE_WORDS)+r'))?'
+PRICE = r'[+−-]?[$£€][ \t]*[+−-]?'+PRICE_AMOUNT+PRICE_SCALE
+CODE_PRICE = (r'[+−-]?(?:'+NAMED_CURRENCIES+r')[ \t]+[+−-]?(?:[$£€][ \t]*[+−-]?)?'+PRICE_AMOUNT+PRICE_SCALE)
+PRICE_FIELDS = re.compile(r'([+−-]?)(?:([A-Z]{3})\s+([+−-]?))?(?:([$£€])\s*([+−-]?))?'
+                          r'('+PRICE_AMOUNT+r')(?:\s+([a-zA-Z]+))?')
 SMALL_WORDS = {word:i for i,word in enumerate(ONES)}
 TENS_WORDS = {word:i*10 for i,word in enumerate(TENS) if word}
 COEFFICIENT = ('(?:a|'+'|'.join(ONES[1:])+'|(?:'+'|'.join(TENS_WORDS)+
                r')(?:[ -](?:'+'|'.join(DIGIT_WORDS[1:])+'))?)')
 PRODUCT_EQUALITY = DECIMAL+r'(?:\s*×\s*'+DECIMAL+r'){1,2}\s*=\s*'+SIGNED
 OPERATION = re.compile('('+DECIMAL+r')\s*([+−×÷-])\s*('+DECIMAL+r')(?:\s*=\s*('+SIGNED+'))?')
+
+
+def price(raw,env,*,modifier):
+    """Keep an explicit code, sign, separators and magnitude on one amount."""
+    amount,noun=raw.rsplit(None,1) if modifier else (raw,None)
+    leading,code,after_code,symbol,after_symbol,written,scale=PRICE_FIELDS.fullmatch(amount).groups()
+    sign=leading+(after_code or '')+(after_symbol or '')
+    if len(sign)>1 or (code and symbol and symbol!={'EUR':'€','GBP':'£','JPY':'¥'}.get(code,'$')):
+        return [literal(raw)]
+    digits=written
+    if not written.isdigit():
+        choices=context_numbers.candidates(written,env)
+        supported=[c for c in choices if c.fields.get('value') and c.evidence]
+        if len(supported)==1:
+            digits=supported[0].fields['value']
+        else:
+            return [literal(raw)]
+    labelled=symbol=='$' and not code and env.finance() and env.currency_label in ('USD','CAD','AUD','NZD')
+    currency=code or {'€':'EUR','£':'GBP'}.get(symbol) or (env.currency_label if labelled else env.setting('dollar_currency'))
+    origin=('explicit_code' if code else 'symbol' if symbol!='$' else 'source_label' if labelled else 'profile')
+    technical=env.setting('narration_style')=='technical'
+    singular=bool(noun and env.cue('article'))
+    value=sign+digits
+    fields={**numeric_fields(sign+written),'currency_symbol':symbol,'amount':digits,'currency':currency}
+    if currency:
+        fields['currency_origin']=origin
+    if code:
+        whole,_,fraction=digits.partition('.')
+        fields.update(integer_digits=whole,fraction_digits=fraction,scale=len(fraction))
+    if scale:
+        scale=scale.lower()
+        fields.update(magnitude=scale,exact_value=str(Decimal(value.replace('−','-'))*SCALE_WORDS[scale]))
+    if not currency and technical:
+        spoken=({'-':'minus ','−':'minus ','+':'plus '}.get(sign,'')+SYMBOLS[symbol]+' '+number_spoken(digits)
+                +(' '+scale if scale else ''))
+    elif scale or singular:
+        spoken=number_spoken(value)+(' '+scale if scale else '')+' '+currency_name(currency,technical,plural=not singular)
+    else:
+        spoken=money_words(value,currency,technical)
+    if noun:
+        fields['noun']=noun
+        spoken+=' '+noun
+        if singular:
+            fields['currency_grammar']='attributive_singular'
+    if not currency:
+        return [literal(raw,spoken,fields=fields,kind='money_symbol')]
+    evidence={'profile':'convention','source_label':'column' if env.header else 'governor'}.get(origin,'syntax')
+    return [Candidate('money_modifier' if singular else 'money',fields,spoken,(evidence,))]
 
 
 def currency_name(currency, technical=False, *, plural=False):

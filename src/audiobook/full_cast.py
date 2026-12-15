@@ -282,9 +282,9 @@ class Analysis:
 
         revision = identity_revision if identity_revision is not None else identity_current
         if revision>=462:
-            document = project_chapters(document)
+            document = project_chapters(document,words=revision>=467)
         if revision>=463:
-            document = project_apparatus(document)
+            document = project_apparatus(document,layout=revision==465 or revision>=467)
         if revision>=68:
             document = project_illustrations(document)
         self.document = document

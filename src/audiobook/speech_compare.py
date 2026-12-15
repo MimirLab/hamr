@@ -5,6 +5,7 @@ canonicalized. Decimal/version strings and leading zeros remain distinct.
 Counts and negation retain their distinct comparison tokens.
 """
 from calendar import monthrange
+from decimal import Decimal
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -12,7 +13,7 @@ from collections import Counter
 from difflib import SequenceMatcher
 import re,unicodedata
 from .abbreviations import EMAIL_HEAD, OBSERVED_TITLES
-from .context_forms import (CALENDAR_DAY, MONTH_PATTERN, MONTHS, PERCENTAGE_RANGE, PERCENTAGE_RANGE_TAIL,
+from .context_forms import (SCALE_WORDS, CALENDAR_DAY, MONTH_PATTERN, MONTHS, PERCENTAGE_RANGE, PERCENTAGE_RANGE_TAIL,
                             duration_pair, masked_year_words, money_words)
 from .keyboard_readings import observation as keyboard_observation
 from .planner import SMALL,TENS
@@ -221,6 +222,9 @@ LITERAL_DIGIT_RUN=re.compile(
 DIGIT_PLURALS={'zeroes':'0','sixes':'6',**{word+'s':str(i) for i,word in enumerate(SMALL[:10])}}
 PRINTED_AMOUNT=r'(?:[1-9][0-9]{0,2}(?:,[0-9]{3}){1,3}|[0-9]{1,12})(?:\.[0-9]{1,12})?'
 PRINTED_CURRENCY=re.compile(rf'(?<![\w$£€¥])([+−-]?)([£¥])[ \t]*({PRINTED_AMOUNT})(?!\w|[.,][0-9]|[$£€¥])')
+PRINTED_PRICE=re.compile(
+    rf'(?<![\w./$£€¥])([+−-]?)([$£€])[ \t]*({PRINTED_AMOUNT})'
+    rf'(?:[ \t]+({"|".join(SCALE_WORDS)}))?(?!\w|[.,][0-9]|[$£€¥])',re.I)
 GLUED_DOLLAR=re.compile(rf'(?<=[^\W\d_])\$[ \t]*{PRINTED_AMOUNT}(?!\w|[.,][0-9]|[$£€¥])')
 DOLLAR_BEFORE_YEN=re.compile(rf'(?<![\w$£€¥])\$[ \t]*({PRINTED_AMOUNT})(?=[ \t]+yen\b)',re.I)
 ELAPSED_PAIR=re.compile(r'(\belapsed?[ \t]+time[ \t]*[:,]?[ \t]+)([0-9]{1,3})[.:]([0-5][0-9])(?!\w|[.:][0-9])',re.I)
@@ -1157,6 +1161,22 @@ def notation_observation(expected, observed, *, name_roles=None, rank_evidence=N
     return ELAPSED_PAIR.sub(elapsed,observed)
 
 
+def printed_prices(text, *, natural_pounds=False):
+    """Bind the scale before the generic currency-symbol comparison."""
+    if not any(sign in text for sign in '$£€'):
+        return text
+    def read(match):
+        sign,symbol,written,scale=match.groups()
+        if not scale and ',' not in written:
+            return match[0]
+        amount=sign.replace('−','-')+written.replace(',','')
+        if symbol=='£' and natural_pounds and not scale:
+            return money_words(amount,'GBP')
+        unit={'$':'dollars','£':'pounds' if natural_pounds else 'British pounds','€':'euros'}[symbol]
+        return ' '.join(filter(None,(amount,scale,unit)))
+    return PRINTED_PRICE.sub(read,text)
+
+
 def spoken_currency_observation(expected, observed):
     """Resolve ASR currency glyphs using the rendering they describe."""
     sterling = set()
@@ -1183,6 +1203,7 @@ def spoken_currency_observation(expected, observed):
     labels={}
     if '£' in observed and re.search(r'\bpounds?\b',expected,re.I) and not re.search(r'\bbritish\s+pounds?\b',expected,re.I):
         labels['£']='GBP'
+        observed=printed_prices(observed,natural_pounds=True)
     if ('¥' in observed or '$' in observed) and re.search(r'\byen\b',expected,re.I) and not re.search(r'\byuan\b',expected,re.I):
         if '¥' in observed:labels['¥']='JPY'
         # ASR may insert a currency glyph alongside the spoken unit, as in $700 yen.
@@ -1241,7 +1262,7 @@ def repeated_decimal_digit(ts,i):
     return str(digit)*(2 if ts[i]=='double' else 3)
 
 
-def cardinal(ts,i):
+def cardinal(ts,i,*,financial=False):
     if i>=len(ts):return None
     literal=numeric_literal(ts[i]);negative=bool(literal and literal.startswith('-'))
     if literal is not None and integer_value(literal.removeprefix('-')) is None:
@@ -1288,12 +1309,13 @@ def cardinal(ts,i):
         return n,False,end
     first=coefficient(i,True)
     if first is None:return None
-    n,half,end=first;total=0;last_scale=10**12
+    n,half,end=first;total=0;last_scale=10**15 if financial else 10**12
     def scale_at(at):
         # A conventional English composed scale, not a general permission to
         # multiply arbitrary adjacent magnitude words or a numeric list.
         if ts[at:at+2]==['thousand','million']:return 10**9,at+2
         if at<len(ts) and ts[at] in SCALES:return SCALES[ts[at]],at+1
+        if financial and ts[at:at+1]==['trillion']:return 10**12,at+1
         return None
     while (scale:=scale_at(end)) and (n>0 or half) and scale[0]<last_scale:
         last_scale,end=scale;total+=n*last_scale+(last_scale//2 if half else 0)
@@ -1359,6 +1381,28 @@ MONEY_UNITS = {
     ('dollar',): ('dollars',),
 }
 MONEY_AMOUNT=re.compile(r'#-?[0-9]{1,12}(?:\.[0-9]{1,12})?')
+
+
+def spoken_amount(tokens,start):
+    """Fold decimal scales and trillions only with an adjacent currency unit."""
+    result=cardinal(tokens,start)
+    if not result:
+        return None
+    value,end=result
+    if end>=len(tokens) or tokens[end] not in SCALE_WORDS:
+        return result
+    if re.fullmatch(r'-?(?:0|[1-9]\d{0,11})\.\d{1,12}',value):
+        amount=format(Decimal(value)*SCALE_WORDS[tokens[end]],'f').rstrip('0').rstrip('.')
+        extended=(amount,end+1)
+    elif tokens[end]=='trillion':
+        extended=cardinal(tokens,start,financial=True)
+    else:
+        return result
+    at=extended[1]
+    if tokens[at:at+1] in (['pound'],['pounds'],['yen']) or any(
+            tuple(tokens[at:at+len(unit)]) in (unit,plural) for unit,plural in MONEY_UNITS.items()):
+        return extended
+    return result
 
 
 def money_tokens(tokens):
@@ -1432,6 +1476,7 @@ def _comparison_tokens(text):
     text=SPOKEN_RANKING_DECADE.sub(lambda match:f"{match['prefix']}{LEVEL_DECADES[match['decade'].casefold()]}s",text)
     text=AMENDMENT_LABEL.sub(amendment,text)
     text=EBOOK.sub('ebook',text)
+    text=printed_prices(text)
     text=comparison_text(LITERAL_DIGIT_RUN.sub(literal_digit_run,isbn_notation(text)))
     text,_,_=expand(text)
     # Recognizers often omit punctuation and capitalization from honorifics.
@@ -1482,10 +1527,10 @@ def _comparison_tokens(text):
         ordered=ordinal(ts,i,out[-1] if out else None)
         if ordered:out.append('#ordinal:'+str(ordered[0]));i=ordered[1];continue
         if t in ('minus','negative','plus','positive'):
-            number=cardinal(ts,i+1)
+            number=spoken_amount(ts,i+1)
             if number and not number[0].startswith('-'):
                 out.append('#'+('-' if t in ('minus','negative') else '')+number[0]);i=number[1];continue
-        number=cardinal(ts,i)
+        number=spoken_amount(ts,i)
         if number:out.append('#'+number[0]);i=number[1];continue
         if t in SPECIAL_NEGATIVES:out.extend([SPECIAL_NEGATIVES[t],'not'])
         elif t=='cannot':out.extend(['can','not'])
@@ -1722,7 +1767,7 @@ def mathematical_markers(text):
     from collections import Counter
     from .abbreviations import expand
     from .linguistic import comparison_text
-    text=PENCE_COMPOUND.sub(r'\1 pence',comparison_text(text))
+    text=PENCE_COMPOUND.sub(r'\1 pence',comparison_text(printed_prices(text)))
     text=ACKNOWLEDGMENT.sub(' ',text)
     # Observers often transcribe a dimension's “by” as x. A written
     # length unit and two complete values own this equivalence.

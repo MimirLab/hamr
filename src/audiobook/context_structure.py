@@ -179,7 +179,11 @@ def observations(block, cells, table_fragments, *, source_digest, reading, sourc
             if join:
                 retained=join['kind']=='lexical'
                 fields={'derived_word':join['spoken'],'preserve_join_trace':True,'evidence':join['evidence'],
-                        'retained_hyphen':retained,'native_region_span':join['native_region_span']}
+                        'retained_hyphen':retained}
+                if 'witness' in join:
+                    fields['witness']=join['witness']
+                else:
+                    fields['native_region_span']=join['native_region_span']
                 candidate='retain_lexical_hyphen' if retained else 'source_evidenced_wrap_join'
             else:
                 fields={'retained_hyphen':True}

@@ -566,10 +566,18 @@ def continues_report(left, right):
         or re.search(r"""[?!…]["”’']$""",left) and PARAGRAPH_REPORT.match(' '+right)))
 
 
-def lexical_scope(text, scan, *, reported_replies=False, joined_reports=False):
+VERSE_END = re.compile(r"""[.!?](['"])(?=[ \t\r]*(?:\n|$))""")
+DIALECT_MARK = re.compile(r"(?<!\w)'(?:"+LEADING_ELISION+r"|prentices?\b)",re.I)
+LETTER_SIGNATURE = re.compile(
+    r'"I am, [^"\n]{1,65},\s+"Your (?:most )?obedient\s+"?humble servant,\s+"[A-Z][A-Z. -]{2,60}\."(?=\s*\n|$)')
+
+
+def lexical_scope(text, scan, *, reported_replies=False, joined_reports=False, dialect=False):
     """Test a competing outer scope against the existing quote tree."""
     marks = {m.end()-2 for m in SHORT_POSSESSIVE.finditer(text)}
     marks.update(m.start() for m in DECADE.finditer(text))
+    elisions = {m.start() for m in DIALECT_MARK.finditer(text)} if dialect else set()
+    marks.update(elisions)
     stray = set()
     if reported_replies:
         ends = {q.end for q in scan.quotations if not q.depth}
@@ -595,7 +603,13 @@ def lexical_scope(text, scan, *, reported_replies=False, joined_reports=False):
         end = q.end - 1
         if len(tagged.get(start, ())) < 2 or text[end] != "'":
             continue
-        if start in stray:
+        if start in elisions:
+            # Require two lexical endpoints in narration. A real closing
+            # quote after punctuation (including a quoted 'Change') wins.
+            if q.depth or not (end in elisions or POSSESSIVE_TAIL.match(text,end-1)):
+                continue
+            ignore.add(end)
+        elif start in stray:
             if not POSSESSIVE_TAIL.match(text,end-1):
                 continue
         elif end in marks:
@@ -606,6 +620,9 @@ def lexical_scope(text, scan, *, reported_replies=False, joined_reports=False):
         # scanner pair it with its own closer.
         remove.add(start)
         ignore.add(start)
+    if dialect:
+        # A new orphan spelling needs the same independent replies as a pair.
+        ignore.difference_update(p for p in elisions & unresolved if len(tagged.get(p,()))<2)
     if not ignore:
         return set(), set()
     return ignore, remove
@@ -670,14 +687,46 @@ def year_apostrophes(text):
         yield start
 
 
+def nested_elisions(text, scan):
+    """Find a repeated outer opener that was swallowed by a dialect mark."""
+    restarts = {}
+    parent = None
+    nested = {q.start:q for q in scan.quotations if q.depth==1}
+    for q in scan.quotations:
+        if not q.depth:
+            parent = q
+        if (q.depth!=2 or not parent or parent.mixed_delimiters
+                or parent.continued_at and parent.continued_at[0]<q.start
+                or parent.start in restarts or not parent.start<q.parent_start<q.end<parent.end
+                or text[parent.start]!='"' or text[q.start-1:q.start+1]!='\n"'
+                or text[q.end-1]!='"' or text[q.end-2] not in '.!?'
+                or not DIALECT_MARK.match(text,q.parent_start)):
+            continue
+        # Both apostrophes begin words, or the paragraph has its own report
+        # and the scanner dropped the unpaired inner opening.
+        pair = nested.get(q.parent_start)
+        if (pair and DIALECT_MARK.match(text,pair.end-1) or not pair and TAG_AFTER.match(text,q.end)):
+            restarts[parent.start] = q.parent_start,q.start,q.end
+    return restarts
+
+
 def quotation_scopes(text, *, short_years=False, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
-               resolve_lexical_scope=False, joined_reports=False, **boundary_rules):
+               resolve_lexical_scope=False, joined_reports=False, dialect=False, possessives=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
     lexical = set(year_apostrophes(text)) if short_years else set()
+    if possessives:
+        from .boundaries import possessive_apostrophes
+        lexical.update(possessive_apostrophes(text))
+    if dialect:
+        # A hard-wrapped signature can flatten into an odd series of quotes.
+        # Keep its printed closer from opening a turn over the following prose.
+        for sign in LETTER_SIGNATURE.finditer(text):
+            if sign[0].count('"')%2:
+                lexical.add(sign.end()-1)
     scan = scan_quotations(text, lexical_openings=lexical, **boundary_rules)
     if short_years and scan.unresolved and (places:=set(repeated_elisions(text))):
         repaired = scan_quotations(text,lexical_openings=lexical|places,**boundary_rules)
@@ -696,8 +745,11 @@ def quotation_scopes(text, *, short_years=False, reported_replies=False, recover
                     contractions.add(start)
     removed = set()
     if resolve_lexical_scope and "'" in text:
-        extra, removed = lexical_scope(text, scan, reported_replies=reported_replies, joined_reports=joined_reports)
+        extra, removed = lexical_scope(text, scan, reported_replies=reported_replies, joined_reports=joined_reports,dialect=dialect)
         contractions.update(extra)
+    restarts = nested_elisions(text,scan) if dialect else {}
+    contractions.update(mark for mark,_,_ in restarts.values())
+    removed.update(restarts)
     if not contractions:
         return scan
     recovered = scan_quotations(text, lexical_openings=lexical|contractions, **boundary_rules)
@@ -707,8 +759,17 @@ def quotation_scopes(text, *, short_years=False, reported_replies=False, recover
             return scan
     closed = {quote.start for quote in scan.quotations} - removed
     ranges = {(quote.start,quote.end):quote for quote in recovered.quotations}
+    # Replace only the contradicted subtree, and only if the new outer
+    # speech continues and closes at the exact two printed double marks.
+    replaced_until = 0
     for quote in scan.quotations:
-        if quote.start in removed:
+        if quote.start in restarts:
+            _,continuation,end = restarts[quote.start]
+            speech = ranges.get((quote.start,end))
+            if not speech or continuation not in speech.continued_at:
+                return scan
+            replaced_until = quote.end
+        if quote.start<replaced_until or quote.start in removed:
             continue
         same = ranges.get((quote.start,quote.end))
         if (not same or (quote.continued_at,quote.mixed_delimiters,quote.missing_opening)!=
@@ -1004,7 +1065,7 @@ def closes_before_action(text, position, opening, *, narrated_quote_restarts=Fal
     return narrated_quote_restarts and INLINE_CUTOFF_REACTION.match(text,position+1) is not None
 
 
-def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repeated_nested_closer=False,
+def scan_quotations(text, *, lexical_openings=(), terminal_marks=(), elided_recipients=False, repeated_nested_closer=False,
                     orphan_nested_ends=False,
                     mixed_top_level=False, interrupted_quote_beats=False, postposed_mixed_reports=False,
                     narrated_quote_restarts=False, adverbial_mixed_reports=False, split_report=None,
@@ -1299,7 +1360,7 @@ def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repea
                 opening['start'], position+1, len(stack), stack[-1]['start'] if stack else None,
                 tuple(opening['continued_at']), mixed or opening['opening']=='”'))
             continue
-        if character not in DELIMITERS:
+        if character not in DELIMITERS or position in terminal_marks:
             continue
         if character in ('"', "'") and (before.isalnum() or before in ('′', '″')):
             # Word apostrophes and measurement marks do not open speech.
@@ -2849,6 +2910,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     block_scenes = {}
     scene = 0
     previous_chapter = None
+    # Identity 466 was issued without the 465 source fixes.
+    source_witnesses = identity_revision==465 or identity_revision>=467
     recording_boundaries = set()
     if identity_revision>=299:
         from .dialogue_continuity import recorded_lesson_boundaries
@@ -2893,12 +2956,17 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
     for scene,blocks in groups:
         text,locations = passages.speaker_context(blocks,continues=continues_report,mail_quotes=mail_quotes)
         visible = {b.id:text[start:end] for b,start,end in locations}
-        scan = quotations(text,elided_recipients=identity_revision>=47,
+        # A trailing straight mark in authored verse may close an open
+        # quotation. It cannot start a turn over the next stanza or speaker.
+        terminal_marks = {m.start(1) for b,a,z in locations
+                          if source_witnesses and b.locator.get('authored_line_breaks')
+                          for m in VERSE_END.finditer(text,a,z)}
+        scan = quotations(text,terminal_marks=terminal_marks,elided_recipients=identity_revision>=47,
                           repeated_nested_closer=identity_revision>=96,orphan_nested_ends=identity_revision>=463,
                           recover_orphan_apostrophes=identity_revision>=104,
                           resolve_lexical_scope=identity_revision>=457,
                           reported_replies=identity_revision>=458, echo=identity_revision>=459,
-                          joined_reports=identity_revision>=460,
+                          joined_reports=identity_revision>=460,dialect=source_witnesses,
                           mixed_top_level=identity_revision>=112,interrupted_quote_beats=identity_revision>=115,
                           postposed_mixed_reports=identity_revision>=116,narrated_quote_restarts=identity_revision>=117,
                           adverbial_mixed_reports=identity_revision>=120,
@@ -2926,7 +2994,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
                           postposed_delivery=identity_revision>=320,
                           spluttered_questions=identity_revision>=349,short_years=identity_revision>=462,
-                          mixed_adjacent_turns=identity_revision>=466)
+                          mixed_adjacent_turns=identity_revision>=466,possessives=identity_revision>=467)
         native_title_wraps = ()
         if identity_revision>=99 and passages.allows_line_links():
             native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
@@ -3623,7 +3691,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                                anonymous_viewpoint=anonymous,corroborate_anonymous=identity_revision>=62,
                                semicolon_continuations=identity_revision==62,anonymous_continuations=continuations,
                                restatements=identity_revision>=450,check_participants=identity_revision>=462,
-                               action_wraps=identity_revision>=462,separate_questions=identity_revision>=463)
+                               action_wraps=identity_revision>=462,separate_questions=identity_revision>=463,
+                               check_witnesses=source_witnesses,distinct=distinct)
         for turn,candidates in ranked.items():
             if turn in deferred_viewpoints or turn in self_named or turn in deferred_exclaims or turn in local_families:
                 continue
@@ -3647,7 +3716,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                         neuter_context=identity_revision>=50,neuter_reactions=identity_revision>=51,
                         neuter_self_actions=identity_revision>=57,reflected_subject=identity_revision>=137,
                         observed_reactions=identity_revision>=138,named_laughter=identity_revision>=160,
-                        attached_reactions=identity_revision>=329,directed_response=identity_revision>=450)
+                        attached_reactions=identity_revision>=329,directed_response=identity_revision>=450,
+                        check_witnesses=source_witnesses)
             if identity_revision>=30:
                 subjects = chain(subjects,interrupted_reporting_subjects(
                     text,context,locations,context_roles,context_reports))

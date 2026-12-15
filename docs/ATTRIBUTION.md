@@ -45,6 +45,10 @@ Negations, another person's name, nested quotations and conflicting speakers mus
 
 ## Revisions and qualification
 
+Reading revision 598 uses identity revision 465. When two lexical apostrophes enclose independently reported turns, the scanner tests an alternative at the original offsets. A nested repair must recover the exact continuation and closing marks. A straight mark at the end of a verse line can close a quotation without opening a new turn across the next stanza.
+
+A short and full form of one titled surname can still have separate roles and separate direct reports. Without evidence for two people, those reports cannot establish a two-person exchange by alternation. A conflicting pronoun bound to a nearby action can leave a reply unassigned. Check the printed subject and addressee before assigning the voice.
+
 Reading revision 573 covers an attached exact repeated bid such as `340—340`; its spoken projection contains both occurrences. Numeric ranges, changed values and uncertain/manual readings retain their own policy. Revision 574 resolves the narrowly characterized `blustered` and `stammered` tags against the completed scoped cast. A unique person may own the line; competing full names leave the literal subject and candidates unresolved. Revision 575 adds the reported-name observation contract. Already shipped revision 572 retains identity revision 444 and its earlier reading.
 
 Revision 576 shares command vocatives that end before another sentence with the existing managed proposal and verification requests. A unique printed name is recipient evidence and a contradictory name leaves the evidence ambiguous. An unwitnessed model vote for the recipient cannot establish the speaker.

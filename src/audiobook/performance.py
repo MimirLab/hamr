@@ -15,7 +15,7 @@ from .source_passages import Continuation, SourcePassages, legacy_prose_scope
 
 MODES = ('auto', 'off', 'experimental')
 INSTRUCTION_GUIDANCE = (1, 2, 2.5, 3)
-CONTEXT_VERSION = 36
+CONTEXT_VERSION = 37
 RULES_FILE = Path(__file__).with_name('performance_rules.json')
 CATALOG_FILE = Path(__file__).with_name('catalog.json')
 MARKER = r'(?:\[[a-z]+(?: [a-z]+){0,3}\]|\([a-z]+(?: [a-z]+){0,3}\))'
@@ -207,7 +207,14 @@ def normalize_space(text):
 
 
 def quotation_text(text, context_version):
-    """Expose a single mixed pair to the matcher without moving source offsets."""
+    """Build a matcher view at the original source offsets."""
+    if context_version>=37:
+        from .boundaries import possessive_apostrophes
+        if positions:=list(possessive_apostrophes(text)):
+            view=list(text)
+            for i in positions:
+                view[i]='ʼ'
+            text=''.join(view)
     if context_version >= 17 and (match := MIXED_DOUBLE_QUOTES.fullmatch(text)):
         return match['before'] + '“' + (match['curly'] or match['straight']) + '”' + match['after']
     return text
@@ -1245,6 +1252,15 @@ def annotate(plan, document, *, automatic_prose=True, context_version=None, pass
         source = passages.text(blocks[0],legacy_layout=full_delivery)
         if joined_passage:
             source = ' '.join(passages.text(b) for b in blocks)
+        elif version>=37 and len(blocks)==2 and source.startswith(('‘',"'")):
+            # Only bridge fragments already in one request, with one complete
+            # attribution and a quotation spanning both original blocks.
+            combined=source+' '+passages.text(blocks[1])
+            view=quotation_text(combined,version)
+            if (view!=combined and (quote:=re.match(QUOTATION,view)) and quote.end()>len(source)
+                    and dialogue_attribution(view,cue_pattern,postposed,actor=actor,context_version=version)):
+                source=combined
+                joined_passage=True
         source = quotation_text(source,version)
         direction = None
         surrounding = None

@@ -8,12 +8,16 @@
 - **Studio.** Setup and Resume reach the requested command. A manual cast shows how many speaking roles still need a voice. Choose voices in the saved draft to clear a pending voice design.
 - **Studio library.** Search the shelf by series, author, topic or narrator. [Choose a cover or cast portrait](docs/USAGE.md#artwork-and-publication-details), control optional online matching and apply selected cover or tag changes to a new edition using the saved audio. The [animated night sky](docs/USAGE.md#following-a-recording) supports reduced motion.
 - **Game Interface.** On a Full Cast job, `hamr cast displays JOB --local` uses the configured local model to [suggest messages for review](docs/CAST.md#give-a-display-a-voice) across input formats. The review keeps decimal meters together and checks whether the story says the notice actually appeared. You decide which passages to assign.
+- **Reading in context.** EPUB narration preserves ambiguous parenthetical names and numbers in prose and linked notes. Plain text can use spelled-out chapter numbers and paired opening and closing sections. Prices keep their scale and currency together, and the verifier compares equivalent spoken amounts.
+- **Single quotes.** A possessive inside a line of dialogue can keep its speaker and delivery cue. Reported speech and initials also help distinguish ordinary names from royal titles.
 - **Reading plain text.** Hamr recognizes more numbered stories and chapters, keeps dialogue after abbreviated years and checks who spoke when a report includes a gesture or a delivery direction.
 - **Voice pitch.** A description just after a line can guide the speaker’s pitch when the speaker is clear. A temporary change such as “high with fear” stays in the scene. Explicit casting choices still take precedence.
 - **Reading aloud.** Hamr follows more interrupted dialogue, distinguishes the questioner from a possible reply and reads more travel times and duration ranges naturally. Verified publisher wrappers and repeated scanned headers stay in the companion.
 - **Full Cast.** Hamr can connect two familiar names when the narrator explicitly explains who uses them. It also follows short exchanges through a recognition or a repeated name, and can give a direct thought or an unquoted message read aloud to the named character.
 - **Resuming mastering.** Hamr skips redundant progress saves when all the loudness measurements in a batch are already cached.
-- **Saved books.** New plans use reading revision 597. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
+- **Reported speech.** Hamr checks for dialect apostrophes that enclose independent replies. Two forms of the same titled surname no longer establish alternating speakers on their own.
+- **Reading older editions.** Hamr reads more diary times and shared titles aloud, preserves verse in preformatted passages and checks scanned word breaks against printed spellings elsewhere in the book. Studio checks the printed byline when a publisher header and file metadata disagree.
+- **Saved books.** New plans use reading revision 598. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

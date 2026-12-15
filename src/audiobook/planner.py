@@ -5,18 +5,19 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=599
+RULE_NUMBER=600
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
-# 598 belongs to a distinct reading history. Never replay it as 599.
-RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,598),*range(599,RULE_NUMBER+1))
+RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
 
 
 def rules_since(start):
     return tuple(f'faithful-{number}' for number in RULE_NUMBERS if number>=start)
 
 
+LAYOUT_READINGS=('faithful-598',*rules_since(600))
 CITATION_READINGS=rules_since(587)
+SUPPORTED_READINGS=rules_since(600)
 SHARED_SPEECH_RULES=rules_since(52)
 # Pitch evidence first ran on the 591 branch. Readers 592–595 were built
 # without it and must replay their original actor designs.
@@ -206,7 +207,8 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
         text=re.sub(r',\s*([.!?;:])',r'\1',text)
     if rule_revision in SOURCE_STRUCTURE:
         from .spoken_forms import expand as written_forms
-        text=written_forms(text,literal_clocks=rule_revision not in NORMALIZATION_TRACE or not typed)
+        text=written_forms(text,literal_clocks=rule_revision not in NORMALIZATION_TRACE or not typed,
+                           contextual_names=rule_revision in SUPPORTED_READINGS)
     text=re.sub(r'[^\S\n]+' if preserve_lines else r'\s+',' ',text).strip()
     if rule_revision in NORMALIZATION_TRACE and typed and (not literals or text==source):
         from .typed_readings import expand as typed_readings
@@ -320,11 +322,11 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if rule_revision in rules_since(594):
         from .text_source import project_chapters
 
-        doc = project_chapters(doc)
+        doc = project_chapters(doc,words=rule_revision in SUPPORTED_READINGS)
     if rule_revision in rules_since(595):
         from .text_source import project_apparatus
 
-        doc = project_apparatus(doc)
+        doc = project_apparatus(doc,layout=rule_revision in LAYOUT_READINGS)
     publisher_emphasis = False
     if rule_revision in PUBLISHER_CAPTION_RULES:
         from .text_source import gutenberg_plain_text, project_illustrations
@@ -410,8 +412,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     document_title,source_chapters=chapter_layout(doc,document_policy,by_source=by_source,unified=unified_source)
     source_positions={b.id:i for i,b in enumerate(doc.blocks)}
     from .performance import CONTEXT_VERSION
+    current_context = CONTEXT_VERSION if rule_revision in SUPPORTED_READINGS else 36
     performance_context = delivery_context or (
-        (CONTEXT_VERSION if unified_source else 34) if automatic_prose else 1)
+        (current_context if unified_source else 34) if automatic_prose else 1)
     source_passages = SourcePassages(doc,unified=unified_source and performance_context>=35)
     join_inline_events = automatic_prose and policy.get('performance')!='off' and performance_context>=6
     dialogue_flow = rule_revision in CURRENT_DELIVERY_RULES and performance_context>=11
@@ -458,7 +461,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     flow_disputes=layout_disputes(doc,overrides,expanded=rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE),
                                  margin_numbers=rule_revision in ('faithful-11',*SOURCE_STRUCTURE),
                                  unified=unified_source) if continuous else {}
-    from .source_numbering import collect as source_numbering, split_numbered
+    from .source_numbering import collect as source_numbering, item_key, split_numbered
 
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
     from .epub_navigation import chapter_number_reading, chapter_part_readings
@@ -613,6 +616,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
                 utterances[-1]['authored_pause_samples']=12000
             if include_source:
                 utterances[-1]['sources']=list(dict.fromkeys(utterances[-1]['sources']+[block.id]))
+    supported_citations=rule_revision in SUPPORTED_READINGS or policy.get('epub_citations')==2
+    note_destinations=None
     formula_blocks = set() if projected_source else None
     for b in doc.blocks:
         b=with_silenced_images(b,silenced_images)
@@ -628,6 +633,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         publisher_caption=b.locator.get('publisher_caption') and b.id not in overrides
         if publisher_caption:
             reason=b.evidence[-1]
+        omit_citations = (effective['references']=='companion' and b.locator.get('format')=='epub'
+                          and (rule_revision in CITATION_READINGS or policy.get('epub_citations'))
+                          and b.id not in overrides)
+        if supported_citations and omit_citations and b.links:
+            from .source_notes import reproject_links
+            if note_destinations is None:
+                note_destinations={'source.html#'+item.id:item for item in doc.blocks}
+            b=reproject_links(b,note_destinations)
         source_readings = SourceReadings(b)
         source_issue = b.issue
         if rule_revision in CONTINUITY_RULES and (flow := b.locator.get('flow_review')):
@@ -697,13 +710,10 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             from .epub_semantics import counted_beat_readings
 
             counted_beats = counted_beat_readings(b,[*occupied,*rank_modifiers,*decorative_face])
-        omit_citations = (effective['references']=='companion' and b.locator.get('format')=='epub'
-                          and (rule_revision in CITATION_READINGS or policy.get('epub_citations'))
-                          and b.id not in overrides)
         citation_only, citations = False, []
         if omit_citations:
             from .epub_citations import NOTES, reference_content
-            citation_only, citations = reference_content(b,block_chapter or '')
+            citation_only, citations = reference_content(b,block_chapter or '',supported=supported_citations)
         reading_projection = {} if casting or mapped else None
         text,prepared_spans = source_readings.paragraph(note_policy,modern=rule_revision in MODERN,contextual=bool(resolver),
                                                       unified=unified_source,projected=projected_source,
@@ -892,6 +902,8 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
         decisions.append({'block':b.id,'action':action,'reason':reason,'evidence':b.evidence,'rule':rule_revision,'destination':'source.html#'+b.id,'source':b.source,'spoken':spoken,'connector':connector,'section_policy':effective})
         if citations:
             decisions[-1]['companion_citations']=citations
+            if supported_citations and action=='speak' and reason=='Preserve authored content and qualifiers.':
+                decisions[-1]['reason']='Read the prose and keep the marked citation details in the companion.'
         if mapping is not None and mapping.layers:
             decisions[-1]['reading_map']=mapping.layers
         if prefix:
@@ -961,6 +973,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if not continuous or not buffer:
                 flush_captions()
             continue
+        if continuous and rule_revision in SUPPORTED_READINGS and action=='speak':
+            from .text_source import display_line
+            if placement is None and b.id not in overrides and display_line(b):
+                placement='standalone'
+            if buffer and source_ids:
+                prior=doc.blocks[source_positions[source_ids[-1]]].locator
+                if item_key(prior)!=item_key(b.locator):
+                    flush()
         if placement is None and action=='speak' and (b.locator.get('standalone_passage') or signoff_spans):
             placement = 'standalone'
         if continuous and placement=='caption_after_paragraph':

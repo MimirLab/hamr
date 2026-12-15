@@ -1926,7 +1926,7 @@ def repair(store,jid,alias=None,block_id=None,text=None,voice=None,retake=None,r
         if references is not None:
             if references not in ('speak','companion'):
                 raise Error('reference_policy','References must be speak or companion.')
-            selected_policy.update(references=references, epub_citations=True)
+            selected_policy.update(references=references, epub_citations=2)
             j['repairs'].append({'kind':'references','policy':references})
         automatic_prose=(performance_mode is not None or upgrade_rules or
                          j['plan'].get('performance',{}).get('automatic_scope')=='prose')

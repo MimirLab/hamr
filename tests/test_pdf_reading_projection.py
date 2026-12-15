@@ -69,3 +69,27 @@ def test_typed_table_cell_must_own_its_original_row_and_column():
     moved = plan(Document('Shifted source','pdf','source-digest',[block]))
     assert not moved['utterances']
     assert 'no longer matches its source span or table cell' in moved['issues'][0]['reason']
+
+
+def test_scan_wrap_needs_original_line_geometry_and_exclusive_spelling():
+    from audiobook.text_source import project_apparatus
+    text = 'We crossed the foot-\nbridge again.'
+    block = Block('walk',text,{'page':1,'format':'pdf','paragraph':1,'ocr_confidence':93,
+                               'rect':[20,300,270,360]})
+    support = Block('proof','A footbridge stood here.',{'page':2,'format':'pdf'})
+    words = [{'text':word,'group':[1,1,1,i],'confidence':91,'rect_pixels':[40+65*j,30*i,50,20]}
+             for i,line in enumerate(text.splitlines(),1) for j,word in enumerate(line.split())]
+    page = {'page':1,'route':'visual_ocr','rotation':0,'size':[360,440],'scale':2,'ocr_words':words}
+    doc = Document('Walk','pdf','digest',[block,support],inventory=[page])
+    saved = doc.json()
+    current = plan(doc)
+    assert 'the footbridge again.' in current['utterances'][0]['text']
+    assert 'footbridge' not in plan(doc,rule_revision='faithful-597')['utterances'][0]['text']
+    event = next(e for e in current['decisions'][0]['context_structure'] if e['kind']=='hyphen_wrap')
+    assert event['source_span']==[text.index('foot-'),text.index(' again')]
+    assert doc.json()==saved
+    for competing in ('Another crossing.', 'A footbridge, a foot-bridge.', 'A footbridge or foot bridge.'):
+        other = replace(doc,blocks=[block,replace(support,source=competing)])
+        assert 'line_wrap_joins' not in project_apparatus(other,layout=True).blocks[0].locator
+    words[4]['group']=[1,2,1,1]
+    assert 'line_wrap_joins' not in project_apparatus(doc,layout=True).blocks[0].locator

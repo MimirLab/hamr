@@ -45,10 +45,34 @@ def ordinal(n):
     return None
 
 
-def expand(text, *, literal_clocks=True):
+def regnal_context(match):
+    left=match.string[max(0,match.start()-64):match.start()]
+    right=match.string[match.end():match.end()+64]
+    if re.match(r"['’]\w",right):
+        return bool(re.match(r"['’]s\b",right))
+    if len(match[2])>1 or match[1].startswith('Pope ') or re.search(r'\b(?:King|Queen|Prince|Emperor)\s+$',left):
+        return True
+    if re.search(r'\b(?:reign|court|death|coronation|accession) of\s+$',left,re.I):
+        return True
+    if re.match(r'\.\s+[A-Z]',right):
+        return bool(re.match(r'\.\s+(?:His|Her|He|She|The|It|In|That|This|They)\b',right))
+    if re.search(r'\b(?:ask|asked|tell|told|assured|promise[ds]?|remind(?:ed)?)\s+$',left,re.I):
+        return False
+    # A past-tense predicate after a sentence-initial name supports a
+    # historical subject. Direct reports above take precedence.
+    if (not left.strip() or re.search(r'[.!?]\s+$',left)) and re.match(
+            r'\s+(?:sent|wrote|gave|led|made|took|held|met|went|[a-z]{3,}ed)\b',right):
+        return True
+    return not right.strip() or bool(re.match(
+        r'(?:[.,:;!?“”"’)]|\s+(?:was|is|ruled|reigned|died|ascended|succeeded|became|of)\b)',right))
+
+
+def expand(text, *, literal_clocks=True, contextual_names=False):
     # Match supported context, not every colon or slash in a command/URL.
     text=re.sub(r'\b(Chapter|CHAPTER)\s+([IVXLCDM]+)\b',lambda m:m[1]+' '+number(roman(m[2])) if roman(m[2]) else m[0],text)
     def royal(m):
+        if contextual_names and not regnal_context(m):
+            return m[0]
         n=roman(m[2]);spoken=ordinal(n) if n is not None else None
         return m[1]+' the '+spoken if spoken else m[0]
     text=REGNAL_NUMBER.sub(royal,text)
