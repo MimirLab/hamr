@@ -32,8 +32,7 @@ RULE_REVISIONS = dict([
         366, 367, 368, 369, 370, 371, 372, 374, 396, 548, 558, 561, 562,
         564, 565, 566, 569, 570, 571, 572, 573, 577, 587, 591,
     )),
-    *_identity_history(592, 597, 460, unchanged=(596,)),
-    ('faithful-599',466),  # 465 belongs to the separate 598 history.
+    *_identity_history(592, 600, 460, unchanged=(596,)),
 ])
 
 

@@ -218,16 +218,81 @@ def publisher_copy(document, indices):
         if i in indices else b for i,b in enumerate(document.blocks)])
 
 
-def project_apparatus(document):
+def production_credit(blocks, i):
+    """Check the first body credit against the verified edition's byline."""
+    if (not i or i+2>=len(blocks) or blocks[i].role!='body' or blocks[i].issue
+            or not re.fullmatch(r"Produced by [A-Z][\w .,'’&-]{2,140}",blocks[i].source.strip())):
+        return False
+    # Native pages can wrap the opening, marker and printed title.
+    def lines(first,stop):
+        return ' '.join(' '.join(b.source.split()) for b in blocks[first:stop])
+
+    for n in range(1,min(3,i)+1):
+        marker = PUBLISHER_MARKER.fullmatch(lines(i-n,i))
+        if marker and marker[1].lower()=='start':
+            title = marker[2].casefold()
+            break
+    else:
+        return False
+    if not any(lines(i+1,i+1+n).casefold()==title for n in (1,2,3)):
+        return False
+    return any(imprint(lines(0,n))==title+', '+b.source.strip().casefold()
+               for b in blocks[i+2:i+5] if b.source.lower().startswith('by ') for n in (1,2,3))
+
+
+def preformatted_edition(document):
+    """Recognize a complete publisher envelope in two literal layout blocks."""
+    first,*_,last = document.blocks
+    if any(b.role!='code' or b.issue or not b.locator.get('exact','').startswith('<pre')
+           for b in (first,last)):
+        return document
+    opening,closing = (b.source.replace('’',"'").strip() for b in (first,last))
+    markers = publisher_markers(opening+'\n'+closing)
+    if not markers or '*** START: FULL LICENSE ***' not in closing:
+        return document
+    start,end = markers
+    if (not start.end()<=len(opening)<end.start() or not re.fullmatch(
+            r"(?:Produced by [A-Z][\w .,'&-]{2,140})?",opening[start.end():].strip())
+            or closing[:end.start()-len(opening)-1].strip().casefold()!='end of '+opening.splitlines()[0].casefold()):
+        return document
+    result = publisher_copy(document,{0,len(document.blocks)-1})
+    for i,b in enumerate(result.blocks):
+        if b.role!='code' or b.issue or not b.locator.get('exact','').startswith('<pre'):
+            continue
+        if re.fullmatch(r'(?:\*\s*){3,}',b.source):
+            result.blocks[i] = replace(b,role='scene_break')
+        elif b.source=='THE END' and not any(x.source.strip() for x in result.blocks[i+1:-1]):
+            result.blocks[i] = replace(b,role='body')
+    return result
+
+
+def project_apparatus(document, *, layout=False):
     blocks = document.blocks
+    if layout and any(b.role=='code' for b in blocks):
+        from .source_passages import project_verse
+        if len(blocks)>=3:
+            document = preformatted_edition(document)
+        document = project_verse(document)
+        blocks = document.blocks
     if document.format=='pdf':
         from .pdf_headers import project_scan_headers
 
         if blocks and re.match(PUBLISHER_OPENING,blocks[0].source.lstrip(),re.I):
             if body:=native_publisher_body(document):
-                return publisher_copy(document,set(range(body.start)) | set(range(body.stop,len(blocks))))
-        return project_scan_headers(document)
+                first = body.start
+                if layout and production_credit(blocks,first):
+                    first += 1
+                return publisher_copy(document,set(range(first)) | set(range(body.stop,len(blocks))))
+        document = project_scan_headers(document)
+        if layout:
+            from .pdf_layout import project_scan_wraps
+            document = project_scan_wraps(document)
+        return document
     if blocks and gutenberg_plain_text(document):
+        if layout:
+            first = next((i for i,b in enumerate(blocks) if b.locator.get('publisher_section')!='wrapper'),0)
+            if production_credit(blocks,first):
+                document = publisher_copy(document,{first})
         # A hard wrap can divide a legacy closing line. Match the entire
         # byline, and only immediately inside the paired end marker.
         opening = imprint(blocks[0].source)

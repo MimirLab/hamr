@@ -1194,3 +1194,32 @@ def test_saved_readers_on_both_sides_of_the_soft_wrap_change_replay(revision):
         assert speech(replay)==speech(original)
     with pytest.raises(Error,match='different contextual reader'):
         plan(doc,{**policy,'context_implementation':'0'*64},rule_revision=revision)
+
+
+@pytest.mark.parametrize('line,expected',[
+    ('"_25 September, 6:30 p. m._','six thirty P M.'),
+    ('At 6:30 to-morrow morning!','six thirty'),
+    ('The quick 3:34 train was due.','three thirty four'),
+    ('He will be here at 10:18, I hope.','ten eighteen'),
+    ('He has just now, 12:45, arrived.','twelve forty five'),
+    ('Dr. and Mrs. Finch spoke.','Doctor and Missus Finch'),
+    ('Mr. and Dr. Finch spoke.','Mister and Doctor Finch'),
+    ('Dr. & Mr. Roy spoke.','Doctor & Mister Roy')])
+def test_prose_clocks_and_shared_surnames(tmp_path,line,expected):
+    from audiobook.intake import inspect_source
+    path = tmp_path/'diary.txt'
+    path.write_text(line,encoding='utf-8')
+    doc = inspect_source(path,offline=True)
+    current = plan(doc)
+    assert expected in speech(current)
+    assert expected not in speech(plan(doc,rule_revision='faithful-597'))
+    assert current['decisions'][0]['source']==doc.blocks[0].source==line
+
+
+@pytest.mark.parametrize('line',[
+    '12 Lake Dr. and Mrs. Finch.', 'Dr. and the others.', 'Dr. and Mrs. alone.',
+    'Ratio 3:34.', 'Score 3:34.', 'Elapsed 3:34.', 'John 3:34.', 'The 3:78 train.',
+    'ID_3:34_train', 'At 6:30 p. m._id', 'Reference 3:34 train.'])
+def test_prose_clock_and_title_guards(line):
+    doc = markdown(line.encode())
+    assert speech(plan(doc))==speech(plan(doc,rule_revision='faithful-597'))

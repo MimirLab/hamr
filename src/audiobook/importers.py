@@ -531,6 +531,8 @@ def epub(data:bytes|Path,*,paragraph_styles=None)->Document:
                     table_cells=[r.find_all(['th','td']) for r in node.find_all('tr')]
                     loc['rows']=[[html_text(c).strip() for c in row] for row in table_cells]
             out.append(block(text,loc,role,chapter,['EPUB spine occurrence and DOM element'],issue,links)); found+=1
+            if role=='code' and node.name=='pre':
+                loc.setdefault('exact',str(node))
             if paragraph_styles is not None and role=='body' and node.name=='p':
                 styles = ' '.join(sorted(set(node.get('class','').split())))
                 styled = any(child.name in ('b','strong') or child.get('class')

@@ -61,6 +61,25 @@ def fields(data):
     return result
 
 
+def edition_byline(front, title):
+    """Prefer a printed title/byline pair corroborated by the edition header."""
+    from .text_source import PUBLISHER_OPENING
+
+    if not front or not re.match(PUBLISHER_OPENING,front[0],re.I):
+        return
+    labels = [line.partition(':')[2].strip() for line in front if line.lower().startswith('title:')]
+    authors = [line.partition(':')[2].strip() for line in front if line.lower().startswith('author:')]
+    if len(labels)!=1 or len(authors)!=1 or not labels[0] or not authors[0]:
+        return
+    name,author = labels[0],authors[0]
+    if normal(title)!=normal(f'{name}, by {author}'):
+        return
+    for i,line in enumerate(front):
+        if normal(line)==normal(f'By {author}') and any(
+                normal(' '.join(front[i-n:i]))==normal(name) for n in range(1,min(i,3)+1)):
+            return name,author
+
+
 def local_details(doc):
     meta = doc.get('metadata',{})
     data = fields({**meta.get('publication',{}),
@@ -79,13 +98,16 @@ def local_details(doc):
                 or re.match(r'^(references|bibliography|works cited)\s*$', b['source'], re.I)):
             break
         if b['role'] not in ('hidden','footer','header','note'):
-            front.extend(clean(line,400) for line in b['source'].splitlines()[:10] if line.strip())
+            front.extend(clean(line,400) for line in b['source'].splitlines()[:22] if line.strip())
     front = front[:22]
     title = clean(doc.get('title'))
     if not title or title.casefold() in GENERIC:
         title = data.get('title') or next((re.sub(r'^title:\s*','',line,flags=re.I)
             for line in front[:4] if 3<=len(line)<=150 and not line.endswith(('.','!','?','”','"'))
             and not re.match(r'^(doi|isbn|by |author|copyright|https?:|abstract\b|\d+$)',line,re.I)), '')
+    if len(data.get('authors',[]))<=1 and (printed:=edition_byline(front,title)):
+        title,author = printed
+        data['authors']=[author]
     if title:
         data['title'] = title
     if not data.get('title') and doc['format'] in ('text','markdown'):

@@ -284,7 +284,7 @@ class Analysis:
         if revision>=462:
             document = project_chapters(document)
         if revision>=463:
-            document = project_apparatus(document)
+            document = project_apparatus(document,layout=revision==465 or revision>=467)
         if revision>=68:
             document = project_illustrations(document)
         self.document = document

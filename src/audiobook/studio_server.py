@@ -15,7 +15,7 @@ from urllib.parse import unquote
 import webbrowser
 
 from . import __version__, cast, cast_review, cast_setup, checks_setup, jobs, local_review, scratch, volumes
-from .core import Error, check_revision, loadjson, regular_file_stamp
+from .core import Error, check_revision, loadjson, regular_file_stamp, reserved_name
 from .intake import inspect_source
 from .planner import plan
 from . import studio_enrichment as enrich, studio_publication as pub
@@ -365,7 +365,7 @@ class StudioRequest(local_review.Request):
             raise ValueError
         name = options['name']
         if (not isinstance(name, str) or not re.fullmatch(r'[^/\\:\x00-\x1f]{1,200}', name)
-                or Path(name).suffix.lower() not in SOURCES or Path(name).is_reserved()):
+                or Path(name).suffix.lower() not in SOURCES or reserved_name(name)):
             raise Error('format','Choose a supported document with a simple filename.')
         with tempfile.TemporaryDirectory(dir=scratch.directory()) as staging:
             source = Path(staging)/name

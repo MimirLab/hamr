@@ -115,11 +115,11 @@ PARENT_CONTACT = re.compile(
 SELF_ACTION = re.compile(
     r'\s+(?:(?:had|has)\s+)?(?:'
     r'(?:lifted|raised|lowered|opened|closed|shut|rubbed|wiped|shook|tilted|bowed|turned)\s+'
-    r'(?:his|her)\s+(?:[a-z-]+\s+){0,3}(?:eyes|eyelids|lids|head|chin|'
+    r'(his|her)\s+(?:[a-z-]+\s+){0,3}(?:eyes|eyelids|lids|head|chin|'
     r'eyebrows|hand|hands|shoulders|face|mouth)\b'
-    r'|(?:pulled|took|drew)\s+out\s+(?:his|her)\s+(?:watch|handkerchief|'
+    r'|(?:pulled|took|drew)\s+out\s+(his|her)\s+(?:watch|handkerchief|'
     r'notebook|spectacles|glasses|pipe|wallet)\b'
-    r'|(?:turned|rolled|lay)\s+on\s+(?:his|her)\s+(?:side|face|back)\b)')
+    r'|(?:turned|rolled|lay)\s+on\s+(his|her)\s+(?:side|face|back)\b)')
 COMMUNICATION = re.compile(
     r'\s+(?:(?:introduced|greeted|addressed|turned to)\s+[^,.;!?:“”"—]{1,64},?\s+and\s+)?'
     r'(?:explained|clarified|described|told)\s+[^.;!?:“”"—]{1,150}\.\s*$')
@@ -873,7 +873,7 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
                                 communicative_report=False, continued_speech=False, neuter_context=False,
                                 neuter_reactions=False, neuter_self_actions=False, reflected_subject=False,
                                 observed_reactions=False,named_laughter=False,attached_reactions=False,
-                                directed_response=False):
+                                directed_response=False, check_witnesses=False):
     """Find an attached pronoun tag whose preceding prose keeps one subject."""
     from .boundaries import sentence_spans
     from .core import digest
@@ -1044,6 +1044,8 @@ def narrated_reporting_subjects(text, quotes, locations, roles, reports, block_o
         trail = prose[mention.end():]
         possessive = 'his' if pronoun=='he' else 'her'
         action = SELF_ACTION.match(trail)
+        if check_witnesses and conflicting_subject(trail,pronoun):
+            continue
         line = text[first+1:last-1]
         witness = [{'block':block.id,'start':start+witness_start-block_start,
                     'end':end-block_start,'visible_sha256':digest(prose[witness_start:].encode())}]
@@ -1209,6 +1211,18 @@ def ordered_reporting_subjects(text, quotes, locations, roles, reports, referenc
         previous_end = row['end']
 
 
+REFLEXIVE_ACTION = re.compile(
+    r'\s+(?:bowed\s+(his|her)\s+assent|(?:seated|found|asked|told|reminded)\s+(himself|herself))\b')
+
+
+def conflicting_subject(trail,pronoun):
+    if pronoun not in ('he','she'):
+        return False
+    # A later object ("turned her eyes to his face") cannot own the action.
+    match = SELF_ACTION.match(trail) or REFLEXIVE_ACTION.match(trail)
+    return bool(match and (next(w for w in match.groups() if w) in ('his','himself'))!=(pronoun=='he'))
+
+
 def compatible(role, pronoun):
     label = role['label']
     if pronoun == 'he':
@@ -1299,7 +1313,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                   trace_alternation=False, count_report_continuations=False, protect_titles=False,
                   anonymous_viewpoint=False, corroborate_anonymous=False, semicolon_continuations=False,
                   anonymous_continuations=(), targets=None, restatements=False, check_participants=False,
-                  action_wraps=False, separate_questions=False):
+                  action_wraps=False, separate_questions=False, check_witnesses=False, distinct=None):
     """Return scored alternatives for unowned fragments in one source scene."""
     if not quotes:
         return {}
@@ -1393,7 +1407,23 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         logical_positions.append(position)
         prior_anchor = anchor
 
+    @cache
+    def ambiguous_pair(pair):
+        # Two reporting labels can be short and full forms of one name.
+        # Preserve both roles and direct reports. Withhold only turn parity.
+        if not pair.issubset(roles):
+            return False
+        left,right = sorted(pair,key=lambda role:len(roles[role]['label'].split()))
+        short,full = (normalize_name(roles[role]['label']).split() for role in (left,right))
+        if (len(short)!=2 or len(full)<3 or short[0] not in TITLES
+                or short!=[full[0],full[-1]] or distinct and distinct(left,right)):
+            return False
+        a,b = (re.escape(roles[role]['label']) for role in (left,right))
+        return not re.search(rf'\b(?:{a}\s+and\s+{b}|{b}\s+and\s+{a})\b',text,re.I)
+
     def participants_conflict(index, pair, neighbors):
+        if check_witnesses and ambiguous_pair(frozenset(pair)):
+            return True
         # Two reports can bracket a conversation without identifying its
         # participants. A third addressee weakens parity, never assigns a turn.
         left = max((i for i,_,_ in neighbors if i<index),default=index)
@@ -1463,7 +1493,11 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
             if kind not in votes[speaker] or votes[speaker][kind]['weight']<weight:
                 votes[speaker][kind] = {'kind':kind,'weight':weight,**evidence}
 
-        addressee = vocative(text[first+1:last-1],names)
+        line = text[first+1:last-1]
+        addressee = vocative(line,names)
+        if (check_witnesses and pronoun and not addressee and line.endswith(',')
+                and re.search(r'\b(?:you|your)\b',line,re.I)):
+            addressee = addressed_role(line,names)
         prior_mentions = mentions[bisect_left(mention_starts,lower):bisect_left(mention_starts,first)]
         written = (WRITTEN_REPORT.search(text,observed['reporting_start'],observed['reporting_end'])
                    if performer_context and observed and 'spoken_form' in observed else None)
@@ -1477,6 +1511,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                 if (start>=paragraph and (not lead or lead[-1] in '.!?')
                         and WRITING_ACTION.match(text,end,first)):
                     writers.append((start,end,speaker))
+        conflicting = set()
         for start,end,speaker in prior_mentions:
             lead = text[lower:start].rstrip()
             trail = text[end:first]
@@ -1486,6 +1521,8 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
                     trail = compact_soft_wraps(block,end-offset,trail)
             # A name used as an object is weak proximity evidence only.
             subject = not lead or bool(re.search(r'[.!?;:]\s*$',lead))
+            if check_witnesses and subject and conflicting_subject(trail,pronoun):
+                conflicting.add(speaker)
             speaking_beat = re.match(rf'\s+(?:(?:{actions})\b[^.?!;]{{0,84}}?\band\s+)?(?:{speaking})\b[^.!?;]{{0,22}}[.!?:,]\s*$',trail)
             action = re.match(rf'\s+(?:{actions})\b[^.!?;]{{0,84}}[.!?:,]\s*$',trail)
             same_block = text[end:first].count('\n\n')==0
@@ -1635,5 +1672,7 @@ def resolve_scene(text, quotes, locations, roles, reports, *, performer_context=
         if votes:
             ranked = [{'speaker':speaker,'score':sum(v['weight'] for v in evidence.values()),
                        'evidence':list(evidence.values())} for speaker,evidence in votes.items()]
-            results[fragment['id']] = sorted(ranked,key=lambda r:(-r['score'],r['speaker']))
+            ranked.sort(key=lambda r:(-r['score'],r['speaker']))
+            if ranked[0]['speaker'] not in conflicting:
+                results[fragment['id']] = ranked
     return results

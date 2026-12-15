@@ -5,17 +5,17 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=599
+RULE_NUMBER=600
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
-# 598 belongs to a distinct reading history. Never replay it as 599.
-RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,598),*range(599,RULE_NUMBER+1))
+RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
 
 
 def rules_since(start):
     return tuple(f'faithful-{number}' for number in RULE_NUMBERS if number>=start)
 
 
+LAYOUT_READINGS=('faithful-598',*rules_since(600))
 CITATION_READINGS=rules_since(587)
 SHARED_SPEECH_RULES=rules_since(52)
 # Pitch evidence first ran on the 591 branch. Readers 592–595 were built
@@ -324,7 +324,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if rule_revision in rules_since(595):
         from .text_source import project_apparatus
 
-        doc = project_apparatus(doc)
+        doc = project_apparatus(doc,layout=rule_revision in LAYOUT_READINGS)
     publisher_emphasis = False
     if rule_revision in PUBLISHER_CAPTION_RULES:
         from .text_source import gutenberg_plain_text, project_illustrations
