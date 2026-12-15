@@ -412,8 +412,9 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     document_title,source_chapters=chapter_layout(doc,document_policy,by_source=by_source,unified=unified_source)
     source_positions={b.id:i for i,b in enumerate(doc.blocks)}
     from .performance import CONTEXT_VERSION
+    current_context = CONTEXT_VERSION if rule_revision in SUPPORTED_READINGS else 36
     performance_context = delivery_context or (
-        (CONTEXT_VERSION if unified_source else 34) if automatic_prose else 1)
+        (current_context if unified_source else 34) if automatic_prose else 1)
     source_passages = SourcePassages(doc,unified=unified_source and performance_context>=35)
     join_inline_events = automatic_prose and policy.get('performance')!='off' and performance_context>=6
     dialogue_flow = rule_revision in CURRENT_DELIVERY_RULES and performance_context>=11

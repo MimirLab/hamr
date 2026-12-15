@@ -20,6 +20,34 @@ SENTENCE_END = re.compile(r'[.!?]'+SENTENCE_CLOSERS+r'*$')
 GUILLEMET_END = re.compile(r'[.!?]'+GUILLEMET_CLOSERS+r'*$')
 
 
+def possessive_apostrophes(text):
+    """Single-quoted noun phrases with a separate closing mark, at source offsets."""
+    closer=None
+    pending=[]
+    for mark in re.finditer(r"(?P<open>(?<!\w)[‘'](?=\w))|(?<!\s)[’'](?!\w)",text):
+        i=mark.start()
+        if mark['open']:
+            closer='’' if mark[0]=='‘' else "'"
+            pending.clear()
+        elif mark[0]==closer:
+            if text[i-1] in 'sS' and (tail:=re.match(r"\s+([a-z]+)\b",text[i+1:i+80])):
+                if (tail[1] not in ('and','but','or','then','he','she','they','we','it','was','is','were','are')
+                        and not re.match(SPEECH_VERBS,tail[1])):
+                    pending.append(i)
+                    continue
+            # Preserve an opening over a short wrapped line or continued
+            # block, never across a completed paragraph or a new speaker.
+            if pending and i-pending[0]<=640:
+                # Dialect elisions can look like several possessives. Require
+                # a terminal mark or reporting clause at the later closer.
+                tail=text[i+1:i+100]
+                closed=(text[i-1] in ',.!?…—' or not tail.strip() or tail[0] in ',.!?;:”"'
+                        or re.match(r'\s+'+SPEECH_VERBS,tail) or ATTRIBUTION.match(tail.lstrip()))
+                if closed and not re.search(r'["“”]|[.!?]\s*\n',text[pending[0]:i]):
+                    yield from pending
+            closer=None
+
+
 def following(text):
     match=re.match(r'''\s*["“”'’()\[\]]*([^\W\d_]\w*|\d+)''',text)
     return match[1] if match else ''

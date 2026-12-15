@@ -711,13 +711,16 @@ def nested_elisions(text, scan):
 
 
 def quotation_scopes(text, *, short_years=False, reported_replies=False, recover_orphan_apostrophes=False, causal_elisions=False,
-               resolve_lexical_scope=False, joined_reports=False, dialect=False, **boundary_rules):
+               resolve_lexical_scope=False, joined_reports=False, dialect=False, possessives=False, **boundary_rules):
     """Observe nested and continuing quotes at original Unicode offsets.
 
     This recognizes punctuation. Speaker evidence establishes whether a range
     represents dialogue, a cited title, a term, or somebody quoting earlier words.
     """
     lexical = set(year_apostrophes(text)) if short_years else set()
+    if possessives:
+        from .boundaries import possessive_apostrophes
+        lexical.update(possessive_apostrophes(text))
     if dialect:
         # A hard-wrapped signature can flatten into an odd series of quotes.
         # Keep its printed closer from opening a turn over the following prose.
@@ -2991,7 +2994,7 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
                           postposed_delivery=identity_revision>=320,
                           spluttered_questions=identity_revision>=349,short_years=identity_revision>=462,
-                          mixed_adjacent_turns=identity_revision>=466)
+                          mixed_adjacent_turns=identity_revision>=466,possessives=identity_revision>=467)
         native_title_wraps = ()
         if identity_revision>=99 and passages.allows_line_links():
             native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
