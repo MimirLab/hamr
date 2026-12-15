@@ -5,10 +5,11 @@ from .boundaries import GUILLEMET_END, SENTENCE_END
 from .cast_embodiment import CREATURE_VOICE_FIT
 from .core import Document,key,Error,digest
 
-RULE_NUMBER=597
+RULE_NUMBER=599
 RULES=f'faithful-{RULE_NUMBER}'
 # Separate development branches used 184 through 205 and 330 for different rules.
-RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,RULE_NUMBER+1))
+# 598 belongs to a distinct reading history. Never replay it as 599.
+RULE_NUMBERS=(*range(1,184),*range(206,330),*range(331,598),*range(599,RULE_NUMBER+1))
 
 
 def rules_since(start):

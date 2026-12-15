@@ -849,3 +849,18 @@ def test_recovered_parent_keeps_inner_offsets_and_unfinished_turn():
     assert [q.depth for q in scan.quotations] == [0, 1]
     assert [(q.start, q.end) for q in scan.quotations] == [(q.start, q.end) for q in prior.quotations]
     assert [u['start'] for u in scan.unresolved] == [text.index('“Hold')]
+
+
+def test_mismatched_adjacent_turn_does_not_swallow_later_speech():
+    text = '"Go." ‘Did you hear me?"\n\nShe nodded. "Yes."\n\nThe birds’ song faded.'
+    assert quotations(text).unresolved  # Old reading remains reproducible.
+    scan = quotations(text,mixed_adjacent_turns=True)
+    assert not scan.unresolved
+    assert [(text[q.start:q.end],q.depth,q.mixed_delimiters) for q in scan.quotations]==[
+        ('"Go."',0,False),('‘Did you hear me?"',0,True),('"Yes."',0,False)]
+
+
+def test_mixed_turn_requires_independent_completed_neighbors():
+    for text in ['"Go." ‘He said, "Wait."\n\nI joined them.’', '"Go." ‘Stay here.’',
+                 'The wind blew. ‘Is it late?"', '"Go." She paused. ‘Is it late?"']:
+        assert quotations(text,mixed_adjacent_turns=True)==quotations(text)

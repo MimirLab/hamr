@@ -342,7 +342,7 @@ def test_binary_reply_has_two_matching_witnesses(change):
 def test_participant_response_needs_the_same_contract_reader_and_result():
     before = '[Quest Offered] Participant: Nina Vale. Nina studied the quest.'
     after = 'The Interface responded. [Quest Accepted] Participant: Nina Vale.'
-    assert cast_replies.confirmed_actor(before,'I accept!',after)[0]=='Nina'
+    assert cast_replies.confirmed_actor(before,'I accept!',after)[0]=='Nina Vale'
     for altered in ['Mara studied the quest.', 'Nina handed it to another player.',
                     'Nina read the quest silently.', 'Nina thought about it.']:
         assert not cast_replies.confirmed_actor(before.replace('Nina studied the quest.',altered),'I accept!',after)
@@ -364,3 +364,84 @@ def test_point_allocation_in_mixed_offer_stops_before_prose():
     assert any(joined[a:b]=='Choose your class.' for _,a,b in ranges)
     assert any(joined[a:b]=='You have 12 points.' for _,a,b in ranges)
     assert not model.supported(['He read the manual aloud.',t],[(1,0,len(t))])
+
+
+@pytest.mark.parametrize(('beat','speaker'), [
+    ('', 'Lena Brooks'), ('Kim watched.', 'Lena Brooks'), ('Kim looked on quietly.', 'Lena Brooks'),
+    ('Kim answered for Lena.', 'Kim'), ('Kim Wong replied instead.', 'Kim Wong'),
+    ('Kim spoke on her behalf.', 'Kim'), ('Kim answered for Lena Brooks.', 'Kim'),
+    ('Kim spoke for Jess.', None), ('Kim was asked to respond.', None),
+    ('She answered instead.', None), ('I watched.', None), ('Kim stepped forward.', None),
+    ('He thought the words.', None), ('Lena handed the controls to Kim.', None),
+    ('Kim replied instead. Lena cut in.', None), ('Kim took her place.', None),
+    ('Lena asked Kim to answer.', None), ('Kim silently answered for her.', None),
+])
+def test_quest_speaker_and_recipient_are_independent(beat,speaker):
+    before = '[Quest Offered] Participant: Lena Brooks Objective: Run. Lena read the quest. '+beat
+    after = 'The System answered. [Quest Accepted] Participant: Lena Brooks Time remaining: 1'
+    found = cast_replies.confirmed_actor(before.strip(),'I accept.',after)
+    assert (found and found[0])==speaker
+
+
+def test_quest_role_selection_uses_full_name_even_with_another_short_alias():
+    source = ['[Quest Offered] Participant: Lena Brooks. Lena read the quest.', '“I accept.”',
+              'The System answered. [Quest Accepted] Participant: Lena Brooks.']
+    blocks = [dict(id=str(i),source=t,role='body',locator={},chapter=1) for i,t in enumerate(source)]
+    roles = [dict(id='cast:one',label='Lena Gray',aliases=['Lena'],voice='first'),
+             dict(id='cast:two',label='Lena Brooks',voice='second')]
+    quote = dict(parts=[dict(block='1',start=0,end=len(source[1]))],kind='quotation',
+                 speaker=None,scene=1,continued=False,mixed_delimiters=False)
+    job = dict(plan=dict(policy=dict(full_cast=True),utterances=[],
+                         full_cast=dict(roles=roles,quotation_fragments=[quote])),document=dict(blocks=blocks))
+    start = source[2].index('[')
+    assigned = dict(block='2',start=start,end=start+len('[Quest Accepted]'),speaker=cast_replies.ROLE)
+    recipe = dict(roles={cast_replies.ROLE:'system'},spans=[assigned],source_sha256='bound')
+    choice, = cast_replies.candidates(job,recipe,'binding')
+    assert [r['id'] for r in choice['possible_roles']]==['cast:two']
+    assert choice['text']==source[1]
+    quote.update(speaker='cast:one',basis='explicit_reporting_clause',surface_label='Lena')
+    assert not list(cast_replies.candidates(job,recipe,'binding'))
+    quote.update(speaker=None)
+    job['plan']['policy']['full_cast'] = dict(spans=[dict(**quote['parts'][0],speaker='narrator')])
+    assert not list(cast_replies.candidates(job,recipe,'binding'))
+
+
+def test_notification_and_receipt_stop_before_narrative():
+    t = ['[Game Notice]', 'Quest completed! A child laughed.']
+    spans = [(i,0,len(row)) for i,row in enumerate(t)]
+    got = model.supported(t,spans)
+    assert [t[i][a:b] for i,a,b in got]==['[Game Notice]', 'Quest completed!']
+    assert not model.supported(t,spans[:1])
+    assert not model.supported(t,spans,chapters=[1,2])
+    assert not model.supported(['From a book:']+t,[(i+1,a,b) for i,a,b in spans])
+
+
+def test_skill_prize_and_receipt_do_not_license_a_human_or_a_report():
+    rows = ['Rewards:', 'Woodworking skills.', '“I accept.”', 'She said with a grin.', 'Quest accepted.']
+    flags = [True, True, False, False, True]
+    assert list(model.decisions(rows,flags,None))==[0,1,4]
+    for index,change in [(0,'Instructions:'),(1,'She lost skills.'),(2,'“I refuse.”'),
+                         (3,'She imagined the result.'),(4,'Quest failed.')]:
+        assert not list(model.decisions(rows[:index]+[change]+rows[index+1:],flags,None))
+    assert not list(model.decisions(rows,flags,[1,1,1,1,2]))
+    assert not list(model.decisions(rows,flags[:-1]+[False],None))
+
+
+def test_inline_reference_stays_out_of_the_game_panel():
+    t = ['From a reference: Attributes: 9', 'Health: 80', 'Mana: 12']
+    assert not model.supported(t,[(i,0,len(s)) for i,s in enumerate(t)])
+
+
+def test_inline_numeric_reward_stays_connected_to_percentage():
+    rows = ['Objective: Run. Reward: +3 XP', 'Guild Share: 3% The road turned.']
+    spans = [(0,0,len(rows[0]))]
+    fields = []
+    list(model.exchange_spans(rows,spans,None,fields=fields))
+    assert (1,0,len('Guild Share: 3%')) in fields
+
+
+def test_standalone_reward_works_across_grouping():
+    rows = ['The menu appeared. Rewards:', 'Woodworking skills. “I accept.” She said. Quest accepted.']
+    proposals = [(i,0,len(t)) for i,t in enumerate(rows)]
+    got = sorted(model.exchange_spans(rows,proposals,None))
+    assert [rows[i][a:b] for i,a,b in got]==['Rewards:', 'Woodworking skills.', 'Quest accepted.']

@@ -128,7 +128,7 @@ CONTINUATION = re.compile(
     r'^[A-Z][^.!?]{1,65}(?:…|\))$', re.I)
 ITEM = re.compile(r'[\[(](?:legendary|uncommon|common|epic|mythic|rare)\b|\byielded \(\d+\)',re.I)
 SELECTION = re.compile(r'^(?:choose|select|accept) (?:your |a |an )?(?:character|class|race|skill|starting|new characteristics)\b',re.I)
-REFERENCE = re.compile(r'^(?:from|according to|excerpt from)\b.*:\s*$',re.I)
+REFERENCE = re.compile(r'^(?:from|according to|excerpt from)\b(?:.*:\s*$|[^.:!?]{1,64}:\s+\S)',re.I)
 
 
 INTRO = re.compile(
@@ -454,7 +454,9 @@ ANSWER = re.compile(
     r'["“«][^"“”»\n]+["”»](?:\s+(?:I|[A-Z][\w’-]*|he|she|they) '
     r'(?:replied|said|answered|called|asked|confirmed|whispered)\b[^.!?"]{0,45}[.!?])?')
 BINARY = r"(?:[·•*-]\s*)?(?:accept|confirm|proceed)\?\s*(?:yes\s*/\s*no|y\s*/\s*n)\b"
+QUEST_STATUS = re.compile(r'Quest (?:accepted|declined|completed|failed)[.!](?= |$)',re.I)
 EVENT = re.compile(
+    r'(?i:\brewards?:$|'+QUEST_STATUS.pattern+r')|' +
     r'(?i:'+BINARY+r')|' +
     r'(?i:\[yes\]\s*\[no\])|\[[^\[\]\n]+\]|' + ANSWER.pattern +
     r'|(?i:\byes\s*/\s*no\b|\b[\w-]+: [\w-]+ \d+\s*/\s*\d+\b|'
@@ -617,12 +619,30 @@ def selection_chain(rows, covered, sections):
 
 
 def decisions(rows, covered, sections):
-    """Link an offered binary prompt to a matching game consequence.
+    """Link an offered choice to a matching game consequence.
 
     A brief reaction may separate them. Keep every intervening word with
     its original reader and require exactly one affirmative or negative turn.
     """
     for i,raw in enumerate(rows):
+        # A named reward and a matching receipt can bracket a spoken
+        # acceptance. Neither licenses the reporting clause or the reply.
+        if (i and covered[i] and covered[i-1] and re.fullmatch(r'rewards?:',rows[i-1],re.I)
+                and re.fullmatch(r"(?:(?:[A-Z][\w'-]+ ){1,3}(?i:skills?|abilities)|[+]?[0-9]+ (?i:xp|points?))[.!]?",raw)
+                and not (STORY.search(raw) or NARRATIVE.search(raw))
+                and i+2<len(rows) and ANSWER.fullmatch(rows[i+1])
+                and (accept:=RESPONSE.match(rows[i+1]))
+                and re.fullmatch(r'(?:(?:okay|yes|fine)[,.!] )?I accept(?: (?:your offer|the quest))?[.!]?',accept[1],re.I)):
+            stop = i+2
+            if RESPONSE.fullmatch(rows[i+1]) and REPORT.match(rows[stop]) and not RESPONSE.search(rows[stop]):
+                stop += 1
+            if (stop<len(rows) and covered[stop] and (not sections or sections[i-1]==sections[stop])
+                    and re.fullmatch(r'Quest accepted[.!]',rows[stop],re.I)
+                    and not any(OTHER_SOURCE.search(t) or BREAK.search(t) or denied_report(t)
+                                or REFERENCE.match(t) or MACHINE.search(t) for t in rows[max(0,i-2):stop])):
+                yield i-1
+                yield i
+                yield stop
         question = unbox(raw.rstrip('.'))
         if not re.fullmatch(rf"(?:{BINARY}|yes\s*(?:/|\]\s*\[)\s*no)",question,re.I):
             continue
@@ -706,6 +726,12 @@ def issued_fields(rows, covered, sections):
             yield i+1,field.end()
         if not covered[i+1]:
             continue
+        # An explicit notice and a matching result are independent of
+        # the player. Stop at the end of the status even in a long offer.
+        if (re.fullmatch(r'\[\s*(?:system|game) (?:notification|notice|message)\s*\]',line,re.I)
+                and (result:=QUEST_STATUS.match(rows[i+1]))):
+            yield i,len(line)
+            yield i+1,result.end()
         if (SELECTION.match(line) and not (STORY.search(line) or NARRATIVE.search(line))
                 and (limit:=ALLOCATION.match(rows[i+1]))):
             yield i,len(line)

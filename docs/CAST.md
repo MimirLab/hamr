@@ -272,6 +272,8 @@ hamr cast displays JOB --from-review preview.json --voice cast:hal-9000 --reply-
 hamr repair JOB --cast-file conversation.json --expect-revision REVISION
 ```
 
+For a quest acceptance, compare the preceding action with the receipt. If Lea Park reads a quest and Kim answers for her, look for Kim on the reply and Lea Park on the receipt. A watcher alone need not displace the reader. An invitation to speak leaves the speaker uncertain. HAMR checks a registered full name against the cast before offering a match. If a name has several matches, check the role and voice. A first-person narrator can already be the right reader.
+
 Copy `CHOICE` from that reply’s `choice` field and `ROLE_ID` from `possible_roles`. Check that the character really is the same person. A matching name or alias only identifies options. If the current speaker is a character, choosing a different role will replace that reading for the selected words. Explicitly assigned words stay protected.
 
 * To cast a new person, use `--reply-voice CHOICE=cast:garak` in place of `--reply-role`. A bare voice or character name can no longer select words.

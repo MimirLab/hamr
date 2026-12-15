@@ -6,7 +6,7 @@ from .cast_display_model import BREAK, MECHANIC, OTHER_SOURCE, RESPONSE, SELECTI
 from .cast_displays import ROLE, character_ranges, saved_assignments
 from .core import Error, digest, key
 from .boundaries import DAYS
-from .dialogue_identity import PERSON_TOKEN, person_name
+from .dialogue_identity import PERSON_TOKEN, bare_reporting_name, person_name
 
 
 SPEECH = re.compile(r'\b(?:said|called|told|shouted|replied|asked|answered|yelled|whispered|spoke|cried)\b', re.I)
@@ -172,11 +172,30 @@ def proposals(texts, displays, quotes, chapters):
         yield from _avatar_replies(texts, displays, quotes, chapters, i, speech[1].rstrip('!.'))
 
 
+# A quest receipt identifies a beneficiary. It cannot identify a proxy.
+PARTICIPANT = re.compile(
+    rf"\bParticipant: ({PERSON_TOKEN}(?: (?![A-Z]\w*(?: [a-z]+){{0,2}}:)"
+    rf"{PERSON_TOKEN}\b(?! (?:read|reviewed|studied) the quest)){{0,2}})\b")
+PROXY = re.compile(
+    rf"(?:^|(?<=[.!?]))\s*(?P<speaker>{PERSON_TOKEN}(?: {PERSON_TOKEN})?) "
+    r"(?:answered|replied|spoke) (?:instead|on (?:her|his|their) behalf|(?:for|on behalf of) (?P<target>[^.!?:,]+))[:,.!]?$")
+OBSERVER = re.compile(
+    rf"(?:^|(?<=[.!?]))\s*{PERSON_TOKEN}(?: {PERSON_TOKEN})? "
+    r"(?:watched|looked on|stood by|observed)(?: (?:quietly|from (?:afar|a distance)))?[.]")
+TURN_CHANGE = re.compile(
+    r"\b(?:on behalf|the other|another|switched|interrupted|butted in|instead|overrode|"
+    r"took (?:her|his|their|my|the) (?:place|turn)|handed|delegated|nominated|"
+    r"respond\w*|answer\w*|accept\w*|repl(?:y|ied)|speak\w*|voice|"
+    r"i|we|me|my|our|thought|imagined|mentally|pov|perspective|viewpoint)\b",re.I)
+
+
 def confirmed_actor(before, reply, after):
-    """Identify the decision maker. The receipt must begin at an accepted display."""
-    if any(pattern.search(t) for t in (before,after) for pattern in (HANDOFF,OTHER_SOURCE,BREAK,NONVOCAL)):
+    """Identify a possible utterer separately from the recipient of a game event."""
+    if any(pattern.search(t) for t in (before,after) for pattern in (OTHER_SOURCE,BREAK,NONVOCAL)):
         return
     if re.fullmatch(r'(?:yes|y|confirm)[.!]?',reply,re.I):
+        if HANDOFF.search(before) or HANDOFF.search(after):
+            return
         # A named decision, a repeated selection on the receipt and the
         # same person's reaction. A nearby name alone proves none of them.
         intent = re.search(
@@ -192,31 +211,40 @@ def confirmed_actor(before, reply, after):
             return actor,'The named decision and reaction surround a matching choice and receipt.'
     if not re.fullmatch(r'(?:(?:fine|okay|yes|well)[.,!] )?I accept(?: the quest)?[.!]?',reply,re.I):
         return
-    # Do not transfer a player's acceptance to the answering machine.
-    # Check the same registered participant on both sides, an explicit
-    # reading action, and a following system response, not a person tag.
+    # Retain the entire name through the role lookup. A first-name alias
+    # can belong to a different character, even in the same conversation.
     result = re.match(r'^(?:The )?(?:System|Interface|Game) (?:answered|responded|replied)'
-                      r'(?: before [^.!?“”"]{1,60})?[.!] \[Quest Accepted[.!]?\] Participant: '
-                      rf'({PERSON_TOKEN}(?: {PERSON_TOKEN})?)\b',after)
-    if not result:
+                      r'(?: before [^.!?“”"]{1,60})?[.!] \[Quest Accepted[.!]?\] ',after)
+    registration = result and PARTICIPANT.match(after,result.end())
+    if not registration or PARTICIPANT.findall(before)!=[registration[1]]:
         return
-    full = result[1]
-    actor = full.split()[0]
-    registrations = re.findall(r'\bParticipant: ('+PERSON_TOKEN+r'(?: '+PERSON_TOKEN+r')?)\b',before)
-    reader = re.search(r'\b'+re.escape(actor)+r' (?:read|reviewed|studied) the quest\b',before)
-    if not reader or registrations!=[full] or not re.search(r'\[Quest Offered[.!]?\]',before[:reader.start()],re.I):
+    full = registration[1]
+    short = full.split()[0]
+    reader = re.search(rf'\b(?:{re.escape(full)}|{re.escape(short)}) (?:read|reviewed|studied) the quest\b',before)
+    if (not reader or not bare_reporting_name(full)
+            or not re.search(r'\[Quest Offered[.!]?\]',before[:reader.start()],re.I)):
         return
-    # A different actor can take the floor even while the named player
-    # remains the registered beneficiary. Exclude dialogue from this check.
-    beats = RESPONSE.sub(' ',before[reader.end():])
-    if SPEECH.search(beats) or re.search(r'\b(?:I|we|my|our|POV|perspective|viewpoint)\b',beats,re.I):
-        return
-    for subject in re.findall(r'\b('+PERSON_TOKEN+r') (?=[a-z]+(?:ed|ing)\b)',beats):
-        if subject not in (actor,'She','He','They') and person_name(subject):
+    # Only a completed, immediately preceding vocal act can support a
+    # substitute. Invitations and plans to speak are not performances.
+    tail = before[reader.end():]
+    proxy = PROXY.search(tail)
+    if proxy:
+        if (not bare_reporting_name(proxy['speaker'])
+                or proxy['target'] not in (None,full,short,'her','him','them')):
             return
-    if re.search(r'\b(?:on behalf|the other|another|switched|interrupted|butted in|accepted for|instead|overrode)\b',before,re.I):
+        tail = tail[:proxy.start()]
+    if HANDOFF.search(before[:reader.end()]) or HANDOFF.search(tail) or HANDOFF.search(after):
         return
-    return actor,'The same participant read the quest and is confirmed by the system after the spoken acceptance.'
+    beats = RESPONSE.sub(' ',tail)
+    if SPEECH.search(beats) or TURN_CHANGE.search(beats):
+        return
+    beats = OBSERVER.sub(' ',beats)
+    for subject in re.findall(r'\b('+PERSON_TOKEN+r') (?=[a-z]+(?:ed|ing)\b)',beats):
+        if subject not in (short,'She','He','They') and person_name(subject):
+            return
+    if proxy:
+        return proxy['speaker'],'Named vocal report before the acceptance. The receipt identifies the beneficiary.'
+    return full,'The named participant read this quest and the system confirmed the same participant after the reply.'
 
 
 def decision_witness(blocks, boundaries, i, part, quote):

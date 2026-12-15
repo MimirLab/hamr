@@ -1019,7 +1019,7 @@ def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repea
                     live_speech=False, office_replies=False, witnessed_restarts=False,silent_restarts=False,
                     vocal_restarts=False,named_voice_restarts=False,scene_cutoffs=False,
                     printed_quote_boundaries=False,discussion_restarts=False,quiz_replies=False,news_replies=False,
-                    postposed_delivery=False, spluttered_questions=False):
+                    postposed_delivery=False, spluttered_questions=False, mixed_adjacent_turns=False):
     if office_replies:
         from .dialogue_live_speech import unclosed_office_reply
 
@@ -1251,6 +1251,18 @@ def scan_quotations(text, *, lexical_openings=(), elided_recipients=False, repea
                                                    vocal_restarts=vocal_restarts,named_voice_restarts=named_voice_restarts,
                                                    scene_cutoffs=scene_cutoffs))):
             sibling_ends[restart.start('quote')] = restart.end('quote')-1
+            closes = mixed = True
+        elif (mixed_adjacent_turns and character=='"' and before in '.!?'
+              and len(stack)==1 and stack[0]['opening']=='‘' and result.quotations
+              and not (previous:=result.quotations[-1]).depth
+              and text[previous.start]==text[previous.end-1]=='"'
+              and text[previous.end-2] in '.!?' and previous.end<stack[0]['start']
+              and text[previous.end:stack[0]['start']].isspace()
+              and re.fullmatch(r'[^"“”‘\n]{1,480}',text[stack[0]['start']+1:position])
+              and PARAGRAPH_TAIL.match(text,position+1)):
+            # The previous completed turn and this paragraph-final mark
+            # agree. A stray single opener must not consume later dialogue
+            # up to a distant possessive apostrophe.
             closes = mixed = True
         elif scene_cutoffs and len(stack)==1 and interrupted_before_reply(text,position,stack[-1]):
             closes = mixed = True
@@ -2913,7 +2925,8 @@ def discover(document, initial_roles, reporting_rules, identity=None, *, identit
                           discussion_restarts=identity_revision>=313,
                           quiz_replies=identity_revision>=316,news_replies=identity_revision>=318,
                           postposed_delivery=identity_revision>=320,
-                          spluttered_questions=identity_revision>=349,short_years=identity_revision>=462)
+                          spluttered_questions=identity_revision>=349,short_years=identity_revision>=462,
+                          mixed_adjacent_turns=identity_revision>=466)
         native_title_wraps = ()
         if identity_revision>=99 and passages.allows_line_links():
             native_title_wraps = {end for (left,_,end),(right,_,_) in pairwise(locations)
