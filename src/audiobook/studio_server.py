@@ -147,12 +147,14 @@ def import_book(store, source, options, save):
     if not save:
         doc = inspect_source(source, store.root/'extractions', offline=True)
         script = plan(doc, policy)
+        from .cast_displays import review_examples
         local,_,_=pub.local_details({'format':doc.format,'title':doc.title,'metadata':doc.metadata,
                                     'blocks':[vars(b) for b in doc.blocks[:60]]})
         authors=local.get('authors',[])
         byline=' · '.join(x for x in (', '.join(authors[:2])+(' et al.' if len(authors)>2 else ''),
                          local.get('journal') or local.get('publisher'),local.get('date')) if x)
         return {'title': title or local.get('title') or script.get('document_title') or doc.title,
+                'display_review':bool(review_examples(script,map(vars,doc.blocks))),
                 'byline':byline,'casting':script.get('casting_preview'),'sha': doc.source_sha256,
                 'minutes': script['estimated_minutes'], 'chapters': len(script['chapters']),
                 'issues': len(script['issues']), 'sample': [u['text'] for u in script['utterances'][:4]],

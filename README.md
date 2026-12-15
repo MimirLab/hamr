@@ -105,9 +105,7 @@ How do you keep a recurring reaction from sounding like the same recording playe
 
 The narrator reads *The interface displayed*. Give the meter a cool, precise voice and let Nessa sound a little less certain about the odds.
 
-With a local text model configured, run `hamr cast displays JOB --local` on a Full Cast book to see counts, examples and eligible named replies. It works from the saved words across formats. If someone answers for a teammate, check the proposed speaker separately from the person named on the quest receipt. [Review game conversations](docs/CAST.md#give-a-display-a-voice) to save the proposed passages and choose which replies belong to an existing character or a new voice. Export the selection without rerunning the model. You decide when to apply it.
-
-[Choose an interface voice and review the proposed passages](docs/CAST.md#give-a-display-a-voice) before applying them. Check where the message ends and who answers. A character reading a notice aloud should keep their own voice. Running the search alone leaves the book unchanged.
+When game updates recur in the story, Full Cast offers an optional preview in Studio’s reading plan and at the command line. Run `hamr cast displays JOB` to inspect structured fields offline. Add `--local` to use your configured text model for a broader search. If someone answers for a teammate, check the speaker separately from the person named on the quest receipt. [Review game conversations](docs/CAST.md#give-a-display-a-voice) to choose the interface voice and confirm any replies. A preview never changes the cast.
 
 ### Scans and archives
 

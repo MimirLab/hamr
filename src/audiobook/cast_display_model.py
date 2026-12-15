@@ -1209,6 +1209,33 @@ def impersonal(text):
                 or REPLY.match(text) or REPORT.match(text) or BREAK.search(text))
 
 
+PLAYER_CHANGE = re.compile(
+    r"^(?:you(?:['’]ve| have)? (?:reached|gained|completed|levelled|leveled)\b"
+    r"|your [^.!?]{1,48} (?:has )?(?:increased|reached|evolved)\b)", re.I)
+
+
+def recurring_notices(texts):
+    """Invite review for distinct updates spread through the story, never assign a reader."""
+    seen = {}
+    previous = ''
+    distance = 600
+    for text in texts:
+        for sentence in re.split(r'(?<=[.!?\]])\s+', text):
+            line = unbox(sentence)
+            if (distance >= 600 and len(line) <= 200
+                    and (OUTCOME.match(line) or CHANGE.match(line) or SELECTION.match(line)
+                         or REWARD.match(line) or PLAYER_CHANGE.match(line))
+                    and MECHANIC.search(line) and impersonal(line)
+                    and not OTHER_SOURCE.search(previous + ' ' + text)):
+                seen.setdefault(re.sub(r'\d+', '#', line.casefold()), line)
+                if len(seen) >= 3:
+                    return list(seen.values())
+                distance = 0
+            distance += len(sentence)
+        previous = text[-240:]
+    return []
+
+
 TASK_DETAIL = re.compile(r"^(?:descriptions?|objectives?|effects?):\s+\w",re.I)
 
 

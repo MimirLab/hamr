@@ -77,8 +77,9 @@ def test_local_display_recipe_selects_voice_without_editing_job(tmp_path, monkey
     store = Store(tmp_path / 'jobs')
     try:
         job = store.get(create(store, source, 'cast:brock-samson', {'full_cast': True})['job'])
+        assert not cast_displays.inspect(job)['additions']
         with pytest.raises(Error, match='EPUB'):
-            cast_displays.inspect(job)
+            cast_displays.inspect(job, list_styles=True)
         monkeypatch.setattr(model, 'session', lambda store: nullcontext(None))
         monkeypatch.setattr(model, 'proposals', lambda texts, runtime, **kw: offers(*texts))
         recipe = cast_displays.inspect(job, voice='cast:hal-9000', local=store)
@@ -1160,3 +1161,71 @@ def test_linked_record_requires_an_intact_proposed_and_unreserved_transaction():
     assert model.supported(rows, [first], links={1}) == [first]
     for intro in ('He read the notice aloud.', 'An example from a game manual.'):
         assert not model.supported([intro, *rows], offers(intro, *rows)[1:], links={2})
+
+
+def test_display_invitation_requires_distinct_spread_out_updates():
+    gap = 'The road stretched ahead. ' * 30
+    updates = ['You gained 80 XP!', 'Quest completed!', 'Skill unlocked!']
+    assert model.recurring_notices([gap.join(updates)])
+    assert not model.recurring_notices(updates)
+    assert not model.recurring_notices([gap.join(f'You gained {i} XP!' for i in range(6))])
+    assert not model.recurring_notices([gap + '“' + message + '”' for message in updates])
+    assert not model.recurring_notices([part for msg in updates
+                                        for part in (gap, 'She copied an example from the manual.', msg)])
+    assert not model.recurring_notices([gap.join(['Class: Algebra', 'Grade: 4', 'Level: 3'])])
+
+
+def test_queue_offers_display_review_once_without_running_or_changing_the_plan(tmp_path, capsys, monkeypatch):
+    import json
+    from audiobook import cast_setup, jobs
+
+    source = tmp_path/'ordinary.txt'
+    gap = 'The road stretched ahead. ' * 30
+    source.write_text('\n\n'.join(['You gained 80 XP!',gap,'Quest completed!',gap,'Skill unlocked!']))
+    args = ['--home',str(tmp_path/'home'),'--json','queue',str(source),'--full-cast',
+            '--cast-analysis','code','--voice','cast:brock-samson']
+    monkeypatch.setattr(model,'session',lambda *_:pytest.fail('Invitation started inference'))
+    assert cli.main(args)==0
+    result = json.loads(capsys.readouterr().out)
+    offer = result['display_review']
+    assert offer['mode']=='offline' and result['job'] in offer['command']
+    assert '--local' not in offer['command']
+    store = Store(tmp_path/'home')
+    job = store.get(result['job'])
+    assert 'display_review' not in jobs.summary(store,job)
+    assert 'display_review' not in job
+    assert 'You gained' not in str(offer)
+    preview = cast_displays.inspect(job)
+    assert not preview['additions']
+    assert preview['unselected_examples']==['You gained 80 XP!', 'Quest completed!', 'Skill unlocked!']
+    with pytest.raises(Error, match='no eligible displays'):
+        cast_displays.inspect(job,voice='cast:hal-9000')
+    assert all(u['cast']['speaker']!=cast_displays.ROLE for u in job['plan']['utterances'])
+    monkeypatch.setattr(cast_setup,'active',lambda *_:{'configured':True})
+    assert '--local' in jobs.created_summary(store,job,True)['display_review']['command']
+    assert store.get(result['job'])==job
+    monkeypatch.setattr(cast_displays,'review_examples',lambda *_:pytest.fail('Skipped check ran'))
+    assert cli.main([*args,'--skip-display-review'])==0
+    skipped = json.loads(capsys.readouterr().out)
+    assert 'display_review' not in skipped
+    assert store.get(skipped['job'])['plan']==job['plan']
+
+
+def test_existing_interface_choice_suppresses_invitation(monkeypatch):
+    monkeypatch.setattr(model,'recurring_notices',lambda *_:pytest.fail('Checked an existing cast'))
+    assert not cast_displays.review_examples({},[])
+    for config in ({'roles':{cast_displays.ROLE:'cast:hal-9000'}},
+                   {'spans':[{'speaker':cast_displays.ROLE}]}):
+        assert not cast_displays.review_examples({'full_cast':{'roles':[]},'policy':{'full_cast':config}},[])
+
+
+def test_studio_offers_the_same_review_in_full_cast_only(tmp_path):
+    from audiobook.studio_server import import_book
+
+    source = tmp_path/'history.txt'
+    source.write_text(('\n\n'+'Rain fell on the deck. '*35+'\n\n').join(
+        ['You gained 50 XP!', 'Skill unlocked!', 'Quest completed!']))
+    store = Store(tmp_path/'home')
+    for mode in ('solo','roles','enhanced'):
+        result = import_book(store,source,{'mode':mode,'performance':'off'},False)
+        assert result['display_review']==(mode!='solo')

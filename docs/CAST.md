@@ -254,14 +254,18 @@ When the edit only replaces explicit voice references for ordinary saved passage
 
 For printed game notifications or status panels, add a role with an explicit `voice` and a `displayed_spans` array. Each span contains the source `block`, character offsets `start` and `end`, the `expected_source_sha256` of that exact substring, and a source-supported `reason`. Keep the edition's `source_sha256` in the cast file. Hamr applies these assignments after dialogue attribution and protects existing speaker assignments and quoted dialogue. A complete EPUB item description can include a quoted skill name when the wording introduces it as a title and the quotation has no speaker or turn. A role can use a saved voice or a selected cast voice such as `cast:hal-9000`.
 
-For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-interface wording. Review the examples and the counts of eligible and protected paragraphs. Export a proposed cast file with `hamr cast displays JOB --voice cast:hal-9000 > displays.json`. Add `--style STYLE` for each exact style you want to select yourself. Without a style selection, the recipe includes recurring display styles and individually formatted cues. Review the source spans before applying the recipe with `hamr repair JOB --cast-file displays.json --expect-revision REVISION`.
+When several distinct game updates appear across a Full Cast book, Studio shows a hint in the reading plan and `hamr queue` prints an optional preview command. Agents can read `display_review.command` in the queue result. Interactive `hamr open` offers **d** to queue first. Continue normally to skip, or use `--skip-display-review` with queue or open to bypass the check. Unattended open never waits for a choice. The hint uses story text alone, runs no model and makes no voice assignments. Short panels, repeated identical messages and tables can go unnoticed. You can always start review yourself.
 
-If formatting is unreliable or missing, a Full Cast job can also use the [configured local text model](#review-uncertain-speakers-locally). This works from the saved paragraphs across input formats. For example, a countdown that appears again with less time left can belong to the same game voice. A character quoting the countdown keeps their own voice.
+Run `hamr cast displays JOB` for an offline preview of structured fields. Check its `additions`. If the preview is empty, `unselected_examples` can show the three signals behind the hint. These examples never enter a cast file. For deliberate EPUB editing, `hamr cast displays JOB --list-styles` shows eligible paragraph counts and examples. Select each exact style with `--style STYLE` alongside `--voice cast:hal-9000`. This selects eligible paragraphs even when a style also covers ordinary prose. Check the exported file before applying it. HAMR no longer recommends whole styles.
+
+For a broader search, add `--local` to use the [configured local text model](#review-uncertain-speakers-locally). This works from the saved paragraphs across input formats. For example, a countdown that appears again with less time left can belong to the same game voice. A character quoting the countdown keeps their own voice.
 
 In the local review, check the whole notice and the first words after it. Hamr can keep a task, its description and its reward together, including a quoted name inside an addressed field. It can also select an exact reward between two sentences of narration. A rehearsal, a reading aloud or an explicit change of speaker can rule out a suggestion. If a message is incomplete, check the omitted text before applying the cast file. Running the review alone leaves the job unchanged.
 
 ```sh
-hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
+hamr cast displays JOB --local > preview.json
+# Check additions and the saved revision before exporting.
+hamr cast displays JOB --from-review preview.json --voice cast:hal-9000 > displays.json
 # Inspect the proposed ranges, remove any unwanted additions, then apply.
 hamr repair JOB --cast-file displays.json --expect-revision REVISION
 ```

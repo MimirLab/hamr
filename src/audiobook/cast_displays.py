@@ -1,4 +1,4 @@
-"""Propose exact game-interface spans from text or EPUB paragraph styles."""
+"""Review game messages in the saved text. EPUB styles are manual selections only."""
 from collections import defaultdict
 from itertools import chain, groupby, pairwise
 from pathlib import Path
@@ -12,7 +12,6 @@ from .spoken_forms import ABILITY_RARITY, number
 
 
 ROLE = 'system:game-interface'
-GAME_ROW = re.compile(r'^(?:Vitality|Regeneration|Strength|Dexterity|Speed|Health|Essence Level|Class|Race)\s*:',re.I)
 GAME_CUE = re.compile(
     r'^(?:Warning\s*!|Level[- ]up\s*!|(?:Initializing|Scanning|Terraforming)\b|'
     r'(?:Essence|Soul|Class) (?:Level|Skill|Weapon)\b|Law comprehended\s*!|'
@@ -95,14 +94,8 @@ MAP_READOUT = re.compile(
 
 
 def paragraph_location(row):
-    return tuple(row['locator'].get(field) for field in ('occurrence','path','chapter_id'))
-
-
-def italic_at(block, offset):
-    return any(row['source_start']<=offset<row['source_end']
-               and (row['kind']=='font_style' and row.get('style') in ('italic','oblique')
-                    or row['kind']=='emphasis' and row.get('element')=='em')
-               for row in block.locator.get('inline_semantics',()))
+    # Never join adjacent fragments across a source boundary.
+    return row['chapter'],row['locator'].get('occurrence'),row['locator'].get('path')
 
 
 def simple_labels(source):
@@ -241,42 +234,30 @@ def saved_assignments(plan):
                 yield from role.get('displayed_spans',())
 
 
-def paragraphs(job, *, layoutless=None):
+def manual_styles(job, requested, eligible):
+    """Read layout only for an explicit style inventory or user selection."""
     saved = job['document']
     if saved['format']!='epub':
-        raise Error('cast_display_format','Display suggestions use the original EPUB paragraph layout.')
+        raise Error('cast_display_format','Manual paragraph styles require an EPUB.')
     styles = {}
-    fresh = epub(Path(job['snapshot']),paragraph_styles=styles)
-    if fresh.source_sha256!=saved['source_sha256'] or fresh.source_sha256!=job['plan']['source_sha256']:
-        raise Error('snapshot_changed','The saved reading and EPUB source checksum must agree.')
-    paragraphs = {block.id:block for block in fresh.blocks if block.role=='body' and not block.issue}
-    protected = protected_blocks(job['plan'], paragraphs)
+    fresh = epub(Path(job['snapshot']), paragraph_styles=styles)
+    if fresh.source_sha256!=saved['source_sha256']:
+        raise Error('snapshot_changed','The EPUB changed during style selection.')
     groups = defaultdict(list)
-    for saved_block in saved['blocks']:
-        block = paragraphs.get(saved_block['id'])
-        if not block or saved_block['role']!='body' or saved_block.get('issue') or block.source!=saved_block['source']:
+    for block in fresh.blocks:
+        if block.id not in eligible or eligible[block.id].source!=block.source:
             continue
         loc = block.locator
         layout = styles.get((loc.get('occurrence'),loc.get('path'),loc.get('dom_rank')))
-        source = block.source.strip()
-        held = (block.id in protected or source.startswith(OPEN_QUOTE) or CHAPTER.match(source)
-                or IMPACT_SOUND.fullmatch(source)
-                or not any(character.isalnum() for character in source)
-                or any(span['kind']=='hidden' for span in loc.get('inline_semantics',())))
-        anchor = bool(GAME_CUE.match(source) or GAME_ROW.match(source))
-        if layout is None:
-            if layoutless is not None:
-                layoutless.append((block,bool(held),anchor,False))
-            continue
-        name,styled = layout
-        groups[name].append((block, bool(held), anchor, styled or loc.get('block_quote',False)))
-    return groups
-
-
-def proposed_group(rows):
-    readable = sum(not held for _,held,_,_ in rows)
-    cues = sum(not held and anchor for _,held,anchor,_ in rows)
-    return cues>=4 and cues*3>=readable
+        if layout and layout[0]:
+            groups[layout[0]].append(block)
+    selected = {' '.join(sorted(set(name.split()))) for name in requested}
+    if selected - groups.keys():
+        raise Error('cast_display_style','Choose a named style with eligible paragraphs from --list-styles.')
+    if selected:
+        return {b.id:f'Manually selected EPUB style {name}.' for name in selected for b in groups[name]}
+    return [{'style':name, 'eligible':len(rows), 'examples':[b.source.strip() for b in rows[:2]]}
+            for name,rows in sorted(groups.items())]
 
 
 def assigned_interface_blocks(job):
@@ -301,26 +282,19 @@ def assigned_interface_blocks(job):
     return assigned
 
 
-def adjacent_skill_changes(source_blocks, groups):
+def adjacent_skill_changes(source_blocks, readable):
     from .interface_readings import is_detailed_skill_change
 
-    readable = {block.id:block for rows in groups.values() for block,held,_,_ in rows
-                if not held and not any(span['kind'] in ('literal','note_reference')
-                                        for span in block.locator.get('inline_semantics',()))}
     for first,second in pairwise(source_blocks):
         header,row = readable.get(first['id']),readable.get(second['id'])
-        if (header and row and all(header.locator.get(field)==row.locator.get(field)
-                                   for field in ('occurrence','path'))
+        if (header and row and header.chapter==row.chapter
                 and is_detailed_skill_change(header.source,row.source)):
             yield header.id
             yield row.id
 
 
-def class_catalogue_options(source_blocks, groups):
-    """Recognize the descriptions in a printed class menu from its adjacent layout."""
-    visible = {block.id:block for rows in groups.values() for block,held,_,_ in rows
-               if not held and not any(span['kind'] in LABEL_PROTECTED
-                                       for span in block.locator.get('inline_semantics',()))}
+def class_catalogue_options(source_blocks, visible):
+    """Look for repeated choices under an actual class prompt."""
     ordered = [visible.get(row['id']) for row in source_blocks]
     location = list(map(paragraph_location,source_blocks))
 
@@ -337,13 +311,12 @@ def class_catalogue_options(source_blocks, groups):
     for index,block in enumerate(ordered):
         if block is None:
             continue
-        if ((option:=CLASS_OPTION.match(block.source)) and italic_at(block,option.end())):
+        if CLASS_OPTION.match(block.source):
             ranked.append(index)
         if (index+1>=len(ordered) or location[index]!=location[index+1]
                 or not CLASS_HEADING.fullmatch(block.source.strip()) or not (description:=ordered[index+1])):
             continue
-        start = len(description.source)-len(description.source.lstrip())
-        if italic_at(description,start) and CLASS_EVOLUTIONS.search(description.source):
+        if CLASS_EVOLUTIONS.search(description.source):
             pairs.append(index)
 
     for indices in catalogue_runs(pairs,2):
@@ -365,10 +338,9 @@ def class_catalogue_options(source_blocks, groups):
             continue
         description,upgrade,detail,form = ordered[index+1:index+5]
         if (not all((description,upgrade,detail,form))
-                or not italic_at(description,len(description.source)-len(description.source.lstrip()))
                 or not CLASS_FEATURE_UPGRADE.fullmatch(upgrade.source.strip())
-                or not (detail_label:=CLASS_FEATURE_DETAIL.match(detail.source)) or not italic_at(detail,detail_label.end())
-                or not (form_label:=CLASS_FEATURE_FORM.match(form.source)) or not italic_at(form,form_label.end())):
+                or not CLASS_FEATURE_DETAIL.match(detail.source)
+                or not CLASS_FEATURE_FORM.match(form.source)):
             continue
         expanded.append(index)
     for indices in catalogue_runs(expanded,5):
@@ -377,33 +349,26 @@ def class_catalogue_options(source_blocks, groups):
                 yield from (block.id for block in ordered[index:index+5])
 
 
-def structured_display_fields(source_blocks, groups):
-    """Recognize formatted name, skill, and prerequisite fields from nearby display rows."""
-    available = {block.id:(block,styled or italic_at(block,len(block.source)-len(block.source.lstrip())))
-                 for rows in groups.values() for block,held,_,styled in rows
-                 if not held and not any(span['kind'] in LABEL_PROTECTED
-                                         for span in block.locator.get('inline_semantics',()))}
-    for _,scope in groupby(source_blocks,paragraph_location):
-        rows = [available.get(row['id']) for row in scope]
-        for left,middle,right in zip(rows,rows[1:],rows[2:]):
-            if not all((left,middle,right)):
+def structured_display_fields(source_blocks, available):
+    """Recognize fields corroborated by neighboring game rows."""
+    for source,rows in eligible_display_paragraphs(source_blocks,available):
+        physical = physical_reading_starts(source)
+        for i,(left,middle,right) in enumerate(zip(rows,rows[1:],rows[2:])):
+            if i in physical or not all((left,middle,right)):
                 continue
-            (first,first_styled),(second,second_styled),(third,_) = left,middle,right
-            head,field,tail = (block.source.strip() for block in (first,second,third))
-            if (first_styled and ' ' in head and person_name(head)==head
+            head,field,tail = (block.source.strip() for block in (left,middle,right))
+            if (' ' in head and person_name(head)==head
                     and ESSENCE_LEVEL_ROW.fullmatch(field) and CLASS_FIELD.fullmatch(tail)):
-                yield first.id
-            elif second_styled and field.casefold() in ('key skills:','skills:'):
+                yield left.id
+            elif field.casefold() in ('key skills:','skills:'):
                 if SKILL_PANEL_CONTEXT.fullmatch(head) and PANEL_SKILL_ROW.fullmatch(tail):
-                    yield second.id
-            elif (second_styled and field.casefold().startswith('prerequisites:')
+                    yield middle.id
+            elif (field.casefold().startswith('prerequisites:')
                     and ITEM_GRADE_ROW.fullmatch(head) and ITEM_SKILL_DESCRIPTION.match(tail)):
-                yield second.id
+                yield middle.id
 
 
-def eligible_display_paragraphs(source_blocks, groups):
-    available = {block.id:block for rows in groups.values() for block,held,_,_ in rows if not held
-                 and not any(span['kind'] in LABEL_PROTECTED for span in block.locator.get('inline_semantics',()))}
+def eligible_display_paragraphs(source_blocks, available):
     for _,scope in groupby(source_blocks,paragraph_location):
         rows = list(scope)
         yield rows,[available.get(row['id']) for row in rows]
@@ -414,9 +379,9 @@ def physical_reading_starts(source):
             for start in range(index+1,index+4)}
 
 
-def structured_status_panels(source_blocks, groups):
+def structured_status_panels(source_blocks, available):
     """Keep an unstyled identity header with the numeric fields of its status panel."""
-    for source,rows in eligible_display_paragraphs(source_blocks,groups):
+    for source,rows in eligible_display_paragraphs(source_blocks,available):
         physical = physical_reading_starts(source)
         for index,(heading,level) in enumerate(pairwise(rows)):
             if not heading or not level or index in physical:
@@ -464,9 +429,9 @@ def ranking_lookup_cues(job):
             yield block['id']
 
 
-def structured_rankings(source_blocks, groups, lookups):
+def structured_rankings(source_blocks, available, lookups):
     """Recognize an exact numbered roster after a printed game ranking cue."""
-    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
+    for source,blocks in eligible_display_paragraphs(source_blocks,available):
         texts = [block.source.strip() if block else '' for block in blocks]
         physical = physical_reading_starts(source)
         for index,header in enumerate(texts):
@@ -503,9 +468,9 @@ def structured_rankings(source_blocks, groups, lookups):
                 yield blocks[last+1].id
 
 
-def structured_quest_counts(source_blocks, groups):
+def structured_quest_counts(source_blocks, available):
     """Keep printed counters with a validated in-game quest reward."""
-    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
+    for source,blocks in eligible_display_paragraphs(source_blocks,available):
         texts = [block.source.strip() if block else '' for block in blocks]
         physical = physical_reading_starts(source)
         for index,(participants,teams) in enumerate(pairwise(texts)):
@@ -569,26 +534,18 @@ def structured_monster_laws(blocks, texts, physical):
         yield from (block.id for block in blocks[index:end])
 
 
-def structured_graded_catalogue(blocks, texts, layouts, physical):
-    entries = []
-    for index,(title,description) in enumerate(pairwise(texts)):
-        if not (ITEM_GRADE_ROW.fullmatch(title) and ITEM_DESCRIPTION.fullmatch(description)):
-            continue
-        head,body = blocks[index:index+2]
-        if (layout:=layouts.get(head.id)) and layouts.get(body.id)==layout:
-            entries.append((index,layout))
-    for offset in range(len(entries)-2):
-        first,middle,last = entries[offset:offset+3]
-        if (first[1]==middle[1]==last[1] and last[0]-first[0]<=18
-                and not any(index in physical for index in range(first[0],last[0]+2))):
-            for index,_ in (first,middle,last):
+def structured_graded_catalogue(blocks, texts, physical):
+    entries = [i for i,(title,description) in enumerate(pairwise(texts))
+               if ITEM_GRADE_ROW.fullmatch(title) and ITEM_DESCRIPTION.fullmatch(description)]
+    for first,middle,last in zip(entries,entries[1:],entries[2:]):
+        if max(middle-first,last-middle)<=3 and not any(i in physical for i in range(first,last+2)):
+            for index in (first,middle,last):
                 yield blocks[index].id
                 yield blocks[index+1].id
 
 
-def structured_inspection_and_notices(source_blocks, groups):
-    layouts = {block.id:style for style,rows in groups.items() for block,_,_,_ in rows if style}
-    for source,blocks in eligible_display_paragraphs(source_blocks,groups):
+def structured_inspection_and_notices(source_blocks, available):
+    for source,blocks in eligible_display_paragraphs(source_blocks,available):
         texts = [block.source.strip() if block else '' for block in blocks]
         physical = physical_reading_starts(source)
         for recognize,reason in ((structured_quest_rewards,'Printed quest completion or reward.'),
@@ -596,7 +553,7 @@ def structured_inspection_and_notices(source_blocks, groups):
                                  (structured_monster_laws,'Field in a printed monster inspection.')):
             for block in recognize(blocks,texts,physical):
                 yield block,reason
-        for block in structured_graded_catalogue(blocks,texts,layouts,physical):
+        for block in structured_graded_catalogue(blocks,texts,physical):
             yield block,'Graded item and description in the printed catalogue.'
 
 
@@ -714,6 +671,11 @@ def _review(job, spans):
     recipe = dict(roles=base.get('roles',{}),spans=[*base.get('spans',()),
                   *(dict(**s,speaker=ROLE) for s in spans)])
     preview['reply_candidates'] = list(candidates(job,recipe,key(preview)))
+    if not additions and not preview['reply_candidates']:
+        if signals := review_examples(job['plan'],blocks.values()):
+            preview['unselected_examples'] = signals
+            preview['guidance'] = ('These examples explain the invitation. No assignments were proposed. '
+                                   'Use --local with configured analysis or select exact spans manually.')
     return {**preview,'review_sha256':key(preview)}
 
 
@@ -723,7 +685,7 @@ def reviewed(store, job, review, voice, voices, existing):
     from .jobs import repair
 
     if not isinstance(review,dict) or review.get('schema_version')!=2:
-        raise Error('cast_display_review','Supply the JSON preview from cast displays --local.')
+        raise Error('cast_display_review','Supply the saved JSON preview from cast displays.')
     original = dict(review)
     checksum = original.pop('review_sha256',None)
     if (key(original)!=checksum or original.get('job')!=job['id'] or original.get('revision')!=job['revision']
@@ -752,114 +714,101 @@ def reviewed(store, job, review, voice, voices, existing):
     return {**recipe,'display_review':{k:checked[k] for k in ('job','revision','preview_sha256')}}
 
 
-def inspect(job, *, styles=(), voice=None, local=None):
-    """Keep automatic model proposals in explicit local review only."""
-    if local is not None:
-        if styles:
-            raise Error('cast_display_style','Use local analysis or a manual style selection separately.')
-        if not job['plan'].get('full_cast'):
-            raise Error('cast_display_format','Local display review needs a Full Cast reading.')
-        saved = job['document']
-        if filehash(Path(job['snapshot']))!=saved['source_sha256'] or saved['source_sha256']!=job['plan']['source_sha256']:
-            raise Error('snapshot_changed','The saved reading and source checksum must agree.')
-        spans = []
-        assigned = assigned_interface_blocks(job)
-        supplement(job,spans,local,assigned=assigned)
-        if not voice:
-            return _review(job,spans)
-        return _recipe(job,spans,voice,assigned,keep_voice=True)
+def review_examples(plan, blocks):
+    if not plan.get('full_cast'):
+        return []
+    config = plan['policy']['full_cast']
+    if isinstance(config,dict) and (ROLE in config.get('roles',{})
+            or any(s.get('speaker')==ROLE for s in config.get('spans',()))):
+        return []
+    from .cast_display_model import recurring_notices
 
+    # No review invitation based on an existing character's words or on a quotation.
+    held = protected_blocks(plan,{})
+    held.update(d['block'] for d in plan['decisions'] if d.get('action','speak')!='speak')
+    return recurring_notices(b['source'] for b in blocks if b['role']=='body' and not b.get('issue')
+                             and b['id'] not in held and not b['locator'].get('speech_owner'))
+
+
+def offline_fields(job, available):
     from .interface_readings import is_skill_announcement
     from .planner import DETAILED_DISPLAY_READINGS, EXTENDED_DISPLAY_READINGS
 
-    if styles and not voice:
-        raise Error('cast_display_voice','Choose a voice when exporting displayed speech assignments.')
-    selected = {' '.join(sorted(set(name.split()))) for name in styles}
-    if '' in selected:
-        raise Error('cast_display_style','Select a named EPUB paragraph style.')
-    layoutless = []
-    groups = paragraphs(job,layoutless=layoutless)
-    if selected - groups.keys():
-        raise Error('cast_display_style','A selected EPUB paragraph style is absent from this saved reading.')
-    announcements = {}
-    if job['plan']['rule_revision'] in EXTENDED_DISPLAY_READINGS:
-        details = job['plan']['rule_revision'] in DETAILED_DISPLAY_READINGS
-        skill_rows = {block.id for rows in groups.values() for block,held,_,_ in rows
-                      if not held and is_skill_announcement(block.source,details=details)
-                      and not any(span['kind'] in ('literal','note_reference')
-                                  for span in block.locator.get('inline_semantics',()))}
+    rows = job['document']['blocks']
+    revision = job['plan']['rule_revision']
+    if revision in EXTENDED_DISPLAY_READINGS:
+        details = revision in DETAILED_DISPLAY_READINGS
+        for block in available.values():
+            if is_skill_announcement(block.source,details=details):
+                yield block.id,'Printed skill announcement with a structured display row.'
         if details:
-            skill_rows.update(adjacent_skill_changes(job['document']['blocks'],groups))
-        announcements = dict.fromkeys(skill_rows,'Printed skill announcement with a structured display row.')
-    assigned = assigned_interface_blocks(job)
-    context = {name:[(block,held and block.id not in assigned,anchor,styled)
-                     for block,held,anchor,styled in rows] for name,rows in groups.items()} if assigned else groups
-    for block in class_catalogue_options(job['document']['blocks'],context):
-        announcements.setdefault(block,'Formatted description in a printed class menu.')
-    for block in structured_display_fields(job['document']['blocks'],context):
-        announcements.setdefault(block,'Formatted field between corroborating game-interface rows.')
-    if not selected:
-        structural_context = {**context,None:[(block,held and block.id not in assigned,anchor,styled)
-                                             for block,held,anchor,styled in layoutless]}
-        for block in structured_status_panels(job['document']['blocks'],structural_context):
-            announcements.setdefault(block,'Field in a corroborated game status panel.')
-        for block in structured_rankings(job['document']['blocks'],structural_context,set(ranking_lookup_cues(job))):
-            announcements.setdefault(block,'Entry in an explicitly printed game ranking.')
-        for block in structured_quest_counts(job['document']['blocks'],structural_context):
-            announcements.setdefault(block,'Counter in a validated game quest display.')
-        for block,reason in structured_inspection_and_notices(job['document']['blocks'],structural_context):
-            announcements.setdefault(block,reason)
-        if supplemental := [row for row in layoutless if row[0].id in announcements and not row[1]]:
-            groups[''].extend(supplemental)
-    inline = {}
-    if not selected:
-        for rows in groups.values():
-            for block,held,_,_ in rows:
-                if held or not (readout:=MAP_READOUT.search(block.source)):
-                    continue
-                start,end = readout.span('label')
-                if not any(span['kind'] in LABEL_PROTECTED and span['source_start']<end
-                           and start<span['source_end'] for span in block.locator.get('inline_semantics',())):
-                    inline[block.id] = start,end
+            for key in adjacent_skill_changes(rows,available):
+                yield key,'Printed skill announcement with a structured display row.'
+    for key in class_catalogue_options(rows,available):
+        yield key,'Description in a printed class menu.'
+    for key in structured_display_fields(rows,available):
+        yield key,'Field between corroborating game-interface rows.'
+    for key in structured_status_panels(rows,available):
+        yield key,'Field in a corroborated game status panel.'
+    for key in structured_rankings(rows,available,set(ranking_lookup_cues(job))):
+        yield key,'Entry in an explicitly printed game ranking.'
+    for key in structured_quest_counts(rows,available):
+        yield key,'Counter in a validated game quest display.'
+    yield from structured_inspection_and_notices(rows,available)
 
-    if not voice:
-        report = []
-        for name,rows in groups.items():
-            cues = sum(not held and (anchor or block.id in announcements or block.id in inline)
-                       for block,held,anchor,_ in rows)
-            if not cues:
-                continue
-            examples = [{'block':block.id,'chapter':block.chapter,'text':block.source.strip(),
-                         'cue':anchor or block.id in announcements or block.id in inline}
-                        for block,held,anchor,_ in rows if not held]
-            report.append({'style':name,'eligible':sum(not held for _,held,_,_ in rows),
-                           'protected':sum(held for _,held,_,_ in rows),'cue_count':cues,
-                           'suggested_style':bool(name and proposed_group(rows)),
-                           'examples':[*[row for row in examples if row['cue']][:2],
-                                       *[row for row in examples if not row['cue']][:2]]})
-        report.sort(key=lambda row:(not row['suggested_style'],-row['cue_count'],row['style']))
-        return {'schema_version':1,'job':job['id'],'revision':job['revision'],
-                'source_sha256':job['document']['source_sha256'],'styles':report}
 
+def inspect(job, *, styles=(), voice=None, local=None, list_styles=False):
+    """Use one preview and export contract. Only explicit local review runs inference."""
+    from .jobs import document
+
+    if local is not None and (styles or list_styles):
+        raise Error('cast_display_style','Use local analysis or a manual style selection separately.')
+    if list_styles and (styles or voice) or styles and not voice:
+        raise Error('cast_display_voice','List styles separately. Select with --style and --voice together.')
+    plan = job['plan']
+    if not plan.get('full_cast'):
+        raise Error('cast_display_format','Display review needs a Full Cast reading.')
+    if filehash(Path(job['snapshot']))!=job['document']['source_sha256'] or job['document']['source_sha256']!=plan['source_sha256']:
+        raise Error('snapshot_changed','The saved reading and source checksum must agree.')
     spans = []
-    for name,rows in groups.items():
-        whole_style = name in selected if selected else bool(name and proposed_group(rows))
-        for block,held,anchor,styled in rows:
-            announcement = None if selected else announcements.get(block.id)
-            if held or not (whole_style or announcement or block.id in inline or not selected and anchor and styled):
+    assigned = assigned_interface_blocks(job)
+    if local is not None:
+        supplement(job,spans,local,assigned=assigned)
+    else:
+        blocks = {b.id:b for b in document(job).blocks if b.role=='body' and not b.issue}
+        held = protected_blocks(plan,blocks)
+        held.update(d['block'] for d in plan['decisions'] if d.get('action','speak')!='speak')
+        available = {k:b for k,b in blocks.items() if (k not in held or k in assigned)
+                     and not b.locator.get('speech_owner') and not b.source.lstrip().startswith(OPEN_QUOTE)
+                     and not CHAPTER.match(b.source.strip()) and not IMPACT_SOUND.fullmatch(b.source.strip())
+                     and any(c.isalnum() for c in b.source)
+                     and not any(s['kind'] in LABEL_PROTECTED or s['kind']=='speech_owner'
+                                 for s in b.locator.get('inline_semantics',()))}
+        if styles or list_styles:
+            chosen = manual_styles(job,styles,{k:b for k,b in available.items() if k not in held})
+            if list_styles:
+                return {'job':job['id'],'revision':job['revision'],'styles':chosen}
+        else:
+            chosen = {}
+            for block,reason in offline_fields(job,available):
+                chosen.setdefault(block,reason)
+        for key,block in available.items():
+            if key in held:
                 continue
-            if block.id in inline:
-                start,end = inline[block.id]
+            source = block.source
+            if not styles and (match:=MAP_READOUT.search(source)):
+                start,end = match.span('label')
                 reason = 'Exact label introduced as a game map readout.'
+            elif key in chosen:
+                start,end = len(source)-len(source.lstrip()),len(source.rstrip())
+                reason = chosen[key]
             else:
-                start = len(block.source)-len(block.source.lstrip())
-                end = len(block.source.rstrip())
-                reason = (f'Printed game-interface paragraph in EPUB style {name}.' if whole_style and name
-                          else announcement or 'Game-interface wording in a formatted EPUB paragraph.')
-            spans.append({'block':block.id,'start':start,'end':end,
-                          'expected_source_sha256':digest(block.source[start:end].encode()),
-                          'reason':reason})
-    return _recipe(job,spans,voice,assigned)
+                continue
+            spans.append(dict(block=key,start=start,end=end,
+                              expected_source_sha256=digest(source[start:end].encode()),reason=reason))
+    if not voice:
+        return _review(job,spans)
+    return _recipe(job,spans,voice,assigned,keep_voice=True)
 
 
 def _recipe(job, spans, voice, assigned, *, keep_voice=False):

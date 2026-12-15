@@ -49,6 +49,9 @@ def emit(value,json_mode=False):
             status={'speech_qa_pending':'Speech check pending', 'speech_qa_review':'Listening review needed',
                     'listening_review':'Listening review needed', 'source_review':'Source review needed'}.get(error.get('code'),'Needs review')
         print(f'{value["job"]} · {status} · {value.get("title","")}')
+        if review:=value.get('display_review'):
+            print(review['reason'])
+            print(review['command'])
         if value['status']!='ready' and (verified:=value.get('verified_clips')):
             total = value.get('total_unique_takes')
             count = f'{verified:,} of {total:,}' if total is not None else f'{verified:,}'
@@ -364,6 +367,8 @@ def parser():
         q=sub(name,{'plan':'Inspect and plan without model setup','queue':'Persist a headless job','open':'Review and start a document'}[name]); add_source(q)
         if name!='plan': q.add_argument('--voice',help='Saved voice name or cast:CHARACTER'); q.add_argument('--output',type=Path); q.add_argument('--parallel',type=int,choices=range(1,5),default=1,help='Concurrent generation streams; default 1'); q.add_argument('--label',help='Publication label appended to title, for example AI-generated comparison')
         if name!='plan':
+            q.add_argument('--skip-display-review',action='store_true',
+                           help='Skip the one-time Game Interface review suggestion for a new Full Cast book')
             q.add_argument('--mastering',choices=mastering_modes,default=mastering_default,
                            help='Balance finished book volume (natural, default) or leave the original playback level (off)')
         if name=='open':
@@ -455,9 +460,10 @@ def parser():
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('displays',help='Review game-interface readings in the current plan')
     z.add_argument('job')
-    z.add_argument('--style',action='append',default=[],help='Use this exact paragraph style in the proposed cast recipe')
+    z.add_argument('--list-styles',action='store_true',help='List available EPUB paragraph styles for manual selection')
+    z.add_argument('--style',action='append',default=[],help='Select eligible paragraphs in this exact EPUB style with --voice')
     z.add_argument('--local',action='store_true',help='Look for additional game messages with the configured local text model')
-    z.add_argument('--from-review',type=Path,help='Use a saved local display preview without another model pass')
+    z.add_argument('--from-review',type=Path,help='Use a saved display preview without another model pass')
     z.add_argument('--reply-voice',action='append',default=[],metavar='CHOICE=VOICE',
                    help='Give a reply a new voice. Join choice IDs with commas only for the same person.')
     z.add_argument('--reply-role',action='append',default=[],metavar='CHOICE=ROLE_ID',
@@ -813,6 +819,8 @@ def dispatch(argv=None):
                     pages = doc.inventory
                     order = ', '.join(f'{row["page"]}: {row["member"]}' for row in pages[:8])
                     print(f'{len(pages)} source pages · {order}'+(' …' if len(pages)>8 else ''),file=sys.stderr)
+                from .cast_displays import review_examples
+                display_choice = None
                 while True:
                     p=plan(doc,policy(a),a.aliases); counts={role:sum(b.role==role for b in doc.blocks) for role in ['table','code','note','figure']}
                     print(f'{doc.title} · {len(p["chapters"])} chapters · about {p["estimated_minutes"]} minutes\nRecommended: {p["policy"]["mode"]}. Narrator: {voice or "not selected"}.',file=sys.stderr)
@@ -831,16 +839,23 @@ def dispatch(argv=None):
                     if cast_mode:
                         print('After confirmation, the installed local model will review uncertain dialogue before synthesis.',file=sys.stderr)
                     print(f'{len(p["issues"])} locations need review.',file=sys.stderr)
+                    if display_choice is None:
+                        display_choice = not a.skip_display_review and review_examples(p,map(vars,doc.blocks))
+                        if display_choice:
+                            print('Recurring game notices may suit a separate voice. Enter d to queue and get a preview command.',file=sys.stderr)
                     try: answer=input('Start recommended? [y/N, t tables, c literals] ').strip().lower()
                     except EOFError: return 0
                     if answer=='t' and counts['table']: a.tables='companion' if p['policy']['tables']=='speak' else 'speak'; continue
                     if answer=='c' and counts['code']: a.code='companion' if p['policy']['code']=='speak' else 'speak'; continue
+                    if answer=='d' and display_choice:
+                        a.command='queue'
+                        break
                     if answer not in ('y','yes'): return 0
                     break
             result=create(s,a.source,voice,policy(a),a.output,a.aliases,label=a.label,parallel=a.parallel,
                           context_reviewer=a.context_review_endpoint,mastering_mode=a.mastering,
                           source_options=source_options,announce=not jm,preview_sha=preview_sha,
-                          cast_analysis=cast_mode)
+                          cast_analysis=cast_mode,offer_displays=a.command=='queue' and not a.skip_display_review)
             if a.command=='open' and result['status']=='queued': result=finish_book(s,result['job'],announce=not jm)
             if not jm: emit(result)
             if a.command=='open' and a.play and result['status']=='ready': play_output(result,quiet=jm)
@@ -923,13 +938,13 @@ def dispatch(argv=None):
                 if a.from_review:
                     from .cast_displays import reviewed
 
-                    if not a.voice or a.style or a.local:
+                    if not a.voice or a.style or a.local or a.list_styles:
                         raise Error('cast_display_review','Use --from-review with --voice alone or with reply selections.')
                     result = reviewed(s,j,loadjson(a.from_review),a.voice,a.reply_voice,a.reply_role)
                 else:
                     if a.reply_voice or a.reply_role:
                         raise Error('cast_reply_voice','Save cast displays JOB --local and select by choice ID with --from-review.')
-                    result = displays(j,styles=a.style,voice=a.voice,local=s if a.local else None)
+                    result = displays(j,styles=a.style,voice=a.voice,local=s if a.local else None,list_styles=a.list_styles)
                 emit(result,True)
             elif a.cast_command=='dossier':
                 from .cast_dossier import inspect as dossier

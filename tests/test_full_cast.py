@@ -5251,15 +5251,16 @@ def test_epub_display_suggestions_export_exact_spans_with_an_explicit_voice(tmp_
 
     assert main(cmd)==0
     report = json.loads(capsys.readouterr().out)
-    assert [(row['style'],row['eligible'],row['suggested_style']) for row in report['styles']]==[
-        ('frame overlay',9,True),('mixed',7,False)]
-    assert report['styles'][0]['protected']>=7
-    assert main([*cmd,'--voice','cast:hal-9000'])==0
+    assert not report['additions']
+    assert main([*cmd,'--list-styles'])==0
+    inventory = json.loads(capsys.readouterr().out)
+    assert [(row['style'],row['eligible']) for row in inventory['styles']]==[('frame overlay',9),('mixed',7)]
+    assert main([*cmd,'--style','frame overlay','--voice','cast:hal-9000'])==0
     recipe = json.loads(capsys.readouterr().out)
     assert store.get(job['id'])==job
     saved = {block['id']:block['source'] for block in job['document']['blocks']}
     spans = recipe['roles']['system:game-interface']['displayed_spans']
-    assert [saved[row['block']][row['start']:row['end']] for row in spans]==displays+['Class Skill unlocked!']
+    assert [saved[row['block']][row['start']:row['end']] for row in spans]==displays
     assert all(row['expected_source_sha256']==digest(saved[row['block']][row['start']:row['end']].encode()) for row in spans)
 
     title = next(row for row in spans if saved[row['block']]==item)
@@ -5274,7 +5275,7 @@ def test_epub_display_suggestions_export_exact_spans_with_an_explicit_voice(tmp_
 
     assert main([*cmd,'--voice','cast:hal-9000','--style','overlay frame'])==0
     selected = json.loads(capsys.readouterr().out)
-    assert selected['roles']['system:game-interface']['displayed_spans']==spans[:-1]
+    assert selected['roles']['system:game-interface']['displayed_spans']==spans
     jobs.repair(store,job['id'],cast_policy=recipe,expect_revision=job['revision'])
     revised = store.get(job['id'])
     before,after = job['plan'],revised['plan']
@@ -10985,7 +10986,7 @@ def test_epub_class_catalogue_uses_exact_formatted_options(tmp_path):
                 'Wind Keeper [Rare]: Keepers can read clouds.',
                 'Salt Weaver [Common]: Weavers can make sea glass.',
                 'Sky Astronomer [Legendary]: Astronomers make maps at dusk.']
-    assert [blocks[row['block']] for row in spans if row['reason'].startswith('Formatted description')]==expected
+    assert [blocks[row['block']] for row in spans if row['reason'].startswith('Description')]==expected
     assert not any(blocks[row['block']].startswith(('Forgotten Book','Undrawn Map')) for row in spans)
     result = plan(jobs.document(saved),{'full_cast':recipe})
     proposed = {row['block'] for row in spans}
@@ -11022,7 +11023,7 @@ def test_epub_class_catalogue_keeps_weapon_details_with_each_option(tmp_path):
     recipe = inspect(saved,voice='cast:hal-9000')
     blocks = {row['id']:row for row in saved['document']['blocks']}
     proposed = [blocks[row['block']] for row in recipe['roles'][ROLE]['displayed_spans']
-                if row['reason']=='Formatted description in a printed class menu.']
+                if row['reason']=='Description in a printed class menu.']
     assert [row['source'] for row in proposed]==expected
     assert {row['locator']['path'] for row in proposed}=={'screen.xhtml'}
 
@@ -11074,7 +11075,7 @@ def test_epub_display_fields_need_adjacent_printed_evidence(tmp_path):
     recipe = inspect(saved,voice='cast:hal-9000')
     blocks = {row['id']:row['source'] for row in saved['document']['blocks']}
     fields = [blocks[row['block']] for row in recipe['roles'][ROLE]['displayed_spans']
-              if row['reason']=='Formatted field between corroborating game-interface rows.']
+              if row['reason']=='Field between corroborating game-interface rows.']
     assert fields==['Mara Vale','Key Skills:','Prerequisites: Two Water Arts']
 
 

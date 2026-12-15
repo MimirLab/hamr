@@ -814,6 +814,7 @@ function createBook() {
         <h3>Reading plan</h3><p>${plural(data.chapters,'chapter')} · ${plural(data.issues,'source issue')}</p>
         ${data.roles.length?`<p>Initial cast · ${escape(data.roles.join(', '))}</p>`:''}
         ${data.casting?.count?`<p>Preview · ${plural(data.casting.count,'speaking role')} pending. ${opts.mode==='enhanced'?'Analysis will refine these choices.':'Choose voices in Cast after saving. The narrator is a preview.'}</p>`:''}
+        ${data.display_review?'<details><summary>Recurring game notices · optional voice review</summary><p>After queuing, run <code>hamr cast displays JOB</code> with the book’s job ID. Add <code>--local</code> for the configured text model. Previewing leaves the cast unchanged.</p></details>':''}
         <small>Reading sample</small><blockquote>${escape(data.sample.join(' ').slice(0,400))}</blockquote>
         <p>Save the source and queue this book locally. ${opts.mode==='enhanced'?'Character analysis starts now. ':''}A running HAMR worker can pick up queued books.</p>
         ${pub.consent()}

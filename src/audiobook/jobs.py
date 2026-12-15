@@ -38,7 +38,7 @@ def document(j):
 @job_scope
 def create(store,source,voice=None,policy=None,output=None,aliases=None,label=None,parallel=1,*,
            context_reviewer=None,mastering_mode=mastering.DEFAULT,source_options=None,announce=False,
-           preview_sha=None,cast_analysis=None,metadata=None):
+           preview_sha=None,cast_analysis=None,metadata=None,offer_displays=False):
     from .intake import inspect_saved
 
     if mastering_mode not in mastering.MODES:
@@ -93,12 +93,12 @@ def create(store,source,voice=None,policy=None,output=None,aliases=None,label=No
                 print(f'{jid}: original source saved. If interrupted, run:\n'+command(store.root,'resume',jid),
                       file=sys.stderr,flush=True)
             fault('after_source_snapshot')
-            return finish_intake(store,jid)
+            return finish_intake(store,jid,offer_displays=offer_displays)
         doc = (inspect_saved(snapshot,selection,store.root/'extractions') if selection.offline
                else cached_inspect(snapshot,store.root/'extractions'))
         finalize_intake(store,j,doc,policy,aliases,context_reviewer)
         committed = True
-        return summary(store,j)
+        return created_summary(store,j,offer_displays)
     except BaseException:
         if not committed:
             store.safe_remove(path)
@@ -216,7 +216,7 @@ def finish_dossier_repair(store,jid):
             return summary(store,job)
 
 
-def finish_intake(store,jid):
+def finish_intake(store,jid,*,offer_displays=False):
     from .intake import inspect_saved
     from .installation import command
 
@@ -269,7 +269,7 @@ def finish_intake(store,jid):
                     'code':exc.code,'message':exc.message,
                     'action':' '.join(filter(None,(exc.action,command(store.root,'resume',jid))))})
                 store.save(job)
-        return summary(store,job)
+        return created_summary(store,job,offer_displays)
 
 
 def bind_speech(store,job):
@@ -727,6 +727,20 @@ def checked_takes(store,j):
     # Take directories are committed before position mappings and survive replanning.
     current_pcm = {k:receipt['sha256'] for k,receipt in checked.items() if receipt is not None}
     return take_by_utterance,current_pcm,checked
+
+
+def created_summary(store,job,offer_displays):
+    result = summary(store,job)
+    if offer_displays and job['plan'].get('full_cast'):
+        from . import cast_displays,cast_setup
+        if cast_displays.review_examples(job['plan'],job['document']['blocks']):
+            local = bool(cast_setup.active(store))
+            method = 'with the configured text model' if local else 'for structured fields offline'
+            result['display_review'] = {
+                'reason':f'Recurring game notices may suit a separate voice. Preview {method} without changing the cast.',
+                'mode':'local' if local else 'offline',
+                'command':command(store.root,'cast','displays',job['id'],*(['--local'] if local else []))}
+    return result
 
 
 def summary(store,j):
