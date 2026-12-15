@@ -5,7 +5,8 @@
 <p align="center">Turn ebooks, manuscripts and scans into English audiobooks on your computer.<br>Choose a narrator or let <strong>Full Cast</strong> design original voices from the characters’ biographies.</p>
 
 <p align="center">
-  <a href="#open-hamr-studio">Open Studio</a> · <a href="#listen">Hear a scene</a> ·
+  <a href="#open-hamr-studio">Open Studio</a> · <a href="#new-on-main">What’s new</a> ·
+  <a href="#listen">Hear a scene</a> ·
   <a href="#a-voice-for-each-character">Inside Full Cast</a> ·
   <a href="#scans-and-archives">Find your format</a> ·
   <a href="#install-on-linux">Install</a> ·
@@ -18,13 +19,20 @@
 
 ## Open HAMR Studio
 
-Run **`hamr studio`** to open the audiobook studio in your browser. Try the illustrated sample, hear the same scene read two ways, or choose **New book** and bring your own manuscript. Select a sentence to compare the two performances at the same point. Star favorite narrators to keep a shortlist while you explore. Studio and the command line share your local books, voices and review decisions.
+Run **`hamr studio`** and open **The Lantern at the Ford**. Pick a sentence and switch between two readings to hear how a whisper changes the scene. Open **Meet the cast** to see why Mara whispers and when she should break into a shout. You can explore the sample before downloading any speech models.
 
-[![HAMR Studio showing Mara Vale, her casting direction, the source passage and two readings of the lantern scene](docs/art/hamr-studio.jpg)](docs/USAGE.md#open-hamr-studio)
+[![HAMR Studio’s Cast view under a starlit sky. Mara’s casting direction pairs her usual dry wit with a whisper meant to keep Ivo calm. The source passage appears alongside it.](docs/art/hamr-studio.jpg)](docs/USAGE.md#open-hamr-studio)
 
-A finished edition includes a **chaptered M4B**, the original document, a timed companion and a report. [Make your first book in Studio](docs/USAGE.md#open-hamr-studio).
+Choose **New book** to bring your own manuscript. Studio and the command line share your books, voices and review decisions. A finished edition includes a **chaptered M4B**, the original document, a timed companion and a report. [Make your first book in Studio](docs/USAGE.md#open-hamr-studio).
 
-[Install from `main`](#install-on-linux) for the Full Cast features described here. [Tagged releases](https://github.com/MimirLab/hamr/releases) may have fewer features.
+## New on main
+
+- **Follow the conversation.** Full Cast can connect a nickname to a character when the narrator explains it, follow a reply across a line break and distinguish the writer of a letter from the person [reading it aloud](docs/CAST.md#who-gets-the-line).
+- **Hear the difference between a voice and a moment.** A description just after a line can guide that actor’s pitch. If a voice rises *with fear*, the change belongs to that scene. [See how casting uses the evidence](docs/CAST.md#from-biography-to-voice).
+- **Give game messages their own voice.** [Local display review](#a-voice-for-the-game-interface) can find status panels, rewards and prompts even when an ebook has lost its formatting.
+- **Organize a series in Studio.** Search by author, series, narrator or recording status. Choose covers and cast portraits. You can [update a finished book’s cover and tags](docs/USAGE.md#artwork-and-publication-details) in a new edition without recording it again.
+
+[Install from `main`](#install-on-linux) for these features. [Release notes](RELEASE.md) explain how to upgrade a saved job. [Tagged releases](https://github.com/MimirLab/hamr/releases) may have fewer features.
 
 ## Listen
 
@@ -69,7 +77,7 @@ Both recordings use **one narrator**, Nigel Thornberry. Listen for the whisper p
 
 **How should Nessa say “Of course”?** Maybe she’s enjoying a trick she pulled off. Maybe the key surprised her just as much as it surprised Otis. A whole book can tell you things about her that these four lines leave open.
 
-1. **Read the whole book.** Hamr follows dialogue tags, actions, forms of address and later introductions. It can connect “the captain” to a name repeated in the story and distinguish a signed letter from the person reading it aloud. With enhanced analysis, local models revisit uncertain speakers and search across chapters for the details that give each person a history.
+1. **Read the whole book.** Hamr follows dialogue tags, actions, forms of address and later introductions. A later introduction can reveal the name of someone you first met as “the captain.” With enhanced analysis, local models revisit uncertain speakers and search across chapters for the details that give each person a history.
 2. **Write a biography.** A childhood home, a stated accent, a reputation and a habit of joking when scared can each shape a voice. Hamr keeps the supporting passages and distinguishes an enduring trait from a voice gone hoarse for one night.
 3. **Cast the part.** A creative pass turns that evidence into a character concept, an imaginative portrait and directions for the voice and phrasing. Imagine a locksmith who treats every boast as an invitation to share the joke. That gives the actor something to play. The invention stays out of the record of who said what.
 4. **Give the actor a voice.** Breeze records a short reference and Hamr checks the spoken words. Automatic casting designs original voices. The 45 familiar voices are yours to select explicitly.
@@ -83,11 +91,23 @@ An actor can sound frightened while trying to reassure a child. A storyteller ca
 
 When a narrator interrupts a thought, Hamr can ask Breeze for the actor’s **whole line**, check where to cut it and put the narrator back in the middle. The two halves keep a common level. That lets the thought carry across the interruption.
 
-There’s room for an ensemble, too. When two characters answer together, Hamr can [record each voice and mix the reply](docs/CAST.md#laughter-and-shared-lines). In a game world, you can [give the interface its own voice](docs/CAST.md#give-a-display-a-voice) so a level notification sounds different from the hero reading it aloud. When a book loses its formatting, `hamr cast displays JOB --local` can still find status panels, rewards and prompts in the text for you to review.
+When two characters answer together, Hamr can [record each voice and mix the reply](docs/CAST.md#laughter-and-shared-lines).
 
 How do you keep a recurring reaction from sounding like the same recording played twenty times? [Reviewed prompt banks](docs/PERFORMANCE_PROMPT_BANKS.md) can vary a direction within a specific voice, emotion and engine, then remember the choice on resume. **Acting still needs ears.** A transcript can confirm every word of a plea and miss that the speaker sounds perfectly calm.
 
 [Delivery controls and alternate takes](docs/USAGE.md#expressive-narration) · [Timed whispers and engine support](docs/ENGINES.md#timed-whispers) · [How we test casting](docs/CASTING_QUALITY.md)
+
+### A voice for the game interface
+
+> The interface displayed [Mana: 8.5/10].
+>
+> “That should be enough,” said Nessa.
+
+The narrator reads *The interface displayed*. Give the meter a cool, precise voice and let Nessa sound a little less certain about the odds.
+
+With a local text model configured, run `hamr cast displays JOB --local` on a Full Cast book to see counts and examples. It works from the saved words across formats.
+
+[Choose an interface voice and review the proposed passages](docs/CAST.md#give-a-display-a-voice) before applying them. Check where the message ends and who answers. A character reading a notice aloud should keep their own voice. Running the search alone leaves the book unchanged.
 
 ### Scans and archives
 
@@ -243,7 +263,11 @@ To choose a specific engine, run `hamr setup --profile vulkan-f16`, replacing `v
 
 ## Files and privacy
 
-Setup downloads models and runtimes. Planning, synthesis, review and speech verification run locally. New Linux installs keep working files in `~/.local/share/hamr`. Set `HAMR_HOME` or pass `--home` to choose another directory. Keep the same home when resuming a job.
+Setup downloads models and runtimes. Planning, synthesis, review and speech verification run locally.
+
+Studio can optionally look up public artwork and publication details. With matching enabled, it sends publication identifiers or a title and author to the providers you select. Manuscript passages, private cast records and audio stay on your computer. Leave matching off in **System → Artwork & metadata** or [keep an individual book private](docs/USAGE.md#artwork-and-publication-details).
+
+New Linux installs keep working files in `~/.local/share/hamr`. Set `HAMR_HOME` or pass `--home` to choose another directory. Keep the same home when resuming a job.
 
 ## Working on hamr
 
