@@ -16,6 +16,16 @@ def digest(data:bytes)->str: return hashlib.sha256(data).hexdigest()
 def key(obj:Any)->str: return digest(json.dumps(obj,sort_keys=True,ensure_ascii=False,separators=(',',':')).encode())
 def filehash(p:Path)->str:
     with p.open('rb') as f: return hashlib.file_digest(f,'sha256').hexdigest()
+def reserved_name(name, *, windows=False):
+    """Check a single filename against the destination filesystem's rules."""
+    if not windows and os.name!='nt':
+        return False
+    import ntpath
+    if hasattr(ntpath,'isreserved'):
+        return ntpath.isreserved(name)
+    from pathlib import PureWindowsPath
+    return PureWindowsPath(name).is_reserved()  # Python 3.12
+
 def regular_file_stamp(path):
     info = path.lstat()
     if not stat.S_ISREG(info.st_mode):

@@ -169,3 +169,15 @@ def test_protected_mix_keeps_original_tensor_bytes(tmp_path, monkeypatch):
         assert start%32==0 and data[start:start+len(expected)]==expected
     with pytest.raises(FileExistsError):
         mix_hoppou.mix(f16,q8,out)
+
+
+def test_reserved_names_follow_the_destination_filesystem(tmp_path):
+    for name in ('NUL.txt','aux.epub','COM3.md'):
+        assert core.reserved_name(name,windows=True)
+        assert core.reserved_name(name)==(os.name=='nt')
+    assert not core.reserved_name('NULandVoid.txt',windows=True)
+    archive = tmp_path/'runtime.zip'
+    with zipfile.ZipFile(archive,'w') as out:
+        out.writestr('engine/reader.exe',b'example')
+    extract_hoppou(archive,tmp_path/'out','windows_x86_64')
+    assert (tmp_path/'out/engine/reader.exe').read_bytes()==b'example'

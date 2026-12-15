@@ -1,12 +1,12 @@
 """Installable runtime selectors. A research entry alone cannot enable setup."""
-from pathlib import PurePosixPath, PureWindowsPath
+from pathlib import PurePosixPath
 import platform
 import shutil
 import stat
 import tarfile
 import zipfile
 
-from .core import Error
+from .core import Error, reserved_name
 
 
 def runtime_key(system=None, arch=None):
@@ -43,7 +43,7 @@ def extract_hoppou(archive, target, variant):
             mode = entry.external_attr >> 16
             if (name != entry.filename or not path.parts or path.is_absolute() or '..' in path.parts
                     or any(ch in name for ch in '\\:<>"|?*') or stat.S_IFMT(mode) not in (0, stat.S_IFREG, stat.S_IFDIR)
-                    or any(part.endswith(('.', ' ')) or PureWindowsPath(part).is_reserved() for part in path.parts)):
+                    or any(part.endswith(('.', ' ')) or reserved_name(part,windows=True) for part in path.parts)):
                 raise Error('runtime_layout', f'Unsafe path in the runtime ZIP: {name!r}')
             canonical = '/'.join(path.parts).casefold()
             if canonical in files:
