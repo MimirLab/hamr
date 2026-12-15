@@ -358,3 +358,65 @@ The river runs in sight.</pre>
     assert owners(result)==['Nora']
     assert all(u['cast']['label']=='Narrator' for u in result['utterances'] if doc.blocks[0].id in u['sources'])
     assert any('meadow' in u['text'] for u in result['utterances'])
+
+
+@pytest.mark.parametrize('straight',[False,True])
+def test_possessive_inside_dialogue_preserves_owners_and_solo_whisper(tmp_path,straight):
+    def form(text):
+        return text.replace('‘',"'").replace('’',"'") if straight else text
+
+    for raw in ('‘Tell the girls’ mother I’m sorry,’ whispered Mara, ‘and keep the lantern low.’',
+                '‘She left the girls’ mother at the boys’ school,’ whispered Mara.',
+                '‘I saw James’ car,’ whispered Mara.'):
+        text=form(raw)
+        doc=source(tmp_path,text)
+        before=doc.json()
+        result=read(doc)
+        count=2 if 'lantern' in raw else 1
+        assert owners(result)==['Mara']*count
+        assert [q['delivery'] for q in result['full_cast']['quotation_fragments']]==['whisper']*count
+        unit,=planner.plan(doc)['utterances']
+        cue=unit['performance_candidate']
+        assert cue['recipe']=='whisper' and cue['speech']==text==unit['text']
+        assert 'ʼ' not in cue['synthesis']
+        assert doc.json()==before
+    wrapped=source(tmp_path,form('‘Tell the girls’ mother'),form('I am sorry,’ whispered Mara.'))
+    assert owners(read(wrapped))==['Mara']
+    unit,=planner.plan(wrapped)['utterances']
+    assert unit['performance_candidate']['recipe']=='whisper'
+    nested=source(tmp_path,form('“He said, ‘I saw the girls’ mother,’” whispered Mara.'))
+    assert owners(read(nested))==['Mara']
+    for text,owner in [('‘Mind the boats’ said Ivo.','Ivo'),('‘Send the girls’ whispered Mara.','Mara')]:
+        assert owners(read(source(tmp_path,form(text))))==[owner]
+
+
+@pytest.mark.parametrize('first,last',[('Chapter One','Chapter Two'),('PART TWENTY-ONE','PART TWENTY-TWO'),
+                                       ('Prologue','Epilogue')])
+def test_non_numeric_headings_need_a_body_between_siblings(tmp_path,first,last):
+    prose='The sun rose above the river.'
+    doc=source(tmp_path,first,prose,last,'The boat reached the sea.')
+    before=doc.json()
+    assert planner.plan(doc)['chapters']==read(doc)['chapters']==[first,last]
+    assert read(doc,'faithful-599')['chapters']==['Opening']
+    assert doc.json()==before
+    assert read(source(tmp_path,first,last,prose))['chapters']==['Opening']
+
+
+def test_a_later_elision_does_not_confirm_a_possessive():
+    from audiobook.boundaries import possessive_apostrophes
+
+    for text in ("We 'd jes' as well be goin' home.","One of the 'ups and downs' out o' the way."):
+        assert not list(possessive_apostrophes(text))
+
+
+def test_structural_list_boundaries_do_not_split_sentence_continuations(tmp_path):
+    from test_epub_reference_sections import epub,package
+
+    doc=epub(package({'story':'<ul><li>Milk</li><li><p>Eggs</p></li><li>Bread</li></ul><p>Then she left.</p>'}))
+    for result in (planner.plan(doc),read(doc)):
+        assert [u['text'] for u in result['utterances']]==['Milk','Eggs','Bread','Then she left.']
+        assert [u['sources'] for u in result['utterances']]==[[b.id] for b in doc.blocks]
+    for left,right in [('She expected','Alice to return.'),('The winning team was','New York.'),
+                       ('The names were:','Alice and Bob.'),('“I know','the way,” she said.')]:
+        unit,=planner.plan(source(tmp_path,left,right))['utterances']
+        assert unit['text']==left+' '+right

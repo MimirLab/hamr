@@ -217,11 +217,20 @@ def html_ordered_items(root):
     return result
 
 
-def bind_ordered(block,node,ordinals):
-    if not ordinals or not block or block.role!='body' or not block.source.strip():
+def item_key(locator):
+    if 'list_item_rank' in locator:
+        return locator.get('occurrence'),locator['list_item_rank']
+
+
+def bind_ordered(block,node,ordinals,*,ranks=None):
+    if not block or block.role!='body' or not block.source.strip():
         return
     item = node if node.name=='li' else node.find_parent('li')
-    if item is not None and (declared:=ordinals.pop(id(item),None)) is not None:
+    if ranks is not None:
+        owner=item or (node if node.get('role')=='listitem' else node.find_parent(role='listitem'))
+        if owner is not None:
+            block.locator['list_item_rank']=ranks[id(owner)]
+    if item is not None and ordinals and (declared:=ordinals.pop(id(item),None)) is not None:
         value,marker = declared
         block.locator['ordered_item'] = value
         if issue:=marker.get('issue'):

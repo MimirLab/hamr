@@ -313,7 +313,39 @@ SECTION = re.compile(
     r'(?:\s+(?:[—–-]\s*)?(?P<title>[^\n]+))?')
 
 
-def project_chapters(document):
+WORD_SECTION = re.compile(
+    r'(?P<kind>book|volume|part|chapter|story|adventure)\s+'
+    r'(?P<number>[a-z]+(?:[- ‑][a-z]+)?)[.:]?',re.I)
+DISPLAY_LINE = re.compile(
+    r'(?:THE END|\[(?:Quest|Mission|Achievement|Level|Skill)\b[^][]*\]'
+    r'|(?:HP|MP|XP|Health|Mana|Progress):\s*\d+/\d+'
+    r'|(?:Day|Night) [1-9]\d{0,3}|[A-Z][\w -]{1,40}, (?:1\d{3}|20\d\d))')
+
+
+def section_numbers():
+    from .spoken_forms import number
+
+    return {number(n):n for n in range(1,100)}
+
+
+WORD_NUMBERS=section_numbers()
+
+
+def display_line(block):
+    if block.role!='body' or block.locator.get('format') not in ('text','epub') or len(block.source)>90:
+        return False
+    label=block.source.strip()
+    if DISPLAY_LINE.fullmatch(label):
+        return True
+    match=WORD_SECTION.fullmatch(label)
+    return bool(match and word_ordinal(match))
+
+
+def word_ordinal(match):
+    return WORD_NUMBERS.get(re.sub('[-‑]',' ',match['number'].lower()))
+
+
+def project_chapters(document, *, words=False):
     """Infer navigation on the reading copy. Leave physical text and inventory intact."""
     if document.format!='text' or any(
             b.role=='heading' or b.locator.get('chapter_id') or b.chapter!='Opening'
@@ -322,18 +354,26 @@ def project_chapters(document):
     from .spoken_forms import roman
 
     candidates = []
+    edges = []
     for i,block in enumerate(document.blocks):
         if (block.role!='body' or block.issue or block.locator.get('format')!='text'
                 or len(block.source)>180 or block.source.count('\n')>2):
             continue
         label = ' '.join(block.source.split())
+        if words and label.lower() in ('prologue','epilogue'):
+            edges.append((i,label))
+            continue
         match = SECTION.fullmatch(label)
-        if not match:
+        if match:
+            number = match['number']
+            ordinal = int(number) if number.isdigit() else roman(number)
+            title = match['title']
+        elif words and (match:=WORD_SECTION.fullmatch(label)):
+            ordinal = word_ordinal(match)
+            title = None
+        else:
             continue
         kind = (match['kind'] or '').lower()
-        number = match['number']
-        ordinal = int(number) if number.isdigit() else roman(number)
-        title = match['title']
         if not ordinal or title and (title.endswith(('.',',',';')) or re.search(r'\s\d+$',title)):
             continue
         if not kind and (number.isdigit() or match['dot']!='.' or not title or not title.isupper()):
@@ -346,6 +386,14 @@ def project_chapters(document):
     starts = {}
     previous = {}
     labels = {i for i,_,_,_ in candidates}
+    if len(edges)==2:
+        (first,opening),(last,closing)=edges
+        if (first==0 and opening.lower()=='prologue' and closing.lower()=='epilogue'
+                and not any(i>last for i in labels)
+                and all(any(b.role=='body' and not b.issue and len(b.source.split())>=4
+                            for i,b in enumerate(document.blocks[a:z],a) if i not in labels)
+                        for a,z in ((1,last),(last+1,len(document.blocks))))):
+            starts.update(edges)
     for i,level,number,label in candidates:
         if level=='part':
             previous.pop('chapter',None)

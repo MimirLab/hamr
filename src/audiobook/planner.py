@@ -322,7 +322,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     if rule_revision in rules_since(594):
         from .text_source import project_chapters
 
-        doc = project_chapters(doc)
+        doc = project_chapters(doc,words=rule_revision in SUPPORTED_READINGS)
     if rule_revision in rules_since(595):
         from .text_source import project_apparatus
 
@@ -461,7 +461,7 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
     flow_disputes=layout_disputes(doc,overrides,expanded=rule_revision in ('faithful-9','faithful-10','faithful-11',*SOURCE_STRUCTURE),
                                  margin_numbers=rule_revision in ('faithful-11',*SOURCE_STRUCTURE),
                                  unified=unified_source) if continuous else {}
-    from .source_numbering import collect as source_numbering, split_numbered
+    from .source_numbering import collect as source_numbering, item_key, split_numbered
 
     numbered = source_numbering(doc) if rule_revision in NUMBERING_RULES else {}
     from .epub_navigation import chapter_number_reading, chapter_part_readings
@@ -973,6 +973,14 @@ def plan(doc:Document,policy=None,aliases=None,rule_revision=RULES,*,context_rev
             if not continuous or not buffer:
                 flush_captions()
             continue
+        if continuous and rule_revision in SUPPORTED_READINGS and action=='speak':
+            from .text_source import display_line
+            if placement is None and b.id not in overrides and display_line(b):
+                placement='standalone'
+            if buffer and source_ids:
+                prior=doc.blocks[source_positions[source_ids[-1]]].locator
+                if item_key(prior)!=item_key(b.locator):
+                    flush()
         if placement is None and action=='speak' and (b.locator.get('standalone_passage') or signoff_spans):
             placement = 'standalone'
         if continuous and placement=='caption_after_paragraph':
