@@ -1095,7 +1095,9 @@ def confirmation(raw, body):
 # A narrator can qualify or retract the apparent source of an entire
 # quotation, even when the model returned one item per line.
 EXAMPLE = re.compile(
-    r"\b(?:imitat\w+|mimick\w+|(?:paint|carv|inscrib)\w* (?:the |these |those )?(?:words|letters|message)|"
+    r"\b(?:(?:imitat\w+|mimick\w+) (?:(?:the|a|an|his|her|their) )?(?:game )?"
+    r"(?:system|interface|voice|message|alert|notification|announcement|words|display)|"
+    r"(?:paint|carv|inscrib)\w* (?:the |these |those )?(?:words|letters|message)|"
     r"(?:of|from) (?:my|his|her|their|our) dream|examples?|sample text|recital|mock (?:alert|notification|message|display|broadcast)|from (?:the |a )?script|"
     r"rehears\w+|pretend\w*|(?:in|from) (?:a|the|\w+) dream|"
     r"(?:poster|notebook) (?:showed|illustrated|read)|in (?:\w+ )?notebook|no such (?:message|notice))\b", re.I)

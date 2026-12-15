@@ -1110,3 +1110,11 @@ def test_explicit_system_answer_is_not_a_person_reporting_speech():
     texts = ['The System answered immediately.', 'You have received 68 XP.']
     offer = (1,0,len(texts[1]))
     assert model.supported(texts,[offer])==[offer]
+
+
+def test_unrelated_resemblance_does_not_disclaim_a_later_award():
+    texts = ['The new route mimicked the shape of a star.', 'You have earned 50 XP.']
+    offer = (1,0,len(texts[1]))
+    assert model.supported(texts,[offer])==[offer]
+    texts[0] = 'The scout mimicked the system voice.'
+    assert not model.supported(texts,[offer])
