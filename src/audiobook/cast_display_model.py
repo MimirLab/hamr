@@ -114,17 +114,17 @@ STORY = re.compile(
     r'said|asked|thought|wondered|replied|shouted|told|whispered|grinned|nodded|'
     r'noticed|popped up|lit up|faded|blinked|flashed|appeared|watched|stared|remembered|muttered)\b',re.I)
 OTHER_SOURCE = re.compile(
-    r'\b(?:aloud|out loud|recited|wrote|handwritten|quotation|copied|printed|as an example|worked example|example (?:read|says?|shows?)|'
+    r'\b(?:aloud|out loud|recited|quoted|quoting|wrote|handwritten|quotation|copied|printed|as an example|worked example|example (?:read|says?|shows?)|'
     r'imagined|would say|might say|would appear|note read|'
     r'(?:read|from|opened|on|in|into|of|inside|consulted|checked|flipped to) '
     r'(?:(?:an?|the|his|her|my|next) ){0,2}(?:book|notebook|page|paper|letter|'
-    r'journal|ledger|encyclopa?edia|manual|diary|newspaper|poster|guidebook|report|note))\b',re.I)
+    r'journal|ledger|encyclopa?edia|(?:training |instruction |game )?manual|diary|newspaper|poster|guidebook|report|note))\b',re.I)
 NARRATIVE = re.compile(r'[“”"«»]|^\s*[‘\'<]|\b(?:was(?! absorbed)|were|had|seemed|walked|ran|turned|returned|looked|spoke|closed|opened|sighed|smiled|fell|shook|cleared|laughed|stood)\b',re.I)
 
 
 RANK = re.compile(r'\bi\.e\.|\bI(?= \(|[:);]|\s*(?:->|→))')
 CONTINUATION = re.compile(
-    r'\b(?:you|your|enables?|improves?|bonus|grants?|provides?|restores?)\b|'
+    r'\b(?:you|your|enables?|improves?|bonus|grants?|provides?|restores?|challenges)\b|'
     r'^[A-Z][^.!?]{1,65}(?:…|\))$', re.I)
 ITEM = re.compile(r'[\[(](?:legendary|uncommon|common|epic|mythic|rare)\b|\byielded \(\d+\)',re.I)
 SELECTION = re.compile(r'^(?:choose|select|accept) (?:your |a |an )?(?:character|class|race|skill|starting|new characteristics)\b',re.I)
@@ -309,9 +309,71 @@ def counted(texts, full):
             yield j,start,len(texts[j][:end].rstrip())
 
 
-def lists(full, links, accepted, anchors):
+# A proposal may be one entry in a longer table. Require repeated keys
+# with the same presentation and independent game evidence in the table.
+PROPERTY = re.compile(r"^([^\W\d_][\w’'-]*(?: [\w’'-]+){0,3}):\s+(.+)$")
+PROGRESS = re.compile(r"(?:level|rank):\s*\d+\s*[,(/]\s*\d+%\)?$",re.I)
+
+
+def linked_runs(rows, links, chapters):
+    """Keep model groupings intact only across consecutive eligible rows."""
+    run = []
+    for i in sorted(rows):
+        if run and (i not in links or run[-1]!=i-1 or (chapters and chapters[i]!=chapters[i-1])):
+            yield run
+            run = []
+        run.append(i)
+    if run:
+        yield run
+
+
+def profiles(run, full, owners):
+    """Bind a name to the measured record below it, never to a lone number."""
+    titles = []
+    for i in run[:-1]:
+        line = full[i][2]
+        if not (re.fullmatch(r"[A-Z][\w’'-]*(?:,? [A-Z][\w’'-]*){0,5}(?: \(\w+\)| \[\w+\])?",line)
+                and not COMMAND.match(line) and i+1 in owners
+                and re.fullmatch(r"(?:\w+ )?level:?\s+\d+",full[i+1][2],re.I)):
+            continue
+        titles.append(i)
+    for i in titles:
+        # Repeated cards or another independent, measured game field.
+        if (i+2 in titles or i-2 in titles or any(
+                j in owners and MECHANIC.search(full[j][2]) and FIELD.match(full[j][2])
+                and RESULT.search(full[j][2]) for j in range(i+2,min(i+9,run[-1]+1)))):
+            yield i,*full[i][:2]
+
+
+def lists(full, links, accepted, anchors, texts, chapters):
     """Treat grouped proposals as supporting evidence, never as ownership."""
     owners = {i for i,a,b in accepted} | set(anchors)
+    for run in linked_runs(full, links, chapters):
+        yield from profiles(run,full,owners)
+    fields = {}
+    for i,(_,_,line) in full.items():
+        if (pair := PROPERTY.fullmatch(line)) and not REPLY.match(line):
+            value = pair[2]
+            if texts[i].strip() == f'[{line}]':
+                if (re.match(r'[A-Z][a-z]+s\b',value) and not HAND_BACK.search(value)
+                        and not re.search(r'\b(?:you|your)\b',value,re.I)):
+                    fields[i] = ('definition',pair[1])
+            elif (VALUE.fullmatch(value) or re.fullmatch(r'\?+',value)
+                  or re.fullmatch(r"[A-Z][\w’'-]*(?: [A-Z][\w’'-]*){0,2}(?: \(\w+\))?",value)):
+                fields[i] = ('profile',pair[1])
+    for _, group in groupby(enumerate(sorted(fields)),lambda v:(
+            v[1]-v[0],fields[v[1]][0],chapters[v[1]] if chapters else None)):
+        run = [i for _,i in group]
+        if len(run)<3 or len({fields[k][1].casefold() for k in run})!=len(run):
+            continue
+        if fields[run[0]][0]=='definition':
+            if not any(i in owners and MECHANIC.search(full[i][2]) for i in run):
+                continue
+        elif not any(i in owners and PROGRESS.fullmatch(full[i][2]) for i in run):
+            continue
+        for k in run:
+            yield k,*full[k][:2]
+
     for i,(a,b,line) in full.items():
         if PICK.match(line) and i+1 in full and (i+1,*full[i+1][:2]) in accepted:
             if MECHANIC.search(full[i+1][2]) and (line.endswith(':') or 'selection' in line.lower()):
@@ -833,6 +895,49 @@ def exchange_spans(texts, offers, chapters, *, fields=None):
             yield units[k+1][0]
 
 
+CONFIRM_ALLOCATION = re.compile(
+    r"(?:accept|confirm|save) (?:your |new )?(?:attributes|stats|characteristics|stat points)"
+    r"[.?]?(?: are you sure\?)?$",re.I)
+ATTRIBUTE = re.compile(
+    r"strength|speed|agility|vitality|defen[cs]e|dexterity|intellect|intelligence|constitution|"
+    r"stamina|health|mana|wisdom|charisma|luck|endurance|perception|spirit",re.I)
+STAT_VALUE = re.compile(
+    r"(?:^|(?<=[.!?:])\s)([A-Z][a-z]{2,24})[,:] ([+-]?\d{1,5})(?=$| (?:I|We|He|She|They|My|It|That)\b)")
+
+
+def allocations(texts, offers, chapters):
+    """Recover only repeated measurements leading up to an offered confirmation.
+
+    A player can explain each choice between values. Neither the explanation
+    nor an isolated number belongs to the interface by association.
+    """
+    for i,a,b in offers:
+        # An independently delimited player response can share the
+        # paragraph with the confirmation. Never use it as a stat.
+        tail = texts[i][b:].strip()
+        if (not CONFIRM_ALLOCATION.fullmatch(texts[i][a:b]) or (tail and not ANSWER.fullmatch(tail))
+                or (a and not texts[i][:a].rstrip().endswith(('.', '?', '!')))):
+            continue
+        values = {}
+        last = i
+        for j in range(i-1,max(-1,i-17),-1):
+            if last-j>2 or (chapters and chapters[i]!=chapters[j]):
+                break
+            if not (m := STAT_VALUE.search(texts[j])):
+                continue
+            if m[1] in values or not ATTRIBUTE.fullmatch(m[1]):
+                break
+            values[m[1]] = (j,m.start(1),m.end())
+            last = j
+        if len(values)<3:
+            continue
+        if any(OTHER_SOURCE.search(t) or MACHINE.search(t) or BREAK.search(t)
+               or RESPONSE.search(t) or denied_report(t) or REFERENCE.match(t) or REPORT.match(t)
+               for t in [*texts[max(0,last-1):i], texts[i][:b]]):
+            continue
+        yield from values.values()
+
+
 def interrupted(texts, full, chapters, advice=None):
     def continuous(start, end):
         return all((not chapters or chapters[k] == chapters[start])
@@ -920,6 +1025,73 @@ def interrupted(texts, full, chapters, advice=None):
                     yield from emit(i, j, j+2)
 
 
+ANNOUNCEMENT = re.compile(
+    r'^[\[*\s]*(?:game |the )?system (?:admin(?:istrator)? )?(?:announcement|broadcast|notification|message|communiqu[eé])\b',re.I)
+ADDRESS = re.compile(r'\b(?:you|your|yours)\b',re.I)
+SALUTE = re.compile(r'^(?:greetings|welcome|congratulations?|attention|good luck)\b',re.I)
+
+
+def announcements(rows, texts, links, chapters):
+    """A bulletin can address players in prose, including in the issuer's own voice.
+
+    Require a System heading or a named System addressing its audience
+    in the same proposed message. Each continuation needs evidence of its own. A new subject,
+    a report or a change of chapter ends the message.
+    """
+    for run in linked_runs(rows, links, chapters):
+        lead = texts[run[0]-1] if run[0] else ''
+        if (denied_report(lead) or BREAK.search(lead) or REPORT.match(lead)
+                or re.search(r"\b(?:read|reading|quoting|quoted|reciting|imagining|supposed to|might say)\b",lead,re.I)):
+            continue
+        head = ' '.join(rows[i][2] for i in run[:4])
+        # A generic system in a workplace report is insufficient. Require
+        # either an explicit heading or a named issuer addressing the reader.
+        explicit = ANNOUNCEMENT.match(head)
+        if not (explicit or (
+                re.search(r'\b[Tt]he System\b',head) and ADDRESS.search(head)
+                and any(SALUTE.match(rows[k][2]) for k in run[:2])
+                and (MECHANIC.search(head) or len(re.findall(r'\bSystem\b',head))>=2))):
+            continue
+        if not (MECHANIC.search(head) or re.search(r'\b(?:game|players?|integration|participants?)\b',head,re.I)):
+            continue
+        for i in run:
+            a,b,line = rows[i]
+            named = ANNOUNCEMENT.match(line)
+            salutation = SALUTE.match(line)
+            address = ADDRESS.search(line)
+            # The System can refer to its recipients in the past tense
+            # and to itself in the plural. Keep actor and report vetoes.
+            check = re.sub(r'\byou were\b','',line,flags=re.I)
+            if salutation or named or address or (explicit and ':' in line):
+                check = re.sub(r'\b(?:we|our)\b','',check,flags=re.I)
+            if named or salutation:
+                check = re.sub(r'\bwas\b','',check,flags=re.I)
+            if address and MECHANIC.search(line):
+                check = re.sub(r'\bhave appeared\b','',check,flags=re.I)
+            if (STORY.search(check) or NARRATIVE.search(check) or INTRO.search(check)
+                    or (not named and re.match(r"^[A-Z][\w’-]+:\s+",line) and address)
+                    or REPLY.match(line) or REPORT.match(line)
+                    or (not named and BREAK.search(line)) or re.search(r'\bread(?:ing)?\b',line,re.I)):
+                break
+            if not (named or salutation or address or FIELD.search(line)
+                    or (explicit and ':' in line)
+                    or (i==run[0] and re.search(r'\b\w*\d\w*\b',line) and ':' in line)
+                    or re.search(r'\bwill be\b',line,re.I) and not re.match(r'^[A-Z]\w+ will',line)
+                    or (MECHANIC.search(line) and RESULT.search(line))):
+                break
+            yield i,a,b
+
+
+def confirmation(raw, body):
+    # In a closed warning the explanation can refer back to plural
+    # objects in the past tense. Do not relax the general prose filter.
+    if not (raw.strip()==f'[{body}]' and PROMPT.match(body) and MECHANIC.search(body)
+            and re.search(r'\b(?:are you sure|do you want|would you like)\b[^?]*\?\s*yes\s*/\s*no$',body,re.I)):
+        return False
+    rest = re.sub(r'\b(?:as|what|where) (?:they|it) (?:were|was)\b','',body,flags=re.I)
+    return not STORY.search(rest) and not NARRATIVE.search(rest)
+
+
 def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected=(), chapters=None):
     """Require game semantics on the message or an uninterrupted display run."""
 
@@ -928,6 +1100,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     possible = {}
     complete = {}
     advice = {}
+    bulletins = {}
     labels = {}
     last = -2
     reference = False
@@ -958,10 +1131,17 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
             continue
         if denied_report(before) or denied_report(body.split(':',1)[0]):
             continue
-        if (reference or not body or OTHER_SOURCE.search(body) or INTRO.search(body)
+        if (reference or not body or OTHER_SOURCE.search(body)
                 or MACHINE.search(body) or MACHINE.search(before)):
             continue
+        if raw.strip()==raw[a:b].strip():
+            bulletins[i] = a,b,body
+        if INTRO.search(body):
+            continue
         if STORY.search(RANK.sub('',body)) or NARRATIVE.search(body):
+            if confirmation(raw, body):
+                accepted.add((i,a,b))
+                continue
             residual = PASSIVE_ADVICE.sub(' ', body)
             if (raw.strip() == raw[a:b].strip() and residual != body
                     and re.search(r'\blevel\s+\d+\b', body, re.I)
@@ -996,6 +1176,9 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
             continue
         possible.setdefault(i,[]).append((a,b,body))
 
+    accepted.update(announcements(bulletins, texts, links, chapters))
+    accepted.update(part for part in allocations(texts, candidates.difference(protected), chapters)
+                    if part not in protected)
     accepted.update(interrupted(texts, complete, chapters, advice))
     fields = []
     accepted.update(part for part in exchange_spans(texts, candidates, chapters,fields=fields)
@@ -1057,7 +1240,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
                 accepted.add((i,a,b))
             elif panel and (mechanical or shape or PROMPT.match(line) or CONTINUATION.search(line)):
                 accepted.add((i,a,b))
-    accepted.update(lists(complete, links, accepted, anchors))
+    accepted.update(lists(complete, links, accepted, anchors, texts, chapters))
     # A run of empty categories may be printed with their empty values
     # in sequence. Require one explicit null per heading between fields.
     known = {i for i,_,_ in accepted} | set(anchors)

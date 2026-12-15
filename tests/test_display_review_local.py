@@ -558,3 +558,119 @@ def test_exact_reply_selection_survives_saved_displays_and_repeat_review(tmp_pat
         assert [s['speaker'] for s in end['plan']['policy']['full_cast']['spans']]==[actor,actor]
     finally:
         store.db.close()
+
+
+@pytest.mark.parametrize("joined", ["separate", "prefix", "suffix"])
+def test_confirmed_values_keep_the_explanations_outside_the_display(joined):
+    rows = ["Wisdom: 8", "Dexterity: 10", "Luck: 3"]
+    text = []
+    for field in rows:
+        if joined == "prefix":
+            text.append(field + " I needed the boost.")
+        elif joined == "suffix":
+            text.append("My next pick: " + field)
+        else:
+            text.extend([field, "I needed the boost."])
+    text.append("Confirm your attributes. Are you sure?")
+    offer = offers(*text)[-1]
+    result = model.supported(text, [offer])
+    assert [text[i][a:b] for i,a,b in result if i != offer[0]] == rows
+
+
+@pytest.mark.parametrize("barrier", ["I imagined the screen.", "I read the training manual.",
+                                     "“Choose those values,” said Mo.", "She recited the figures."])
+def test_an_example_or_speech_cannot_supply_an_allocation(barrier):
+    text = ["Speed, 4", barrier, "Wisdom, 5", "Luck, 6", "Save stats?"]
+    assert not [i for i,_,_ in model.supported(text,offers(*text)[-1:]) if i<4]
+
+
+def test_stats_need_one_section_three_attributes_and_an_unreserved_confirmation():
+    text = ["Wisdom, 2", "Luck, 3", "Charisma, 1", "Accept stats?"]
+    end = offers(*text)[-1:]
+    assert not model.supported(text, [])
+    assert not model.supported(text, end, protected=end)
+    for other,chapters in [(text,[0,1,1,1]), (["Page, 4", *text[1:]],None)]:
+        assert not [i for i,_,_ in model.supported(other,end,chapters=chapters) if i<3]
+
+
+@pytest.mark.parametrize("rows", [
+    ["[Spring: Grants bonus agility.]", "[Glide: Reduces falling speed.]", "[Coil: Stores momentum.]"],
+    ["Name: Unknown", "Level: 3, 25%", "Guild: Winter Winds", "Origin: North"],
+])
+def test_parallel_offered_properties_require_an_anchored_panel(rows):
+    all_rows = offers(*rows)
+    assert model.supported(rows,all_rows) == all_rows
+    assert not model.supported(["I read the training manual.",*rows],
+                               offers("I read the training manual.",*rows)[1:])
+    parts = all_rows[:2]
+    assert len(model.supported(rows,parts)) < len(parts)
+    assert all_rows[-1] not in model.supported(rows,all_rows,protected={all_rows[-1]})
+    assert all_rows[-1] not in model.supported(rows,all_rows,chapters=[0]*(len(rows)-1)+[1])
+
+
+def test_addressed_reply_and_ordinary_fields_do_not_extend_a_panel():
+    rows = ["Name: Noor", "Level: 3, 25%", "Guild: Dawn", "Sol: Wait!", "City: Alba"]
+    assert model.supported(rows,offers(*rows)) == offers(*rows)[:3]
+    records = ["Name: Noor", "Guild: Dawn", "City: Alba"]
+    assert not model.supported(records,offers(*records))
+
+
+def test_closed_warning_distinguishes_past_condition_from_reported_speech():
+    line = "[Warning: Items cannot be restored as they were. Do you want to proceed? Yes / No]"
+    assert model.supported([line],offers(line)) == offers(line)
+    for text in (line[1:-1], line.replace("as they were", "as she said"),
+                 line.replace("as they were", "as they were. He laughed"), line.replace("Yes / No", "")):
+        assert not model.supported([text],offers(text))
+
+
+def test_addressed_broadcast_is_a_whole_message_until_the_report():
+    rows = ["System Broadcast: New players", "Welcome!", "You were among the finalists.",
+            "Your next trial begins tomorrow.", "Good luck!", "Tal smiled at the message.",
+            "You may leave."]
+    linked = set(range(1,len(rows)))
+    result = model.supported(rows,offers(*rows),links=linked)
+    assert result==offers(*rows)[:5]
+    assert not model.supported(rows,offers(*rows),links=linked,protected={offers(*rows)[0]})
+    assert not model.supported(rows,offers(*rows),links=linked,chapters=[1]*2+[2]*5)[2:]
+    assert not model.supported(rows,offers(*rows),links=set())[1:]
+
+
+@pytest.mark.parametrize("lead", ["I read from the game manual.", "Nia quoted the example.",
+                                  "Tara recited it aloud.", "I imagined the announcement."])
+def test_quoted_and_hypothetical_announcements_do_not_gain_a_reader(lead):
+    rows = [lead,"System Broadcast: New players", "Greetings!", "You were among the finalists."]
+    assert not model.supported(rows,offers(*rows)[1:],links={2,3})
+
+
+def test_generic_congratulations_and_a_machine_are_not_a_game_issuer():
+    rows = ["Congratulations!", "Your operating system is ready.", "Your network adapter will be available."]
+    assert not model.supported(rows,offers(*rows),links={1,2})
+
+
+def test_profile_title_requires_its_own_measured_record():
+    t = ["Dusky Bat [Flying]", "Level: 12", "HP: 40"]
+    assert model.supported(t,offers(*t),links={1,2})==offers(*t)
+    for links,chapters in [({2},None),({1,2},[0,1,1]),({1},None)]:
+        assert offers(*t)[0] not in model.supported(t,offers(*t),links=links,chapters=chapters)
+    assert offers(*t)[0] not in model.supported(t,offers(*t),links={1,2},protected=offers(*t)[:1])
+
+
+def test_two_measured_profiles_can_confirm_each_other():
+    t = ["Crimson Crow", "Level 1", "Silver Fox", "Level 3"]
+    assert model.supported(t,offers(*t),links={1,2,3})==offers(*t)
+    assert offers(*t)[0] not in model.supported(t[:2],offers(*t[:2]),links={1})
+
+
+def test_separate_answer_after_stat_confirmation_stays_with_player():
+    t = ["Strength: 2 I took a breath.", "Intellect: 6 I needed the boost.",
+         "Speed: 3 I was done.", 'Confirm stats? “Yes.”']
+    prompt = (3,0,len("Confirm stats?"))
+    found = model.supported(t,[prompt])
+    assert [t[i][a:b] for i,a,b in found]==["Strength: 2","Intellect: 6","Speed: 3"]
+    t[3] = "Confirm stats? A page of examples."
+    assert not model.supported(t,[prompt])
+
+
+def test_thought_or_unspecified_quoted_turn_interrupts_stat_recovery():
+    rows = ["Speed, 8", "Luck, 6", "I thought of a screen.", "Wisdom, 4", "Accept stats?"]
+    assert not [i for i,_,_ in model.supported(rows,offers(*rows)[-1:]) if i<4]

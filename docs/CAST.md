@@ -266,6 +266,7 @@ hamr repair JOB --cast-file displays.json --expect-revision REVISION
 
 For conversations, save the preview once. It includes the exact proposed messages in `additions`. Under `reply_candidates`, check the words, nearby prose, chapter, current speaker and the reason for suggesting a respondent. A reply can follow a prompt already assigned to the game voice.
 
+With local review, a proposed stat confirmation can bring back measured attributes separated by commentary. HAMR checks linked announcements for a System issuer and direct address. It also checks neighboring profile fields and bracketed ability descriptions for a shared game panel. Inspect the exact text in the preview, especially when someone is quoting a manual. The preview leaves the job unchanged.\n
 ```sh
 hamr cast displays JOB --local > preview.json
 hamr cast displays JOB --from-review preview.json --voice cast:hal-9000 --reply-role CHOICE=ROLE_ID > conversation.json
