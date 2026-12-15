@@ -305,6 +305,7 @@ class Resolver:
         self.policy=policy
         continuity = int(rule_revision.removeprefix('faithful-')) if rule_revision in CONTINUITY_RULES else 0
         self.prose_context=continuity==598 or continuity>=600
+        self.phrase_context=continuity>=600
         self.narrative_times=continuity>=595
         self.diary_clocks=continuity>=587
         self.opening_clocks=continuity>=37
@@ -360,7 +361,8 @@ class Resolver:
                                              keyboard=keyboard,character_inventories=character_inventories,
                                              grouped_units=continuity>=36,explicit_clock_words=self.explicit_clock_words,
                                              masked_years=continuity>=148,percentage_ranges=continuity>=374,complete_products=continuity>=586,
-                                             year_ranges=continuity>=587,prose_context=self.prose_context)
+                                             year_ranges=continuity>=587,prose_context=self.prose_context,
+                                             phrase_context=self.phrase_context)
         self.definitions=defaultdict(list)
         self.chronologies=defaultdict(lambda:defaultdict(list))
         self.number_anchors=defaultdict(lambda:defaultdict(dict))

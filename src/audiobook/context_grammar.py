@@ -72,7 +72,7 @@ PATTERNS = {
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
                 character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False,
-                percentage_ranges=False, complete_products=False, year_ranges=False, prose_context=False):
+                percentage_ranges=False, complete_products=False, year_ranges=False, prose_context=False, phrase_context=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
@@ -98,7 +98,17 @@ def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_c
         # Other titles normally use the simple before-a-name reader. Offer
         # them here only when the source itself coordinates the two titles.
         fields['abbreviation'] += r'|(?<![\w.@/])(?:Mr|Mrs|Ms|Prof)\.(?='+SHARED_TITLE.pattern+r')'
-    fields['money_modifier']=PATTERNS['money_modifier'].replace('{price_nouns}','|'.join(map(re.escape,price_nouns)) or r'(?!)')
+    if phrase_context:
+        fields['year_range']=LEFT+r'(?:'+YEAR_RANGE+r'|(?:1[5-9]\d{2}|20\d{2})[-–—]\d{2})'+RIGHT
+        fields['slash']+=r'|'+LEFT+r'[0-9]{1,9}/[0-9]{1,9}'+RIGHT
+        fields['money']=LEFT+context_forms.PRICE+RIGHT
+        fields['coded_money']=LEFT+context_forms.CODE_PRICE+RIGHT
+        # A complete labelled modifier must win before its price prefix.
+        fields.pop('money_modifier')
+        fields={'money_modifier':LEFT+'(?:'+context_forms.CODE_PRICE+'|'+context_forms.PRICE+
+                r')[ \t]+(?i:{price_nouns})'+RIGHT,**fields}
+        price_nouns=(*price_nouns,'deal','contract','loan','budget','investment','project')
+    fields['money_modifier']=fields['money_modifier'].replace('{price_nouns}','|'.join(map(re.escape,price_nouns)) or r'(?!)')
     return re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in fields.items()))
 
 
@@ -302,6 +312,11 @@ def scheduled_time(env):
             or env.literal_mention() or env.nearby('identifier') or env.nearby('duration')
             or IDENTIFIER_RANGE.search(env.before)):
         return False
+    if env.resolver.phrase_context and (
+            re.search(r'\balarm (?:clock )?(?:for|to)\s*$',env.before,re.I)
+            or re.search(r'\bit (?:was|is)\s*$',env.before,re.I) and re.match(r'\s+when\b',env.after,re.I)
+            or re.search(r'(?:^|[.!?“”]\s*)by\s*$',env.before,re.I) and re.match(r'\s+[a-z]',env.after)):
+        return True
     return bool(re.search(r'\bjust now,\s*$',env.before,re.I) and env.after.startswith(',')
                 or re.search(r'\b(?:the|a|an)(?:\s+(?:quick|early|late|express|last|first))?\s+$',env.before,re.I)
                 and env.cue('clock_transport',side='right'))
@@ -319,6 +334,10 @@ def narrative_time(env, governor):
         return True
     if governor.casefold().endswith('exactly') and re.match(r'\s+[a-z]+ing\b',env.after):
         return True
+    if (env.resolver.phrase_context and governor.strip().lower()=='at'
+            and re.search(r'\b(?:meet|meeting|met)(?:\s+(?:me|us|you|them|her|him|there))?'
+                          r'(?:\s+at\s+(?:the\s+)?[\w-]+(?:\s+[\w-]+){0,2})?$',phrase,re.I)):
+        return True
     if env.resolver.prose_context and (
             re.match(r'\s+to-(?:morrow (?:morning|afternoon|evening)|night)\b',env.after,re.I)
             or re.search(r'\b(?:will|shall|should|would) be (?:here|there|back)$',phrase,re.I)):
@@ -330,7 +349,9 @@ def candidates(kind, raw, env):
     if kind=='year_range':
         start,end=re.split(r'[-–—]',raw)
         nearby=re.split(r'[.!?;:]',env.before)[-1]
-        if (env.header is None and env.setting('narration_style')!='technical'
+        if len(end)==2 and re.search(r'\b(?:years?|during|from|between|period|season|in)\s*$',nearby,re.I):
+            end=str(int(start)+(int(end)-int(start))%100)
+        if (len(end)==4 and env.header is None and env.setting('narration_style')!='technical'
                 and not env.cue('identifier') and not IDENTIFIER_RANGE.search(nearby)
                 and not re.search(r'[=+*/−]',nearby) and not re.match(r'\s*[=+*/−]',env.after)
                 and 0<int(end)-int(start)<=150
@@ -351,6 +372,8 @@ def candidates(kind, raw, env):
         fields = {'start':span[1],'end':span[2],'shared_unit':unit[1]}
         return [Candidate('measurement_range',fields,
                           number_spoken(span[1])+' to '+number_spoken(span[2]),('syntax',))]
+    if env.resolver.phrase_context and kind in ('money','coded_money','money_modifier'):
+        return context_forms.price(raw,env,modifier=kind=='money_modifier')
     if kind in COMPOSITES:
         return context_forms.expand(kind, raw, env)
     if kind=='clock_seconds':
@@ -392,6 +415,15 @@ def candidates(kind, raw, env):
         fallback=literal(raw,exact_components(raw,'/','slash'),fields={'components':fields})
         if env.cue('identifier'):
             return [Candidate('identifier',{'components':fields,'separator':'/','exact':raw},fallback.spoken,('governor',))]
+        if env.resolver.phrase_context and len(fields)==2:
+            if (int(fields[0])<=int(fields[1]) and int(fields[1]) and not env.literal_mention() and not env.header
+                    and not any(len(field)>1 and field.startswith('0') for field in fields)
+                    and re.search(r'\b(?:progress|completed|kills|collected|hp|mp|xp|health|mana)\s*:?\s*$',env.before,re.I)
+                    and not env.cue('fraction_unit',side='right')):
+                return [Candidate('ratio',{'left':fields[0],'right':fields[1],'role':'progress'},
+                                  ' out of '.join(map(number_spoken,fields)),('governor',))]
+            if any(len(field)>2 for field in fields):
+                return []
         options=[fallback]
         if len(fields)==2 and int(fields[1])>0 and (unit:=env.cue('fraction_unit', side='right')):
             numerator,denominator=map(int,fields)
@@ -534,6 +566,10 @@ def candidates(kind, raw, env):
         address=abbreviations.ADDRESS.search(before)
         following=boundaries.following(after)
         name=following and following[0].isupper() and following not in boundaries.STARTERS
+        if (env.resolver.phrase_context and word in ('st.','dr.') and not address
+                and (not name or following in boundaries.DAYS)):
+            address=re.search(r'\b(?i:on|down|along|onto|across|off|from|toward|near)\s+'
+                              r'(?:St\.\s+)?(?:[A-Z][\w’\'-]*\s+){1,3}$',before)
         lexicon=env.resolver.config['lexicon']
         if word not in lexicon:
             # A reading boundary may shorten the context after tokenization.
@@ -547,7 +583,7 @@ def candidates(kind, raw, env):
         old=boundaries.expand(before+raw+after)[1]
         legacy=next((edit['spoken'] for edit in old if edit['input_start']==len(before)),None)
         stop=boundaries.period_stop(before+raw+after,len(before)+len(raw),raw)
-        if word not in ('dr.','st.') or env.definitions:
+        if word not in ('dr.','st.') or env.definitions or (env.resolver.phrase_context and address):
             stop=not after.strip() or following in boundaries.STARTERS
         options=[fallback]
         for cue,reading in lexicon[word].items():
