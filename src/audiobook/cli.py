@@ -457,6 +457,8 @@ def parser():
     z.add_argument('job')
     z.add_argument('--style',action='append',default=[],help='Use this exact paragraph style in the proposed cast recipe')
     z.add_argument('--local',action='store_true',help='Look for additional game messages with the configured local text model')
+    z.add_argument('--reply-voice', action='append', metavar='[NAME=]VOICE',
+                   help='Experimental. Choose a new respondent voice. Repeat with distinct NAME=VOICE pairs for multiple respondents.')
     z.add_argument('--voice',help='Export proposed display spans for this chosen voice')
     z.add_argument('--json',action='store_true',default=argparse.SUPPRESS)
     z=cast_commands.add_parser('review',help='Review and edit a saved cast')
@@ -915,7 +917,13 @@ def dispatch(argv=None):
             elif a.cast_command=='displays':
                 from .cast_displays import inspect as displays
 
-                emit(displays(j,styles=a.style,voice=a.voice,local=s if a.local else None),True)
+                if a.reply_voice and not (a.voice and a.local):
+                    raise Error('cast_reply_voice','Reply review requires --local and --voice.')
+                result = displays(j,styles=a.style,voice=a.voice,local=s if a.local else None)
+                if a.reply_voice:
+                    from .cast_replies import include
+                    result = include(j,result,a.reply_voice)
+                emit(result,True)
             elif a.cast_command=='dossier':
                 from .cast_dossier import inspect as dossier
                 result = dossier(j,a.role,lambda uid:command(s.root,'preview',j['id'],'--utterance',uid,'--play'))

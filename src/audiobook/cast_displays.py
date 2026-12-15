@@ -176,6 +176,24 @@ def displayed_title(document, block, fragment, *, unified):
     return (unified or document.format=='epub') and quoted_display_title(block.source,fragment)
 
 
+def skill_title(source, start, fragment):
+    # A quoted skill label inside a numerical game breakdown is a title.
+    # Require the whole itemization, an exact name and no speech punctuation.
+    if (fragment.get('speaker') or fragment.get('basis') or fragment.get('turn')
+            or fragment.get('continued') or fragment.get('mixed_delimiters') or len(fragment['parts'])!=1):
+        return False
+    part, = fragment['parts']
+    a,b=part['start']-start,part['end']-start
+    if not 0<=a<b<=len(source):
+        return False
+    if (re.match(r'^(?:(?:System|Game|HUD|Interface): .{0,120}: )?\d+ (?:stats?|points?|xp) (?:for|from) ',source,re.I)
+            and re.search(r'\btotal \d+ (?:stats?|points?|xp)\b[^.!?]{0,60}\b(?:skill|ability) $',source[:a],re.I)
+            and re.fullmatch(r"""[‘“"'][A-Z][\w-]*(?: [\w-]+){0,4}[’”"']""",source[a:b])
+            and re.fullmatch(r'(?:,? (?:making|giving|for) [\w ]{0,20}\d+)?[.!]?',source[b:],re.I)):
+        return True
+    return False
+
+
 def quoted_display_title(source, fragment):
     """Recognize a title printed within a complete item or quest display."""
     if (fragment.get('speaker') is not None or fragment.get('basis') or fragment.get('turn')
@@ -593,7 +611,7 @@ def supplement(job, spans, store, *, assigned=()):
     for q in cast['quotation_fragments']:
         for p in q['parts']:
             title = displayed_title(doc, by_id[p['block']], q, unified=cast.get('identity_revision',0)>=460)
-            (titles if title else reserved)[p['block']].append(p)
+            (titles if title else reserved)[p['block']].append({**p,'fragment':q})
     spoken = {d['block']:d['spoken'] for d in plan['decisions']}
     held = {b.id for b in blocks if b.issue or b.role!='body' or b.locator.get('speech_owner')}
     held.update(d['block'] for d in plan['decisions'] if d.get('action','speak')!='speak')
@@ -622,7 +640,10 @@ def supplement(job, spans, store, *, assigned=()):
     offers.extend(enclosed)
     anchors = {i for i,b in enumerate(blocks) if b.id in assigned and b.id not in held}
     def conflicts(key, a, b):
-        return key in held or any(a<p['end'] and p['start']<b for p in reserved.get(key,()))
+        return key in held or any(
+            a<p['end'] and p['start']<b and not (
+                'fragment' in p and skill_title(by_id[key].source[a:b],a,p['fragment']))
+            for p in reserved.get(key,()))
 
     protected = set()
     for i,a,b in offers:
@@ -632,7 +653,9 @@ def supplement(job, spans, store, *, assigned=()):
     end = {}
     for i,a,b in model.supported(texts,offers,anchors,links=links,enclosed=enclosed,protected=protected,
                                  chapters=[b.chapter for b in blocks]):
-        if a < end.get(i,0):
+        # Exchange evidence may narrow a mixed offer. Recheck the actual
+        # coordinates against all existing readings, including saved choices.
+        if a < end.get(i,0) or conflicts(blocks[i].id, a, b):
             continue
         end[i] = b
         spans.append(dict(block=blocks[i].id, start=a, end=b,
@@ -659,8 +682,11 @@ def inspect(job, *, styles=(), voice=None, local=None):
                              text=blocks[r['block']]['source'][r['start']:r['end']]) for r in spans[:4]]
             report = [dict(style='',eligible=len(spans),protected=0,cue_count=len(spans),
                            suggested_style=False,examples=examples)] if spans else []
+            from .cast_replies import eligible
+            replies = [dict(name=name, spans=targets) for name,targets in eligible(
+                job,dict(roles={ROLE:dict(displayed_spans=spans)}))] if spans else []
             return dict(schema_version=1,job=job['id'],revision=job['revision'],
-                        source_sha256=saved['source_sha256'],styles=report)
+                        source_sha256=saved['source_sha256'],styles=report,reply_candidates=replies)
         return _recipe(job,spans,voice,assigned,keep_voice=True)
 
     from .interface_readings import is_skill_announcement

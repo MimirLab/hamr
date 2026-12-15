@@ -264,6 +264,16 @@ hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
 hamr repair JOB --cast-file displays.json --expect-revision REVISION
 ```
 
+To check a conversation, start with the preview. Look for `reply_candidates` in the JSON. Each candidate includes the name, exact source ranges and the reason for connecting those words to that person. A named speech report or a spoken name confirmed during character creation can identify a respondent. A menu choice alone leaves the reader unchanged.
+
+```sh
+hamr cast displays JOB --local
+hamr cast displays JOB --local --voice cast:hal-9000 --reply-voice Miri=cast:garak > conversation.json
+hamr repair JOB --cast-file conversation.json --expect-revision REVISION
+```
+
+Replace Miri with a name from your preview. Supply `--reply-voice NAME=VOICE` once per respondent you want to cast. Use different voices. A bare voice works for one eligible person. Omitting the option exports only the display changes. Check the exported `spans` and `displayed_spans` side by side before running repair. A prompt and a result may share a paragraph with spoken words. A complete numerical game breakdown can include a quoted skill name. The surrounding explanation and a character’s report should keep their own readers.
+
 Local review keeps decimal values, percentages and ratios together in reported game meters. Check where each proposed field ends and who speaks before and after it. A denied or hypothetical display can look like a real notice.
 
 Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Omit `--voice` for counts and a few examples. Each invocation runs a fresh local analysis, so review the actual export before repair. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.

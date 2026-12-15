@@ -426,19 +426,387 @@ def embedded(texts):
                 yield i,*part.span()
 
 
+# A reply can separate two pieces of one interaction. Both pieces still
+# need their own complete, unreserved offers. No player identity is inferred.
+CAPACITY = re.compile(r'(?P<header>[^:!?]{1,48}):\s*(?P<slot>[\w-]+(?: [\w-]+){0,3}) (\d{1,5})\s*/\s*(\d{1,5})[.!]?')
+RESPONSE = re.compile(r'["“«]([^"”»]+)["”»]')
+TIMER_WITNESS = re.compile(
+    r'\b(?:countdown|timer|number) (?:appeared|flashed|popped up) (?:on|in) '
+    r'(?:my |the |her |his )?(?:view|display|screen|hud|interface)\b'
+    r'|\b(?:hud|interface|game screen) (?:began|started|was) counting down\b', re.I)
+BREAK = re.compile(
+    r'^\s*(?:\*+|[-—#]{3,}|chapter\b)|\b(?:hours? later|next day|shut down|turned off|'
+    r'switched off|disappeared|lied|imagined|read aloud|count(?:ed|ing|s)? aloud|manual|'
+    r'example|pretended|thought|dreamed|fell asleep|logged out|meanwhile)\b', re.I)
+
+
+# Filter reporting words only in their instructional construction. This
+# never licenses a new row without a verified choice and repeated option.
+PASSIVE_ADVICE = re.compile(
+    r"\b(?:you (?:will|may|can) be (?:asked|told) to|(?:will|may|can) be closed to you|"
+    r"we (?:suggest|recommend|advise))\b", re.I,
+)
+
+
+# Evaluate offers in reading order. A printed paragraph can contain several
+# separate acts. Project the evidence back to the original source coordinates.
+ANSWER = re.compile(
+    r'["“«][^"“”»\n]+["”»](?:\s+(?:I|[A-Z][\w’-]*|he|she|they) '
+    r'(?:replied|said|answered|called|asked|confirmed|whispered)\b[^.!?"]{0,45}[.!?])?')
+EVENT = re.compile(
+    r'(?i:\[yes\]\s*\[no\])|\[[^\[\]\n]+\]|' + ANSWER.pattern +
+    r'|(?i:\byes\s*/\s*no\b|\b[\w-]+: [\w-]+ \d+\s*/\s*\d+\b|'
+    r'\b(?:choose|select|assign|pick|enter|accept)\b[^.!?“"”]{1,70}[.!?])')
+CONSIDER = re.compile(r'\b(?:consent|accept|approve|decline|reject|confirm|refuse|cancel)\b',re.I)
+DECISION = re.compile(r'\b(accept|approv|declin|reject|confirm|refus|cancel)(?:e|ed|al|ation)?\b',re.I)
+
+
+# A status list can surround an acceptance without repeating game vocabulary
+# on every individual row. Require both explicit terms and a numeric status.
+LEDGER = re.compile(r'^(?:success|failure|cost|reward|penalty):\s*.*\d',re.I)
+TOTAL = re.compile(r"^[\w’' -]{1,65}\b(?:count|total|balance):\s*[+−-]?[\d,]+[.!]?$",re.I)
+
+
+def partitions(text, spans):
+    """Project nonoverlapping event boundaries without changing the source."""
+    cuts = sorted({0, len(text), *(pos for pair in spans for pos in pair)})
+    for lo, hi in zip(cuts, cuts[1:]):
+        piece = text[lo:hi]
+        if piece.strip():
+            yield lo + len(piece) - len(piece.lstrip()), lo + len(piece.rstrip())
+
+
+def exchange_units(texts, offers):
+    """Offer coverage and event boundaries are separate sources of evidence."""
+    by_line = {}
+    for i, a, b in offers:
+        by_line.setdefault(i, []).append((a,b))
+    for i, text in enumerate(texts):
+        spans = by_line.get(i, ())
+        cuts = []
+        if spans or any(c in text for c in '[“«\"') or PROMPT.search(text) or CAPACITY.match(text) or re.search(
+                r'(?<=[.!?])\s+(?:choose|select|accept)\b',text,re.I):
+            for a,b in spans:
+                if (not text[:a].strip() or text[:a].rstrip()[-1] in '.?!]”"') and (
+                        not text[b:].strip() or text[b-1] in '.?!]'):
+                    cuts.append((a,b))
+            for m in re.finditer(r'(?<=[.!?])\s+(?=(?:System|Interface|HUD|Game): )',text):
+                cuts.append(m.span())
+            for m in EVENT.finditer(text):
+                if (m.start() and text[:m.start()].rstrip()[-1:] not in '.!?]”"'
+                        and not m[0].startswith('[') and not any(b <= m.start() and not text[b:m.start()].strip() for a,b in spans)):
+                    continue
+                if (not m.start() or text[m.start()-1].isspace()) and (
+                        m.end()==len(text) or text[m.end()].isspace()):
+                    cuts.append(m.span())
+        for a,b in partitions(text,cuts):
+            yield (i,a,b), any(l<=a and b<=r for l,r in spans)
+
+
+ISSUER = re.compile(r'^(game|system|interface|hud)\s*:\s*\S', re.I)
+REPORT = re.compile(
+    r'^(?:I|[A-Z][\w’-]*(?: [A-Z][\w’-]*)?|he|she|they) (?:said|asked|answered|'
+    r'yelled|cheered|complained|exclaimed|cried|yelped|laughed|replied|called|whispered|shouted)\b')
+RECEIPT = re.compile(r'^(?:congratulations|you (?:have )?(?:receive[ds]?|earn(?:ed)?|gain(?:ed)?|unlock(?:ed)?))\b',re.I)
+
+
+def connected_messages(rows, covered, sections):
+    """A supported, repeated issuer can speak conversationally across a reply."""
+    for j,reply in enumerate(rows):
+        if not j or not RESPONSE.fullmatch(reply) or j+1>=len(rows):
+            continue
+        a,b = j-1,j+1
+        if REPORT.match(rows[b]):
+            b += 1
+        if b>=len(rows) or (sections and sections[a]!=sections[b]):
+            continue
+        left,right = rows[a],rows[b]
+        # Reject an apparent exchange in an example, a reading or an account
+        # of an imaginary screen. Do not turn the attached report into dialogue.
+        if any(OTHER_SOURCE.search(t) or BREAK.search(t) or MACHINE.search(t)
+               or REFERENCE.match(t) for t in rows[max(0,a-1):b+1]):
+            continue
+        if a and denied_report(rows[a-1]):
+            continue
+        if not (covered[a] or covered[b]) or any(denied_report(t) for t in (left,right)):
+            continue
+        if (first := ISSUER.match(left)) and (last := ISSUER.match(right)):
+            if first[1].casefold() != last[1].casefold():
+                continue
+            # Two like-labelled messages can continue a just witnessed
+            # numeric notification through a complaint and a spoken report.
+            prior = a-3 if a>=3 and REPORT.match(rows[a-1]) else a-2
+            if not any(MECHANIC.search(t) or RESULT.search(t) for t in (left,right)) and not (
+                    covered[a] and covered[b] and prior>=0 and covered[prior]
+                    and (not sections or sections[prior]==sections[a])
+                    and RESPONSE.match(rows[prior+1])
+                    and MECHANIC.search(rows[prior]) and RESULT.search(rows[prior])
+                    and re.search(r'\d',rows[prior])
+                    and not any(OTHER_SOURCE.search(t) or denied_report(t) or MACHINE.search(t)
+                                for t in rows[prior:a])):
+                continue
+            if any(STORY.search(t) or NARRATIVE.search(t) for t in (left,right)):
+                continue
+            yield a
+            yield b
+            if (right.endswith(':') and b+1<len(rows) and covered[b+1]
+                    and (not sections or sections[b]==sections[b+1])
+                    and re.match(r'^\d+ ',rows[b+1]) and MECHANIC.search(rows[b+1])
+                    and not any(r.search(rows[b+1]) for r in (OTHER_SOURCE,STORY,NARRATIVE))):
+                yield b+1
+        elif (covered[a] and covered[b] and left.startswith('[') and left.endswith(']')
+              and right.startswith('[') and right.endswith(']')
+              and not any(STORY.search(t) or NARRATIVE.search(t) for t in (left,right))
+              and any(MECHANIC.search(t) and FIELD.search(unbox(t)) for t in (left,right))
+              and any(re.search(r'\b(?:game|interface|system|hud)\b', t,re.I)
+                      for t in rows[max(0,a-2):min(len(rows),b+3)])):
+            yield a
+            yield b
+
+
+def selection_chain(rows, covered, sections):
+    """Corroborate a missing offer within a continuing setup dialogue.
+
+    A choice, guidance about it, a reply and a game reward must all be
+    present. Require other local model evidence and a first-person setup.
+    """
+    sessions = {}
+    for i,query in enumerate(rows):
+        if not SELECTION.fullmatch(query.rstrip(' .!?')) or i+4>=len(rows):
+            continue
+        choice=RESPONSE.fullmatch(rows[i+1])
+        if not choice or not re.fullmatch(r"[\w’-]+(?: [\w’-]+){0,2}[.!]?",choice[1]):
+            continue
+        start=next((k for k in range(i-1,max(i-14,-1),-1)
+                    if re.search(r'\bcharacter (?:creation|generation|customization)\b',rows[k],re.I)
+                    and re.search(r'\bI\b',rows[k])),None)
+        if start is None:
+            continue
+        end=next((k for k in range(i+4,min(i+8,len(rows)))
+                  if RECEIPT.match(rows[k]) and MECHANIC.search(rows[k]) and RESULT.search(rows[k])),None)
+        if end is None or (sections and sections[start]!=sections[end]):
+            continue
+        if any(OTHER_SOURCE.search(t) or BREAK.search(t) or MACHINE.search(t)
+               or denied_report(t) or REFERENCE.match(t) for t in rows[start:end+1]):
+            continue
+        if not RESPONSE.fullmatch(rows[end-1]) or not re.search(
+                r'\b(?:confirm|accept|yes)\b',rows[end-1],re.I):
+            continue
+        speech=next((k for k in range(i+2,end) if RESPONSE.match(rows[k])),None)
+        if speech is None or speech==i+2 or any(
+                not (RESPONSE.fullmatch(t) or REPORT.match(t)) for t in rows[speech:end]):
+            continue
+        guidance=' '.join(rows[i+2:speech])
+        # A named choice must be echoed in an explanation addressed to the player.
+        term=choice[1].strip('!.')
+        common=re.split(r'[ -]',term)[0]
+        if len(common)<3 or not re.search(rf'\b{re.escape(common)}s?\b',guidance,re.I):
+            continue
+        if not MECHANIC.search(guidance) or not re.search(r'\b(?:you|your|players?)\b',guidance,re.I):
+            continue
+        if any(STORY.search(t) or NARRATIVE.search(t) for t in
+               (PASSIVE_ADVICE.sub(' ',guidance),rows[end])):
+            continue
+        sessions.setdefault(start,[]).extend((i,*range(i+2,speech),end))
+    for start, indices in sessions.items():
+        if any(covered[k] for k in indices):
+            yield from indices
+
+
+def exchange_spans(texts, offers, chapters):
+    # Evaluate a reply against independent, source-bounded acts.
+    # Only consider independently delimited prompts and outcomes. Never use
+    # an arbitrary leftover from a paragraph containing a protected turn.
+    units = list(exchange_units(texts,offers))
+    rows = [texts[i][a:b] for (i,a,b),_ in units]
+    sections = [chapters[i] for (i,a,b),_ in units] if chapters else None
+    coverage = [covered for _,covered in units]
+    for match in (connected_messages, selection_chain):
+        for k in match(rows,coverage,sections):
+            yield units[k][0]
+    for k,answer in enumerate(rows):
+        if k<2 or k+1>=len(rows) or not RESPONSE.fullmatch(answer):
+            continue
+        if not (SELECTION.match(rows[k-2]) and MECHANIC.search(rows[k-2])
+                and re.fullmatch(r'are you sure[?]',rows[k-1],re.I)
+                and re.fullmatch(r'(?:yes|confirm|accept)[.!]?',RESPONSE.fullmatch(answer)[1],re.I)
+                and RECEIPT.match(rows[k+1]) and re.search(r'\b(?:character|avatar|level|skill)\b',rows[k+1],re.I)
+                and all(coverage[q] for q in (k-2,k-1,k+1))
+                and (not sections or sections[k-2]==sections[k+1])):
+            continue
+        if any(OTHER_SOURCE.search(t) or BREAK.search(t) or denied_report(t) or MACHINE.search(t)
+               for t in rows[max(0,k-3):k+2]) or STORY.search(rows[k+1]) or NARRATIVE.search(rows[k+1]):
+            continue
+        for j in (k-2,k-1,k+1):
+            yield units[j][0]
+        if (k+2<len(rows) and coverage[k+2] and (not sections or sections[k+1]==sections[k+2])
+                and re.fullmatch(r"(?i:choose|select) your avatar[’']s [\w-]+[.!]",rows[k+2])):
+            yield units[k+2][0]
+    valid = {}
+    for k,((i,a,b),covered) in enumerate(units):
+        line = unbox(rows[k])
+        # A covered standalone skill notice can share a block with its reply.
+        if (covered and rows[k].startswith('[') and k+1 < len(rows)
+                and RESPONSE.match(rows[k+1]) and (not sections or sections[k] == sections[k+1])
+                and re.match(r'^(?:skill|ability|achievement)\b', line, re.I)
+                and re.search(r'\b(?:earned|gained|learned|obtained|unlocked)\b', line, re.I)
+                and not (k and (OTHER_SOURCE.search(rows[k-1]) or denied_report(rows[k-1])))
+                and not (STORY.search(line) or NARRATIVE.search(line) or OTHER_SOURCE.search(line))):
+            yield i,a,b
+        if RESPONSE.search(line) or STORY.search(line) or NARRATIVE.search(line):
+            continue
+        if not covered and not (
+                SELECTION.match(line) or CAPACITY.fullmatch(line)
+                or re.fullmatch(r'quest (?:accepted|declined|rejected)[.!]?',line,re.I)
+                or (MECHANIC.search(line) and re.match(r"[\w’-]{3,24} (?:gain|receive|get|earn)\b",line,re.I))
+                or re.fullmatch(r'yes\s*/\s*no',line,re.I)
+                or re.fullmatch(r'(?:choose|select|assign) your [\w-]+[.!?]',line,re.I)):
+            continue
+        if denied_report(line) or (k and (denied_report(rows[k-1]) or REFERENCE.match(rows[k-1]))):
+            continue
+        if not (OTHER_SOURCE.search(line) or MACHINE.search(line)):
+            valid[k] = (a,b,line)
+    # An offer containing the reply alone cannot authorize both neighbours.
+    for k,a,b in interrupted(rows,valid,sections):
+        # Require actual local support near the reply, even for terse prompts.
+        if any(j in valid and units[j][1] for j in range(max(0,k-2),min(k+3,len(units)))):
+            yield units[k][0]
+    for k in range(1,len(rows)-1):
+        if (not units[k-1][1] or not units[k+1][1] or
+                sections and not sections[k-1]==sections[k]==sections[k+1]):
+            continue
+        query,reply,result = rows[k-1:k+2]
+        speech = RESPONSE.fullmatch(reply)
+        if not speech or any(OTHER_SOURCE.search(t) or BREAK.search(t) or MACHINE.search(t)
+                             for t in rows[max(0,k-2):k+2]):
+            continue
+        if (k>=2 and LEDGER.match(query) and LEDGER.match(rows[k-2])
+                and (not sections or sections[k-2]==sections[k]) and units[k-2][1]
+                and re.search(r"\b(?:accept|agree|confirm)\b",speech[1],re.I)
+                and TOTAL.fullmatch(result) and not STORY.search(query)
+                and any(MECHANIC.search(t) or re.search(r'\b(?:debuff|buff|reputation)\b',t,re.I)
+                        for t in rows[k-2:k])):
+            yield units[k-1][0]
+            yield units[k+1][0]
+        # Require an explicit system addressing the same decision on either
+        # side of the reply. Its use of 'we' need not signal a human speaker.
+        if (all(re.search(r'\bsystem\b',t,re.I) and not RESPONSE.search(t)
+                and not re.search(r'\b(?:I|said|asked|shouted|she|he|they|told)\b',t,re.I)
+                for t in (query,result))
+                and CONSIDER.search(query) and re.search(r'\bconfirm\b',result,re.I)
+                and re.search(r'\b(?:you|your)\b',result,re.I)
+                and {v.lower() for v in DECISION.findall(speech[1])}
+                & {v.lower() for v in DECISION.findall(result)}):
+            yield units[k-1][0]
+            yield units[k+1][0]
+
+
+def interrupted(texts, full, chapters, advice=None):
+    def continuous(start, end):
+        return all((not chapters or chapters[k] == chapters[start])
+                   and not any(pattern.search(texts[k]) for pattern in (OTHER_SOURCE, MACHINE, BREAK))
+                   for k in range(start, end + 1))
+
+    def emit(*rows):
+        for k in rows:
+            yield k, *full[k][:2]
+
+    for i, (_, _, line) in full.items():
+        if re.fullmatch(r'[1-9]\d?', line):
+            # Require an asserted, unquoted timer and three descending
+            # observations. Do not step over a missing digit or a reset.
+            start = max(0, i-6)
+            if not any(TIMER_WITNESS.search(t) and not NO_ORIGIN.search(t)
+                       and not RESPONSE.search(t) for t in texts[start:i]):
+                continue
+            ticks = [i]
+            for j in range(i+1, min(i+13, len(texts))):
+                value = unbox(texts[j])
+                if value.isdecimal():
+                    if j not in full or value != str(int(line)-len(ticks)):
+                        break
+                    ticks.append(j)
+            if (len(ticks) >= 3 and continuous(start, min(len(texts)-1, ticks[-1]+1))
+                    and any(MECHANIC.search(t) for t in texts[start:ticks[-1]+2])):
+                yield from emit(*ticks)
+            continue
+
+        if i+2 in full and continuous(max(0,i-1), i+2):
+            reply = RESPONSE.findall(texts[i+1])
+            result = full[i+2][2]
+            if (reply and re.search(r'\b(?:yes|no|accept|decline|reject|confirm)\b', reply[-1], re.I)
+                    and re.fullmatch(r'yes\s*[]/| ]+\[?no\??', line, re.I)
+                    and re.fullmatch(r'quest (?:accepted|declined|rejected)[.!]?', result, re.I)):
+                yield from emit(i, i+2)
+            if reply and SELECTION.match(line) and (MECHANIC.search(result) or MECHANIC.search(line)):
+                # An explanation of the selected option may begin with its
+                # inflected name. Require a direct address or a player mechanic.
+                term = reply[-1].strip(' ,.?!')
+                if (re.fullmatch(r'[\w-]{3,24}', term)
+                        and re.search(rf'\b{re.escape(term)}s?\b', result, re.I)
+                        and re.search(r'\b(?:you|your|players?|NPCs?)\b', result, re.I)):
+                    yield from emit(i, i+2)
+                    if advice and i+3 in advice and continuous(i, i+3):
+                        a,b,body = advice[i+3]
+                        if re.search(rf'\b{re.escape(term)}s?\b', body, re.I):
+                            yield i+3,a,b
+
+        if (re.fullmatch(r'(?:choose|enter|select) (?:a|your) (?:character )?name[.:!?]?', line, re.I)
+                and i+3 in full and continuous(max(0, i-2), i+3)
+                and (name := RESPONSE.fullmatch(texts[i+2]))
+                and re.fullmatch(r"[\w’-]{2,30}[.!]?", name[1])
+                and re.search(rf"^welcome\b[^.!?]{{0,60}}, {re.escape(name[1].rstrip('.!'))}[.!]", full[i+3][2], re.I)
+                and any(re.search(r'\b(?:avatar|character|player)\b', row, re.I)
+                        for row in texts[max(0,i-3):i+2])):
+            yield from emit(i, i+3)
+
+        capacity = CAPACITY.fullmatch(line)
+        if not capacity or int(capacity[3]) >= int(capacity[4]):
+            continue
+        slot = re.escape(capacity['slot'])
+        if (i+2 in full and i+3 in full and continuous(max(0,i-1), i+3)
+                and RESPONSE.search(texts[i+1])
+                and (after := CAPACITY.fullmatch(full[i+3][2]))
+                and after.group(1,2) == capacity.group(1,2) and after[4] == capacity[4]
+                and int(after[3]) == int(capacity[3])+1
+                and re.search(rf'\baccepted your invitation to become (?:a |an )?{slot}[.!]?$', full[i+2][2], re.I)):
+            yield from emit(i, i+2, i+3)
+        for j in range(i+2, min(i+9, len(texts)-2)):
+            if j not in full or j+2 not in full or not continuous(max(0,i-1), j+2):
+                continue
+            notice = texts[j-1]
+            reply = RESPONSE.findall(texts[j+1])
+            if (not reply or NO_ORIGIN.search(notice) or RESPONSE.search(notice)
+                    or not re.search(r'\b(?:notice|prompt|message|notification) (?:appeared|flashed)\b', notice, re.I)
+                    or not re.search(rf'(?:^|\byou must )(?:name|choose|select|assign) your {slot}[.!]?$', full[j][2], re.I)):
+                continue
+            result = re.fullmatch(rf"([\w’-]+(?: [\w’-]+){{0,3}}) has become your {slot}[.!]?", full[j+2][2], re.I)
+            if result:
+                # The input and system response can genuinely differ. Require
+                # an acknowledged correction if the selected value differs.
+                value = reply[-1].split(',')[0].strip(' .!?')
+                if (value.casefold() == result[1].casefold()
+                        or (j+3 < len(texts) and continuous(j, j+3)
+                            and any(value.casefold() in r.casefold() for r in RESPONSE.findall(texts[j+3]))
+                            and re.search(r'\b(?:wrong|mistake|misread|incorrect)\b', texts[j+3], re.I))):
+                    yield from emit(i, j, j+2)
+
+
 def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected=(), chapters=None):
     """Require game semantics on the message or an uninterrupted display run."""
 
+    candidates = set(candidates)
     accepted = set()
     possible = {}
     complete = {}
+    advice = {}
     labels = {}
     last = -2
     reference = False
     boundaries = {}
     for i,a,b in enclosed:
         boundaries.setdefault(i, []).append((a,b))
-    for i,a,b in sorted(set(candidates)):
+    for i,a,b in sorted(candidates):
         raw = texts[i]
         body = unbox(raw[a:b].strip())
         before = raw[:a] or (texts[i-1] if i else '')
@@ -466,6 +834,12 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
                 or MACHINE.search(body) or MACHINE.search(before)):
             continue
         if STORY.search(RANK.sub('',body)) or NARRATIVE.search(body):
+            residual = PASSIVE_ADVICE.sub(' ', body)
+            if (raw.strip() == raw[a:b].strip() and residual != body
+                    and re.search(r'\blevel\s+\d+\b', body, re.I)
+                    and re.search(r'\byou\b', body, re.I)
+                    and not STORY.search(residual) and not NARRATIVE.search(residual)):
+                advice[i] = a,b,body
             continue
         whole = raw.strip() == raw[a:b].strip()
         if whole:
@@ -494,6 +868,9 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
             continue
         possible.setdefault(i,[]).append((a,b,body))
 
+    accepted.update(interrupted(texts, complete, chapters, advice))
+    accepted.update(part for part in exchange_spans(texts, candidates, chapters)
+                    if part not in protected)
     accepted.update(counted(texts, complete))
     headings(possible, labels, anchors)
 

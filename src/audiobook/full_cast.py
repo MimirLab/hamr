@@ -493,7 +493,7 @@ class Analysis:
         """Keep an edition's displayed speech independent of human speaker discovery."""
         from collections import defaultdict
 
-        from .cast_displays import displayed_title
+        from .cast_displays import displayed_title, skill_title
 
         if 'source_sha256' not in self.config:
             raise Error('cast_displayed_source', 'Displayed speech assignments need the exact edition source checksum.')
@@ -503,7 +503,7 @@ class Analysis:
             for part in fragment['parts']:
                 title = displayed_title(self.document,self.blocks[part['block']],fragment,
                                         unified=self.discovery['identity_revision']>=460)
-                (display_titles if title else protected)[part['block']].append(part)
+                (display_titles if title else protected)[part['block']].append({**part,'fragment':fragment})
         for speaker,role in self.displayed_roles.items():
             if speaker in self.roles or speaker in self.role_redirects or not role.get('voice'):
                 raise Error('cast_displayed_role', 'Choose a distinct displayed speech role and its voice.')
@@ -518,8 +518,9 @@ class Analysis:
                 complete_paragraph = (start==len(block.source)-len(block.source.lstrip())
                                       and end==len(block.source.rstrip()))
                 title_quotes = () if complete_paragraph else display_titles[block.id]
-                if any(start<row['end'] and row['start']<end
-                       for row in (*protected[block.id],*title_quotes,*self.source_spans(block),*assignments)):
+                if any(start<row['end'] and row['start']<end and not (
+                        'fragment' in row and skill_title(block.source[start:end],start,row['fragment']))
+                        for row in (*protected[block.id],*title_quotes,*self.source_spans(block),*assignments)):
                     raise Error('cast_displayed_overlap',
                                 f'Displayed speech overlaps an existing quotation or speaker assignment in {block.id}.')
                 assignments.append({'start':start,'end':end,'speaker':speaker,'basis':'displayed_speech'})
