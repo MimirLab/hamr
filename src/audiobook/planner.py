@@ -207,7 +207,8 @@ def normalize(text,aliases=None,rule_revision=RULES,abbreviation_audit=None,pres
         text=re.sub(r',\s*([.!?;:])',r'\1',text)
     if rule_revision in SOURCE_STRUCTURE:
         from .spoken_forms import expand as written_forms
-        text=written_forms(text,literal_clocks=rule_revision not in NORMALIZATION_TRACE or not typed)
+        text=written_forms(text,literal_clocks=rule_revision not in NORMALIZATION_TRACE or not typed,
+                           contextual_names=rule_revision in SUPPORTED_READINGS)
     text=re.sub(r'[^\S\n]+' if preserve_lines else r'\s+',' ',text).strip()
     if rule_revision in NORMALIZATION_TRACE and typed and (not literals or text==source):
         from .typed_readings import expand as typed_readings
