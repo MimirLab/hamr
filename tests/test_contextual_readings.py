@@ -1223,3 +1223,93 @@ def test_prose_clocks_and_shared_surnames(tmp_path,line,expected):
 def test_prose_clock_and_title_guards(line):
     doc = markdown(line.encode())
     assert speech(plan(doc))==speech(plan(doc,rule_revision='faithful-597'))
+
+
+@pytest.mark.parametrize('source,expected',[
+    ('I told George I was ready.', 'I told George I was ready.'),
+    ('Tell Henry I’m sorry.', 'Tell Henry I’m sorry.'),
+    ('George I will speak to Henry.', 'George I will speak to Henry.'),
+    ('Henry I could answer for.', 'Henry I could answer for.'),
+    ('Henry L. Stimson met Louis L’Amour.', 'Henry L. Stimson met Louis L’Amour.'),
+    ('Ask George I. Smith.', 'Ask George I. Smith.'),
+    ('King George I would agree.', 'King George the first would agree.'),
+    ('George I. His son was George II.', 'George the first. His son was George the second.'),
+    ('Charles I’s reign ended.', 'Charles the first’s reign ended.'),
+    ('When Elizabeth I was young,', 'When Elizabeth the first was young,'),
+    ('Meet me at the bridge at 3:30.', 'Meet me at the bridge at three thirty.'),
+    ('It was 11:45 when we left.', 'It was eleven forty five when we left.'),
+    ('By 9:15 the hall was empty.', 'By nine fifteen the hall was empty.'),
+    ('Set the alarm for 6:00.', 'Set the alarm for six o’clock.'),
+    ('We met on Elm St. Monday.', 'We met on Elm Street Monday.'),
+    ('She drove along Mulholland Dr. near us.', 'She drove along Mulholland Drive near us.'),
+    ('We met on St. James St. near us.', 'We met on Saint James Street near us.'),
+    ('The years 1899–02 were cold.', 'The years eighteen ninety nine through nineteen oh two were cold.'),
+    ('The years 1914-18 passed.', 'The years nineteen fourteen through nineteen eighteen passed.'),
+    ('Quest progress 450/500.', 'Quest progress four hundred fifty out of five hundred.'),
+    ('Kills: 3/10.', 'Kills: three out of ten.'),
+])
+def test_local_phrase_readings(source,expected):
+    result=reading(source)
+    assert speech(result)==expected
+    assert not result['issues']
+
+
+@pytest.mark.parametrize('text',[
+    'John 7:43 was the passage.', 'The door code was 03:09.', 'They won 3:02.', 'The ratio was 3:30.',
+    'The reading was 25:61.', 'He called 555-0142.', 'She worked 24/7.', 'It was a 50/50 chance.',
+    'They talked about 9/11.', 'Add 3/4 cup of flour.', 'Report 1914-18 was archived.',
+    'She won $3. Million was her nickname.', 'King St. James was waiting.', 'We visited St. Paul.',
+])
+def test_ambiguous_and_unrelated_contexts_keep_the_prior_request(text):
+    assert speech(reading(text))==speech(plan(markdown(text.encode()),rule_revision='faithful-599'))
+
+
+@pytest.mark.parametrize('source,expected',[
+    ('$3 billion','three billion dollars'),
+    ('$2.4 trillion','two point four trillion dollars'),
+    ('$7.25 million','seven point two five million dollars'),
+    ('$0.01 million','zero point zero one million dollars'),
+    ('-$2 million','minus two million dollars'),
+    ('CAD $3 million','three million Canadian dollars'),
+    ('GBP 40 million','forty million pounds'),
+    ('EUR €1.2 million','one point two million euros'),
+    ('-CAD $3 million','minus three million Canadian dollars'),
+    ('£1,500.25','one thousand five hundred pounds and twenty five pence'),
+    ('€1.250,50','one thousand two hundred fifty euros and fifty cents'),
+    ('$12,499.99','twelve thousand four hundred ninety nine dollars and ninety nine cents'),
+])
+def test_price_claims_one_whole_source_interval(source,expected):
+    result=reading('It cost '+source+'.')
+    assert speech(result)=='It cost '+expected+'.'
+    event,=events(result)
+    assert event['source']==source
+    if '$' in source and 'CAD' not in source:
+        assert selected(event)['fields']['currency'] is None
+
+
+def test_price_locale_modifiers_and_exact_scale():
+    assert speech(reading('A $3 million deal.'))=='A three million dollar deal.'
+    assert speech(reading('A CAD $3 million deal.'))=='A three million Canadian dollar deal.'
+    assert speech(reading('Pay €1 234,50.',conventions={'number_locale':'fr-FR'}))=='Pay one thousand two hundred thirty four euros and fifty cents.'
+    assert speech(reading('Pay $1,25.'))=='Pay $1,25.'
+    assert speech(reading('Pay $1,250.',conventions={'number_locale':'en-US'}))=='Pay one thousand two hundred fifty dollars.'
+    assert speech(reading('Pay €1,25.',conventions={'number_locale':'de-DE'}))=='Pay one euro and twenty five cents.'
+    result=reading('Pay -$1.25 million.',conventions={'dollar_currency':'CAD'})
+    assert speech(result)=='Pay minus one point two five million Canadian dollars.'
+    assert selected(events(result)[0])['fields']['exact_value']=='-1250000.00'
+
+
+@pytest.mark.parametrize('natural,printed,alternate,wrong',[
+    ('two point four trillion dollars','$2.4 trillion','two trillion four hundred billion dollars','two point four billion dollars'),
+    ('one point five million dollars','$1.5 million','one million five hundred thousand dollars','one point five billion dollars'),
+    ('seven point two five million dollars','$7.25 million','seven million two hundred fifty thousand dollars','seven point five million dollars'),
+    ('zero point zero one million dollars','$0.01 million','ten thousand dollars','zero point zero one billion dollars'),
+    ('forty million pounds','£40 million','forty million pounds','forty million dollars'),
+    ('minus two million dollars','-$2 million','negative two million dollars','two million dollars'),
+    ('one million euros','€1 million','one million euros','one million Canadian dollars'),
+    ('three dollars and five cents','$3.05','three dollars and five cents','three dollars and five pence'),
+])
+def test_price_comparisons_preserve_sign_magnitude_currency_and_subunit(natural,printed,alternate,wrong):
+    assert not critical(natural,printed)
+    assert not critical(natural,alternate)
+    assert critical(natural,wrong)
