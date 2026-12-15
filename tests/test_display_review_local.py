@@ -674,3 +674,141 @@ def test_separate_answer_after_stat_confirmation_stays_with_player():
 def test_thought_or_unspecified_quoted_turn_interrupts_stat_recovery():
     rows = ["Speed, 8", "Luck, 6", "I thought of a screen.", "Wisdom, 4", "Accept stats?"]
     assert not [i for i,_,_ in model.supported(rows,offers(*rows)[-1:]) if i<4]
+
+
+@pytest.mark.parametrize("context", [
+    "Ari rehearsed the message.", "The guide gave an example.",
+    "In a dream, the system issued this notice.", "Ari pretended the game had spoken.",
+    "The artist sketched the interface in her notebook.",
+])
+def test_outer_source_applies_across_independent_offers(context):
+    rows = [context, "System broadcast: Players.", "Your new skill is ready.", "You gained 45 XP."]
+    assert not model.supported(rows, offers(*rows)[1:])
+
+
+def test_retraction_after_a_notice_is_evidence_only_in_its_chapter():
+    lines = ["You gained 10 XP.", "You received a new skill.", "That was only a rehearsal."]
+    spans = offers(*lines)[:2]
+    assert not model.supported(lines, spans, links={1})
+    assert model.supported(lines, spans, links={1}, chapters=[1,1,2]) == spans
+
+
+def test_linked_update_separates_recipients_from_other_readers():
+    rows = ["Quest update: Find the courier", "You have learned that she’s already gone.",
+            "Complete the quest before dawn.", "Quest reward: 100 XP"]
+    spans = offers(*rows)
+    links = {1,2,3}
+    assert model.supported(rows, spans, links=links) == spans
+    for opts in [dict(links={2,3}), dict(links=links, chapters=[1,1,2,2]),
+                 dict(links=links, protected={spans[1]})]:
+        assert spans[1] not in model.supported(rows, spans, **opts)
+    for line in ["Did you earn 50 XP?", "I wish you had gained 50 XP.", "Mira: Yes, you gained 50 XP.",
+                 "He told you what she said.", "You should turn back!", "The valley fell silent."]:
+        trial = [rows[0],line,*rows[2:]]
+        assert not any(i==1 for i,_,_ in model.supported(trial,offers(*trial),links=links))
+
+
+def test_title_and_invitation_end_at_a_player_thought():
+    rows = ["Under the Sea", "You must find the hidden ship.", "Objective: Cross the reef.",
+            "Reward: 9 XP.", "I can do it!"]
+    assert model.supported(rows, offers(*rows), links={1,2,3,4}) == offers(*rows)[:4]
+    assert offers(*rows)[0] not in model.supported(rows, offers(*rows))
+
+
+def test_an_effect_can_be_identified_by_dismissal_but_not_merely_by_address():
+    line = "No barrier can stop your magic. You can cast a shield whenever you need it."
+    spans = offers(line)
+    assert model.supported([line,"She dismissed the notification."], spans)==spans
+    for beat in ["She could not dismiss the notification.", "She read the message aloud.",
+                 "She waved.", "She talked about dismissing the notification."]:
+        assert not model.supported([line,beat],spans)
+    assert not model.supported([line,"She dismissed the notification."],spans,chapters=[0,1])
+
+
+def test_menu_page_and_book_page_are_different_sources():
+    page = "Near the bottom of the page, she selected the blue gem."
+    field = "[Error! Your current level (7) is too low.]"
+    rows = ["He checked the character sheet.",page,field]
+    span = offers(*rows)[2:]
+    assert model.supported(rows,span)==span
+    assert not model.supported(["He opened his diary.",page,field],span)
+    assert not model.supported([rows[0],"She read aloud from the page and selected the gem.",field],span)
+
+
+def test_measured_extract_keeps_story_and_clipped_offers_out():
+    start,field,end = "The dust settled. ","[Light has reached Level 9. Upgrade available.]"," A bell rang."
+    full = start+field+end
+    spans = [(0,len(start),len(start+field))]
+    assert model.supported([full],spans)==spans
+    assert not model.supported([full],spans,protected=set(spans))
+    assert not model.supported([full],[(0,len(start)+1,len(start+field)-1)])
+    assert not model.supported([full.replace("The dust settled.", "I read out loud. ")],spans)
+
+
+def test_panel_start_keeps_the_choosing_action_with_the_player():
+    intro = "Maya pressed the blue key. "
+    rows = [intro+"Name: Mara Class: Scout STR 10", "Level: 2 HP: 61"]
+    assert model.supported(rows, offers(*rows), links={1}) == [(0,len(intro),len(rows[0])),offers(*rows)[1]]
+
+
+@pytest.mark.parametrize('lead',["Ren forgot the warning.", "The valley grew dark."])
+def test_paired_chance_and_confirmation_need_both_halves(lead):
+    lines = [lead, "Warning: Failure probability: 82%.", "Continue? (Yes/No)"]
+    spans = offers(*lines)[1:]
+    assert model.supported(lines,spans,links={2})==spans
+    assert not model.supported(lines,spans,links={2},protected={spans[1]})
+    assert not model.supported(lines,spans)
+
+
+def test_descriptive_card_requires_an_actual_game_meter():
+    title = "A summer lily. Chance of blooming: 15%. Habitat: marsh"
+    rows = [title,"Stamina: 30/60"]
+    spans = offers(*rows)
+    assert model.supported(rows,spans)==spans
+    assert not model.supported(rows,spans[:1])
+    assert not model.supported(rows,spans,protected={spans[1]})
+    assert spans[0] not in model.supported(rows,spans,chapters=[0,1])
+
+
+def test_linked_award_keeps_accounting_details():
+    rows = ["Congratulations! You have received a new skill.", "Total value: 400 gold.",
+            "We remind you to pay the 2% guild fee.", "Reward: 20 XP."]
+    spans = offers(*rows)
+    assert model.supported(rows,spans,links={1,2,3})==spans
+    assert spans[2] not in model.supported(rows,spans,links={1,3})
+
+
+def test_a_pronoun_in_a_task_title_is_not_a_speaker_change():
+    task = "Mission Complete! Where Are We Type: Exploration Description: You found the valley."
+    assert model.supported([task], offers(task)) == offers(task)
+    for text in (task.replace('Where Are We', 'He shouted'),task.replace('You found','I found')):
+        assert not model.supported([text],offers(text))
+
+
+def test_explicit_system_source_does_not_override_an_example_or_speaker():
+    notice = "[System: Your trust with the guards increased by 7.]"
+    assert model.supported([notice],offers(notice)) == offers(notice)
+    for context in ("Mara read the message aloud.", "The poster illustrated this example."):
+        assert not model.supported([context,notice],offers(context,notice)[1:])
+    assert not model.supported([notice],offers(notice),protected=set(offers(notice)))
+
+
+def test_joined_introduction_is_outside_the_fields():
+    lead = "A game notification materialized. "
+    rows = [lead+"Mission updated: Lake Objective: Fish", "Reward: 22 XP"]
+    assert model.supported(rows,offers(*rows),links={1}) == [
+        (0,len(lead),len(rows[0])),offers(*rows)[1]]
+
+
+def test_closed_status_sequence_cannot_wrap_a_reply():
+    rows = ["[Quest Complete: Lake]","[Processing]","[Rewards will be issued soon]","[Processing]"]
+    spans = offers(*rows)
+    assert model.supported(rows,spans,links={1,2,3})==spans
+    assert spans[1] not in model.supported(rows,spans,links={1,2,3},protected={spans[2]})
+    rows[2] = "[I think rewards will be issued soon]"
+    assert not model.supported(rows,offers(*rows),links={1,2,3})[1:]
+
+
+def test_joined_notice_keeps_its_imperative_before_the_first_field():
+    rows = ["New quest alert! Find your way home. Quest type: general", "Reward: 500 XP"]
+    assert model.supported(rows,offers(*rows),links={1})==offers(*rows)

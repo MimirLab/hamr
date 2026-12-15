@@ -285,6 +285,8 @@ Copy `CHOICE` from that reply’s `choice` field and `ROLE_ID` from `possible_ro
 
 Local review keeps decimal values, percentages and ratios together in reported game meters. Check where each proposed field ends and who speaks before and after it. A denied or hypothetical display can look like a real notice.
 
+A quest can describe a goal in ordinary prose between its update and reward. Local review now checks those lines together when the model proposes one connected message. It also checks nearby narration for signs of a rehearsal, an example or a correction. Look closely at short replies and at paragraphs where the player acts just before the readout. The preview shows the exact words that would change reader.
+
 Use the current job revision and the existing Game Interface voice if you have one. The export preserves saved role choices and skips protected passages. Each invocation of `--local` runs a fresh analysis. Omit `--voice` to save the review for later selection. Use `--style` separately for EPUB style selection. Ordinary planning and rendering never start this search.
 
 When reopening a saved cast, Hamr can use complete Game Interface paragraphs already assigned to verify adjacent fields in the same printed panel. Export with the saved Game Interface voice if the role was created using manual cast spans. The additional source ranges then extend those manual spans under the existing role and voice.

@@ -1026,9 +1026,9 @@ def interrupted(texts, full, chapters, advice=None):
 
 
 ANNOUNCEMENT = re.compile(
-    r'^[\[*\s]*(?:game |the )?system (?:admin(?:istrator)? )?(?:announcement|broadcast|notification|message|communiqu[eé])\b',re.I)
+    r'^[\[*\s]*(?:game |the )?system (?:admin(?:istrator)? )?(?:announcement|bulletin|broadcast|notification|message|communiqu[eé])\b',re.I)
 ADDRESS = re.compile(r'\b(?:you|your|yours)\b',re.I)
-SALUTE = re.compile(r'^(?:greetings|welcome|congratulations?|attention|good luck)\b',re.I)
+SALUTE = re.compile(r'^(?:greetings|welcome|congratulations?|attention|good luck|well done)\b',re.I)
 
 
 def announcements(rows, texts, links, chapters):
@@ -1092,10 +1092,251 @@ def confirmation(raw, body):
     return not STORY.search(rest) and not NARRATIVE.search(rest)
 
 
+# A narrator can qualify or retract the apparent source of an entire
+# quotation, even when the model returned one item per line.
+EXAMPLE = re.compile(
+    r"\b(?:examples?|sample text|rehears\w+|pretend\w*|(?:in|from) (?:a|the|\w+) dream|"
+    r"(?:poster|notebook) (?:showed|illustrated|read)|in (?:\w+ )?notebook|no such (?:message|notice))\b", re.I)
+RETRACTION = re.compile(
+    r"^(?:that|this|it|these|those) (?:was|were|is|are) (?:just |only |an? |the )*"
+    r"(?:example|sample|rehearsal|mockup|quotation|simulation|demonstration|dream)\b", re.I)
+
+
+def disclaimed(texts, candidates, chapters):
+    by_line = {}
+    for target in candidates:
+        by_line.setdefault(target[0], []).append(target)
+    for run in linked_runs(by_line, by_line, chapters):
+        i,j = run[0],run[-1]
+        lead = texts[i][:min(a for _,a,_ in by_line[i])].strip()
+        tail = texts[j][max(b for _,_,b in by_line[j]):].strip()
+        if not lead and i and (not chapters or chapters[i-1]==chapters[i]):
+            lead = texts[i-1]
+        if not tail and j+1<len(texts) and (not chapters or chapters[j+1]==chapters[j]):
+            tail = texts[j+1]
+        if EXAMPLE.search(lead) or RETRACTION.match(tail):
+            for k in run:
+                yield from by_line[k]
+
+
+TASK_FIELD = re.compile(r'^(?:quest|mission|objective|reward|task|achievement)\b',re.I)
+RESULT_FIELD = re.compile(r'^(?:rewards?|objectives?|cost|duration|requirements?):',re.I)
+DISMISS = re.compile(r'\b(?:clos|minimiz|minimis|dismiss|hid|swip)\w* (?:away )?(?:the|this|that) '
+                     r'(?:alert|notification|prompt|pop-up|status window|message box)\b',re.I)
+
+
+def impersonal(text):
+    return not (STORY.search(text) or NARRATIVE.search(text) or INTRO.search(text)
+                or REPLY.match(text) or REPORT.match(text) or BREAK.search(text))
+
+
+def update_detail(line):
+    # An addressed update can report third-party facts or use editorial
+    # "we". Mask only these grammatical roles for the story check.
+    check = line
+    if ADDRESS.search(line) and RESULT.search(line):
+        if re.match(r"You (?:have )?\w+ that\b",line,re.I):
+            check = re.sub(r"\b(?:he|she)(?=['’]s\b)",'',check)
+        check = re.sub(r"^We (?=\w+ you\b)|\bI(?=[.!]$)",'',check)
+    return impersonal(check) and not line.endswith('?') and (
+        ADDRESS.search(line) and (RESULT.search(line) or MECHANIC.search(line))
+        or SALUTE.match(line)
+        or FIELD.match(line) and re.search(r':\s*[+-]?\d',line)
+    )
+
+
+# Limit a title exception to the text between a completion marker and
+# the next metadata key. Never remove a quotation or a reporting verb.
+COMPLETION = re.compile(r"^(?:[\w-]+ ){0,3}(?:quest|mission|task) complete[d]?\b",re.I)
+
+
+def transaction(line, boxed):
+    if boxed and ISSUER.match(line) and re.search(r'\d',line) and not line.endswith('?'):
+        return bool(impersonal(line) and RESULT.search(line) and (
+            ADDRESS.search(line) or MECHANIC.search(line)))
+    # A footer, an embedded quotation or a change of speaker is not
+    # part of a quest receipt, even if it shares the paragraph.
+    if re.search(r"\s[*|•]\s|[“”\"]",line):
+        return False
+    match = COMPLETION.match(line)
+    if not match:
+        return False
+    # A name can contain a pronoun. The description outside it is
+    # independently required to address the player.
+    title = re.match(r"!\s+([A-Z][\w'’ -]{1,72}?)\s+[A-Z]\w+:",line[match.end():])
+    if title:
+        value = re.sub(r"\b(?:I|we|you|our|my)\b","",title[1],flags=re.I)
+        if not impersonal(value):
+            return False
+        line = line[:match.end()+title.start(1)] + line[match.end()+title.end(1):]
+    check = re.sub(r'\b(?:was|were) (?:required|needed|expected)\b','',line,flags=re.I)
+    return bool(impersonal(check) and ADDRESS.search(line) and (
+        line.count(':')>=2 or re.search(r'\brewards?:\s*[\d+]',line,re.I)))
+
+
+def measured(raw, a, b, line):
+    """Independent positive evidence inside an exact proposal, including
+    an extract in a mixed paragraph. Require a closed boundary on each side.
+    """
+    if (not raw[:a].strip() and re.fullmatch(
+            r'\([\d.,]+ [A-Z]{1,5} available\) (?:confirm|proceed): yes\s*/\s*no',line,re.I)):
+        return True
+    if (raw[:a].strip() and raw[:a].rstrip()[-1] not in ".!?…]") or (
+            raw[b:].strip() and raw[b-1] not in ".!?])"):
+        return False
+    if BREAK.search(raw[:a]) or REPORT.match(raw[:a]) or REPLY.match(line):
+        return False
+    if transaction(line, raw[a:b].startswith('[') and raw[a:b].endswith(']')):
+        return True
+    if not impersonal(RANK.sub('',line)) or not re.search(r'\d',line):
+        return False
+    if not MECHANIC.search(line):
+        return False
+    if raw[a:b].startswith('[') and raw[a:b].endswith(']'):
+        return bool(re.search(r'\b(?:has reached|you have|cost|upgrade|\w+ level)\b',line,re.I))
+    return bool(CHANGE.match(line) and ADDRESS.search(line)
+                or FIELD.match(line) and re.search(r'\d\s*(?:→|->)\s*\d',line) and RESULT_FIELD.search(line.split('. ')[-1]))
+
+
+def message_spans(rows, texts, links, chapters, accepted):
+    """Use both ends of one proposal. Never chain a new inference into another."""
+    owners = {i for i,(a,b,_) in rows.items() if (i,a,b) in accepted}
+    for run in linked_runs(rows, links, chapters):
+        lo,hi = run[0],run[-1]
+        lead = texts[lo-1] if lo and (not chapters or chapters[lo]==chapters[lo-1]) else ''
+        if BREAK.search(lead) or REPORT.match(lead) or denied_report(lead):
+            continue
+        body = {i:rows[i][2] for i in run}
+        def emit(i):
+            return i,*rows[i][:2]
+        # In a clipped passage the next narrator beat may be the only
+        # witness. Require both an explicit dismissal of the readout
+        # and an addressed, prospective effect. A third person inside
+        # a relative clause is not the speaker of that effect.
+        end = hi+1
+        # A single metadata field may intervene. It is context only,
+        # never an extra proposal or a license to skip a speaker.
+        if end<len(texts) and not REPLY.match(texts[end]) and re.fullmatch(r"[A-Z]\w{1,24}: [A-Z]\w+(?: [A-Z]\w+){0,2}\.",texts[end]):
+            end += 1
+        if end<len(texts) and (not chapters or chapters[hi]==chapters[end]):
+            after = texts[end]
+            if (dismiss := DISMISS.search(after)) and not (
+                    OTHER_SOURCE.search(after) or UNREAL.search(after[:dismiss.start()]) or EXAMPLE.search(after)
+                    or re.search(r'\b(?:before|without|about|instead of|tried to|wanted to|how to|if|whether)\b',after[:dismiss.start()],re.I)):
+                line = body[hi]
+                if (re.search(r'\byou (?:will|can|may)\b',line,re.I)
+                        and len(ADDRESS.findall(line))>=2
+                        and re.search(r"\b(?:will|can|may) (?:\w+ )?(?:be able to|use|gain|create|cast|summon)\b",line,re.I)
+                        and impersonal(re.sub(r"\b(?:he|she) (?=\w+ed\b)",'',line))):
+                    yield emit(hi)
+        # A compact property record next to an independently accepted
+        # game meter. A plain number, title or another voice won't do.
+        if hi+1 in owners and (not chapters or chapters[hi]==chapters[hi+1]):
+            meter = rows[hi+1][2]
+            if (FIELD.match(meter) and MECHANIC.match(meter) and re.search(r'\d[.,]*\s*/\s*\d',meter)
+                    and impersonal(body[hi]) and body[hi].count(':')>=2
+                    and re.search(r':\s*\d+%',body[hi]) and not re.search(r':\s*[A-Z]\w+\b',body[hi])):
+                yield emit(hi)
+        panel = any(k in owners and MECHANIC.search(body[k]) for k in run)
+        for i,line in body.items():
+            # Require independent game semantics for the heading. Never
+            # open an arbitrary bracketed conversation to this extension.
+            if (i<hi and texts[i].startswith('[') and texts[i].endswith(']')
+                    and i+1 in owners and re.match(r'^(?:description|effect|rarity):',body[i+1],re.I)
+                    and MECHANIC.search(body[i+1]) and LABEL.fullmatch(line)
+                    and impersonal(line) and not DIRECTIVE.match(line)):
+                yield emit(i)
+            if (lo<i and i-1 in owners and i+2<=hi
+                    and texts[i].startswith('[') and texts[i].endswith(']')
+                    and body[i+2].casefold()==line.casefold() and re.fullmatch(r'\w+ing',line,re.I)
+                    and all(texts[k].startswith('[') and texts[k].endswith(']') for k in (i+1,i+2))
+                    and MECHANIC.match(body[i+1]) and re.search(r'\bwill be\b',body[i+1],re.I)
+                    and all(impersonal(body[k]) for k in range(i,i+3))):
+                yield from map(emit,range(i,i+3))
+            if i not in owners and impersonal(line):
+                if (i<hi and PROMPT.match(line) and re.search(r'\d+%',line)
+                        and re.fullmatch(r'[\w ]{1,48}\? \(?yes\s*/\s*no\)?',body[i+1],re.I)
+                        and impersonal(body[i+1])):
+                    yield emit(i)
+                    yield emit(i+1)
+                if (i>lo and i-1 in owners and SALUTE.match(line) and LABEL.fullmatch(line.rstrip('!.'))
+                        and (GAME_SOURCE.search(lead) or TASK_FIELD.match(body[i-1])
+                             or MECHANIC.search(body[i-1]) and RESULT.search(body[i-1]))
+                        and not re.search(r'\b(?:last|rest|next)\b.*\b(?:mine|hers|his|ours)\b',lead,re.I)):
+                    yield emit(i)
+                if (i and (not chapters or chapters[i-1]==chapters[i]) and ORIGIN.search(texts[i-1])
+                        and MECHANIC.search(line) and re.search(r'\b(?:can|may|will) now\b',line,re.I)
+                        and not denied_report(texts[i-1]) and not EXAMPLE.search(texts[i-1])):
+                    yield emit(i)
+                if (i<hi and re.fullmatch(r"[\w'’ -]{1,40} (?:increased|decreased)[!.]",line,re.I)
+                        and re.fullmatch(r'\d+\s*(?:->|→)\s*\d+(?: \w+)?',body[i+1])
+                        and panel):
+                    yield emit(i)
+                    yield emit(i+1)
+            if i not in owners:
+                continue
+            # A named objective and its payout can identify the title and
+            # call to action ahead of them, but not a reply after them.
+            if (i>=lo+2 and i<hi and i+1 in owners
+                    and RESULT_FIELD.match(line) and RESULT_FIELD.match(body[i+1]) and RESULT.search(body[i+1])
+                    and re.fullmatch(r"[A-Z][\w’'-]*(?: [\w’'-]+){0,6}",body[i-2])
+                    and impersonal(body[i-2]) and impersonal(body[i-1]) and ':' not in body[i-1]
+                    and re.search(r'\b(?:must|should|you|your)\b',body[i-1],re.I)):
+                yield emit(i-2)
+                yield emit(i-1)
+            # A plural heading followed by values naming that attribute.
+            if (i+3<=hi and body[i+1].endswith(':') and LABEL.fullmatch(body[i+1][:-1])
+                    and FIELD.match(line) and panel):
+                stem = body[i+1][:-1].split()[-1].lower().removesuffix('s')
+                j = i+2
+                while (j<=hi and impersonal(body[j]) and stem in body[j].lower().split()
+                       and re.fullmatch(r"[A-Z][\w’'() -]+",body[j])):
+                    j += 1
+                if j>=i+4 and j-1 in owners:
+                    yield from map(emit,range(i+1,j))
+            if not (TASK_FIELD.match(line) or RECEIPT.match(line) or MECHANIC.search(line) and ADDRESS.search(line)):
+                continue
+            for j in range(i+1,min(i+5,hi+1)):
+                if j in owners:
+                    if MECHANIC.search(body[j]) or ADDRESS.search(body[j]):
+                        yield from map(emit,range(i+1,j))
+                    break
+                if not update_detail(body[j]) and not (
+                    SALUTE.match(body[j-1]) and j+1 in owners and j<hi and RESULT_FIELD.match(body[j+1])
+                    and impersonal(body[j]) and re.fullmatch(r'[A-Z][\w-]+[\w ’-]{1,80}\.',body[j]) and not re.search(r'\b(?:\w+ed|is|are|went|took|saw|came)\b',body[j])
+                ):
+                    break
+
+
+def refine(texts, accepted, protected):
+    for i,a,b in accepted:
+        phrase = texts[i][a:b]
+        if (re.fullmatch(r"(?:did|have|can|will|would) you [^:?]+\?",phrase,re.I)
+                and not (PROMPT.match(phrase) or GAME_CHOICE.search(phrase))
+                or re.fullmatch(r"You (?:should|need to|had better) [^:!?]+!",phrase,re.I)
+                and not MECHANIC.search(phrase)):
+            continue
+        # A joined paragraph may begin with the player's selection.
+        # Preserve the original offsets and never use the reply as a field.
+        lead,sep,rest = phrase.partition('. ')
+        if (sep and GAME_SOURCE.search(lead) and TASK_FIELD.match(rest) and ':' in rest
+                and re.fullmatch(r"(?:a|an|the|my|his|her|their) [\w -]+ed",lead,re.I)
+                and not ADDRESS.search(lead)):
+            a += len(lead)+len(sep)
+        elif (sep and ':' not in lead and re.search(r'\b(?:selected|chose|pressed|clicked)\b',lead,re.I)
+                and FIELD.match(rest) and ':' in rest and re.search(r'\d',rest)
+                and not REPLY.match(rest) and (rest.count(':')>=2 or ADDRESS.search(rest))):
+            a += len(lead)+len(sep)
+        if (i,a,b) not in protected:
+            yield i,a,b
+
+
 def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected=(), chapters=None):
     """Require game semantics on the message or an uninterrupted display run."""
 
     candidates = set(candidates)
+    rejected = disclaimed(texts, candidates, chapters)
+    candidates.difference_update(rejected)
     accepted = set()
     possible = {}
     complete = {}
@@ -1114,6 +1355,15 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
         if i > last+1:
             reference = False
         last = i
+        # A page in a game menu can issue a result after an explicit
+        # selection. Retain any earlier document or reported-speech veto.
+        if (i and not raw[:a] and raw[a:b].startswith('[') and raw[a:b].endswith(']')
+                and MECHANIC.search(body) and RESULT.search(body)
+                and re.search(r'\b(?:selected|clicked|pressed)\b',before,re.I)
+                and any(PANEL.search(t) for t in texts[max(0,i-4):i])
+                and not (chapters and chapters[i]!=chapters[max(0,i-4)])
+                and not OTHER_SOURCE.search(re.sub(r'\bof the page\b','',before,flags=re.I))):
+            before = re.sub(r'\bof the page\b','',before,flags=re.I)
         reference = reference or bool(REFERENCE.match(before) or REFERENCE.match(body)
                                       or OTHER_SOURCE.search(before))
         # Keep the provenance of a run even when its first row already
@@ -1134,6 +1384,8 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
         if (reference or not body or OTHER_SOURCE.search(body)
                 or MACHINE.search(body) or MACHINE.search(before)):
             continue
+        if measured(raw,a,b,body):
+            accepted.add((i,a,b))
         if raw.strip()==raw[a:b].strip():
             bulletins[i] = a,b,body
         if INTRO.search(body):
@@ -1259,6 +1511,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
                 k in links and k in complete and complete[k][2].lower() in ('none','empty')
                 for k in range(j,end))):
             accepted.update((k,*complete[k][:2]) for k in range(i,end))
+    accepted.update(message_spans(bulletins, texts, links, chapters, accepted))
     # A quest or award can introduce an objective and its conditions. Use
     # only linked, eligible rows bounded by independent evidence. A name
     # followed by speech cannot license a leap to the next field.
@@ -1285,4 +1538,4 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     # shorter notice wins the overlap at the beginning of the paragraph.
     starts = {(i,a) for i,a,_ in accepted}
     accepted.update(p for p in fields if p not in protected and p[:2] not in starts)
-    return sorted(accepted)
+    return sorted(set(refine(texts, accepted, protected)))
