@@ -1115,11 +1115,15 @@ def report_scope(text):
 
 
 SPLIT_SOURCE = re.compile(
-    r"\b(?:first|last|middle|remaining|other|intervening)\b[^.!?]{0,25}\b(?:line|sentence|word|part)s?\b[^.!?]{0,30}"
-    r"\b(?:aloud|my own|mine|thoughts?|spoke|spoken|coming from)\b",re.I)
+    r"\b(?:(?P<inside>(?:middle|intervening)\b[^.!?]{0,25}\b(?:line|sentence|word|part)s?|"
+    r"(?:line|sentence|part)s? (?:in )?between)|"
+    r"(?:first|last|remaining|other)\b[^.!?]{0,25}\b(?:line|sentence|word|part)s?)\b"
+    r"[^.!?]{0,30}\b(?:aloud|my own|mine|thoughts?|spoke|spoken|coming from)\b",re.I)
 
 
-def disclaimed(texts, candidates, chapters):
+def message_context(texts, candidates, chapters):
+    """Return disclaimed offers and independently testable task edges."""
+    rejected, task_pairs = set(), []
     by_line = {}
     for target in candidates:
         by_line.setdefault(target[0], []).append(target)
@@ -1131,13 +1135,24 @@ def disclaimed(texts, candidates, chapters):
             lead = texts[i-1]
         if not tail and j+1<len(texts) and (not chapters or chapters[j+1]==chapters[j]):
             tail = texts[j+1]
-        # An explicit mixed source invalidates the proposed grouping.
-        # Do not guess which unmarked words belong to the other reader.
         if (EXAMPLE.search(report_scope(lead)) or RETRACTION.match(tail)
-                or SPLIT_SOURCE.search(lead) or SPLIT_SOURCE.search(tail)
                 or re.search(r"\b(?:the )?(?:first|last|rest) (?:was|were|is|are) (?:mine|hers|his|ours)\b",lead,re.I)):
             for k in run:
-                yield from by_line[k]
+                rejected.update(by_line[k])
+            continue
+        split = SPLIT_SOURCE.search(lead) or SPLIT_SOURCE.search(tail)
+        if split:
+            # When only the interior changes hands, independent task and
+            # payout offers can still compete on their own evidence.
+            if (split['inside'] and len(run)>2 and TASK_FIELD.match(unbox(texts[i]))
+                    and re.match(r'(?:(?:quest|task|mission) )?rewards?:',unbox(texts[j]),re.I)
+                    and all(by_line[k]==[(k,0,len(texts[k]))] and not re.search(r'[.!?]\s+\S',texts[k])
+                            for k in (i,j))):
+                task_pairs.append((i,j))
+                run = run[1:-1]
+            for k in run:
+                rejected.update(by_line[k])
+    return rejected,task_pairs
 
 
 TASK_FIELD = re.compile(r'^(?:quest|mission|objective|reward|task|achievement)\b',re.I)
@@ -1474,7 +1489,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     """Require game semantics on the message or an uninterrupted display run."""
 
     candidates = set(candidates)
-    rejected = disclaimed(texts, candidates, chapters)
+    rejected,task_pairs = message_context(texts, candidates, chapters)
     candidates.difference_update(rejected)
     accepted = set()
     possible = {}
@@ -1678,4 +1693,10 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     # shorter notice wins the overlap at the beginning of the paragraph.
     starts = {(i,a) for i,a,_ in accepted}
     accepted.update(p for p in fields if p not in protected and p[:2] not in starts)
+    # Only eligible whole rows can serve as the edges of the same task.
+    # The payout must have been independently accepted.
+    for i,j in task_pairs:
+        if i in complete and j in complete and (j,*complete[j][:2]) in accepted:
+            if task_record(complete[i][2]+' '+complete[j][2]):
+                accepted.add((i,*complete[i][:2]))
     return sorted(set(refine(texts, accepted, protected)))

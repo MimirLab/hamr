@@ -1017,3 +1017,26 @@ def test_resume_only_at_a_game_objective_after_a_reader_notice():
     assert model.supported([line],offers(line))==[(0,0,len(task)),(0,len(notice)+1,len(line))]
     line = notice+" Three players left the room."
     assert model.supported([line],offers(line))==[(0,0,len(task))]
+
+
+@pytest.mark.parametrize("lead", [
+    "The game posted a notice. The lines in between were my own thoughts.",
+    "The screen displayed a mission. Its middle sentences were spoken by the guide.",
+])
+def test_an_explicit_interruption_spares_independent_heading_and_payout(lead):
+    parts = ["Quest update: Visit the coast.", "Only two ships remain.",
+             "Your mission requires a ship.", "Quest reward: 12 XP."]
+    rows = [lead, *parts]
+    candidates = offers(*rows)[1:]
+    assert model.supported(rows,candidates,links={2,3,4})==[candidates[0],candidates[-1]]
+    for reserved in (candidates[0],candidates[-1]):
+        assert reserved not in model.supported(rows,candidates,links={2,3,4},protected={reserved})
+    paragraph = lead+" "+" ".join(parts)
+    # A single undivided proposal has no independently selectable endpoints.
+    assert not model.supported([paragraph],[(0,len(lead)+1,len(paragraph))])
+
+
+def test_a_location_between_sentences_does_not_imply_a_change_in_reader():
+    rows = ["The game supplied each line. A timer ticked in between.",
+            "Quest update: Visit the coast.", "Only two ships remain.", "Quest reward: 12 XP."]
+    assert model.supported(rows,offers(*rows)[1:],links={2,3})==offers(*rows)[1:]
