@@ -1,5 +1,6 @@
 """Source-backed PDF paragraph structure, folios and line-wrap readings."""
-from collections import Counter, OrderedDict
+from collections import Counter, OrderedDict, defaultdict
+from dataclasses import replace
 import re
 from .core import Error
 from .source_passages import adjacent_native_lines
@@ -36,6 +37,68 @@ def line_wrap_readings(text, native_region):
                       'kind':'discretionary' if kind=='soft' else 'lexical',
                       'evidence':'Matching native text and visual line fragments in the same paragraph.'})
     return joins
+
+
+def scan_breaks(page):
+    """Locate physically adjacent line endings within one OCR paragraph."""
+    groups = defaultdict(list)
+    for word in page.get('ocr_words',()):
+        groups[tuple(word['group'])].append(word)
+    for key,line in groups.items():
+        if not key or not line[-1]['text'].endswith('-'):
+            continue
+        below = groups.get((*key[:-1],key[-1]+1))
+        if not below or len(line)<3 or len(below)<2:
+            continue
+        x,y,w,h = line[-1]['rect_pixels']
+        u,v,_,k = below[0]['rect_pixels']
+        height = max(h,k)
+        if (0 < v-y <= 3*height and abs(line[0]['rect_pixels'][0]-u)<=3*height
+                and x+w-u>6*height and min(line[-1]['confidence'],below[0]['confidence'])>=65):
+            yield ' '.join(w['text'] for w in line)+'\n'+' '.join(w['text'] for w in below)
+
+
+def project_scan_wraps(document):
+    """Resolve visual wraps using only independent, unchanged printed words."""
+    candidates = [b for b in document.blocks if b.role=='body' and not b.issue and '-\n' in b.source
+                  and 'ocr_confidence' in b.locator and not any(b.locator.get(k) for k in
+                  ('line_wrap_joins','inline_semantics','ocr_layout','pdf_equation','pdf_inline_formula'))]
+    if not candidates:
+        return document
+    pages = {b.locator['page'] for b in candidates}
+    breaks = {p['page']:Counter(scan_breaks(p)) for p in document.inventory
+              if p.get('page') in pages and p.get('route')=='visual_ocr' and not p.get('rotation')}
+    # Count all three forms before applying any joins. A repaired word must
+    # never become the witness for another wrap.
+    spellings = {}
+    for b in document.blocks:
+        if b.role!='body' or b.issue:
+            continue
+        for m in re.finditer(r'(?<![\w-])[A-Za-z]+(?:-[A-Za-z]+)?(?![\w-])',b.source):
+            spellings.setdefault(m[0].lower(),(b.id,list(m.span())))
+            if tail:=re.match(r'[ \t]+([A-Za-z]+)\b',b.source[m.end():m.end()+64]):
+                spellings[m[0].lower()+' '+tail[1].lower()] = None
+    updated = {}
+    for b in candidates:
+        lines = breaks.get(b.locator['page'],{})
+        joins = []
+        for match in re.finditer(r'(?<![\w-])([a-z]{3,})-\n([a-z]{3,})(?![\w-])',b.source):
+            a,z = match.span()
+            end = b.source.find('\n',z)
+            pair = b.source[b.source.rfind('\n',0,a)+1:None if end<0 else end]
+            if lines.get(pair)!=1:
+                continue
+            left,right = match.groups()
+            word = left+right
+            if (word not in spellings or left+'-'+right in spellings or left+' '+right in spellings):
+                continue
+            witness,span = spellings[word]
+            joins.append({'original':match[0],'source_span':[a,z],'spoken':word,'kind':'discretionary',
+                          'witness':{'block':witness,'source_span':span},
+                          'evidence':'Adjacent OCR lines and an unbroken printed spelling in this edition.'})
+        if joins:
+            updated[b.id] = replace(b,locator={**b.locator,'line_wrap_joins':joins})
+    return replace(document,blocks=[updated.get(b.id,b) for b in document.blocks]) if updated else document
 
 
 def line_wrap_edits(text, joins):

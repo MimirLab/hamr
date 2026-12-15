@@ -13,7 +13,9 @@
 - **Reading aloud.** Hamr follows more interrupted dialogue, distinguishes the questioner from a possible reply and reads more travel times and duration ranges naturally. Verified publisher wrappers and repeated scanned headers stay in the companion.
 - **Full Cast.** Hamr can connect two familiar names when the narrator explicitly explains who uses them. It also follows short exchanges through a recognition or a repeated name, and can give a direct thought or an unquoted message read aloud to the named character.
 - **Resuming mastering.** Hamr skips redundant progress saves when all the loudness measurements in a batch are already cached.
-- **Saved books.** New plans use reading revision 597. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
+- **Reported speech.** Hamr checks for dialect apostrophes that enclose independent replies. Two forms of the same titled surname no longer establish alternating speakers on their own.
+- **Reading older editions.** Hamr reads more diary times and shared titles aloud, preserves verse in preformatted passages and checks scanned word breaks against printed spellings elsewhere in the book. Studio checks the printed byline when a publisher header and file metadata disagree.
+- **Saved books.** New plans use reading revision 598. Existing jobs keep their recorded revision until you opt in with `hamr repair JOB --upgrade-rules`. Add `--reimport` to apply importer fixes from the original snapshot. Review the revised plan with `hamr show JOB --content` before resuming.
 
 ## Previous update — Notes and saved recordings
 

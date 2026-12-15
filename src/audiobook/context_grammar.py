@@ -17,6 +17,12 @@ CLOCK_SUFFIX = r'(?:UTC|GMT)(?![+−-][0-9])|[AP]M|[aApP]\.[ \t]*[mM]\.?(?!\.?\w
 CLOCK_CORE = r'([0-9]{1,3}):([0-9]{1,3})(?:[ \t]*(' + CLOCK_SUFFIX + '))?'
 CLOCK = re.compile(CLOCK_CORE)
 CLOCK_TYPOGRAPHIC = re.compile(CLOCK_CORE.replace(r'[ \t]',CLOCK_SPACE))
+# A closing emphasis mark is outside the clock's source span. Require a
+# complete dotted suffix and a word boundary beyond the mark.
+EMPHASIZED_CLOCK = re.compile(
+    rf'([0-9]{{1,2}}):([0-9]{{2}}){CLOCK_SPACE}+([aApP]\.{CLOCK_SPACE}*[mM]\.)')
+SHARED_TITLE = re.compile(
+    r"\s+(?:and|&)\s+(?:Mr\.|Mrs\.|Ms\.|Miss|Dr\.|Prof\.|Professor|Lady|Sir)\s+[A-Z][^\W\d_]+(?:['’-][^\W\d_]+)*\b")
 CLOCK_DAYPART = re.compile(rf'{CLOCK_SPACE}+(?:in the (?:morning|afternoon|evening)|at night)\b',re.I)
 CLOCK_ZONE = re.compile(r'\s+(?:UTC|GMT|[ECMP][SD]T)\b')
 CLOCK_CLAUSE = re.compile(r"""^,[ \t]+["“'‘(]*[^\W\d_]""")
@@ -66,7 +72,7 @@ PATTERNS = {
 
 def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_codes=False, keyboard=False,
                 character_inventories=False, grouped_units=False, explicit_clock_words=False, masked_years=False,
-                percentage_ranges=False, complete_products=False, year_ranges=False):
+                percentage_ranges=False, complete_products=False, year_ranges=False, prose_context=False):
     fields=dict(context_lexical.expressions(LEFT,RIGHT,initialisms,native_names,keyboard=keyboard,
                                             character_inventories=character_inventories))
     # A dash between two numbers belongs to the numeric expression.
@@ -81,11 +87,17 @@ def expressions(lexicon, initialisms, price_nouns, native_names=(), *, precise_c
         fields.pop('percentage_range')
     if explicit_clock_words:
         fields['colon'] = LEFT + CLOCK_TYPOGRAPHIC.pattern + RIGHT
+        if prose_context:
+            fields['colon'] = LEFT + EMPHASIZED_CLOCK.pattern + r'(?=_'+RIGHT+r')|' + fields['colon']
         if precise_codes:
             fields['clock_seconds'] = LEFT + CLOCK_SECONDS_TYPOGRAPHIC + RIGHT
     if grouped_units:
         fields['compound_unit'] = LEFT+context_forms.COMPOUND_UNIT+RIGHT
     fields['abbreviation']=PATTERNS['abbreviation'].format(lexicon='|'.join(map(re.escape,lexicon)))
+    if prose_context:
+        # Other titles normally use the simple before-a-name reader. Offer
+        # them here only when the source itself coordinates the two titles.
+        fields['abbreviation'] += r'|(?<![\w.@/])(?:Mr|Mrs|Ms|Prof)\.(?='+SHARED_TITLE.pattern+r')'
     fields['money_modifier']=PATTERNS['money_modifier'].replace('{price_nouns}','|'.join(map(re.escape,price_nouns)) or r'(?!)')
     return re.compile('|'.join(f'(?P<{kind}>{pattern})' for kind, pattern in fields.items()))
 
@@ -285,6 +297,16 @@ SCHEDULE = re.compile(
 TIME_UNITS = re.compile(r'\s+(seconds|minutes|hours|days|weeks|months|years)\b',re.I)
 
 
+def scheduled_time(env):
+    if (env.header is not None or env.setting('narration_style')=='technical'
+            or env.literal_mention() or env.nearby('identifier') or env.nearby('duration')
+            or IDENTIFIER_RANGE.search(env.before)):
+        return False
+    return bool(re.search(r'\bjust now,\s*$',env.before,re.I) and env.after.startswith(',')
+                or re.search(r'\b(?:the|a|an)(?:\s+(?:quick|early|late|express|last|first))?\s+$',env.before,re.I)
+                and env.cue('clock_transport',side='right'))
+
+
 def narrative_time(env, governor):
     if (not env.resolver.narrative_times or env.header is not None
             or env.setting('narration_style')=='technical' or env.literal_mention()):
@@ -296,6 +318,10 @@ def narrative_time(env, governor):
     if re.match(r'\s+(?:that|this|next)\s+(?:morning|afternoon|evening|night)\b',env.after,re.I):
         return True
     if governor.casefold().endswith('exactly') and re.match(r'\s+[a-z]+ing\b',env.after):
+        return True
+    if env.resolver.prose_context and (
+            re.match(r'\s+to-(?:morrow (?:morning|afternoon|evening)|night)\b',env.after,re.I)
+            or re.search(r'\b(?:will|shall|should|would) be (?:here|there|back)$',phrase,re.I)):
         return True
     return bool(SCHEDULE.search(phrase))
 
@@ -400,7 +426,7 @@ def candidates(kind, raw, env):
         return options
     if kind=='colon':
         expression=CLOCK_TYPOGRAPHIC if env.resolver.explicit_clock_words else CLOCK
-        clock=expression.fullmatch(raw)
+        clock=expression.fullmatch(raw) or EMPHASIZED_CLOCK.fullmatch(raw)
         first,second,written_suffix=clock.groups()
         suffix=re.sub(r'[.\s]','',written_suffix).upper() if written_suffix else None
         numeric=raw[:clock.end(2)]
@@ -422,17 +448,21 @@ def candidates(kind, raw, env):
             diary_sequence=(getattr(env,'diary_sequence',False) and not env.before.strip()
                             and env.setting('narration_style')!='technical')
             contextual=not (suffix or clock_cue) and not (env.nearby('reference') or env.nearby('ratio')) and (
-                diary or diary_sequence or getattr(env.resolver,'narrative_clocks',False) and env.cue('clock_narrative')
+                diary or diary_sequence
+                or getattr(env.resolver,'narrative_clocks',False) and env.cue('clock_narrative')
                 or (governor:=env.cue('clock_at')) and (env.cue('clock_daypart',side='right')
                     or env.resolver.explicit_clock_words and CLOCK_DAYPART.match(env.after)
                     or env.cue('clock_transport',side='right') or env.nearby('clock_transport',side='left')
-                    or opening_clock(env,governor) or narrative_time(env,governor)))
+                    or opening_clock(env,governor) or narrative_time(env,governor))
+                or env.resolver.prose_context and scheduled_time(env))
             if not (suffix or clock_cue or contextual or designator):return [fallback]
             fields={'hour':first,'minute':second,'zone':suffix if suffix in ('UTC','GMT') else None}
             if suffix in ('AM','PM'):
                 fields['meridiem']=suffix
                 part=Component('CR-N016','clock_time',(0,len(numeric)),dict(fields))
                 following=env.after.lstrip()
+                if env.resolver.prose_context and following.startswith('_'):
+                    following=following[1:].lstrip()
                 stop=written_suffix.endswith('.') and (not following or following[0].isupper() or following[0] in '"”’)]')
                 punctuation='.' if stop and not CLOCK_ZONE.match(env.after) else ''
                 return [Candidate('clock_time',fields,clock_words(first,second)+' '+' '.join(suffix)+punctuation,('syntax',),(part,))]
@@ -504,6 +534,15 @@ def candidates(kind, raw, env):
         address=abbreviations.ADDRESS.search(before)
         following=boundaries.following(after)
         name=following and following[0].isupper() and following not in boundaries.STARTERS
+        lexicon=env.resolver.config['lexicon']
+        if word not in lexicon:
+            # A reading boundary may shorten the context after tokenization.
+            if not SHARED_TITLE.match(after):
+                return []
+            title=abbreviations.TITLES[word[:-1]]
+            return [Candidate('abbreviation',{'reading':title},title,('syntax',))]
+        if env.resolver.prose_context and word=='dr.' and not address and SHARED_TITLE.match(after):
+            name=True
         fallback=literal(raw,' '.join(raw[:-1].upper())+'.')
         old=boundaries.expand(before+raw+after)[1]
         legacy=next((edit['spoken'] for edit in old if edit['input_start']==len(before)),None)
@@ -511,7 +550,7 @@ def candidates(kind, raw, env):
         if word not in ('dr.','st.') or env.definitions:
             stop=not after.strip() or following in boundaries.STARTERS
         options=[fallback]
-        for cue,reading in env.resolver.config['lexicon'][word].items():
+        for cue,reading in lexicon[word].items():
             intrinsic=cue=='name' and name and not address or cue=='address' and address
             evidence=tuple(fact for condition,fact in ((intrinsic,'syntax'),(env.cue(cue),'governor')) if condition)
             voiced=reading+('.' if stop else '')

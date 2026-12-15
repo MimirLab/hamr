@@ -215,6 +215,8 @@ def implementation(*, unified=True, rule_revision=None):
         return 'e783cda6bc0620dea6180095e583384d842a55ee9fbbb36dd978c82dfe7d6634'
     if rule_revision=='faithful-594':
         return '39c1a11e050bea3b9e0036390d43af6d297712a1b56ef76bc305782d3861056f'
+    if rule_revision in ('faithful-596','faithful-597'):
+        return '18cf359bf583f4e6baf175ad4a67334bbc248382054ee78cd81e691d65d3236b'
     if rule_revision=='faithful-595':
         return 'e6672828b3d0cd2f098a24ef27e391408774f66400c663456f1d89d310a09ab6'
     return key({name: filehash(Path(__file__).with_name(name))

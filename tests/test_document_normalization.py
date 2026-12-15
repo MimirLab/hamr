@@ -487,3 +487,71 @@ def test_legacy_signoff_requires_the_complete_byline_immediately_inside_the_end_
     assert current['decisions'][-2]['action']=='companion'
     doc.blocks[-2].source = doc.blocks[-2].source.replace('Doe','Jones')
     assert plan(doc)['decisions'][-2]['action']=='speak'
+
+
+@pytest.mark.parametrize('suffix',['txt','html','asciidoc','epub'])
+def test_preformatted_stanza_preserves_words_and_source_lines(tmp_path,suffix):
+    from audiobook.intake import inspect_source
+    from test_epub_reference_sections import package
+
+    stanza = 'The frost has fled at last,\nThe stars are burning bright.\nThe winter wind is past,\nThe birds return tonight.'
+    pre = f'<pre>{stanza}</pre>'
+    body = {'html':f'<html><body>{pre}</body></html>'.encode(),
+            'asciidoc':('= The sky\n\n....\n'+stanza+'\n....\n').encode(),
+            'epub':package({'song':pre}), 'txt':stanza.encode()}[suffix]
+    path = tmp_path/f'poem.{suffix}'
+    path.write_bytes(body)
+    doc = inspect_source(path,offline=True)
+    saved = doc.json()
+    result = plan(doc)
+    assert ' '.join(speech(result).split())==' '.join(stanza.split())
+    assert doc.json()==saved
+    if suffix!='txt':
+        b, = [x for x in doc.blocks if x.role=='code']
+        assert b.source==stanza
+        assert 'winter wind' not in speech(plan(doc,rule_revision='faithful-597'))
+        decision = next(row for row in result['decisions'] if row['block']==b.id)
+        assert decision['source']==stanza and '\n' in decision['spoken']
+
+
+@pytest.mark.parametrize('layout',[
+    '<pre>North    East    West\nSouth    Up      Down</pre>',
+    '<pre>Dear Martha,\nThe birds are coming.\nWe will follow.\nYours sincerely,\nAlice</pre>',
+    '<pre>Jump to the gate!\nTake the key!\nOpen the door!\nWin the game!</pre>',
+    '<pre>+----+\n| XX |\n+----+</pre>',
+    '<pre>Anna Bell, Esq.\nRose Garden,\nUnder the stairs,\nBy the gate.</pre>',
+    '<pre><code>The frost has fled at last,\nThe stars are burning bright.\nThe winter wind is past,\nThe birds return tonight.</code></pre>',
+    '<pre class="language-python">def read():\n    return True</pre>'])
+def test_preformatting_alone_cannot_promote_literal_material(layout):
+    from test_epub_reference_sections import package
+    doc = epub(package({'example':layout}))
+    assert plan(doc)['decisions'][0]['action']=='companion'
+
+
+def test_verified_production_credit_requires_both_printed_title_and_byline(tmp_path):
+    from audiobook.intake import inspect_source
+    path = tmp_path/'story.txt'
+    for author in ('By Ana West','By Paul Hill'):
+        path.write_text('The Project Gutenberg EBook of The Bay, by Ana West\n\n'
+                        '*** START OF THIS PROJECT GUTENBERG EBOOK THE BAY ***\n\n'
+                        'Produced by Paul Hill\n\nTHE BAY\n\n'+author+'\n\n'
+                        'Foreword\n\nProduced by several storms, the swell rose.\n\n'
+                        '*** END OF THIS PROJECT GUTENBERG EBOOK THE BAY ***\n')
+        doc = inspect_source(path,offline=True)
+        spoken = speech(plan(doc))
+        assert ('Produced by Paul Hill' in spoken)==(author=='By Paul Hill')
+        assert author in spoken and 'Produced by several storms' in spoken
+        assert 'Produced by Paul Hill' in speech(plan(doc,rule_revision='faithful-597'))
+
+
+def test_preformatted_publisher_layout_does_not_announce_license_or_dividers():
+    from test_epub_reference_sections import package
+    opening = "Project Gutenberg's The Bay, by Ana West"
+    header = f'<pre>{opening}\n\n*** START OF THIS PROJECT GUTENBERG EBOOK THE BAY ***\n\nProduced by Pat Day</pre>'
+    tail = f'<pre>End of {opening}\n\n*** END OF THIS PROJECT GUTENBERG EBOOK THE BAY ***\n\n*** START: FULL LICENSE ***</pre>'
+    story = '<p>The sea was blue.</p><pre>*   *   *\n *   *   *</pre><p>We arrived.</p><pre>THE END</pre>'
+    doc = epub(package({'book':header+story+tail}))
+    assert speech(plan(doc))=='The sea was blue. We arrived. THE END'
+    assert 'literal block' in speech(plan(doc,rule_revision='faithful-597'))
+    unpaired = epub(package({'book':header+story+tail.replace('THE BAY','THE HILL')}))
+    assert 'literal block' in speech(plan(unpaired))
