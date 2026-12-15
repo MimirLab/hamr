@@ -1039,7 +1039,7 @@ def announcements(rows, texts, links, chapters):
     a report or a change of chapter ends the message.
     """
     for run in linked_runs(rows, links, chapters):
-        lead = texts[run[0]-1] if run[0] else ''
+        lead = report_scope(texts[run[0]-1]) if run[0] else ''
         if (denied_report(lead) or BREAK.search(lead) or REPORT.match(lead)
                 or re.search(r"\b(?:read|reading|quoting|quoted|reciting|imagining|supposed to|might say)\b",lead,re.I)):
             continue
@@ -1095,11 +1095,28 @@ def confirmation(raw, body):
 # A narrator can qualify or retract the apparent source of an entire
 # quotation, even when the model returned one item per line.
 EXAMPLE = re.compile(
-    r"\b(?:examples?|sample text|rehears\w+|pretend\w*|(?:in|from) (?:a|the|\w+) dream|"
+    r"\b(?:examples?|sample text|recital|mock (?:alert|message|display|broadcast)|from (?:the |a )?script|"
+    r"rehears\w+|pretend\w*|(?:in|from) (?:a|the|\w+) dream|"
     r"(?:poster|notebook) (?:showed|illustrated|read)|in (?:\w+ )?notebook|no such (?:message|notice))\b", re.I)
 RETRACTION = re.compile(
-    r"^(?:that|this|it|these|those) (?:was|were|is|are) (?:just |only |an? |the )*"
-    r"(?:example|sample|rehearsal|mockup|quotation|simulation|demonstration|dream)\b", re.I)
+    r"^(?:\w+ read (?:it|the (?:whole )?(?:thing|notice|message)) (?:out loud|aloud)\b|"
+    r"(?:that|this|it|these|those) (?:was|were|is|are) (?:just |only |an? |the )*"
+    r"(?:example|sample|rehearsal|mockup|quotation|simulation|demonstration|dream|(?:\w+ )?practice lines))\b", re.I)
+
+
+def report_scope(text):
+    # Only a new, affirmative issuing action can end the scope of an
+    # earlier example. Splitting a sentence does not change its source.
+    last = re.split(r'[.!?]\s+', text.strip())[-1]
+    if (GAME_SOURCE.search(last) and INTRO.search(last) and not denied_report(last)
+            and not OTHER_SOURCE.search(text) and not re.search(r'\b(?:script|mock|pretend\w*)\b',text,re.I)):
+        return last
+    return text
+
+
+SPLIT_SOURCE = re.compile(
+    r"\b(?:first|last|middle|remaining|other|intervening)\b[^.!?]{0,25}\b(?:line|sentence|word|part)s?\b[^.!?]{0,30}"
+    r"\b(?:aloud|my own|mine|thoughts?|spoke|spoken|coming from)\b",re.I)
 
 
 def disclaimed(texts, candidates, chapters):
@@ -1114,7 +1131,11 @@ def disclaimed(texts, candidates, chapters):
             lead = texts[i-1]
         if not tail and j+1<len(texts) and (not chapters or chapters[j+1]==chapters[j]):
             tail = texts[j+1]
-        if EXAMPLE.search(lead) or RETRACTION.match(tail):
+        # An explicit mixed source invalidates the proposed grouping.
+        # Do not guess which unmarked words belong to the other reader.
+        if (EXAMPLE.search(report_scope(lead)) or RETRACTION.match(tail)
+                or SPLIT_SOURCE.search(lead) or SPLIT_SOURCE.search(tail)
+                or re.search(r"\b(?:the )?(?:first|last|rest) (?:was|were|is|are) (?:mine|hers|his|ours)\b",lead,re.I)):
             for k in run:
                 yield from by_line[k]
 
@@ -1130,16 +1151,24 @@ def impersonal(text):
                 or REPLY.match(text) or REPORT.match(text) or BREAK.search(text))
 
 
+TASK_DETAIL = re.compile(r"^(?:descriptions?|objectives?|effects?):\s+\w",re.I)
+
+
 def update_detail(line):
     # An addressed update can report third-party facts or use editorial
     # "we". Mask only these grammatical roles for the story check.
+    if re.fullmatch(r"(?:only (?:\d+|[a-z]+)|\d+) [\w-]+ remains?[.!]?",line,re.I) and impersonal(line):
+        return True
+    if TASK_DETAIL.match(line):
+        return impersonal(line) and handoff(line)==len(line)
     check = line
     if ADDRESS.search(line) and RESULT.search(line):
         if re.match(r"You (?:have )?\w+ that\b",line,re.I):
-            check = re.sub(r"\b(?:he|she)(?=['’]s\b)",'',check)
+            check = re.sub(r"\b(?:he|she|they)(?=['’](?:s|re)\b| (?:is|are|has|have)\b)",'',check,flags=re.I)
         check = re.sub(r"^We (?=\w+ you\b)|\bI(?=[.!]$)",'',check)
     return impersonal(check) and not line.endswith('?') and (
-        ADDRESS.search(line) and (RESULT.search(line) or MECHANIC.search(line))
+        ADDRESS.search(line) and (RESULT.search(line) or MECHANIC.search(line)
+            or re.match(r"you(?:r)?\b[^:?!]*\b(?:that|can|may|must|will|remain\w*)\b", line, re.I))
         or SALUTE.match(line)
         or FIELD.match(line) and re.search(r':\s*[+-]?\d',line)
     )
@@ -1174,6 +1203,52 @@ def transaction(line, boxed):
         line.count(':')>=2 or re.search(r'\brewards?:\s*[\d+]',line,re.I)))
 
 
+def handoff(line):
+    """Close a notice at an independent narrative beat, even inside a broad offer."""
+    for boundary in re.finditer(r"(?<=[.!?])\s+(?=[A-Z])",line):
+        tail = line[boundary.end():]
+        if REPORT.match(tail):
+            return boundary.start()
+        if re.match(r"(?:The |A |An )?[\w’-]+ (?:[\w’-]+ ){0,2}"
+                    r"(?:\w{3,}ed|went|came|ran|fell|stood|sat|saw|took|bent)\b",tail):
+            sentence = re.split(r"[.!?]\s+",tail,1)[0]
+            if not (ADDRESS.search(sentence) or MECHANIC.search(sentence) or FIELD.match(sentence)
+                    or RESULT.search(sentence)):
+                return boundary.start()
+    return len(line)
+
+
+def issued(line):
+    """Recognize a receipt by the issuing verb, account and addressee.
+
+    Each additional sentence needs evidence. A plausible extract inside
+    a sentence is insufficient, even when the model supplied exact offsets.
+    """
+    if not impersonal(line) or not (RECEIPT.match(line) or REWARD.match(line)):
+        return False
+    parts = re.split(r'[.!?]\s+',line)
+    return bool(MECHANIC.search(parts[0])) and all(
+        ADDRESS.search(s) and (MECHANIC.search(s) or re.match(r"your rank\b",s,re.I))
+        and (RESULT.search(s) or RECEIPT.match(s) or REWARD.match(s))
+        and not s.endswith('?') for s in parts
+    )
+
+
+def task_record(line):
+    """An issued task and its own objective or payout, even within one paragraph."""
+    if not re.match(r"^(?:[\w-]+ ){0,3}(?:quest|mission|task) (?:completed?|issued|updated?|accepted)\b",line,re.I):
+        return False
+    if not impersonal(line) or OTHER_SOURCE.search(line) or MACHINE.search(line) or handoff(line)<len(line):
+        return False
+    return bool(re.search(r"\b(?:rewards?|objectives?):\s*\w",line,re.I)
+                or ADDRESS.search(line) and re.search(r"\bdescription:\s*\w",line,re.I))
+
+
+def ready_choice(line):
+    return (impersonal(line) and MECHANIC.search(line)
+            and re.fullmatch(r'[^.?!:]{2,70}\b(?:ready|available)\W+[\w -]{1,30}\?\W*yes\s*/\s*no',line,re.I))
+
+
 def measured(raw, a, b, line):
     """Independent positive evidence inside an exact proposal, including
     an extract in a mixed paragraph. Require a closed boundary on each side.
@@ -1184,8 +1259,19 @@ def measured(raw, a, b, line):
     if (raw[:a].strip() and raw[:a].rstrip()[-1] not in ".!?…]") or (
             raw[b:].strip() and raw[b-1] not in ".!?])"):
         return False
-    if BREAK.search(raw[:a]) or REPORT.match(raw[:a]) or REPLY.match(line):
+    lead = report_scope(raw[:a])
+    if BREAK.search(lead) or REPORT.match(lead) or REPLY.match(line):
         return False
+    if task_record(line) or issued(line) or ready_choice(line):
+        return True
+    if ((raw[a:b].startswith('[') or SALUTE.match(line)) and impersonal(line)
+            and len(MECHANIC.findall(line))>=2
+            and re.fullmatch(r'(?:congratulations?\b\W*(?:[\w-]+\W+){0,3})?you have \w+ [^:!?.]{1,90}',line,re.I)):
+        return True
+    if (ANNOUNCEMENT.match(line) and GAME_SOURCE.search(lead) and impersonal(line)
+            and MECHANIC.search(line) and RESULT.search(line) and ADDRESS.search(line)
+            and all(ADDRESS.search(s) or SALUTE.match(s) for s in re.split(r"[.!?]\s+",line)[1:])):
+        return True
     if transaction(line, raw[a:b].startswith('[') and raw[a:b].endswith(']')):
         return True
     if not impersonal(RANK.sub('',line)) or not re.search(r'\d',line):
@@ -1203,7 +1289,7 @@ def message_spans(rows, texts, links, chapters, accepted):
     owners = {i for i,(a,b,_) in rows.items() if (i,a,b) in accepted}
     for run in linked_runs(rows, links, chapters):
         lo,hi = run[0],run[-1]
-        lead = texts[lo-1] if lo and (not chapters or chapters[lo]==chapters[lo-1]) else ''
+        lead = report_scope(texts[lo-1]) if lo and (not chapters or chapters[lo]==chapters[lo-1]) else ''
         if BREAK.search(lead) or REPORT.match(lead) or denied_report(lead):
             continue
         body = {i:rows[i][2] for i in run}
@@ -1239,6 +1325,25 @@ def message_spans(rows, texts, links, chapters, accepted):
                 yield emit(hi)
         panel = any(k in owners and MECHANIC.search(body[k]) for k in run)
         for i,line in body.items():
+            # Fields extend a linked transaction. A colon or a model link
+            # alone never carries forward the owner of the preceding text.
+            if i < hi and COMPLETION.match(line) and line.endswith(':') and task_record(line+' '+body[i+1]):
+                yield emit(i)
+                yield emit(i+1)
+            if (i+2<=hi and re.fullmatch(r'rewards?:',line,re.I)
+                    and POINTS.fullmatch(body[i+1]) and POINTS.fullmatch(body[i+2])):
+                yield from map(emit,range(i,i+3))
+            if (i<hi and ANNOUNCEMENT.match(line) and impersonal(line)
+                    and re.search(r'\b(?:up|increased|down|decreased)[!.]?$',line,re.I)
+                    and re.fullmatch(r'\d+\s*(?:>{2,}|->|→)\s*\d+\s*[+−-]\s*\d+',body[i+1])):
+                yield emit(i)
+                yield emit(i+1)
+            if i+2<=hi and ready_choice(f'{line} {body[i+1]} {body[i+2]}'):
+                yield from map(emit,range(i,i+3))
+            if (i>lo and i-1 in owners and TASK_FIELD.match(body[i-1])
+                    and TASK_DETAIL.match(line)
+                    and ADDRESS.search(line) and impersonal(line) and handoff(line)==len(line)):
+                yield emit(i)
             # Require independent game semantics for the heading. Never
             # open an arbitrary bracketed conversation to this extension.
             if (i<hi and texts[i].startswith('[') and texts[i].endswith(']')
@@ -1308,6 +1413,15 @@ def message_spans(rows, texts, links, chapters, accepted):
                     break
 
 
+# A reader-directed publishing aside can interrupt a game message
+# without starting a new paragraph. Keep source offsets on both sides.
+READER_ASIDE = re.compile(
+    r"\s+If you\b[^.!?]*\bthis (?:story|book|novel)\b"
+    r"[^.!?]*\b(?:author|publisher|permission)\b[^.!?]*[.!?]"
+    r"(?: (?:please )?(?:report|flag|share) (?:it|this)[.!])?",re.I)
+QUANTIFIED = re.compile(r"[A-Z]\w+ (?:\d+|one|two|three|four|five|six|seven|eight|nine|ten) \w+")
+
+
 def refine(texts, accepted, protected):
     for i,a,b in accepted:
         phrase = texts[i][a:b]
@@ -1316,8 +1430,33 @@ def refine(texts, accepted, protected):
                 or re.fullmatch(r"You (?:should|need to|had better) [^:!?]+!",phrase,re.I)
                 and not MECHANIC.search(phrase)):
             continue
+        if (re.match(r"[A-Z][\w’'-]+: You (?:must|should|need to)\b",phrase)
+                and not (TASK_DETAIL.match(phrase) or ISSUER.match(phrase) or MECHANIC.match(phrase))):
+            continue
+        lead,sep,rest = phrase.partition('. ')
+        if sep and ANNOUNCEMENT.match(rest) and not ANNOUNCEMENT.match(lead):
+            if EXAMPLE.search(lead) or denied_report(lead) or re.search(r'\bread\b.*\b(?:aloud|out loud)\b',lead,re.I):
+                continue
+            a += len(lead)+len(sep)
+            phrase = rest
+        # A message addressed to the book's audience interrupts the game.
+        # Resume only at an independently quantified objective.
+        if COMPLETION.match(phrase):
+            aside = READER_ASIDE.search(phrase)
+            if aside:
+                resume = phrase[aside.end():].lstrip()
+                if (impersonal(resume) and handoff(resume)==len(resume)
+                        and QUANTIFIED.match(resume)
+                        and MECHANIC.search(resume) and not REPLY.match(resume)
+                        and (i,b-len(resume),b) not in protected):
+                    yield i,b-len(resume),b
+                phrase = phrase[:aside.start()]
+                b = a+len(phrase)
         # A joined paragraph may begin with the player's selection.
         # Preserve the original offsets and never use the reply as a field.
+        if ANNOUNCEMENT.match(phrase) or COMPLETION.match(phrase):
+            b = a+handoff(phrase)
+            phrase = phrase[:b-a]
         lead,sep,rest = phrase.partition('. ')
         if (sep and GAME_SOURCE.search(lead) and TASK_FIELD.match(rest) and ':' in rest
                 and re.fullmatch(r"(?:a|an|the|my|his|her|their) [\w -]+ed",lead,re.I)
@@ -1351,7 +1490,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
     for i,a,b in sorted(candidates):
         raw = texts[i]
         body = unbox(raw[a:b].strip())
-        before = raw[:a] or (texts[i-1] if i else '')
+        before = report_scope(raw[:a] or (texts[i-1] if i else ''))
         if i > last+1:
             reference = False
         last = i
@@ -1445,7 +1584,7 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
         rows = [(i,a,b,value) for i in run for a,b,value in possible.get(i,())]
         if not rows:
             continue
-        lead = texts[run[0]-1] if run[0] else ''
+        lead = report_scope(texts[run[0]-1]) if run[0] else ''
         if OTHER_SOURCE.search(lead):
             continue
         terms = {word.lower() for _,_,_,line in rows for word in MECHANIC.findall(line)}
@@ -1475,7 +1614,8 @@ def supported(texts, candidates, anchors=(), *, links=(), enclosed=(), protected
                 and len(set(MECHANIC.findall(nearby.lower()))) >= 2
             )
             reward = REWARD.match(line) or (line.count('!')==1 and REWARD.match(line.partition('!')[2].strip()))
-            direct = reward and (panel or origin or INTRO.search(lead) and MECHANIC.search(lead)
+            progress = re.search(r'\b\d+\s*/\s*\d+[.!]?$',line) and handoff(line)==len(line)
+            direct = reward and (progress or panel or origin or INTRO.search(lead) and MECHANIC.search(lead)
                                  or (i+1 in links and i+1 in complete and RESULT.search(line)))
             # The model must propose each repeated broadcast independently.
             # The first clock needs a witnessed screen in the same chapter.

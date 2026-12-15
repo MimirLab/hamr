@@ -258,6 +258,8 @@ For an EPUB, `hamr cast displays JOB` reports paragraph styles containing game-i
 
 If formatting is unreliable or missing, a Full Cast job can also use the [configured local text model](#review-uncertain-speakers-locally). This works from the saved paragraphs across input formats. For example, a countdown that appears again with less time left can belong to the same game voice. A character quoting the countdown keeps their own voice.
 
+In the local review, check the whole notice and the first words after it. Hamr can keep a task, its description and its reward together, including a quoted name inside an addressed field. It can also select an exact reward between two sentences of narration. A rehearsal, a reading aloud or an explicit change of speaker can rule out a suggestion. If a message is incomplete, check the omitted text before applying the cast file. Running the review alone leaves the job unchanged.
+
 ```sh
 hamr cast displays JOB --local --voice cast:hal-9000 > displays.json
 # Inspect the proposed ranges, remove any unwanted additions, then apply.

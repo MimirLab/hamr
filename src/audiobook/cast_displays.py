@@ -186,6 +186,14 @@ def skill_title(source, start, fragment):
     a,b=part['start']-start,part['end']-start
     if not 0<=a<b<=len(source):
         return False
+    # A definite noun inside an addressed task field can be quoted for
+    # naming, just like a skill in a score breakdown. Never infer this
+    # from quotation marks alone, or from an entire quoted sentence.
+    if (re.fullmatch(r"""[‘'][A-Z][\w-]*(?: [A-Z][\w-]*){0,3}[’']""",source[a:b])
+            and not re.fullmatch(r"yes|no|stop|help|wait|go",source[a+1:b-1],re.I)
+            and re.search(r"\b(?:the|called|named) $",source[:a],re.I)
+            and re.search(r"\b(?:description|objective|effect): [^.!?]{0,280}\byou(?:r)?\b[^.!?]*$",source[:a],re.I)):
+        return True
     if (re.match(r'^(?:(?:System|Game|HUD|Interface): .{0,120}: )?\d+ (?:stats?|points?|xp) (?:for|from) ',source,re.I)
             and re.search(r'\btotal \d+ (?:stats?|points?|xp)\b[^.!?]{0,60}\b(?:skill|ability) $',source[:a],re.I)
             and re.fullmatch(r"""[‘“"'][A-Z][\w-]*(?: [\w-]+){0,4}[’”"']""",source[a:b])

@@ -812,3 +812,208 @@ def test_closed_status_sequence_cannot_wrap_a_reply():
 def test_joined_notice_keeps_its_imperative_before_the_first_field():
     rows = ["New quest alert! Find your way home. Quest type: general", "Reward: 500 XP"]
     assert model.supported(rows,offers(*rows),links={1})==offers(*rows)
+
+
+@pytest.mark.parametrize("detail", [
+    "You have learned that she is missing.", "You have learned that she's missing.",
+    "You have learned that they are missing.", "Only three gates remain.",
+])
+def test_update_keeps_dependent_information_between_issued_fields(detail):
+    rows = ["Quest update: Escape.", detail, "Reward: 20 XP."]
+    assert model.supported(rows, offers(*rows), links={1,2}) == offers(*rows)
+
+
+@pytest.mark.parametrize("line", [
+    "The merchant gasped.", "I will have to go.", "You heard her say it aloud.",
+    "I thought we had a chance.", "Jana: Wait!", "You have learned that she said no.",
+])
+def test_a_change_of_source_interrupts_a_linked_task(line):
+    rows = ["Quest update: Escape.", line, "Reward: 20 XP."]
+    assert offers(*rows)[1] not in model.supported(rows, offers(*rows), links={1,2})
+
+
+@pytest.mark.parametrize('lead', [
+    "They finished the rehearsal. The game displayed a message.",
+    "He woke from a dream. The game displayed a message.",
+])
+def test_an_actual_issuer_supersedes_earlier_unrelated_events(lead):
+    rows = [lead, "Quest update: Escape.", "Reward: 20 XP."]
+    assert model.supported(rows, offers(*rows)[1:], links={2}) == offers(*rows)[1:]
+
+
+@pytest.mark.parametrize("context,tail", [
+    ("The class staged a mock broadcast.", ""),
+    ("An extract from the script follows.", ""),
+    ("The game displayed a message.", "Those were only my practice lines."),
+    ("The game displayed a message.", "Nia read the whole thing aloud."),
+])
+def test_an_apparent_display_can_belong_to_another_source(context,tail):
+    rows = [context, "Quest update: Escape.", "Reward: 20 XP.",tail]
+    assert not model.supported(rows, offers(*rows)[1:3], links={2})
+
+
+def test_a_mixed_paragraph_can_contain_a_whole_interior_announcement():
+    begin = "The game interface displayed a message. "
+    body = "System broadcast: Players. Your new skill is ready. You gained 18 XP."
+    text = begin + body + " The light faded."
+    span = (0,len(begin),len(begin)+len(body))
+    assert model.supported([text],[span])==[span]
+    assert not model.supported([text],[span],protected=[span])
+    line = "The game interface displayed an example. "
+    assert not model.supported([line+body],[(0,len(line),len(line+body))])
+
+
+def test_objective_and_payout_can_complete_a_task_in_either_layout():
+    lines = ["Bonus mission completed:", "Keep the child safe. Reward: Blue Shield."]
+    assert model.supported(lines,offers(*lines),links={1})==offers(*lines)
+    joined = [' '.join(lines)]
+    assert model.supported(joined,offers(*joined))==offers(*joined)
+    assert not model.supported(lines,offers(*lines),protected=offers(*lines)[1:],links={1})
+    for new in ["Jill returned. Reward: Blue Shield.", "We won. Reward: Blue Shield."]:
+        assert not model.supported([lines[0],new],offers(lines[0],new),links={1})
+
+
+@pytest.mark.parametrize("layout", ["rows","joined"])
+def test_an_unassigned_term_inside_an_addressed_field_survives_repair(layout,tmp_path,monkeypatch):
+    lines = ["Quest completed: Passage", "Description: You have found the 'Key'.",
+             "Reward: 7 XP."]
+    if layout=='joined':
+        lines = [' '.join(lines)]
+    source = tmp_path / 'adventure.txt'
+    source.write_text('\n\n'.join([*lines, '“I am ready,” said Rita.']), encoding='utf8')
+    store = Store(tmp_path / 'jobs')
+    try:
+        job = store.get(create(store, source, 'cast:brock-samson', {'full_cast': True})['job'])
+        def propose(texts,runtime,links):
+            links.update(range(1,len(lines)))
+            return offers(*texts)
+        monkeypatch.setattr(model,'session',lambda store:nullcontext(None))
+        monkeypatch.setattr(model,'proposals',propose)
+        recipe = cast_displays.inspect(job, voice='cast:hal-9000', local=store)
+        assert len(recipe['roles'][cast_displays.ROLE]['displayed_spans'])==len(lines)
+        repair(store,job['id'],cast_policy=recipe,expect_revision=job['revision'])
+        changed = store.get(job['id'])
+        # A single utterance can cover several adjacent blocks.
+        readers = {part['block']:u['cast']['speaker']==cast_displays.ROLE
+                   for u in changed['plan']['utterances'] for part in u['cast']['reading_parts']}
+        assert [readers[d['block']] for d in changed['plan']['decisions']]==[True]*len(lines)+[False]
+    finally:
+        store.db.close()
+
+
+def test_a_task_label_is_never_a_spoken_answer_or_an_assigned_term():
+    def check(t, **values):
+        raw = "Description: You have found the " + t + "."
+        part = dict(start=raw.index(t),end=len(raw)-1)
+        return cast_displays.skill_title(raw,0,dict(parts=[part],**values))
+    assert check("'Lantern'")
+    assert not check("'Lantern'",speaker='Rita')
+    assert not check("'Lantern'",turn='next')
+    assert not check("'Come here!'")
+    assert not check("'Yes'")
+
+
+@pytest.mark.parametrize("body", [
+    "You have received 20 XP.", "You have gained a new ability.",
+    "You have earned 2 skill points. Your rank increased to 3.",
+    "Quest completed! Reward: Red Cloak.",
+])
+def test_issued_receipts_keep_exact_boundaries_in_surrounding_story(body):
+    left = "A blue glow filled the hall. "
+    right = " The merchant sneezed."
+    s = (0,len(left),len(left+body))
+    assert model.supported([left+body+right],[s])==[s]
+    for lead in ("Mira read this aloud. ", "An example from my diary. ", "He said: ", "I imagined this. "):
+        assert not model.supported([lead+body+right],[(0,len(lead),len(lead+body))])
+
+
+@pytest.mark.parametrize('action', ["She stepped forward.", "I folded the map.", "Mika answered the call."])
+def test_no_quest_field_licenses_the_next_action(action):
+    text = "Quest completed! Reward: Red Cloak. "+action
+    assert all(b<=text.index(action) for _,_,b in model.supported([text],offers(text)))
+
+
+def test_private_interruption_is_evidence_even_when_the_content_sounds_mechanical():
+    body = ["Quest update: Find the river.", "You can cross here.", "Reward: 60 XP."]
+    for lead,tail in [("The middle sentence was my own thought.", ""),
+                      ("", "The middle sentence was a private thought.")]:
+        rows = [lead, *body, tail]
+        assert offers(*rows)[2] not in model.supported(rows, offers(*rows)[1:4], links={2,3})
+
+
+def test_issuer_does_not_extend_through_a_switch_back_to_narration():
+    message = "System announcement: Players. Your new skill is ready."
+    line = message+" The road curved west."
+    assert model.supported([line],offers(line))==[(0,0,len(message))]
+
+
+def test_contracted_copula_in_a_relative_clause_does_not_create_a_turn():
+    rows = ["Quest update: Defend the keep.", "You learned that the ship they're on is sinking.",
+            "Protect the ship to complete the quest.", "Reward: 5 XP."]
+    assert model.supported(rows,offers(*rows),links={1,2,3})==offers(*rows)
+
+
+def test_a_ready_choice_needs_the_mechanic_and_both_options():
+    rows = ["New ability available", "Activate?", "Yes / No"]
+    assert model.supported(rows,offers(*rows), links={1,2})==offers(*rows)
+    joined = [' '.join(rows)]
+    assert model.supported(joined,offers(*joined))==offers(*joined)
+    assert not model.supported(rows,offers(*rows), links={1,2},protected=offers(*rows)[1:2])
+    assert not model.supported(rows,offers(*rows), links={1,2},chapters=[1,1,2])
+
+
+def test_a_kill_counter_is_an_addressed_result_not_every_fraction():
+    rows = ["You have slain a cave bear! 2/5.", "A score of 2/5.", "You have slain a cave bear!"]
+    assert model.supported(rows,offers(*rows)[:1])==offers(*rows)[:1]
+    assert not model.supported(rows,offers(*rows)[1:2])
+
+
+def test_linked_payout_can_support_an_objective_and_its_instructions():
+    lines = ["[Quest: The mill]", "[Objective: Restore the wheel]",
+             "[Description: Collect your tools. Replace the spokes.]", "[Rewards: 12 XP]"]
+    spans = offers(*lines)
+    assert model.supported(lines,spans,links={1,2,3})==spans
+    assert not any(i==1 for i,_,_ in model.supported(lines,spans,links={1,2,3},protected={spans[2]}))
+    for s in ["Description: I chose a hammer.", "Jill: You must finish the job.", "Jill forgot her tools."]:
+        mixed = [lines[0],s,*lines[2:]]
+        assert not any(i==1 for i,_,_ in model.supported(mixed,offers(*mixed),links={1,2,3}))
+
+
+def test_the_issuer_can_start_after_an_unrelated_beat_in_the_same_offer():
+    left = "A chime echoes down the hall. "
+    line = left+"System announcement: Your skill increased to level 4."
+    assert model.supported([line],offers(line))==[(0,len(left),len(line))]
+    for context in ["They rehearsed the example. ", "Ari read aloud. "]:
+        other=context+line[len(left):]
+        assert not model.supported([other],offers(other))
+
+
+def test_address_to_the_reader_interrupts_a_quest_receipt():
+    task = "Quest completed! 8 XP gained!"
+    msg = task+" If you are reading this novel elsewhere, please contact the author."
+    assert model.supported([msg],offers(msg))==[(0,0,len(task))]
+    real = task+" If you are eligible, you receive a second reward."
+    assert model.supported([real],offers(real))==offers(real)
+
+
+def test_explicit_game_heading_can_identify_a_delta_but_not_ordinary_arithmetic():
+    lines = ["[System announcement] Map sense up", "22 >> 27 +5"]
+    assert model.supported(lines,offers(*lines),links={1}) == offers(*lines)
+    for keys in (["An update",lines[1]], [lines[0],"22"], [lines[0],"Mira: 22 >> 27 +5"]):
+        assert not any(i==1 for i,_,_ in model.supported(keys,offers(*keys),links={1}))
+
+
+def test_payout_list_requires_every_item_and_the_link():
+    lines = ["Rewards:", "34XP", "85XP"]
+    assert model.supported(lines,offers(*lines),links={1,2}) == offers(*lines)
+    assert not model.supported(lines,offers(*lines),links={1})
+
+
+def test_resume_only_at_a_game_objective_after_a_reader_notice():
+    task = "Mission completed! 50 XP gained!"
+    notice = task+" If you found this book without permission, contact the publisher."
+    objective = "Upgrade three items."
+    line = notice+" "+objective
+    assert model.supported([line],offers(line))==[(0,0,len(task)),(0,len(notice)+1,len(line))]
+    line = notice+" Three players left the room."
+    assert model.supported([line],offers(line))==[(0,0,len(task))]
