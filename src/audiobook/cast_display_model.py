@@ -1217,6 +1217,7 @@ PLAYER_CHANGE = re.compile(
 def recurring_notices(texts):
     """Invite review for distinct updates spread through the story, never assign a reader."""
     seen = {}
+    anchored = False
     previous = ''
     distance = 600
     for text in texts:
@@ -1227,7 +1228,11 @@ def recurring_notices(texts):
                          or REWARD.match(line) or PLAYER_CHANGE.match(line))
                     and MECHANIC.search(line) and impersonal(line)
                     and not OTHER_SOURCE.search(previous + ' ' + text)):
-                seen.setdefault(re.sub(r'\d+', '#', line.casefold()), line)
+                # Personal progress alone also describes ordinary training.
+                if OUTCOME.match(line) or CHANGE.match(line) or SELECTION.match(line) or VALUE.search(line):
+                    anchored = True
+                if len(seen) < 2 or anchored:
+                    seen.setdefault(re.sub(r'\d+', '#', line.casefold()), line)
                 if len(seen) >= 3:
                     return list(seen.values())
                 distance = 0

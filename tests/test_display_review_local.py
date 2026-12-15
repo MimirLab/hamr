@@ -1173,6 +1173,11 @@ def test_display_invitation_requires_distinct_spread_out_updates():
     assert not model.recurring_notices([part for msg in updates
                                         for part in (gap, 'She copied an example from the manual.', msg)])
     assert not model.recurring_notices([gap.join(['Class: Algebra', 'Grade: 4', 'Level: 3'])])
+    training = ['Your health has increased.', 'Your strength has increased.', 'Your stamina has increased.']
+    assert not model.recurring_notices([gap.join(training)])
+    assert not model.recurring_notices([gap.join(['You have reached a new level of proficiency.',
+                                                  'You have received a passing grade.', 'You completed your first class.'])])
+    assert model.recurring_notices([gap.join([*training,'Quest completed!'])])
 
 
 def test_queue_offers_display_review_once_without_running_or_changing_the_plan(tmp_path, capsys, monkeypatch):
