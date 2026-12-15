@@ -397,3 +397,102 @@ def test_brackets_do_not_override_a_negated_issuer():
     assert not model.supported([raw], offers(raw) + [(0, raw.index('['), len(raw))])
     actual = 'The interface displayed: [HP: 5/10]'
     assert list(model.embedded([actual])) == [(0,actual.index('['),len(actual))]
+
+
+@pytest.mark.parametrize('lead', [
+    'With no warning, the game displayed',
+    'Without warning, the game displayed',
+    'She had no charges left when the system reported',
+    'I did not look up when the interface flashed',
+    'He never moved, but the game displayed',
+])
+def test_issuer_scope_keeps_asserted_meter(lead):
+    field = 'Mana: 7.25/13.'
+    raw = lead + ': ' + field
+    exact = (0, raw.index(field), len(raw))
+    inside = set(model.embedded([raw]))
+    assert inside == {exact}
+    assert list(model.supported([raw], [exact], enclosed=inside)) == [exact]
+    assert not list(model.supported([raw], [exact], enclosed=inside, protected={exact}))
+
+
+@pytest.mark.parametrize('lead', [
+    'I wish the game had displayed', 'We doubted the system ever reported',
+    'If the game had displayed', 'No game displayed', 'The game had never displayed',
+    'The system did not report', 'The game could have displayed',
+    'The interface should have reported', 'I imagined the game displayed',
+    'Without the game displaying', 'I did not believe the game displayed',
+    'I wish that when the game displayed', 'The game might have displayed',
+    'The game was not reporting', 'I had hoped the game had displayed',
+    'If I had no potions left when the game displayed',
+    'I read aloud when the game displayed',
+])
+@pytest.mark.parametrize('field', ['HP: 8.5/10.', '[HP: 8.5/10]'])
+def test_issuer_scope_rejects_counterfactuals_and_denials(lead, field):
+    raw = lead + ': ' + field
+    exact = (0, raw.index(field), len(raw))
+    assert not list(model.embedded([raw]))
+    assert not list(model.supported([raw], [exact]))
+
+
+@pytest.mark.parametrize('lead', [
+    'May blinked as the game displayed', 'After the last wish, the game displayed',
+    'I lost all hope when the game displayed', 'I could barely stand when the game displayed',
+    'She wondered where he was when the game displayed', 'I have no doubt the game displayed',
+    'Hope gave up, but the game displayed', 'I failed to blink as the game displayed',
+])
+@pytest.mark.parametrize('field', ['HP: 8.5/10.', '[HP: 8.5/10]'])
+def test_other_clause_does_not_cancel_report(lead, field):
+    raw = lead + ': ' + field
+    exact = 0, raw.index(field), len(raw)
+    enclosed = set(model.embedded([raw]))
+    assert enclosed == {exact}
+    assert list(model.supported([raw], [exact], enclosed=enclosed)) == [exact]
+
+
+@pytest.mark.parametrize('lead', [
+    'The game failed to display', 'The system refused to show', 'The interface fails to report',
+    'I doubt that the game displayed', 'I wish that as the game displayed',
+    'I never saw the game display', 'I imagined the game was showing',
+    'If he stumbled as the system reported', 'The game did not manage to show',
+    'Without the game issuing a message', 'I hoped for a message but the game failed to display',
+    'If the game had displayed', 'No one saw the game display',
+])
+def test_failed_action_does_not_issue_a_meter(lead):
+    raw = lead + ': [Mana: 2/7]'
+    assert not list(model.embedded([raw]))
+    assert not list(model.supported([raw], [(0,raw.index('['),len(raw))]))
+
+
+def test_separate_concession_preserves_report_unless_it_is_hypothetical():
+    for lead, issued in [('He lost hope when', True), ('I wish when', False),
+                         ('She had no way to know when', True), ('If we ran when', False)]:
+        assert bool(list(model.embedded([lead+' the game displayed: HP: 8.']))) == issued
+
+
+@pytest.mark.parametrize('lead', [
+    'Hope frowned before the game displayed', 'Hope blinked and the game displayed',
+    'We lost hope and the system reported', 'May paused after the interface flashed',
+    'I could hardly stand before the game displayed', 'After we lost hope the system announced',
+    'No one moved as the game displayed', 'I have no doubt that the interface reported',
+    'She would not budge even after the game displayed',
+])
+@pytest.mark.parametrize('value', ['HP: 8.5/10.', '[HP: 8.5/10]'])
+def test_unrelated_subject_never_changes_asserted_game_event(lead, value):
+    raw = lead + ': ' + value
+    exact = 0, raw.index(value), len(raw)
+    assert list(model.embedded([raw])) == [exact]
+
+
+@pytest.mark.parametrize('lead', [
+    'I wish I had no doubt the game displayed', 'If I had no doubt the game displayed',
+    'We hoped that the game displayed', 'I wonder whether the game displayed',
+    'I never believed that the game displayed', 'If only the interface flashed',
+    'The game declined to show', 'The game refused to show', 'Imagine the game displayed',
+    'I could have sworn the game displayed', 'The game was supposed to show',
+    'I do not know if the system reported', 'I wish she knew the game displayed',
+])
+def test_unasserted_report_cannot_be_revived_by_a_meter(lead):
+    raw = lead + ': [Mana: 3/10]'
+    assert not list(model.embedded([raw]))
+    assert not list(model.supported([raw], [(0, raw.index('['), len(raw))]))

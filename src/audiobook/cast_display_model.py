@@ -173,7 +173,7 @@ NO_ORIGIN = re.compile(
 
 
 def witnessed_notice(previous, line):
-    if not previous or len(line) > 280 or OTHER_SOURCE.search(previous) or NO_ORIGIN.search(previous):
+    if not previous or len(line) > 280 or OTHER_SOURCE.search(previous) or denied_report(previous):
         return False
     if not (ORIGIN.search(previous) or GAME_SOURCE.search(previous)):
         return False
@@ -349,15 +349,50 @@ ACCOUNT = re.compile(r'\b(?:xp|hp|mp|dex|mana|stamina|experience points?)\b',re.
 # A plausible extract inside a hypothetical or denied report is still prose.
 UNISSUED = re.compile(
     r"\b(?:game|interface|system|quest log|status screen|game menu)\b[^.!?]{0,80}"
-    r"\b(?:display|report|issue|announce|show|send|flash|notification|notice|prompt|message)\b",
+    r"\b(?:(?:display|report|show|send|flash|prompt)(?:ing|s)?|issu(?:es?|ing)|announc(?:es?|ing)|notification|notice|message)\b",
     re.I,
 )
 
 
+# Separate the status of the issuing action from any surrounding action.
+# A modal before a different predicate or a name like May is not a modal
+# on the report. An enclosing conditional can still govern both actions.
+HYPOTHESIS = re.compile(
+    r"\b(?:if|unless|whether|imagine[ds]?|pretend(?:ed|s)?|dream(?:ed|t)|"
+    r"aloud|out loud|remembered|wrote|phone|television|email|computer)\b", re.I)
+ATTITUDE = re.compile(
+    r"\b(?:wish(?:ed|es|ing)?|doubt(?:ed|s|ing)?|hop(?:e[ds]?|ing)|wonder(?:ed|s|ing)?|"
+    r"suppose[ds]?|believe[ds]?|expect(?:ed|s)?|think|thought|sworn|knew|know|saw|see|"
+    r"heard|hear|claim(?:ed|s)?)\b(?: that)?\s*$", re.I)
+UNREAL = re.compile(
+    r"n['’]t\b|\b(?:may|could|should|would|might|no|not|never|"
+    r"(?:fail(?:ed|s)?|refus(?:ed|es|e)|declin(?:e[ds]?)|supposed|unable) to)\b", re.I)
+
+
 def denied_report(text):
     clause = re.split(r'[.!?]\s+', text.strip())[-1]
-    return ((GAME_SOURCE.search(clause) or UNISSUED.search(clause) or ORIGIN.search(clause))
-            and (NO_ORIGIN.search(clause) or re.search(r"n['’]t\b|\bimagine\b", clause, re.I)))
+    origin = GAME_SOURCE.search(clause) or UNISSUED.search(clause) or ORIGIN.search(clause)
+    if not origin:
+        return False
+    lead, action = clause[:origin.start()].rstrip(), clause[origin.start():]
+    if HYPOTHESIS.search(clause) or UNREAL.search(action):
+        return True
+    if re.search(r"\b(?:without|no|not|never)(?: (?:a|the))?$", lead, re.I):
+        return True
+    # Exclude the scope of an outer wish even when its complement is
+    # affirmative. Nouns and subject names do not introduce a complement.
+    if re.search(r"\b(?:I|we|they|he|she|you) (?:wish(?:ed|es)?|hoped|doubted)\b"
+                 r"(?![^,;]*[,;])", lead, re.I):
+        return True
+    lead = re.sub(r"\s+(?:the|an?|my|our|her|his|their)$", "", lead, flags=re.I)
+    if re.search(r"\b(?:have|had|has) no doubt(?: that)?$", lead, re.I):
+        return False
+    if head := ATTITUDE.search(lead):
+        if re.search(r"\b(?:lost|gave up|last|all|any)\s+$", lead[:head.start()], re.I):
+            return False
+        return bool(UNREAL.search(lead) or re.match(
+            r"(?:wish|doubt|hope|hoping|wonder|suppose|claim)", head[0], re.I))
+    return False
 
 
 def embedded(texts):
