@@ -284,3 +284,10 @@ def test_command_is_independent_of_machine_voice(lead,expected):
     rows = [lead, '“Identify!”','[Name: Mara]', '[Class: Scribe]']
     assert bool(list(cast_replies.proposals(rows,{2,3},{1:[{}]},[1]*4)))==expected
     assert not list(cast_replies.proposals(rows,{2},{1:[{}]},[1]*4))
+
+
+@pytest.mark.parametrize('answer,ok',[('I accept.',True),('I do not accept.',False),('I reject.',False)])
+def test_direct_decision_agrees_with_following_consequence(answer,ok):
+    rows = ['[Would you like to accept?]','[Yes] [No]',f'“{answer}”','[Quest accepted]']
+    offers = [(i,0,len(line)) for i,line in enumerate(rows)]
+    assert bool(list(model.exchange_spans(rows,offers,None)))==ok

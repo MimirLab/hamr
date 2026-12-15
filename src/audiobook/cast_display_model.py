@@ -647,6 +647,8 @@ def decisions(rows, covered, sections):
             if len(turns)!=1 or not ANSWER.fullmatch(turns[0]):
                 break
             answer = RESPONSE.match(turns[0])[1].strip(' .,!?').casefold()
+            if answer in ('i accept','i confirm','i decline','i reject'):
+                answer = answer[2:]
             positive = outcome[1].casefold() in ('selected','accepted')
             if answer not in (('yes','y','accept','confirm') if positive else ('no','n','decline','reject')):
                 break
